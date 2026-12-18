@@ -228,7 +228,7 @@ pub(in crate::routines_view) fn render_last_run(
     let failed = !queued && last_run_failed(last_run);
     let (label, full_tooltip) = if queued {
         (
-            "Active".to_owned(),
+            "In progress".to_owned(),
             Some("This routine is queued or running.".to_owned()),
         )
     } else {
