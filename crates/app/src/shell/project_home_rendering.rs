@@ -1,7 +1,7 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, error_state_with_button, page_title, section_heading,
+    action_button, error_state_with_button, page_title, section_heading, ActionSize, ActionVariant,
 };
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
@@ -151,7 +151,13 @@ pub(super) fn project_scope_view(
     let project_name = model
         .filter(|model| model.project == scope.project())
         .map_or("project", ProjectHomeModel::project_name);
-    let back_label = format!("Back to {project_name}");
+    let parent_scope = scope
+        .slice()
+        .and_then(|_| hull_core::Scope::new(scope.project(), scope.mission(), None).ok());
+    let back_label = parent_scope.map_or_else(
+        || format!("Back to {project_name}"),
+        |_| "Back to mission".to_owned(),
+    );
     let weak = shell.clone();
     // The back arrow shares the title's left edge; the quiet button's own padding sits outside it.
     let back = h_flex().child(
@@ -168,8 +174,12 @@ pub(super) fn project_scope_view(
             // The view or window may already be closed.
             weak.update(cx, |shell, cx| {
                 if shell.destination == AppDestination::ProjectScope(scope) {
-                    shell.show_project_home(cx);
-                    shell.main_content_focus.focus(window, cx);
+                    if let Some(parent_scope) = parent_scope {
+                        shell.open_project_scope(parent_scope, window, cx);
+                    } else {
+                        shell.show_project_home(cx);
+                        shell.main_content_focus.focus(window, cx);
+                    }
                 }
             })
             .ok();
