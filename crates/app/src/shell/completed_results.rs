@@ -176,7 +176,8 @@ impl CompletedResults {
         result: &Result<hull_runtime::ProjectCompletedWorkPage, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
-        if self.task.is_none()
+        if self.scope.mission().is_none()
+            && self.task.is_none()
             && self.offset == 0
             && self.accepting.is_none()
             && matches!(self.items, CompletedResultsPage::Loading)
@@ -414,9 +415,16 @@ impl CompletedResults {
         if self.scope == scope {
             return;
         }
+        // A page read belongs to its old scope. Let a pending acceptance finish.
+        drop(self.task.take());
         self.scope = scope;
+        self.items = CompletedResultsPage::Loading;
         self.offset = 0;
+        self.notice = None;
+        self.undo = None;
+        self.refresh_pending = false;
         self.refresh(cx);
+        cx.notify();
     }
 
     fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {

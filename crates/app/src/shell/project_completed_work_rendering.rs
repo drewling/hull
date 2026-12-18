@@ -90,7 +90,9 @@ fn render_ready(
             row.child(action("Undo", filter))
         })
         .when(
-            model.cleared != Default::default() && model.undo.as_ref() != Some(&Default::default()),
+            model.scope.mission().is_none()
+                && model.cleared != Default::default()
+                && model.undo.as_ref() != Some(&Default::default()),
             |row| row.child(action("Restore cleared", Default::default())),
         )
         .when_some(items.first(), |row, item| {
@@ -98,10 +100,9 @@ fn render_ready(
             row.child(action(
                 if scoped { "Clear shown" } else { "Clear all" },
                 if scoped {
-                    hull_core::ClearedResults {
-                        through: None,
-                        tasks: items.iter().map(|item| item.task).collect(),
-                    }
+                    let mut filter = model.cleared.clone();
+                    filter.tasks.extend(items.iter().map(|item| item.task));
+                    filter
                 } else {
                     hull_core::ClearedResults {
                         through: Some(item.latest_delivery),
