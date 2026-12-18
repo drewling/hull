@@ -163,8 +163,9 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
+          name=$(awk -v h="## $TAG " 'index($0, h) == 1 {if (sub(/^.* — /, "")) print; exit}' CHANGELOG.md)
           gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
-            --title "Hull $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
+            --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
 
   homebrew:
     name: Update the Homebrew cask
