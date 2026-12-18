@@ -1,6 +1,6 @@
 use super::{ReadLedger, ReadReceipt, find_matches, replace_text_to_file};
 use crate::project_file_write::ProjectMutationEntryIdentity;
-use hull_core::{ContentHash, ProjectId, RunId, SeatId, ToolCallId};
+use hull_core::{ContentHash, ProjectId, RunId, SeatId};
 use std::io::{Read, Write};
 use tokio_util::sync::CancellationToken;
 
@@ -104,41 +104,6 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
         ledger
             .receipt_for_edit(project, seat, run, 2, None, "notes.txt")
             .is_ok()
-    );
-}
-
-#[test]
-fn same_round_read_is_limited_to_its_code_mode_script() {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let run = RunId::new();
-    let first_script = ToolCallId::new();
-    let mut ledger = ReadLedger::default();
-    ledger.record(
-        (
-            project,
-            seat,
-            run,
-            2,
-            Some(first_script),
-            "notes.txt".to_owned(),
-        ),
-        ReadReceipt {
-            hash: ContentHash::sha256(b"before"),
-            page_range: None,
-            identity: identity(),
-            usable_in_same_round: true,
-        },
-    );
-    assert!(
-        ledger
-            .receipt_for_edit(project, seat, run, 2, Some(first_script), "notes.txt")
-            .is_ok()
-    );
-    assert!(
-        ledger
-            .receipt_for_edit(project, seat, run, 2, Some(ToolCallId::new()), "notes.txt")
-            .is_err()
     );
 }
 

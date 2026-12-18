@@ -676,7 +676,7 @@ async fn one_code_mode_script_cannot_edit_from_another_scripts_read() {
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().flat_map(|message| message.content()).any(|block| matches!(
         block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if format!("{content:?}").contains("read_required"))
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("read_required"))))
     )));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
