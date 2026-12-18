@@ -352,6 +352,7 @@ impl OpenAiStreamState {
             provider_call_id: call_id.clone(),
             name: name.clone(),
         }));
+        self.activity_seen = true;
         self.tools.insert(
             index,
             ActiveTool {

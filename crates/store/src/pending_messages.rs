@@ -289,7 +289,7 @@ pub(super) fn hull_reply(
     }
     let tasks = reply_assignments(connection, id)?;
     if tasks.is_empty() {
-        return Ok(None);
+        return Ok(Some((original.clone(), Vec::new())));
     }
     let mut statement = connection.prepare(
         "SELECT p.id,p.from_seat,p.text,p.display_text,t.title

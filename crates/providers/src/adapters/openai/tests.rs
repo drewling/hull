@@ -333,9 +333,10 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
 #[tokio::test]
 async fn distinguishes_ended_and_malformed_streams_without_payloads() {
     for (body, expected) in [
+        (sse(&json!({"type":"response.created"})), "before_output"),
         (
             sse(&json!({"type":"response.output_text.delta","delta":"partial"})),
-            "ended",
+            "after_output",
         ),
         ("data: {not json}\n\n".to_owned(), "malformed"),
     ] {
@@ -359,7 +360,13 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
             panic!("expected a stream error");
         };
         match expected {
-            "ended" => assert!(matches!(
+            "before_output" => assert!(matches!(
+                error,
+                ProviderError::StreamEnded {
+                    after_activity: false
+                }
+            )),
+            "after_output" => assert!(matches!(
                 error,
                 ProviderError::StreamEnded {
                     after_activity: true
