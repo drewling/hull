@@ -105,12 +105,18 @@ pub struct ImageLimits {
     pub max_side: u32,
     /// Image size in bytes, before base64.
     pub max_bytes: usize,
+    /// Combined raw bytes of all images and files, before base64.
+    pub attachment_budget: Option<usize>,
 }
 
-/// Raw image bytes one Claude request may carry: about 29 MB as base64.
-const CLAUDE_IMAGE_BUDGET: usize = 22_000_000;
-// However many images a request carries, together they stay inside the budget.
-const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_IMAGE_BUDGET);
+/// Serialized body bytes Claude accepts in one request.
+pub(crate) const CLAUDE_REQUEST_BYTES: usize = 32_000_000;
+/// Raw attachment bytes one Claude request may carry: about 29 MB as base64.
+const CLAUDE_ATTACHMENT_BUDGET: usize = 22_000_000;
+// However many images a request carries, together they stay inside the budget, and the budget
+// as base64 leaves room in the request for text.
+const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_ATTACHMENT_BUDGET);
+const _: () = assert!(CLAUDE_ATTACHMENT_BUDGET.div_ceil(3) * 4 < CLAUDE_REQUEST_BYTES);
 const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
 
 // The largest square OpenAI gets is inside its limit, so every other shape is too.
@@ -122,6 +128,7 @@ impl ImageLimits {
     pub const OPENAI: Self = Self {
         max_side: 5_500,
         max_bytes: usize::MAX,
+        attachment_budget: None,
     };
 
     /// Claude's limits for each image in a request that sends `image_count` of them. Images from
@@ -130,9 +137,10 @@ impl ImageLimits {
     #[must_use]
     pub const fn claude(image_count: usize) -> Self {
         // 10 MB as base64 each, and together under the 32 MB request limit with room for text.
-        let share = CLAUDE_IMAGE_BUDGET / if image_count == 0 { 1 } else { image_count };
+        let share = CLAUDE_ATTACHMENT_BUDGET / if image_count == 0 { 1 } else { image_count };
         Self {
             max_side: if image_count > 20 { 3_000 } else { 8_000 },
+            attachment_budget: Some(CLAUDE_ATTACHMENT_BUDGET),
             max_bytes: if share < 7_500_000 { share } else { 7_500_000 },
         }
     }

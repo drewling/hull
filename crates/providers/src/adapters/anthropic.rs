@@ -195,9 +195,13 @@ impl AnthropicAdapter {
         } else {
             request.header("x-api-key", secret.expose())
         };
-        let request = request.json(&body);
-        // The request holds the serialized body; the JSON tree is not needed while it waits.
+        // Text, tool schemas and JSON escaping also count against the wire limit.
+        let bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::InvalidRequest)?;
         drop(body);
+        if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
+            return Err(ProviderError::ContextWindowExceeded);
+        }
+        let request = request.body(bytes);
         let response = super::shared::send_cancellable(request, cancellation).await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;

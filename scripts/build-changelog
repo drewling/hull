@@ -24,9 +24,10 @@ def release_sections(changelog, tags, include_all=False):
     releases = []
     for block in re.split(r"^## ", changelog, flags=re.M)[1:]:
         head, _, body = block.partition("\n")
+        head, _, name = head.partition(" — ")
         m = re.fullmatch(r"(v[^ ]+) \((\d{4}-\d{2}-\d{2})\)", head)
         if m and VERSION.fullmatch(m[1]) and (m[1] in tags or include_all):
-            releases.append((m[1], date.fromisoformat(m[2]), body))
+            releases.append((m[1], date.fromisoformat(m[2]), name, body))
     return releases
 
 
@@ -41,14 +42,15 @@ def main():
     )
 
     out = []
-    for version, when, body in releases:
+    for version, when, title, body in releases:
         groups = "".join(
             f"<section><h3>{html.escape(name)}</h3><ul>" + "".join(f"<li>{inline(i)}</li>" for i in re.findall(r"^- (.+)$", items, flags=re.M)) + "</ul></section>"
             for name, items in re.findall(r"^### ([^\n]+)\n(.*?)(?=^### |\Z)", body, flags=re.M | re.S)
         )
         safe_version = html.escape(version, quote=True)
+        heading = safe_version + (f" — {html.escape(title)}" if title else "")
         out.append(
-            f'<article class="release" id="{safe_version}"><div class="release-meta"><h2>{safe_version}</h2>'
+            f'<article class="release" id="{safe_version}"><div class="release-meta"><h2>{heading}</h2>'
             f'<time datetime="{when}">{when.day} {when:%B %Y}</time>'
             f'<a href="{REPO}/releases/tag/{safe_version}">View on GitHub</a></div><div class="release-notes">{groups}</div></article>'
         )

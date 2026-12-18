@@ -83,6 +83,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             owner,
             "Completed".into(),
             evidence.clone(),
+            None,
         )
         .unwrap();
     let outcome = store
@@ -241,6 +242,7 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             owner,
             "Completed".into(),
             Vec::new(),
+            None,
         )
     };
     let error = complete().unwrap_err();
@@ -264,6 +266,7 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             owner,
             "Repeated completion".into(),
             Vec::new(),
+            None,
         ),
         Err(hull_store::StoreError::Work(
             hull_store::WorkErrorKind::WrongOwner
@@ -341,6 +344,7 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
             owner,
             "Completed".into(),
             Vec::new(),
+            None,
         )
         .unwrap();
     let connection = rusqlite::Connection::open(&database).unwrap();

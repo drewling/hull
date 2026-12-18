@@ -7,6 +7,7 @@ use crate::{
         split_for_compaction,
     },
     provider_usage::ResponseSource,
+    request_images::KeepAttachments,
 };
 use hull_core::{AttemptId, Message, ProjectId, RunId, Scope, SeatId};
 use hull_providers::{Provider, ProviderEffort, RouteId};
@@ -156,10 +157,14 @@ impl Runtime {
         mut input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
         let images = self.load_history_attachments(&mut input.history).await?;
-        self.project_request_attachments(input.route, &mut input.history)
-            .await;
         let images = self
-            .load_request_attachments(&*input.adapter, input.route, &input.history, &images)
+            .load_request_attachments(
+                &*input.adapter,
+                input.route,
+                &mut input.history,
+                &images,
+                KeepAttachments::None,
+            )
             .await?;
         let (older, _) = split_for_compaction(
             SplitRequest {

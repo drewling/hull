@@ -2,7 +2,7 @@ use super::{
     PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError, WorkCancellationRecord,
 };
 use hull_core::{
-    ExecutionState, ProjectCompletedWorkItem, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
+    ExecutionState, ProjectCompletedWorkPage, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
     Timestamp, ViewError,
 };
 use serde::{Deserialize, Serialize};
@@ -54,13 +54,6 @@ pub struct ProjectActiveWorkSnapshot {
     pub seat_snapshot: Result<ActiveWorkSeatFreshness, ViewError>,
 }
 
-/// Completed-work rows and their continuation for Project Home.
-#[derive(Clone, Debug)]
-pub struct ProjectCompletedWorkPage {
-    pub items: Vec<ProjectCompletedWorkItem>,
-    pub next_offset: Option<usize>,
-}
-
 impl Runtime {
     /// Reads a page of newest completed work without exposing the lookahead row.
     ///
@@ -91,15 +84,8 @@ impl Runtime {
         offset: usize,
         cleared: hull_core::ClearedResults,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        const PAGE_SIZE: usize = hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE;
-        let mut items = self
-            .store_call(move |store| {
-                store.project_completed_work(scope, PAGE_SIZE + 1, offset, &cleared)
-            })
-            .await?;
-        let next_offset = (items.len() > PAGE_SIZE).then(|| offset.saturating_add(PAGE_SIZE));
-        items.truncate(PAGE_SIZE);
-        Ok(ProjectCompletedWorkPage { items, next_offset })
+        self.store_call(move |store| store.project_completed_work(scope, offset, &cleared))
+            .await
     }
 
     /// Reads the complete Project Home Active-work projection without claiming a cross-section

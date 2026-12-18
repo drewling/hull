@@ -142,8 +142,10 @@ pub(super) fn scope_summary(
     let super::completed_results::CompletedResultsPage::Ready(page) = &results.items else {
         return None;
     };
-    let item = page.items.iter().find(|item| scope.contains(item.scope))?;
-    Some(format!("Delivered · {}", item.title))
+    page.summaries
+        .iter()
+        .find(|(summary_scope, _)| scope.contains(*summary_scope))
+        .map(|(_, title)| format!("Delivered · {title}"))
 }
 
 pub(super) fn project_scope_view(

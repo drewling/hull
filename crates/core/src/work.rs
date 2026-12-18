@@ -10,6 +10,25 @@ pub const MAX_DUE_WAKE_PAGE_SIZE: usize = 500;
 /// Number of completed results displayed per Project Home page.
 pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
 
+/// Whether a declared result belongs in Project Home's Delivered list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkOutcomeAudience {
+    User,
+    Team,
+}
+
+impl WorkOutcomeAudience {
+    /// The stored and serialized name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Team => "team",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,
@@ -146,6 +165,14 @@ pub const WORK_OUTCOME_EVIDENCE_PAGE_SIZE: usize = 8;
 pub struct ClearedResults {
     pub through: Option<Timestamp>,
     pub tasks: Vec<TaskId>,
+}
+
+/// The current Delivered page and the first visible result for each child scope.
+#[derive(Clone, Debug)]
+pub struct ProjectCompletedWorkPage {
+    pub items: Vec<ProjectCompletedWorkItem>,
+    pub next_offset: Option<usize>,
+    pub summaries: Vec<(Scope, String)>,
 }
 
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.

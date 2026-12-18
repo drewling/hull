@@ -241,6 +241,7 @@ CREATE TABLE tasks(
     outcome_result TEXT,
     outcome_actor_json TEXT,
     outcome_declared_at TEXT,
+    outcome_audience TEXT CHECK(outcome_audience IN ('user','team')),
     cancellation_source_task_id TEXT REFERENCES tasks(id),
     cancellation_source_run_id TEXT REFERENCES runs(id),
     cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),

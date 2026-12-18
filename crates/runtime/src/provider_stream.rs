@@ -5,6 +5,7 @@ use super::{
     ProviderEvent, ProviderRequest, ProviderStream, ProvisionalOutput, Route, RunId, Runtime,
     RuntimeError, TokenUsage, ToolCall, ToolCallId, provider_error_class::provider_error_class,
 };
+use crate::request_images::KeepAttachments;
 use futures_util::StreamExt;
 use std::{
     collections::BTreeMap,
@@ -85,10 +86,14 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        self.project_request_attachments(&route, &mut messages)
-            .await;
         let images = match self
-            .load_request_attachments(&*adapter, &route, &messages, loaded_images)
+            .load_request_attachments(
+                &*adapter,
+                &route,
+                &mut messages,
+                loaded_images,
+                KeepAttachments::Fitted,
+            )
             .await
         {
             Ok(images) => images,

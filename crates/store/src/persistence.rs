@@ -403,6 +403,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     shown_from INTEGER
 );
 CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
+    "ALTER TABLE tasks ADD COLUMN outcome_audience TEXT CHECK(outcome_audience IN ('user','team'))",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

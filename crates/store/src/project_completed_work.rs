@@ -1,11 +1,12 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
 use hull_core::{
     Actor, PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    ProjectCompletedWorkItem, Scope, SeatId, TaskId,
+    ProjectCompletedWorkItem, ProjectCompletedWorkPage, Scope, SeatId, TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
 
 type CompletedWorkRow = (
+    i64,
     i64,
     String,
     i64,
@@ -30,22 +31,14 @@ impl Store {
     pub fn project_completed_work(
         &self,
         scope: Scope,
-        limit: usize,
         offset: usize,
         cleared: &hull_core::ClearedResults,
-    ) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
-        if limit == 0 || limit > PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
-            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
-        }
-        let limit = i64::try_from(limit)
-            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-        let offset = i64::try_from(offset)
-            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
+    ) -> Result<ProjectCompletedWorkPage, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, scope.project())?;
-            let items = load_completed_work_page(&transaction, scope, limit, offset, cleared)?;
+            let items = load_completed_work_page(&transaction, scope, offset, cleared)?;
             transaction.commit()?;
             Ok(items)
         })
@@ -55,39 +48,57 @@ impl Store {
 fn load_completed_work_page(
     transaction: &Transaction<'_>,
     scope: Scope,
-    limit: i64,
-    offset: i64,
+    offset: usize,
     cleared: &hull_core::ClearedResults,
-) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
+) -> Result<ProjectCompletedWorkPage, StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
-            "SELECT rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
-                    CASE WHEN outcome_revision IS NOT NULL THEN octet_length(outcome_result) END,
-                    outcome_source_task_id,outcome_actor_json,MAX(outcome_declared_at) OVER (),mission_id,slice_id
-             FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
-               AND (?6 IS NULL OR mission_id=?6) AND (?7 IS NULL OR slice_id=?7)
-               -- Direct work and routines have no requesting seat. An assignment from Hull
-               -- represents a user request unless it was born settled (a notice or reply).
-               AND (accepted_at IS NOT NULL OR requester_seat IS NULL
-                    OR (requester_seat=?8 AND reply_message_id IS NOT json_extract(input_json,'$[0].id'))
-                    -- A delegated answer can continue the original request on its owner's seat.
-                    -- Prefer the original if it already carries a declared outcome.
-                    OR EXISTS (
-                        SELECT 1 FROM tasks AS request
-                        WHERE request.id=tasks.origin_task AND request.project_id=?1
-                          AND request.owner=tasks.owner AND request.requester_seat=?8
-                          AND request.outcome_revision IS NULL
-                    ))
-               AND (?4 IS NULL OR outcome_declared_at > ?4)
-               AND id NOT IN (SELECT value FROM json_each(?5))
-             ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
+            "WITH deliveries AS (
+             -- A reply can finish the owner's open request from Hull chat. Keep the result on
+             -- the reply, but display it under the request's title and scope. Any task that
+             -- continues that request stays visible, as it did before replies were relabeled.
+             SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
+                    label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
+                    CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
+             FROM (SELECT *, rowid, reply_message_id IS NOT NULL
+                          AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
+                   FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
+             LEFT JOIN tasks request
+               ON request.id=t.origin_task AND request.project_id=?1
+              AND request.owner=t.owner AND request.requester_seat=?8 AND request.outcome_revision IS NULL
+             JOIN tasks label ON label.rowid=COALESCE(CASE WHEN t.reply THEN request.rowid END,t.rowid)
+             WHERE (t.accepted_at IS NOT NULL OR (
+                   t.outcome_audience IS NOT 'team' AND (
+                     request.rowid IS NOT NULL
+                     OR ((t.requester_seat IS NULL OR t.requester_seat=?8 OR t.outcome_audience='user')
+                       AND NOT t.reply)
+                   )
+               ))
+               AND (?4 IS NULL OR t.outcome_declared_at > ?4)
+               AND t.id NOT IN (SELECT value FROM json_each(?5))
+             ), visible AS (
+             SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
+                    ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
+                    ROW_NUMBER() OVER (PARTITION BY summary_scope
+                        ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
+             FROM deliveries WHERE (?6 IS NULL OR mission=?6) AND (?7 IS NULL OR slice=?7)
+             )
+             SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
+                    octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
+                    position > ?3 AND position <= ?3 + ?2 AS on_page,
+                    ?7 IS NULL AND summary_scope IS NOT NULL AND in_scope=1 AS summary,
+                    title_row
+             FROM visible JOIN tasks ON tasks.rowid=task_row JOIN tasks label ON label.rowid=title_row
+             WHERE on_page OR summary ORDER BY position",
         )?;
         statement
             .query_map(
                 params![
                     scope.project().to_string(),
-                    limit,
-                    offset,
+                    i64::try_from(PROJECT_COMPLETED_WORK_PAGE_SIZE + 1)
+                        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
+                    i64::try_from(offset)
+                        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
                     cleared.through.map(|t| t.to_string()),
                     serde_json::json!(&cleared.tasks).to_string(),
                     scope.mission().map(|id| id.to_string()),
@@ -96,26 +107,47 @@ fn load_completed_work_page(
                 ],
                 |row| {
                     Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                        row.get(9)?,
-                        row.get(10)?,
-                        row.get(11)?,
+                        row.get::<_, bool>(12)?,
+                        row.get::<_, bool>(13)?,
+                        (
+                            row.get(0)?,
+                            row.get(14)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                            row.get(6)?,
+                            row.get(7)?,
+                            row.get(8)?,
+                            row.get(9)?,
+                            row.get(10)?,
+                            row.get(11)?,
+                        ),
                     ))
                 },
             )?
-            .collect::<Result<Vec<CompletedWorkRow>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?
     };
-    rows.into_iter()
-        .map(|row| parse_completed_work_row(transaction, scope.project(), row))
-        .collect::<Result<Vec<_>, _>>()
+    let mut items = Vec::new();
+    let mut summaries = Vec::new();
+    for (on_page, summary, row) in rows {
+        let item = parse_completed_work_row(transaction, scope.project(), row)?;
+        if summary {
+            summaries.push((item.scope, item.title.clone()));
+        }
+        if on_page {
+            items.push(item);
+        }
+    }
+    let next_offset = (items.len() > PROJECT_COMPLETED_WORK_PAGE_SIZE)
+        .then(|| offset.saturating_add(PROJECT_COMPLETED_WORK_PAGE_SIZE));
+    items.truncate(PROJECT_COMPLETED_WORK_PAGE_SIZE);
+    Ok(ProjectCompletedWorkPage {
+        items,
+        next_offset,
+        summaries,
+    })
 }
 
 fn parse_completed_work_row(
@@ -125,6 +157,7 @@ fn parse_completed_work_row(
 ) -> Result<ProjectCompletedWorkItem, StoreError> {
     let (
         row_id,
+        title_row,
         task,
         task_revision,
         title_bytes,
@@ -156,7 +189,8 @@ fn parse_completed_work_row(
             crate::PersistenceError::MalformedRecord,
         ))?;
     let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
-    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes, limit)?;
+    let (title, title_truncated) =
+        read_preview(transaction, title_row, "title", title_bytes, limit)?;
     let accepted_at = accepted_at
         .map(|value| parse_timestamp(&value))
         .transpose()?;
@@ -253,7 +287,7 @@ mod tests {
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
 
     #[test]
-    fn only_request_outcomes_fill_the_delivery_page() {
+    fn delivered_shows_requests_and_what_continues_them() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
@@ -266,7 +300,18 @@ mod tests {
         store
             .create_seat(project, worker, "Research", "research")
             .unwrap();
-        let deliver = |owner: SeatId, requester: SeatId, origin: Option<TaskId>, notice: bool| {
+        let mission = hull_core::MissionId::new();
+        store
+            .create_mission(hull_core::CreateMissionInput {
+                project,
+                mission,
+                name: "Dispatch".into(),
+                goal: None,
+                done_condition: None,
+            })
+            .unwrap();
+        let scoped = Scope::new(project, Some(mission), None).unwrap();
+        let start = |owner, requester, origin, notice: bool| {
             let task = TaskId::new();
             let message = crate::PendingMessage {
                 id: MessageId::new(),
@@ -288,8 +333,12 @@ mod tests {
                 .unwrap();
             let work = hull_core::CreateWorkInput {
                 task,
-                scope: Scope::of_project(project),
-                title: "Research".into(),
+                scope: if owner == lead && !notice {
+                    scoped
+                } else {
+                    Scope::of_project(project)
+                },
+                title: if notice { "Private check" } else { "Research" }.into(),
                 outcome: "Research".into(),
                 done_condition: "Reported".into(),
                 owner,
@@ -318,6 +367,10 @@ mod tests {
                     model: "model".into(),
                 })
                 .unwrap();
+            (task, run)
+        };
+        let deliver = |owner, requester, origin, notice, audience| {
+            let (task, run) = start(owner, requester, origin, notice);
             store
                 .declare_work_completed(
                     task,
@@ -326,6 +379,7 @@ mod tests {
                     owner,
                     "Report".into(),
                     Vec::new(),
+                    audience,
                 )
                 .unwrap();
             store
@@ -333,18 +387,46 @@ mod tests {
                 .unwrap();
             task
         };
-        let request = deliver(lead, SeatId::HULL_LEAD, None, false);
-        let part = deliver(worker, SeatId::HULL_LEAD, None, false);
-        let internal = deliver(worker, lead, Some(request), false);
-        deliver(lead, worker, Some(request), true);
-        deliver(worker, SeatId::HULL_LEAD, None, true);
+        use hull_core::WorkOutcomeAudience::{Team, User};
+        let request = deliver(lead, SeatId::HULL_LEAD, None, false, None);
+        let part = deliver(worker, lead, Some(request), false, Some(User));
+        let internal = deliver(worker, lead, Some(request), false, None);
+        deliver(worker, SeatId::HULL_LEAD, None, false, Some(Team));
+        deliver(lead, worker, Some(request), true, Some(User));
+        deliver(worker, SeatId::HULL_LEAD, None, true, None);
         let page = store
-            .project_completed_work(Scope::of_project(project), 2, 0, &Default::default())
+            .project_completed_work(Scope::of_project(project), 0, &Default::default())
             .unwrap();
-        assert_eq!(page.len(), 2);
+        assert_eq!(page.items.len(), 2);
         assert!(
-            page.iter()
+            page.items
+                .iter()
                 .all(|row| row.task == request || row.task == part)
+        );
+        for _ in 0..PROJECT_COMPLETED_WORK_PAGE_SIZE {
+            deliver(worker, SeatId::HULL_LEAD, None, false, None);
+        }
+        let home = Scope::of_project(project);
+        let page = store
+            .project_completed_work(home, 0, &Default::default())
+            .unwrap();
+        assert!(!page.items.iter().any(|item| item.task == request));
+        assert_eq!(page.summaries, [(scoped, "Research".into())]);
+        let next = store
+            .project_completed_work(home, page.next_offset.unwrap(), &Default::default())
+            .unwrap();
+        assert_eq!(next.summaries, page.summaries);
+        assert!(next.items.iter().any(|item| item.task == request));
+        let cleared = hull_core::ClearedResults {
+            tasks: vec![request],
+            through: None,
+        };
+        assert!(
+            store
+                .project_completed_work(home, 0, &cleared)
+                .unwrap()
+                .summaries
+                .is_empty()
         );
         assert!(
             store
@@ -353,5 +435,28 @@ mod tests {
                 .completion
                 .is_some()
         );
+
+        let (assignment, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        // Work that continues the open request stays visible; a reply also takes its label.
+        let continuation = deliver(lead, worker, Some(assignment), false, None);
+        let reply = deliver(lead, worker, Some(assignment), true, Some(User));
+        let mission_page = store.project_completed_work(scoped, 0, &cleared).unwrap();
+        assert_eq!(mission_page.items.len(), 2);
+        assert!(
+            mission_page
+                .items
+                .iter()
+                .any(|item| item.task == continuation)
+        );
+        let reply = mission_page
+            .items
+            .iter()
+            .find(|item| item.task == reply)
+            .unwrap();
+        assert_eq!(reply.title, "Research");
+        assert_eq!(reply.scope, scoped);
     }
 }

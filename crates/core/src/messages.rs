@@ -350,10 +350,13 @@ impl Message {
     }
 
     /// Replace attachments in a prompt copy, preserving the saved message and its notes.
-    pub fn project_attachments(&mut self, replacement: impl Fn(&ContentBlock) -> Option<String>) {
+    pub fn project_attachments(
+        &mut self,
+        mut replacement: impl FnMut(&ContentBlock) -> Option<String>,
+    ) {
         fn project(
             blocks: &mut [ContentBlock],
-            replacement: &impl Fn(&ContentBlock) -> Option<String>,
+            replacement: &mut impl FnMut(&ContentBlock) -> Option<String>,
         ) {
             for block in blocks {
                 match block {
@@ -379,7 +382,7 @@ impl Message {
                     | ContentBlock::ToolResult(_)
             )
         }) {
-            project(Arc::make_mut(&mut self.content), &replacement);
+            project(Arc::make_mut(&mut self.content), &mut replacement);
         }
     }
 

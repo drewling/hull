@@ -2,7 +2,9 @@ use super::{ToolRegistration, schema};
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
-use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
+use hull_core::{
+    ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome, WorkOutcomeAudience,
+};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -34,6 +36,7 @@ struct CompleteWorkArguments {
     result: String,
     #[serde(default)]
     evidence: Vec<ArtifactRef>,
+    audience: Option<WorkOutcomeAudience>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +51,7 @@ enum WorkOutcomeDeclaration {
     Completion {
         result: String,
         evidence: Vec<ArtifactRef>,
+        audience: Option<WorkOutcomeAudience>,
     },
     Cancellation {
         reason: String,
@@ -145,6 +149,7 @@ pub(crate) async fn complete_work(
         WorkOutcomeDeclaration::Completion {
             result: arguments.result,
             evidence: arguments.evidence,
+            audience: arguments.audience,
         },
     )
     .await;
@@ -230,7 +235,11 @@ async fn record_work_outcome(
         };
     }
     let result = match declaration {
-        WorkOutcomeDeclaration::Completion { result, evidence } => {
+        WorkOutcomeDeclaration::Completion {
+            result,
+            evidence,
+            audience,
+        } => {
             runtime
                 .store_change(Some(project), None, move |store| {
                     store.declare_work_completed(
@@ -240,6 +249,7 @@ async fn record_work_outcome(
                         context.run.owner,
                         result,
                         evidence,
+                        audience,
                     )
                 })
                 .await
@@ -271,7 +281,7 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
     };
     if object
         .keys()
-        .any(|key| key != text_field && key != "evidence")
+        .any(|key| key != text_field && key != "evidence" && key != "audience")
     {
         return false;
     }
@@ -347,9 +357,9 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
         "project.complete_work",
         serde_json::json!({
             "type": "object",
-            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for an ordinary chat reply, progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
             "properties": {
-                "result": {"type": "string", "description": "Start with one short sentence saying what changed for the user. Include necessary evidence and limitations below it. Keep internal handoffs and progress logs in chat."},
+                "result": {"type": "string", "description": "Start with one short sentence saying what changed for the user. Include necessary evidence and limitations below it. Keep progress logs in chat."},
                 "evidence": {
                     "type": "array",
                     "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
@@ -363,7 +373,8 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
                         "required": ["path", "content_hash", "media_type"],
                         "additionalProperties": false
                     }
-                }
+                },
+                "audience": {"type": "string", "enum": ["user", "team"], "description": "Use user for a result the user requested separately, including a delegated part. Use team for internal handoffs, checks and summaries of another delivery. Omit to infer from the requester."}
             },
             "required": ["result"],
             "additionalProperties": false

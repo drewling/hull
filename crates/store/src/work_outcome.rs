@@ -8,6 +8,7 @@ use super::{
     increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
     validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
 };
+use hull_core::WorkOutcomeAudience;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 struct WorkOutcomeDeclaration {
@@ -55,6 +56,7 @@ impl Store {
         owner: SeatId,
         result: String,
         evidence: Vec<ArtifactRef>,
+        audience: Option<WorkOutcomeAudience>,
     ) -> Result<(), StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
@@ -71,7 +73,7 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            persist_declaration(&transaction, &declaration)?;
+            persist_declaration(&transaction, &declaration, audience)?;
             transaction.commit()?;
             Ok(())
         })
@@ -134,6 +136,7 @@ fn validate_active_declaration(
 fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
+    audience: Option<WorkOutcomeAudience>,
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
@@ -144,13 +147,14 @@ fn persist_declaration(
         &declaration.evidence,
     )?;
     transaction.execute(
-        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,state='completed' WHERE id=?1",
+        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_audience=?6,state='completed' WHERE id=?1",
         params![
             declaration.task.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
+            audience.map(WorkOutcomeAudience::as_str),
         ],
     )?;
     crate::work_activity::append_work_activity(
