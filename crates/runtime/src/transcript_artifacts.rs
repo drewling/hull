@@ -17,7 +17,11 @@ use std::{
 /// Most an image may hold. Each provider gets a copy resized to its own limits.
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Most any other attached file may hold. Providers receive it unchanged.
-pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+/// Text files at or below this size are included directly in a provider request.
+pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
+/// The media type marks a durable file that the model reads through the local file tool.
+pub const LOCAL_FILE_ATTACHMENT_MEDIA_TYPE: &str = "application/x-hull-local-file";
 
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
@@ -45,7 +49,8 @@ impl Runtime {
         Ok(artifact)
     }
 
-    /// Stores a user-selected file as an opaque attachment.
+    /// Stores a user-selected file as an opaque attachment. Larger files remain local and the
+    /// message projects their immutable path for `project.read_file`.
     ///
     /// # Errors
     /// Returns an error if the file exceeds `MAX_FILE_BYTES` or cannot be stored.
@@ -56,7 +61,16 @@ impl Runtime {
         if bytes.as_ref().len() > MAX_FILE_BYTES {
             return Err(RuntimeError::FileTooLarge);
         }
-        self.store_attachment(bytes).await
+        let local = bytes.as_ref().len() > MAX_INLINE_FILE_BYTES;
+        let mut artifact = self.store_attachment(bytes).await?;
+        if local {
+            artifact.media_type = Some(LOCAL_FILE_ATTACHMENT_MEDIA_TYPE.into());
+        }
+        Ok(artifact)
+    }
+
+    pub fn attachment_path(&self, artifact: &ArtifactRef) -> std::path::PathBuf {
+        self.inner.artifact_root.join(artifact.path.as_str())
     }
 
     async fn store_attachment(
@@ -383,7 +397,12 @@ pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<Artifa
 fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
     if !matches!(
         artifact.media_type.as_deref(),
-        Some("image/png" | "image/jpeg" | "application/octet-stream")
+        Some(
+            "image/png"
+                | "image/jpeg"
+                | "application/octet-stream"
+                | "application/x-hull-local-file"
+        )
     ) {
         return None;
     }

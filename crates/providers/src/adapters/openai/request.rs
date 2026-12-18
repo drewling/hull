@@ -98,6 +98,9 @@ fn request_input(
                     }));
                 }
                 ContentBlock::File { artifact, name } => {
+                    if ProviderRequest::is_local_file(artifact) {
+                        continue;
+                    }
                     if siwc || message.role() != Role::User {
                         return Err(ProviderError::UnsupportedFile);
                     }

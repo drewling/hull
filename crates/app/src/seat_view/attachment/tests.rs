@@ -97,6 +97,6 @@ fn a_batch_names_each_failed_file_and_keeps_the_rest_in_order() {
     assert_eq!(names, ["a.txt", "b.txt"]);
     let failures = results.iter().filter_map(|result| result.as_ref().err());
     let message = failure_message(failures).unwrap();
-    assert_eq!(message, "big.bin: over 5 MiB · missing.txt: unreadable");
+    assert_eq!(message, "big.bin: over 32 MiB · missing.txt: unreadable");
     assert!(!message.contains(directory.path().to_str().unwrap()));
 }

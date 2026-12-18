@@ -1,5 +1,5 @@
 use super::{image_artifacts, write_artifact};
-use crate::{Runtime, RuntimeError};
+use crate::{LOCAL_FILE_ATTACHMENT_MEDIA_TYPE, Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
     ToolCallId, ToolOutcome, ToolResult,
@@ -148,7 +148,25 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     assert!(matches!(error, RuntimeError::FileTooLarge));
     assert_eq!(
         error.to_string(),
-        "File exceeds 5 MiB. Choose a smaller file."
+        "File exceeds 32 MiB. Choose a smaller file."
+    );
+}
+
+#[tokio::test]
+async fn large_file_attachment_stays_local_at_its_durable_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = crate::tests::test_runtime(directory.path());
+    let bytes = vec![b'x'; crate::MAX_INLINE_FILE_BYTES + 1];
+
+    let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
+
+    assert_eq!(
+        artifact.media_type.as_deref(),
+        Some(LOCAL_FILE_ATTACHMENT_MEDIA_TYPE)
+    );
+    assert_eq!(
+        std::fs::read(runtime.attachment_path(&artifact)).unwrap(),
+        bytes
     );
 }
 

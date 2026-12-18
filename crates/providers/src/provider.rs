@@ -154,6 +154,12 @@ pub struct ProviderRequest {
 }
 
 impl ProviderRequest {
+    /// A durable local attachment is exposed to the model through a file-tool path, not copied
+    /// into the provider request.
+    pub(crate) fn is_local_file(artifact: &hull_core::ArtifactRef) -> bool {
+        artifact.media_type.as_deref() == Some("application/x-hull-local-file")
+    }
+
     #[must_use]
     pub fn new(
         route: Route,

@@ -26,7 +26,7 @@ pub(crate) enum AttachmentError {
 impl AttachmentError {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::FileTooLarge => "over 5 MiB",
+            Self::FileTooLarge => "over 32 MiB",
             Self::ImageTooLarge => "over 32 MiB",
             Self::ReadFailed => "unreadable",
         }
@@ -73,7 +73,7 @@ pub(crate) fn attachment_prompt_options() -> PathPromptOptions {
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some("PNG and JPEG up to 32 MiB, other files up to 5 MiB.".into()),
+        prompt: Some("Attachments up to 32 MiB.".into()),
     }
 }
 
@@ -99,7 +99,7 @@ fn read_paths(paths: &[PathBuf]) -> Vec<Result<PendingAttachment, AttachmentFail
         .collect()
 }
 
-/// An image when the bytes are a PNG or JPEG, up to 32 MiB; otherwise a file, up to 5 MiB.
+/// An image when the bytes are a PNG or JPEG, up to 32 MiB; otherwise a file, up to 32 MiB.
 fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")

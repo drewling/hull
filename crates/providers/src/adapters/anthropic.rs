@@ -531,6 +531,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     }}));
                 }
                 ContentBlock::File { artifact, name } => {
+                    if ProviderRequest::is_local_file(artifact) {
+                        continue;
+                    }
                     if message.role() != Role::User {
                         return Err(ProviderError::UnsupportedFile);
                     }
