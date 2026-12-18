@@ -882,7 +882,7 @@ impl Runtime {
 
     async fn run_seat_message(&self, request: SeatMessageRun) {
         let SeatMessageRun {
-            mut input,
+            input,
             pending_message,
             started,
             completion,
@@ -897,13 +897,14 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|message| message.from_seat != input.seat)
         {
-            let original = input.message;
+            // Another turn may already have read this reply.
+            let id = input.message.id();
             match self
-                .store_call(move |store| store.pending_hull_reply(&original))
+                .store_call(move |store| store.pending_message_is_unclaimed(id))
                 .await
             {
-                Ok(Some(reply)) => input.message = reply,
-                Ok(None) => {
+                Ok(true) => {}
+                Ok(false) => {
                     if let Some(receipt) = submission {
                         drop(receipt.send(Ok(())));
                     }

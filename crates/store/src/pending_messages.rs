@@ -255,88 +255,6 @@ fn sender_label(
     })
 }
 
-/// The assignments settled by a saved reply. One reply can settle several assignments.
-fn reply_assignments(
-    connection: &rusqlite::Connection,
-    id: MessageId,
-) -> Result<Vec<TaskId>, StoreError> {
-    let mut statement = connection
-        .prepare("SELECT id FROM tasks WHERE reply_message_id=?1 AND requester_seat=?2")?;
-    statement
-        .query_map(
-            params![id.to_string(), SeatId::HULL_LEAD.to_string()],
-            |row| row.get::<_, String>(0),
-        )?
-        .map(|row| parse_id(&row?))
-        .collect()
-}
-
-/// A wait belongs to the accepted assignments in one Hull tool turn. Only final replies
-/// have a task pointing back to their message. Questions and updates bypass the group.
-pub(super) fn hull_reply(
-    connection: &rusqlite::Connection,
-    id: MessageId,
-    original: &Message,
-) -> Result<Option<(Message, Vec<String>)>, StoreError> {
-    let hull = SeatId::HULL_LEAD.to_string();
-    let pending: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE id=?1 AND seat_id=?2)",
-        params![id.to_string(), hull],
-        |row| row.get(0),
-    )?;
-    if !pending {
-        return Ok(None);
-    }
-    let tasks = reply_assignments(connection, id)?;
-    if tasks.is_empty() {
-        return Ok(Some((original.clone(), Vec::new())));
-    }
-    let mut statement = connection.prepare(
-        "SELECT p.id,p.from_seat,p.text,p.display_text,t.title
-         FROM tasks t JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
-         WHERE t.requester_seat=?1 AND t.id=?2",
-    )?;
-    let mut read = Vec::new();
-    let mut content = Vec::new();
-    let mut display = Vec::new();
-    for task in tasks {
-        let mut rows = statement.query(params![hull, task.to_string()])?;
-        let Some(row) = rows.next()? else { continue };
-        let reply: String = row.get(0)?;
-        if read.contains(&reply) {
-            continue;
-        }
-        let from: String = row.get(1)?;
-        let pending = parse_id(&reply)?;
-        let (sender, label) = sender_label(connection, None, parse_id(&from)?, Some(pending))?;
-        let text: String = row.get(2)?;
-        let summary = row
-            .get::<_, Option<String>>(3)?
-            .unwrap_or_else(|| text.clone());
-        let title: String = row.get(4)?;
-        content.push(format!(
-            "Final reply from {sender} for {title:?}:\n\n{text}"
-        ));
-        display.push(format!("{label}: {summary}"));
-        read.push(reply);
-    }
-    let ids: Vec<_> = read
-        .into_iter()
-        .filter(|reply| *reply != id.to_string())
-        .collect();
-    if ids.is_empty() {
-        return Ok(Some((original.clone(), ids)));
-    }
-    // Some providers send each text block as a separate user turn.
-    let text = content.join("\n\n");
-    Ok(Some((
-        Message::new(id, Role::User, vec![ContentBlock::Text { text }])
-            .with_sender_label("Team".into())
-            .with_display_text(display.join("\n\n")),
-        ids,
-    )))
-}
-
 impl Store {
     /// Claims a user message steered into its seat's running turn.
     ///
@@ -443,39 +361,6 @@ impl Store {
             }
             transaction.commit()?;
             Ok(claimed)
-        })
-    }
-
-    /// Whether a Hull assignment can be extended by a later related handoff.
-    ///
-    /// # Errors
-    /// Returns an error if the assignment state cannot be read.
-    pub fn waiting_hull_assignment(&self, task: TaskId) -> Result<bool, StoreError> {
-        self.with_connection(|connection| {
-            connection.query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM tasks t WHERE t.id=?1 AND t.requester_seat=?2 AND (
-                        EXISTS(SELECT 1 FROM pending_messages WHERE id=t.reply_message_id AND claimed_run IS NULL)
-                        OR (t.state='pending' AND t.reply_message_id IS NULL AND NOT EXISTS(
-                            SELECT 1 FROM runs r WHERE r.rowid=(
-                                SELECT rowid FROM runs WHERE task_id=t.id ORDER BY started_at DESC, rowid DESC LIMIT 1
-                            ) AND r.state IN ('failed','interrupted','cancelled')
-                        ))
-                    )
-                )",
-                params![task.to_string(), SeatId::HULL_LEAD.to_string()],
-                |row| row.get(0),
-            ).map_err(StoreError::from)
-        })
-    }
-
-    /// Prepares one complete reply. Earlier arrivals stay pending until the last answer.
-    ///
-    /// # Errors
-    /// Fails if the message was withdrawn or the store cannot read the replies.
-    pub fn pending_hull_reply(&self, message: &Message) -> Result<Option<Message>, StoreError> {
-        self.with_connection(|connection| {
-            Ok(hull_reply(connection, message.id(), message)?.map(|(reply, _)| reply))
         })
     }
 

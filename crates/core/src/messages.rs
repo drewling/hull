@@ -401,26 +401,3 @@ pub struct ToolSchema {
     pub schema: JsonValue,
     pub schema_hash: ContentHash,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_legacy_reply_group_without_writing_it_again() {
-        let message = Message::from_text(Role::User, "saved reply");
-        let mut stored = serde_json::to_value(&message).unwrap();
-        stored
-            .as_object_mut()
-            .unwrap()
-            .insert("reply_group".into(), serde_json::json!([]));
-
-        let read: Message = serde_json::from_value(stored).unwrap();
-        assert!(
-            serde_json::to_value(read)
-                .unwrap()
-                .get("reply_group")
-                .is_none()
-        );
-    }
-}

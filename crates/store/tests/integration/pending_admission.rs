@@ -429,20 +429,8 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
         )
     };
     let (a, quick) = assign(run.id, "Quick");
-    let (c, stopped) = assign(run.id, "Stopped");
     store
         .finish_run(run.id, RunState::Completed, hull, None)
-        .unwrap();
-
-    // An unrelated request between yields must never block this handoff.
-    let other = NewRun {
-        id: RunId::new(),
-        ..run.clone()
-    };
-    store.begin_run(&other).unwrap();
-    let (unrelated, separate) = assign(other.id, "Other");
-    store
-        .finish_run(other.id, RunState::Completed, hull, None)
         .unwrap();
 
     let edit = NewRun {
@@ -453,31 +441,15 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
     store
         .insert_final_reply_message(&quick, None, &[a])
         .unwrap();
-    assert!(store.waiting_hull_assignment(a).unwrap());
     let (b, slow) = assign(edit.id, "Slow");
-    store
-        .begin_run(&NewRun {
-            id: RunId::new(),
-            target: RunTarget::Project { project, task: c },
-            seat: stopped.from_seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
     store
         .finish_run(edit.id, RunState::Completed, hull, None)
         .unwrap();
-    assert_eq!(
-        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        Some(framed(&store, &quick))
-    );
     let update = PendingMessage {
         id: MessageId::new(),
         ..quick.clone()
     };
     store.insert_pending_message(&update, None).unwrap();
-    let plain = framed(&store, &update);
-    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     drop(store);
     let store = open_store(&dir);
     let sender = RunId::new();
@@ -493,12 +465,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
     store
         .insert_final_reply_message_for_run(&slow, None, (sender, None), &[b])
         .unwrap();
-    let combined = store
-        .pending_hull_reply(&framed(&store, &slow))
-        .unwrap()
-        .unwrap();
-    assert!(matches!(combined.content(), [ContentBlock::Text { text }] if text.contains("Same")));
-    assert_eq!(combined.display_text(), None);
+    let reply = framed(&store, &slow);
     let next = NewRun {
         id: RunId::new(),
         ..run
@@ -507,7 +474,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
         .admit_generate(
             &next,
             GenerateAdmissionOptions {
-                initial_user_turn: Some(&combined),
+                initial_user_turn: Some(&reply),
                 pending_message: Some(&slow),
                 ..Default::default()
             },
@@ -517,18 +484,9 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
         store.pending_messages(None).unwrap(),
         vec![quick.clone(), update]
     );
-    store
-        .insert_final_reply_message(&separate, None, &[unrelated])
-        .unwrap();
-    let plain = framed(&store, &separate);
-    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
-    assert_eq!(
-        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        Some(framed(&store, &quick))
-    );
     assert_eq!(
         store.transcripts_for_run(next.id).unwrap()[0].message,
-        combined
+        reply
     );
 }
 

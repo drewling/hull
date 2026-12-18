@@ -1203,7 +1203,7 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         .await
         .unwrap();
     assert_eq!(runtime.queued_seat_messages(None, hull).unwrap().len(), 1);
-    // A grouped turn has already consumed this reply's saved row.
+    // Another turn has already read this reply's saved row.
     runtime
         .store_call(move |store| store.delete_pending_message(id))
         .await
