@@ -458,9 +458,13 @@ fn latest_terminal_run(
              FROM routine_occurrences o
              JOIN runs r ON r.id=json_extract(o.occurrence_json,'$.run')
              WHERE o.project_id=?1 AND o.routine_id=?2
-               AND o.disposition IN ('completed','cancelled','failed')
-               AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL
-             ORDER BY json_extract(o.occurrence_json,'$.finished_at') DESC, o.occurrence_id DESC
+               AND (o.disposition IN ('completed','cancelled','failed')
+                    AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL
+                    OR o.disposition='interrupted'
+                    AND json_extract(o.occurrence_json,'$.started_at') IS NOT NULL)
+             ORDER BY COALESCE(json_extract(o.occurrence_json,'$.finished_at'),
+                               json_extract(o.occurrence_json,'$.started_at')) DESC,
+                      o.occurrence_id DESC
              LIMIT 1",
             params![project.to_string(), routine.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -474,15 +478,20 @@ fn latest_terminal_run(
                 OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
                     RoutineLastRunState::Failed
                 }
+                OccurrenceDisposition::Interrupted => RoutineLastRunState::Interrupted,
                 _ => {
                     return Err(StoreError::Persistence(
                         crate::PersistenceError::MalformedRecord,
                     ));
                 }
             };
-            let at = occurrence.finished_at.ok_or(StoreError::Persistence(
-                crate::PersistenceError::MalformedRecord,
-            ))?;
+            let at =
+                occurrence
+                    .finished_at
+                    .or(occurrence.started_at)
+                    .ok_or(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ))?;
             Ok(RoutineLastRun {
                 project,
                 routine,

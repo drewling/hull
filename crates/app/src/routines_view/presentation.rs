@@ -105,9 +105,13 @@ impl RoutinesView {
             },
             last_icon: if queued {
                 gpui_kit::assets::IconName::LoaderCircle
-            } else if result_last_run
-                .is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed)
-            {
+            } else if result_last_run.is_some_and(|run| {
+                matches!(
+                    run.state,
+                    hull_core::RoutineLastRunState::Failed
+                        | hull_core::RoutineLastRunState::Interrupted
+                )
+            }) {
                 gpui_kit::assets::IconName::CircleX
             } else if result_last_run.is_some() {
                 gpui_kit::assets::IconName::CircleCheck

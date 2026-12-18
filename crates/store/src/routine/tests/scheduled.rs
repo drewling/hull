@@ -175,7 +175,7 @@ fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
 }
 
 #[test]
-fn interrupted_routine_run_survives_reopen_and_keeps_the_next_time_from_starting() {
+fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
     let fixture = fixture();
     let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
@@ -206,10 +206,11 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_time_from_starting
     assert!(stored_run_now.started_at.is_some());
     assert!(stored_run_now.finished_at.is_none());
 
-    let held = reopened
+    let admitted = reopened
         .admit_scheduled_occurrence(scheduled, fixture.project)
+        .unwrap()
         .unwrap();
-    assert!(held.is_none());
+    assert_eq!(admitted.routine, fixture.input.routine);
     assert_eq!(
         persisted_count(&reopened, "tasks", "id", &task.to_string()),
         1
@@ -221,7 +222,24 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_time_from_starting
             "routine_id",
             &fixture.input.routine.to_string(),
         ),
-        1
+        2
+    );
+    assert_eq!(
+        reopened
+            .list_routines(fixture.project, 0, 1)
+            .unwrap()
+            .routines[0]
+            .last_run,
+        Some(RoutineLastRun {
+            project: fixture.project,
+            routine: fixture.input.routine,
+            occurrence: stored_run_now.id,
+            seat,
+            task,
+            has_declared_result: false,
+            state: RoutineLastRunState::Interrupted,
+            at: stored_run_now.started_at.unwrap(),
+        })
     );
 }
 
