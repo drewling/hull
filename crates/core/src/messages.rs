@@ -399,9 +399,11 @@ mod tests {
             .insert("reply_group".into(), serde_json::json!([]));
 
         let read: Message = serde_json::from_value(stored).unwrap();
-        assert!(serde_json::to_value(read)
-            .unwrap()
-            .get("reply_group")
-            .is_none());
+        assert!(
+            serde_json::to_value(read)
+                .unwrap()
+                .get("reply_group")
+                .is_none()
+        );
     }
 }
