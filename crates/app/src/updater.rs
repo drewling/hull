@@ -12,7 +12,7 @@ use hull_runtime::{
     update::{self, AvailableUpdate, DownloadProgress},
 };
 
-use crate::{runtime_data::RuntimeHostData, shell::RuntimeHostGlobal};
+use crate::{runtime_data::RuntimeHostData, save_drafts_and_quit, shell::RuntimeHostGlobal};
 
 /// How often to look for active work to end once an update is downloaded.
 const ACTIVE_WORK_POLL: Duration = Duration::from_secs(2);
@@ -264,7 +264,7 @@ async fn install_and_restart(
             let _acknowledgement = response.await;
         }
     }
-    cx.update(|cx| cx.quit());
+    save_drafts_and_quit(cx).await;
     Ok(())
 }
 

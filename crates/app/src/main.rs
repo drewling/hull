@@ -60,8 +60,8 @@ mod voice_preferences;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, PromptButton, PromptLevel, Styled as _, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, actions, point, px, size,
+    App, AppContext, AsyncApp, Bounds, KeyBinding, PromptButton, PromptLevel, Styled as _,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
@@ -554,10 +554,51 @@ fn begin_graceful_quit(cx: &mut App) {
         if let Some(host) = host {
             host.shutdown_and_drain().await;
         }
-        voice_preferences::write_all_queued_seat_drafts();
-        cx.update(|cx| cx.quit());
+        save_drafts_and_quit(cx).await;
     })
     .detach();
+}
+
+pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+    loop {
+        let saved = cx
+            .background_spawn(async move { voice_preferences::write_all_queued_seat_drafts() })
+            .await;
+        if saved.is_ok() && !voice_preferences::has_any_queued_seat_drafts() {
+            break;
+        }
+        let Err(error) = saved else { continue };
+        tracing::warn!(%error, "failed to save seat composer drafts before exit");
+        let response = cx.update(|cx| {
+            let window = cx
+                .active_window()
+                .or_else(|| cx.windows().first().copied())?;
+            window
+                .update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        "Hull couldn’t save your draft.",
+                        Some(&error),
+                        &[
+                            PromptButton::new("Retry save"),
+                            PromptButton::new("Quit anyway"),
+                        ],
+                        cx,
+                    )
+                })
+                .ok()
+        });
+        let Some(response) = response else {
+            tracing::warn!("could not show draft-save prompt before exit");
+            return;
+        };
+        match response.await {
+            Ok(0) => continue,
+            Ok(1) => break,
+            _ => return,
+        }
+    }
+    cx.update(|cx| cx.quit());
 }
 
 fn show_quit_warning(window: &mut Window, cx: &mut App) {
