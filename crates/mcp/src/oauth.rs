@@ -201,7 +201,9 @@ async fn wait_for_callback(listener: &TcpListener) -> Option<String> {
         if !address.ip().is_loopback() {
             continue;
         }
-        let Ok(request) = timeout(CONNECTION_READ_TIMEOUT, read_callback_request(&mut stream)).await else {
+        let Ok(request) =
+            timeout(CONNECTION_READ_TIMEOUT, read_callback_request(&mut stream)).await
+        else {
             continue;
         };
         let target = std::str::from_utf8(&request).ok().and_then(callback_target);
@@ -231,8 +233,7 @@ async fn read_callback_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
 }
 
 fn callback_target(request: &str) -> Option<String> {
-    let mut parts = request.lines().next()?.split_ascii_whitespace();
-    let (method, target) = (parts.next()?, parts.next()?);
+    let (method, target, _) = hull_core::oauth_callback::request_line(request)?;
     let query = target.strip_prefix("/callback?")?;
     (method == "GET" && !query.is_empty()).then(|| target.to_owned())
 }

@@ -33,7 +33,12 @@ pub(super) async fn wait_for_callback(
             if !address.ip().is_loopback() {
                 continue;
             }
-            if let Ok(Ok(callback)) = timeout(CONNECTION_READ_TIMEOUT, parse_callback(stream, redirect_uri)).await {
+            if let Ok(Ok(callback)) = timeout(
+                CONNECTION_READ_TIMEOUT,
+                parse_callback(stream, redirect_uri),
+            )
+            .await
+            {
                 return Some(callback);
             }
         }
@@ -86,12 +91,9 @@ async fn parse_callback_request(
 
 fn parse_request(head: &[u8], redirect_uri: &str) -> Option<Callback> {
     let head = std::str::from_utf8(head).ok()?;
-    let mut lines = head.split("\r\n");
-    let first: Vec<_> = lines.next()?.split_ascii_whitespace().collect();
-    let [method, target, version] = first.as_slice() else {
-        return None;
-    };
-    if *method != "GET" || *version != "HTTP/1.1" || target.starts_with("//") {
+    let (method, target, version) = hull_core::oauth_callback::request_line(head)?;
+    let lines = head.split("\r\n").skip(1);
+    if method != "GET" || version != "HTTP/1.1" || target.starts_with("//") {
         return None;
     }
     let redirect = Url::parse(redirect_uri).ok()?;

@@ -8,6 +8,7 @@ pub mod ids;
 pub mod json_size;
 pub mod mcp;
 pub mod messages;
+pub mod oauth_callback;
 pub mod paths;
 pub mod project;
 pub mod project_folders;

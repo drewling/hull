@@ -1,9 +1,9 @@
 //! Headless command surface over the public Runtime facade.
 
-use hull_core::SeatTurnLimit;
 use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId, Timestamp,
 };
+use hull_core::{ProjectSeatCursor, SeatTurnLimit};
 use hull_runtime::ProviderEffort;
 use hull_runtime::{ProviderRequestDefaults, auth::AuthProvider};
 use serde::Deserialize;
@@ -208,8 +208,18 @@ pub async fn execute_with_cancellation(
         )),
         CliCommand::Status => status(runtime, project?).await,
         CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project?, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(|error| json_error(&error))
+            let project = project?;
+            let mut seats = Vec::new();
+            let mut after = None;
+            loop {
+                let page = runtime
+                    .project_seat_page(project, after, ROSTER_LIMIT)
+                    .await?;
+                seats.extend(page.seats);
+                let Some(next) = page.next_cursor else { break };
+                after = Some(next);
+            }
+            Ok(json!({ "project": project, "seats": seats }))
         }
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project?, seat, *cursor, cancellation).await
@@ -280,15 +290,26 @@ async fn load_host_routes(data_dir: &Path) -> Result<hull_runtime::HostProviderR
 
 async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
     let work = runtime.project_work_page(project, None, 1).await?;
-    let seats = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let mut seat_count = 0;
+    let mut after: Option<ProjectSeatCursor> = None;
+    loop {
+        let page = runtime
+            .project_seat_page(project, after, ROSTER_LIMIT)
+            .await?;
+        seat_count += page.seats.len();
+        let Some(next) = page.next_cursor else { break };
+        after = Some(next);
+    }
+    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await;
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), ROSTER_LIMIT)
         .await?;
     Ok(json!({
         "project": project,
         "tasks": work.pending_count,
-        "seats": seats.seats.len(),
-        "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),
+        "seats": seat_count,
+        "running_seats": snapshot.as_ref().ok().map(|seats| seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count()),
+        "running_seats_partial": snapshot.is_err(),
         "due_wakes": wakes.len(),
     }))
 }
