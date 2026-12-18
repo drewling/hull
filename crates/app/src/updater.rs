@@ -122,7 +122,10 @@ impl Updater {
 
     fn check(&mut self, at_launch: bool, cx: &mut Context<Self>) {
         let Some(current) = self.current else { return };
-        if !matches!(self.phase, Phase::Idle | Phase::UpToDate | Phase::Failed) {
+        if !matches!(
+            self.phase,
+            Phase::Idle | Phase::UpToDate | Phase::Available | Phase::Failed
+        ) {
             return;
         }
         let host = match running_host(cx) {
@@ -162,7 +165,7 @@ impl Updater {
         let Some(found) = self.update.clone() else {
             return;
         };
-        if !matches!(self.phase, Phase::Available | Phase::Failed) {
+        if self.phase != Phase::Available {
             return;
         }
         let host = match running_host(cx) {
@@ -263,4 +266,38 @@ async fn install_and_restart(
     }
     cx.update(|cx| cx.quit());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn manual_checks_refresh_offers_but_leave_in_flight_updates_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let updater = cx.new(|_| Updater::new(Some("v0.1.1-beta.18")));
+        updater.update(cx, |updater, cx| {
+            // Without a runtime host, a check that actually starts reports the startup error.
+            for phase in [
+                Phase::Available,
+                Phase::Failed,
+                Phase::Checking,
+                Phase::Downloading,
+                Phase::WaitingForAgents,
+                Phase::Installing,
+            ] {
+                updater.phase = phase;
+                updater.error = None;
+                updater.check_now(cx);
+                if matches!(phase, Phase::Available | Phase::Failed) {
+                    assert_eq!(updater.phase(), Phase::Failed);
+                    assert!(updater.error().is_some());
+                } else {
+                    assert_eq!(updater.phase(), phase);
+                    assert!(updater.error().is_none());
+                }
+            }
+        });
+    }
 }
