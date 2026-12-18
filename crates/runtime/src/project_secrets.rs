@@ -2,7 +2,8 @@ use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
 use std::{collections::BTreeMap, sync::Mutex};
 
-type SavedCredential = Option<(String, Vec<u8>)>;
+// Keychain replaces the entire item. Serialize edits and deletion across windows.
+static EDIT: Mutex<()> = Mutex::new(());
 
 fn service(project: ProjectId) -> String {
     format!("hull.project-environment.{project}")
@@ -27,48 +28,33 @@ pub(crate) fn load(project: ProjectId) -> Result<BTreeMap<String, String>, Runti
 }
 
 impl Runtime {
-    pub(crate) async fn take_project_secrets(
-        &self,
-        project: ProjectId,
-    ) -> Result<(SavedCredential, SavedCredential), RuntimeError> {
-        self.blocking_call(move || {
-            let current = hull_keychain::read_credentials(&service(project))
-                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
-            let legacy = hull_keychain::read_credentials(&legacy_service(project))
-                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
-            for (name, saved) in [
-                (&service(project), &current),
-                (&legacy_service(project), &legacy),
-            ] {
-                if saved.is_some() {
-                    hull_keychain::delete_credentials(name)
-                        .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
-                }
-            }
-            Ok((current, legacy))
-        })
-        .await
-    }
-
-    pub(crate) async fn restore_project_secrets(
-        &self,
-        project: ProjectId,
-        secrets: (SavedCredential, SavedCredential),
-    ) {
-        let _ = self
-            .blocking_call(move || {
-                for (name, saved) in [
-                    (service(project), secrets.0),
-                    (legacy_service(project), secrets.1),
-                ] {
-                    if let Some((account, value)) = saved {
-                        hull_keychain::write_credentials(&name, &account, &value)
+    pub(crate) async fn delete_project_data(&self, project: ProjectId) -> Result<(), RuntimeError> {
+        let runtime = self.clone();
+        crate::store_workers::call(&self.inner.store_workers, self.inner.store.clone(), move |store| {
+            let _guard = EDIT.lock().map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+            let mut removed = Vec::new();
+            let result = (|| {
+                for name in [service(project), legacy_service(project)] {
+                    if let Some(saved) = hull_keychain::read_credentials(&name)
+                        .map_err(|_| RuntimeError::ProjectSecretsUnavailable)? {
+                        hull_keychain::delete_credentials(&name)
                             .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+                        removed.push((name, saved));
                     }
                 }
-                Ok(())
-            })
-            .await;
+                store.delete_project(project).map_err(RuntimeError::from_store)
+            })();
+            if let Err(error) = result {
+                for (name, (account, value)) in removed {
+                    if hull_keychain::write_credentials(&name, &account, &value).is_err() {
+                        tracing::error!(%project, "could not restore project credentials after failed deletion");
+                    }
+                }
+                return Err(error);
+            }
+            runtime.notify_project_team_definition_change(None);
+            Ok(())
+        }).await
     }
 
     /// Checks a portable environment name and a value that can be passed to a process.
@@ -105,28 +91,33 @@ impl Runtime {
         name: String,
         value: Option<String>,
     ) -> Result<(), RuntimeError> {
-        self.blocking_call(move || {
-            // Keychain replaces the entire item. Serialize edits from multiple windows.
-            static EDIT: Mutex<()> = Mutex::new(());
-            let _guard = EDIT
-                .lock()
-                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
-            let mut entries = load(project)?;
-            if let Some(value) = value {
-                Self::validate_project_secret(&name, &value)?;
-                entries.insert(name, value);
-            } else {
-                entries.remove(&name);
-            }
-            if entries.is_empty() {
-                hull_keychain::delete_credentials(&service(project))
-            } else {
-                let bytes = serde_json::to_vec(&entries)
+        crate::store_workers::call(
+            &self.inner.store_workers,
+            self.inner.store.clone(),
+            move |store| {
+                let _guard = EDIT
+                    .lock()
                     .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
-                hull_keychain::write_credentials(&service(project), "environment", &bytes)
-            }
-            .map_err(|_| RuntimeError::ProjectSecretsUnavailable)
-        })
+                store
+                    .project_root(project)
+                    .map_err(RuntimeError::from_store)?;
+                let mut entries = load(project)?;
+                if let Some(value) = value {
+                    Self::validate_project_secret(&name, &value)?;
+                    entries.insert(name, value);
+                } else {
+                    entries.remove(&name);
+                }
+                if entries.is_empty() {
+                    hull_keychain::delete_credentials(&service(project))
+                } else {
+                    let bytes = serde_json::to_vec(&entries)
+                        .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+                    hull_keychain::write_credentials(&service(project), "environment", &bytes)
+                }
+                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)
+            },
+        )
         .await
     }
 
