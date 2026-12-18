@@ -188,7 +188,7 @@ impl Store {
                     definition,
                     deleted_at: None,
                     last_run: None,
-                    has_active_run: false,
+                    has_active_manual_run: false,
                     has_scheduled_occurrence: false,
                 });
             }

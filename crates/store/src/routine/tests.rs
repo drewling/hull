@@ -114,7 +114,7 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
             .list_routines(fixture.project, 0, 1)
             .unwrap()
             .routines[0]
-            .has_active_run
+            .has_active_manual_run
     );
 
     let mut duplicate = fixture.input.clone();
@@ -135,7 +135,7 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
             .list_routines(fixture.project, 0, 1)
             .unwrap()
             .routines[0]
-            .has_active_run
+            .has_active_manual_run
     );
 }
 
@@ -161,7 +161,7 @@ fn a_scheduled_run_does_not_block_run_now() {
             .list_routines(fixture.project, 0, 1)
             .unwrap()
             .routines[0]
-            .has_active_run
+            .has_active_manual_run
     );
     fixture.run_now(fixture.input.clone()).unwrap();
 }

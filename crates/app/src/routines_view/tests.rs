@@ -163,7 +163,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
 }
 
 #[test]
-fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
+fn run_now_is_blocked_while_a_routine_change_or_manual_run_is_pending() {
     assert_eq!(run_now_blocked_reason(false, false), None);
     assert!(run_now_blocked_reason(true, false).is_some());
     assert_eq!(

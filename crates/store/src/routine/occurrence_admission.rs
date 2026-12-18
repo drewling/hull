@@ -4,7 +4,7 @@ use super::occurrence_input::{
 };
 use super::{
     AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior,
-    decode_routine, has_active_run, load_routine, routine_project, routine_task_title,
+    decode_routine, has_unfinished_occurrence, load_routine, routine_project, routine_task_title,
     timestamp_text, validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{Occurrence, RoutineDefinition};
@@ -96,7 +96,7 @@ impl Store {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
             }
 
-            if record.has_active_run {
+            if record.has_active_manual_run {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict("this routine is already queued or running")));
             }
             let occurrence_json = serde_json::to_string(&occurrence)?;
@@ -180,8 +180,8 @@ impl Store {
             validate_seat_membership(&transaction, project, definition.target)?;
 
             // A run that is still active keeps this time from starting a second one.
-            let has_active_run = has_active_run(&transaction, project, routine)?;
-            let occurrence = input.occurrence.filter(|_| !has_active_run);
+            let has_unfinished_occurrence = has_unfinished_occurrence(&transaction, project, routine)?;
+            let occurrence = input.occurrence.filter(|_| !has_unfinished_occurrence);
 
             let mut advanced = record.definition;
             advanced.next_due = input.following_due;

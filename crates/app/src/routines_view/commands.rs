@@ -110,7 +110,7 @@ impl RoutinesView {
         {
             return;
         }
-        let queued = self.state.active_runs.contains(&routine.id);
+        let queued = self.state.active_manual_runs.contains(&routine.id);
         if run_now_blocked_reason(self.commands_blocked(), queued).is_some() {
             return;
         }
