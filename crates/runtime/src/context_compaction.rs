@@ -493,7 +493,7 @@ impl Runtime {
             self.project_request_attachments(&route, &mut messages)
                 .await;
             let images = self
-                .load_request_attachments(&*adapter, &route, &messages, &[])
+                .load_request_attachments(&*adapter, &route, &mut messages, &[])
                 .await
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             let size = count_request_input(

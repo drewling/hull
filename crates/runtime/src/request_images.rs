@@ -6,7 +6,7 @@ use futures_util::{StreamExt, TryStreamExt};
 use hull_core::{ContentBlock, Message, ToolOutcome};
 use hull_providers::{ImageLimits, Provider, Route, RouteId};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
-use std::{io::Cursor, sync::Arc};
+use std::{cell::RefCell, io::Cursor, sync::Arc};
 
 /// Images resized at once. A decoded screenshot can take 60 MB.
 const PARALLEL_RESIZES: usize = 4;
@@ -18,7 +18,7 @@ impl Runtime {
         &self,
         adapter: &dyn Provider,
         route: &Route,
-        messages: &[Message],
+        messages: &mut [Message],
         loaded: &[LoadedAttachment],
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
         let attachments = self.load_image_attachments(messages, loaded).await?;
@@ -46,6 +46,7 @@ impl Runtime {
             attachments
         };
         if let Some(budget) = adapter.attachment_budget(route) {
+            omit_historical_attachments(messages, &attachments, loaded, budget);
             attachment_budget(&attachments, messages, budget).map_err(|names| {
                 RuntimeError::AttachmentsTooLarge {
                     model: route.model.clone(),
@@ -87,10 +88,7 @@ fn attachment_budget(
     messages: &[Message],
     budget: usize,
 ) -> Result<(), String> {
-    let size = attachments
-        .iter()
-        .map(|(_, bytes)| bytes.len())
-        .sum::<usize>();
+    let size = attachment_size(messages, attachments);
     if size <= budget {
         return Ok(());
     }
@@ -102,27 +100,74 @@ fn attachment_budget(
     })
 }
 
-fn attachment_names(messages: &[Message], attachments: &[LoadedAttachment]) -> Vec<String> {
-    fn names(blocks: &[ContentBlock], attachments: &[LoadedAttachment], output: &mut Vec<String>) {
+fn attachment_size(messages: &[Message], attachments: &[LoadedAttachment]) -> usize {
+    attachment_occurrences(messages)
+        .iter()
+        .map(|(artifact, _)| {
+            attachments
+                .iter()
+                .find(|(candidate, _)| candidate == artifact)
+                .map_or(0, |(_, bytes)| bytes.len())
+        })
+        .sum()
+}
+
+/// Removes enough prior attachments from this outbound copy for a new turn to continue. The
+/// current submission stays intact so an oversized new attachment gets a clear error instead.
+fn omit_historical_attachments(
+    messages: &mut [Message],
+    attachments: &[LoadedAttachment],
+    loaded: &[LoadedAttachment],
+    budget: usize,
+) {
+    let mut excess = attachment_size(messages, attachments).saturating_sub(budget);
+    if excess == 0 {
+        return;
+    }
+    let mut omitted = Vec::new();
+    for (artifact, _) in attachment_occurrences(messages) {
+        let Some((_, bytes)) = attachments
+            .iter()
+            .find(|(candidate, _)| candidate == &artifact)
+        else {
+            continue;
+        };
+        if loaded.iter().any(|(candidate, _)| candidate == &artifact) {
+            omitted.push(artifact);
+            excess = excess.saturating_sub(bytes.len());
+            if excess == 0 {
+                break;
+            }
+        }
+    }
+    let omitted = RefCell::new(omitted);
+    for message in messages {
+        message.project_attachments(|block| {
+            let artifact = match block {
+                ContentBlock::Image { artifact } | ContentBlock::File { artifact, .. } => artifact,
+                _ => return None,
+            };
+            let mut remaining = omitted.borrow_mut();
+            let index = remaining.iter().position(|candidate| candidate == artifact)?;
+            remaining.remove(index);
+            Some("[Earlier attachment omitted because Claude's request attachment limit was reached.]".into())
+        });
+    }
+}
+
+fn attachment_occurrences(messages: &[Message]) -> Vec<(hull_core::ArtifactRef, String)> {
+    fn collect(blocks: &[ContentBlock], output: &mut Vec<(hull_core::ArtifactRef, String)>) {
         for block in blocks {
             match block {
-                ContentBlock::File { artifact, name }
-                    if attachments
-                        .iter()
-                        .any(|(candidate, _)| candidate == artifact) =>
-                {
-                    output.push(name.clone())
+                ContentBlock::File { artifact, name } => {
+                    output.push((artifact.clone(), name.clone()))
                 }
-                ContentBlock::Image { artifact }
-                    if attachments
-                        .iter()
-                        .any(|(candidate, _)| candidate == artifact) =>
-                {
-                    output.push(artifact.path.to_string())
+                ContentBlock::Image { artifact } => {
+                    output.push((artifact.clone(), artifact.path.to_string()));
                 }
                 ContentBlock::ToolResult(result) => {
                     if let ToolOutcome::Success { content } = result.outcome() {
-                        names(content, attachments, output);
+                        collect(content, output);
                     }
                 }
                 _ => {}
@@ -131,8 +176,21 @@ fn attachment_names(messages: &[Message], attachments: &[LoadedAttachment]) -> V
     }
     let mut output = Vec::new();
     for message in messages {
-        names(message.content(), attachments, &mut output);
+        collect(message.content(), &mut output);
     }
+    output
+}
+
+fn attachment_names(messages: &[Message], attachments: &[LoadedAttachment]) -> Vec<String> {
+    let mut output = attachment_occurrences(messages)
+        .into_iter()
+        .filter(|(artifact, _)| {
+            attachments
+                .iter()
+                .any(|(candidate, _)| candidate == artifact)
+        })
+        .map(|(_, name)| name)
+        .collect::<Vec<_>>();
     output.sort();
     output.dedup();
     output
@@ -241,5 +299,29 @@ mod tests {
             attachment_budget(&attachments, &messages, 7),
             Err("appendix.pdf, report.pdf".into())
         );
+    }
+
+    #[test]
+    fn historical_overflow_is_omitted_per_reference() {
+        let report = attachment("attachments/report");
+        let mut messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![
+                ContentBlock::File {
+                    artifact: report.clone(),
+                    name: "report.pdf".into(),
+                },
+                ContentBlock::File {
+                    artifact: report.clone(),
+                    name: "report.pdf".into(),
+                },
+            ],
+        )];
+        let attachments = vec![(report, vec![0; 4].into())];
+
+        omit_historical_attachments(&mut messages, &attachments, &attachments, 5);
+
+        assert_eq!(attachment_size(&messages, &attachments), 4);
     }
 }
