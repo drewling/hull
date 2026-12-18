@@ -48,7 +48,7 @@ struct ShellTaskState {
     /// The seat was stopped, or was already told, so nothing more announces this command.
     announced: bool,
     /// Its message is being saved, so the request it serves is still owed an answer.
-    saving: bool,
+    saving: Option<CancellationToken>,
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
@@ -69,7 +69,7 @@ struct ShellTaskState {
 
 impl ShellTaskState {
     fn outstanding(&self) -> bool {
-        self.wake && (self.finished_at.is_none() || !self.announced || self.saving)
+        self.wake && (self.finished_at.is_none() || !self.announced || self.saving.is_some())
     }
 }
 
@@ -187,7 +187,7 @@ impl ShellTasks {
                 moved: false,
                 run_over: false,
                 announced: false,
-                saving: false,
+                saving: None,
                 status: "queued",
                 exit_code: None,
                 detail: None,
@@ -507,8 +507,10 @@ impl ShellTasks {
         if let Some(task) = tasks.get(id)
             && let Ok(mut state) = task.state.lock()
         {
-            state.saving = false;
             state.announced |= saved;
+            if let Some(done) = state.saving.take() {
+                done.cancel();
+            }
         }
     }
 
@@ -537,13 +539,13 @@ impl ShellTasks {
                 if !state.wake
                     || !state.run_over
                     || state.announced
-                    || state.saving
+                    || state.saving.is_some()
                     || state.status == "cancelled"
                     || state.finished_at.is_none()
                 {
                     return None;
                 }
-                state.saving = true;
+                state.saving = Some(CancellationToken::new());
                 Some((
                     state.finished_at,
                     ShellCompletion {
@@ -642,6 +644,15 @@ impl ShellTasks {
             task.cancellation.cancel();
         }
         for task in tasks {
+            // A retry can be saving on another worker. Drain messages only after that write.
+            let saving = task
+                .state
+                .lock()
+                .ok()
+                .and_then(|state| state.saving.clone());
+            if let Some(done) = saving {
+                done.cancelled().await;
+            }
             let mut join = task.join.lock().await;
             if let Some(join) = join.take()
                 && let Err(error) = join.await

@@ -362,16 +362,20 @@ impl Runtime {
         let shutdown = self.inner.routine_scheduler_stop.clone();
         drop(tokio::spawn(async move {
             let _operation = operation;
-            for seconds in [1, 3, 10, 30, 60] {
+            let mut delays = [1, 3, 10, 30].into_iter();
+            loop {
+                let seconds = delays.next().unwrap_or(60);
                 let matches = |scope, seat| scope == project && seat == owner;
                 let Some(cancellation) = runtime.inner.shell_tasks.wake_cancellation(matches)
                 else {
                     return;
                 };
+                let deadline =
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
                 tokio::select! {
                     () = shutdown.cancelled() => return,
-                    () = cancellation.cancelled() => continue,
-                    () = tokio::time::sleep(std::time::Duration::from_secs(seconds)) => {},
+                    () = cancellation.cancelled() => return,
+                    () = tokio::time::sleep_until(deadline) => {},
                 }
                 if !runtime
                     .deliver_shell_completions(project, owner, None)
@@ -379,8 +383,10 @@ impl Runtime {
                 {
                     return;
                 }
+                if seconds == 30 {
+                    tracing::error!(%owner, "Background command result still pending. Retrying once per minute.");
+                }
             }
-            tracing::error!(%owner, "Background command result remains pending after bounded delivery retries.");
         }));
     }
 

@@ -552,8 +552,8 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
     assert!(tasks.live_output(RunId::new(), call).is_none());
 }
 
-#[test]
-fn only_failed_shell_wakes_can_be_claimed_again() {
+#[tokio::test]
+async fn only_failed_shell_wakes_can_be_claimed_again() {
     let tasks = ShellTasks::default();
     let owner = owner();
     for _ in 0..2 {
@@ -590,7 +590,10 @@ fn only_failed_shell_wakes_can_be_claimed_again() {
     let retry = tasks.take_completions(owner);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, claims[1].id);
-    tasks.run_ended(retry[0].run, true);
+    let stop = tasks.stop_wakes(|_, seat| seat == owner);
+    tokio::pin!(stop);
+    assert!(futures_util::poll!(&mut stop).is_pending());
     tasks.finish_delivery(&retry[0].id, false);
+    stop.await;
     assert!(tasks.take_completions(owner).is_empty());
 }
