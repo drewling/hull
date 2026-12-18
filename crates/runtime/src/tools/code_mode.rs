@@ -310,7 +310,7 @@ pub(super) async fn execute(
             outcome
         }
         Ok((Err(error), _)) if !stopped.is_cancelled() => {
-            let detail: String = error.message.chars().take(512).collect();
+            let detail: String = error.message.trim_end().chars().take(512).collect();
             let output = if error.output.is_empty() {
                 String::new()
             } else {
@@ -319,7 +319,7 @@ pub(super) async fn execute(
             tool_error(
                 "code_mode_failed",
                 format!(
-                    "Code execution failed: {detail}.{output}\nCheck tool effects before retrying.{}",
+                    "Code execution failed: {detail}{output}\nCheck tool effects before retrying.{}",
                     call_summary(&calls)
                 ),
             )
