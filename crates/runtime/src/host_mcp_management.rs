@@ -264,12 +264,6 @@ impl Runtime {
                 .refresh_host_mcp()
                 .await
                 .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
-            drop(
-                runtime
-                    .inner
-                    .changes
-                    .send(crate::RuntimeChange::Tools { project: None }),
-            );
             Ok(())
         })
         .await
