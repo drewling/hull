@@ -73,7 +73,7 @@ pub(crate) fn attachment_prompt_options() -> PathPromptOptions {
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some("Images up to 32 MiB, other files up to 5 MiB.".into()),
+        prompt: Some("PNG and JPEG up to 32 MiB, other files up to 5 MiB.".into()),
     }
 }
 

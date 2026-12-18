@@ -472,9 +472,11 @@ fn load_host_provider_routes_with_sources(
 /// set; the defaults live in `hull_providers`.
 fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> {
     let path = host_provider_routes_path(data_dir);
-    if fs::symlink_metadata(&path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    {
-        return Ok(());
+    // A missing file has nothing to clean, and a read-only one is the user's to keep.
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(metadata) if metadata.permissions().readonly() => return Ok(()),
+        _ => {}
     }
     let mut editor = RouteEditor::open(data_dir)?;
     let mut changed = false;
