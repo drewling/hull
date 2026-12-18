@@ -848,19 +848,17 @@ impl AppShell {
                 .flex()
                 .flex_col()
                 .when_some(inbox.read(cx).mission_scope, |column, scope| {
-                    use crate::components::{ActionSize, ActionVariant, action_button};
+                    let label = if scope.slice().is_some() {
+                        "Back to slice"
+                    } else {
+                        "Back to mission"
+                    };
                     column.child(
                         div().flex().child(
-                            action_button(
+                            super::project_home_rendering::scope_back_button(
                                 "scope-inbox-back",
-                                ActionVariant::Quiet,
-                                ActionSize::Small,
+                                label.to_owned(),
                             )
-                            .label(if scope.slice().is_some() {
-                                "‹ Back to slice"
-                            } else {
-                                "‹ Back to mission"
-                            })
                             .on_click(cx.listener(
                                 move |shell, _, window, cx| {
                                     shell.return_to_scope(scope, window, cx)

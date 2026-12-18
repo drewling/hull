@@ -21,6 +21,17 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) stop_team: super::stop_team::StopTeamState,
 }
 
+/// The quiet arrow button that returns from a mission or slice view to its parent.
+pub(super) fn scope_back_button(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+) -> gpui_component::button::Button {
+    action_button(id, ActionVariant::Quiet, ActionSize::Small)
+        .icon(IconName::ArrowLeft)
+        .label(label.clone())
+        .accessibility_label(label)
+}
+
 pub(super) fn project_home_view(
     input: &ProjectHomeViewInput<'_>,
     shell: &gpui::WeakEntity<AppShell>,
@@ -194,41 +205,34 @@ pub(super) fn project_scope_view(
     let weak = shell.clone();
     // The back arrow shares the title's left edge; the quiet button's own padding sits outside it.
     let back = h_flex().child(
-        action_button(
-            format!("project-scope-back-{scope:?}"),
-            ActionVariant::Quiet,
-            ActionSize::Small,
-        )
-        .ml(px(-spacing::SM))
-        .icon(IconName::ArrowLeft)
-        .label(back_label.clone())
-        .accessibility_label(back_label)
-        .on_click(move |_, window, cx| {
-            // The view or window may already be closed.
-            weak.update(cx, |shell, cx| {
-                if shell.destination == AppDestination::ProjectScope(scope) {
-                    if let Some(parent_scope) = parent_scope {
-                        shell.return_to_scope(parent_scope, window, cx);
-                        if shell.destination == AppDestination::ProjectScope(parent_scope)
-                            && let Some(focus) =
-                                shell.project_home_view.read(cx).slice_focus.clone()
-                        {
-                            focus.focus(window, cx);
+        scope_back_button(format!("project-scope-back-{scope:?}"), back_label)
+            .ml(px(-spacing::SM))
+            .on_click(move |_, window, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |shell, cx| {
+                    if shell.destination == AppDestination::ProjectScope(scope) {
+                        if let Some(parent_scope) = parent_scope {
+                            shell.return_to_scope(parent_scope, window, cx);
+                            if shell.destination == AppDestination::ProjectScope(parent_scope)
+                                && let Some(focus) =
+                                    shell.project_home_view.read(cx).slice_focus.clone()
+                            {
+                                focus.focus(window, cx);
+                            }
+                        } else {
+                            shell.show_project_home(cx);
+                            let home = shell.project_home_view.read(cx);
+                            scope
+                                .mission()
+                                .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
+                                .unwrap_or(&home.title_focus)
+                                .clone()
+                                .focus(window, cx);
                         }
-                    } else {
-                        shell.show_project_home(cx);
-                        let home = shell.project_home_view.read(cx);
-                        scope
-                            .mission()
-                            .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
-                            .unwrap_or(&home.title_focus)
-                            .clone()
-                            .focus(window, cx);
                     }
-                }
-            })
-            .ok();
-        }),
+                })
+                .ok();
+            }),
     );
     let mut content = div()
         .flex()
