@@ -24,6 +24,8 @@ mod transcript_fragments;
 pub struct SeatTranscriptRunSource {
     pub run: RunId,
     pub state: super::RunState,
+    /// Safe terminal error text for a failed run.
+    pub error: Option<String>,
     pub task: Option<TaskId>,
     pub input: Option<Vec<hull_core::Message>>,
     pub started_at: hull_core::Timestamp,

@@ -6,6 +6,9 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
         ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
         ProviderError::RateLimited { .. } => "rate_limited",
         ProviderError::Transient => "transient",
+        ProviderError::StreamEnded => "stream_ended",
+        ProviderError::MalformedResponse => "malformed_response",
+        ProviderError::UnfinishedToolCall => "unfinished_tool_call",
         ProviderError::InvalidRequest => "invalid_request",
         ProviderError::UnsupportedCapability | ProviderError::UnsupportedFile => {
             "unsupported_capability"

@@ -331,6 +331,14 @@ pub enum ProviderError {
     #[error("The provider could not complete the request. Try again in a moment.")]
     Transient,
     #[error(
+        "The provider connection ended before the response was complete. Try again in a moment."
+    )]
+    StreamEnded,
+    #[error("The provider returned malformed response data. Try again in a moment.")]
+    MalformedResponse,
+    #[error("The provider ended the response with an unfinished tool call. Try again in a moment.")]
+    UnfinishedToolCall,
+    #[error(
         "The provider could not accept this request. Check your provider settings, then try again."
     )]
     InvalidRequest,
@@ -570,7 +578,7 @@ impl ProviderError {
             Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
             Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
-            Self::Transient => FailureKind::Transient,
+            Self::Transient | Self::StreamEnded => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {
@@ -579,6 +587,8 @@ impl ProviderError {
             Self::Cancelled => FailureKind::Cancelled,
             Self::MaxTokens { .. }
             | Self::Protocol
+            | Self::MalformedResponse
+            | Self::UnfinishedToolCall
             | Self::CodexAccountUnavailable
             | Self::ModelCatalogLimit
             | Self::Refused => FailureKind::Other,

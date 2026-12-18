@@ -147,7 +147,12 @@ impl OpenAiStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.completed || !self.tools.is_empty() {
-                        let error = self.protocol_error("stream_end");
+                        self.log_protocol_error("stream_end");
+                        let error = if self.tools.is_empty() {
+                            ProviderError::StreamEnded
+                        } else {
+                            ProviderError::UnfinishedToolCall
+                        };
                         self.pending.push_back(Err(error));
                     }
                 }
@@ -170,7 +175,10 @@ impl OpenAiStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value = serde_json::from_str(data).map_err(|_| self.protocol_error("other"))?;
+        let event: Value = serde_json::from_str(data).map_err(|_| {
+            self.log_protocol_error("other");
+            ProviderError::MalformedResponse
+        })?;
         let event_type = event.get("type").and_then(Value::as_str);
 
         let result = (|| {
@@ -210,8 +218,11 @@ impl OpenAiStreamState {
                     if event_type == Some("response.incomplete") {
                         self.tools.clear();
                     }
-                    if self.completed || !self.tools.is_empty() {
+                    if self.completed {
                         return Err(ProviderError::Protocol);
+                    }
+                    if !self.tools.is_empty() {
+                        return Err(ProviderError::UnfinishedToolCall);
                     }
                     if let Some(usage) = event.pointer("/response/usage") {
                         self.usage.input = usage
@@ -292,11 +303,6 @@ impl OpenAiStreamState {
             self.log_protocol_error(event_type.unwrap_or("other"));
         }
         result
-    }
-
-    fn protocol_error(&self, event_type: &str) -> ProviderError {
-        self.log_protocol_error(event_type);
-        ProviderError::Protocol
     }
 
     fn log_protocol_error(&self, event_type: &str) {

@@ -471,7 +471,13 @@ impl TranscriptView {
                     return None;
                 }
                 let notice = match loaded.metadata.state {
-                    Some(hull_core::RunState::Failed) => ("Response failed.", false),
+                    Some(hull_core::RunState::Failed) => (
+                        loaded.metadata.error.as_deref().map_or_else(
+                            || "Response failed.".to_owned(),
+                            |error| format!("Response failed. {error}"),
+                        ),
+                        false,
+                    ),
                     Some(hull_core::RunState::Interrupted) => ("Response interrupted.", true),
                     Some(hull_core::RunState::Cancelled) => ("Stopped", true),
                     _ => return None,
@@ -603,7 +609,7 @@ impl TranscriptView {
                                                 div()
                                                     .id(format!("run-failure-{}", row.run))
                                                     .role(gpui::Role::Status)
-                                                    .aria_label(*notice)
+                                                    .aria_label(notice)
                                                     .px(px(crate::theme::spacing::MD))
                                                     .when(*interrupted, |notice| {
                                                         notice
@@ -626,7 +632,7 @@ impl TranscriptView {
                                                         )
                                                     })
                                                     .text_size(px(crate::theme::META_SIZE))
-                                                    .child(*notice)
+                                                    .child(notice.clone())
                                                     .test_support(),
                                             )
                                             .into_any()

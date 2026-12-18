@@ -52,16 +52,6 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
         return provider_error_message(error);
     }
     if matches!(
-        error,
-        hull_runtime::ProviderError::Transient
-            | hull_runtime::ProviderError::Caused {
-                kind: hull_runtime::FailureKind::Transient,
-                ..
-            }
-    ) {
-        return "Provider error: The response stream ended unexpectedly before all output was received. Check the transcript before sending again.".to_owned();
-    }
-    if matches!(
         error.failure_kind(),
         hull_runtime::FailureKind::RateLimited
             | hull_runtime::FailureKind::InvalidRequest

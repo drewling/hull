@@ -987,6 +987,7 @@ impl TranscriptView {
         let metadata = SeatTranscriptRun {
             run: started.run,
             state: Some(hull_core::RunState::Running),
+            error: None,
             task: started.task,
             user_messages: Vec::new(),
             started_at: hull_core::Timestamp::now(),

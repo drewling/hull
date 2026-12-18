@@ -9,6 +9,7 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
     let loaded = SeatTranscriptRun {
         run,
         state: Some(hull_core::RunState::Running),
+        error: None,
         task: Some(task),
         user_messages: vec![prompt],
         started_at,
@@ -18,6 +19,7 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
     let refreshed = SeatTranscriptRun {
         run,
         state: Some(hull_core::RunState::Running),
+        error: None,
         task: Some(task),
         user_messages: Vec::new(),
         started_at,

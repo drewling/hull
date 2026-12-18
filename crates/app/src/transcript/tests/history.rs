@@ -58,6 +58,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
@@ -151,6 +152,7 @@ async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestApp
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
@@ -208,6 +210,7 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
@@ -940,6 +943,9 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                     hull_runtime::SeatTranscriptRun {
                         run,
                         state: Some(state),
+                        error: (state == RunState::Failed).then_some(
+                            "The provider returned malformed response data. Try again.".into(),
+                        ),
                         task: None,
                         user_messages: Vec::new(),
                         started_at: hull_core::Timestamp::now(),
@@ -987,7 +993,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
             .iter()
             .filter(|item| {
                 item.label()
-                    .is_some_and(|label| label == "Response failed.")
+                    .is_some_and(|label| label == "Response failed. The provider returned malformed response data. Try again.")
             })
             .count();
         assert_eq!(failures, 1, "only the failed run is marked failed");
@@ -1072,6 +1078,7 @@ fn mount_fragment_history(
             hull_runtime::SeatTranscriptRun {
                 run,
                 state: None,
+                error: None,
                 task: None,
                 user_messages: vec![],
                 started_at: hull_core::Timestamp::now(),

@@ -37,12 +37,17 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
         assert!(!notice.contains("Check the transcript before sending again."));
     }
 
-    let notice = turn_failure_message(&Ok(Err(RuntimeError::Provider(ProviderError::Transient))))
+    let notice = turn_failure_message(&Ok(Err(RuntimeError::Provider(ProviderError::StreamEnded))))
         .expect("provider error notice");
     assert_eq!(
         notice,
-        "Provider error: The response stream ended unexpectedly before all output was received. Check the transcript before sending again."
+        "Provider error: The provider connection ended before the response was complete. Try again in a moment. Check the transcript before sending again."
     );
+
+    let notice = turn_failure_message(&Ok(Err(RuntimeError::Provider(ProviderError::Transient))))
+        .expect("provider error notice");
+    assert!(notice.contains("could not complete the request"));
+    assert!(!notice.contains("stream ended"));
 
     let notice = turn_failure_message(&Ok(Err(RuntimeError::Provider(
         ProviderError::HttpResponse {
