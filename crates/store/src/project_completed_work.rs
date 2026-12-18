@@ -7,6 +7,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 type CompletedWorkRow = (
     i64,
+    i64,
     String,
     i64,
     i64,
@@ -52,35 +53,41 @@ fn load_completed_work_page(
 ) -> Result<ProjectCompletedWorkPage, StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
-            "WITH visible AS (
-             SELECT rowid AS task_row, MAX(outcome_declared_at) OVER () AS latest,
-                    ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
-                    ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?6 IS NULL THEN mission_id ELSE slice_id END
-                        ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
-             FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
-               AND (?6 IS NULL OR mission_id=?6) AND (?7 IS NULL OR slice_id=?7)
-               -- A settled notice or reply is not a separate request. A delegated answer
-               -- can finish the original on its owner's seat if it has no result yet.
-               AND (accepted_at IS NOT NULL OR (
-                   outcome_audience IS NOT 'team' AND (
-                     ((requester_seat IS NULL OR requester_seat=?8 OR outcome_audience='user')
-                       AND (reply_message_id IS NULL OR reply_message_id IS NOT json_extract(input_json,'$[0].id')))
-                     OR EXISTS (
-                        SELECT 1 FROM tasks AS request
-                        WHERE request.id=tasks.origin_task AND request.project_id=?1
-                          AND request.owner=tasks.owner AND request.requester_seat=?8
-                          AND request.outcome_revision IS NULL
+            "WITH deliveries AS (
+             -- A reply can finish the owner's original assignment. Keep the result on
+             -- the reply, but display it under the request's title and scope.
+             SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
+                    COALESCE(request.rowid,t.rowid) AS title_row,
+                    CASE WHEN request.rowid IS NULL THEN t.mission_id ELSE request.mission_id END AS mission,
+                    CASE WHEN request.rowid IS NULL THEN t.slice_id ELSE request.slice_id END AS slice
+             FROM tasks t LEFT JOIN tasks request
+               ON request.id=t.origin_task AND request.project_id=t.project_id
+              AND request.owner=t.owner AND request.requester_seat=?8 AND request.outcome_revision IS NULL
+              AND t.reply_message_id=json_extract(t.input_json,'$[0].id')
+             WHERE t.project_id=?1 AND t.state='completed' AND t.outcome_revision IS NOT NULL
+               AND (t.accepted_at IS NOT NULL OR (
+                   t.outcome_audience IS NOT 'team' AND (
+                     request.rowid IS NOT NULL OR (
+                       (t.requester_seat IS NULL OR t.requester_seat=?8 OR t.outcome_audience='user')
+                       AND (t.reply_message_id IS NULL OR t.reply_message_id IS NOT json_extract(t.input_json,'$[0].id'))
                      )
                    )
                ))
-               AND (?4 IS NULL OR outcome_declared_at > ?4)
-               AND id NOT IN (SELECT value FROM json_each(?5))
+               AND (?4 IS NULL OR t.outcome_declared_at > ?4)
+               AND t.id NOT IN (SELECT value FROM json_each(?5))
+             ), visible AS (
+             SELECT task_row,title_row,mission,slice,MAX(outcome_declared_at) OVER () AS latest,
+                    ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
+                    ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?6 IS NULL THEN mission ELSE slice END
+                        ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
+             FROM deliveries WHERE (?6 IS NULL OR mission=?6) AND (?7 IS NULL OR slice=?7)
              )
-             SELECT tasks.rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
-                    octet_length(outcome_result),outcome_source_task_id,outcome_actor_json,latest,mission_id,slice_id,
+             SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
+                    octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
                     position > ?3 AND position <= ?3 + ?2 AS on_page,
-                    ?7 IS NULL AND (CASE WHEN ?6 IS NULL THEN mission_id ELSE slice_id END) IS NOT NULL AND in_scope=1 AS summary
-             FROM visible JOIN tasks ON tasks.rowid=task_row
+                    ?7 IS NULL AND (CASE WHEN ?6 IS NULL THEN mission ELSE slice END) IS NOT NULL AND in_scope=1 AS summary,
+                    title_row
+             FROM visible JOIN tasks ON tasks.rowid=task_row JOIN tasks label ON label.rowid=title_row
              WHERE on_page OR summary ORDER BY position",
         )?;
         statement
@@ -103,6 +110,7 @@ fn load_completed_work_page(
                         row.get::<_, bool>(13)?,
                         (
                             row.get(0)?,
+                            row.get(14)?,
                             row.get(1)?,
                             row.get(2)?,
                             row.get(3)?,
@@ -148,6 +156,7 @@ fn parse_completed_work_row(
 ) -> Result<ProjectCompletedWorkItem, StoreError> {
     let (
         row_id,
+        title_row,
         task,
         task_revision,
         title_bytes,
@@ -179,7 +188,8 @@ fn parse_completed_work_row(
             crate::PersistenceError::MalformedRecord,
         ))?;
     let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
-    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes, limit)?;
+    let (title, title_truncated) =
+        read_preview(transaction, title_row, "title", title_bytes, limit)?;
     let accepted_at = accepted_at
         .map(|value| parse_timestamp(&value))
         .transpose()?;
@@ -300,7 +310,7 @@ mod tests {
             })
             .unwrap();
         let scoped = Scope::new(project, Some(mission), None).unwrap();
-        let deliver = |owner, requester, origin, notice: bool, audience| {
+        let start = |owner, requester, origin, notice: bool| {
             let task = TaskId::new();
             let message = crate::PendingMessage {
                 id: MessageId::new(),
@@ -322,12 +332,12 @@ mod tests {
                 .unwrap();
             let work = hull_core::CreateWorkInput {
                 task,
-                scope: if owner == lead {
+                scope: if owner == lead && !notice {
                     scoped
                 } else {
                     Scope::of_project(project)
                 },
-                title: "Research".into(),
+                title: if notice { "Private check" } else { "Research" }.into(),
                 outcome: "Research".into(),
                 done_condition: "Reported".into(),
                 owner,
@@ -356,6 +366,10 @@ mod tests {
                     model: "model".into(),
                 })
                 .unwrap();
+            (task, run)
+        };
+        let deliver = |owner, requester, origin, notice, audience| {
+            let (task, run) = start(owner, requester, origin, notice);
             store
                 .declare_work_completed(
                     task,
@@ -420,5 +434,16 @@ mod tests {
                 .completion
                 .is_some()
         );
+
+        let (assignment, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        let reply = deliver(lead, worker, Some(assignment), true, Some(User));
+        let mission_page = store.project_completed_work(scoped, 0, &cleared).unwrap();
+        assert_eq!(mission_page.items.len(), 1);
+        assert_eq!(mission_page.items[0].task, reply);
+        assert_eq!(mission_page.items[0].title, "Research");
+        assert_eq!(mission_page.items[0].scope, scoped);
     }
 }
