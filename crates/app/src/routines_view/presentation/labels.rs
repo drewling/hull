@@ -183,6 +183,18 @@ pub(in crate::routines_view) fn last_run_display(
     (label, Some(format!("{state} · {full}")))
 }
 
+/// Whether the routine's last run ended without finishing.
+pub(in crate::routines_view) fn last_run_failed(
+    last_run: Option<hull_core::RoutineLastRun>,
+) -> bool {
+    last_run.is_some_and(|run| {
+        matches!(
+            run.state,
+            hull_core::RoutineLastRunState::Failed | hull_core::RoutineLastRunState::Interrupted
+        )
+    })
+}
+
 pub(in crate::routines_view) fn render_last_run(
     last_run: Option<hull_core::RoutineLastRun>,
     routine_id: RoutineId,
@@ -191,14 +203,7 @@ pub(in crate::routines_view) fn render_last_run(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let failed = !queued
-        && last_run.is_some_and(|run| {
-            matches!(
-                run.state,
-                hull_core::RoutineLastRunState::Failed
-                    | hull_core::RoutineLastRunState::Interrupted
-            )
-        });
+    let failed = !queued && last_run_failed(last_run);
     let (label, full_tooltip) = if queued {
         (
             "Waiting".to_owned(),
