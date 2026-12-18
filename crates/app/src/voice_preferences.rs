@@ -359,7 +359,7 @@ pub(crate) fn remove_project_seat_composer_drafts(
     data_dir: &Path,
     project: hull_core::ProjectId,
 ) -> Result<(), String> {
-    let prefix = format!("{}/{project}/", data_dir.display());
+    let prefix = project_draft_prefix(data_dir, project);
     let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(pending) = pending_drafts().as_mut() {
         pending.retain(|(queued_path, key), _| queued_path != path || !key.starts_with(&prefix));
@@ -552,9 +552,14 @@ fn seat_draft_key(
     seat: hull_core::SeatId,
 ) -> String {
     match project {
-        Some(project) => format!("{}/{project}/{seat}", data_dir.display()),
+        Some(project) => format!("{}{seat}", project_draft_prefix(data_dir, project)),
         None => format!("{}/hull/{seat}", data_dir.display()),
     }
+}
+
+/// The start of every seat draft key in one project.
+fn project_draft_prefix(data_dir: &Path, project: hull_core::ProjectId) -> String {
+    format!("{}/{project}/", data_dir.display())
 }
 
 fn update_preferences(
