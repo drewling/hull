@@ -674,7 +674,7 @@ fn shell_task_outcome(
         Err(shell::ShellTaskAccessError::Missing | shell::ShellTaskAccessError::Unavailable) => {
             ToolOutcome::Error {
                 code: "shell_task_unavailable".into(),
-                message: "shell task state could not be read".into(),
+                message: "shell task output is no longer available; do not rerun the command".into(),
             }
         }
     }

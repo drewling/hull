@@ -12,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
+// Each registered command holds an open output file, even when delivery fails.
+const MAX_REGISTERED_TASKS: usize = 1024;
 const WAKE_TASK_RETENTION: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
@@ -175,6 +177,21 @@ impl ShellTasks {
         mut redactions: Vec<String>,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
+        if tasks.len() >= MAX_REGISTERED_TASKS {
+            // Never evict a pending wake or a command still owned by a foreground call.
+            let oldest = tasks
+                .iter()
+                .filter_map(|(id, task)| {
+                    let state = task.state.lock().ok()?;
+                    (state.wake && state.announced && state.run_over && state.saving.is_none())
+                        .then_some((state.finished_at?, id))
+                })
+                .min_by_key(|(at, _)| *at)
+                .ok_or(())?
+                .1
+                .clone();
+            tasks.remove(&oldest);
+        }
         redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
@@ -536,7 +553,11 @@ impl ShellTasks {
         if let Some(task) = tasks.get(id)
             && let Ok(mut state) = task.state.lock()
         {
-            state.announced |= saved;
+            if saved {
+                // Give the queued message a full retention window even after a long wait.
+                state.announced = true;
+                state.finished_at = Some(std::time::Instant::now());
+            }
             if let Some(done) = state.saving.take() {
                 done.cancel();
             }
