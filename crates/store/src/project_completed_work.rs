@@ -60,9 +60,10 @@ fn load_completed_work_page(
              -- continues that request qualifies for delivery too.
              SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
                     label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
-                    -- Rank public results before dismissal so clearing a revision never revives its predecessor.
+                    -- Rank public results before dismissal so clearing a revision never
+                    -- revives its predecessor.
                     ROW_NUMBER() OVER (PARTITION BY label.slice_id, CASE WHEN label.slice_id IS NULL THEN t.id END
-                        ORDER BY t.outcome_declared_at DESC,t.id DESC) AS version,
+                        ORDER BY t.outcome_declared_at DESC,t.id DESC) AS newest_in_slice,
                     CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
@@ -84,7 +85,7 @@ fn load_completed_work_page(
                     ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
                     ROW_NUMBER() OVER (PARTITION BY summary_scope
                         ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
-             FROM deliveries WHERE version=1
+             FROM deliveries WHERE newest_in_slice=1
                AND (?4 IS NULL OR outcome_declared_at > ?4)
                AND id NOT IN (SELECT value FROM json_each(?5))
              )
@@ -506,12 +507,21 @@ mod tests {
                 .items
                 .is_empty()
         );
+        let through = store
+            .project_completed_work(list, 0, &cleared)
+            .unwrap()
+            .items[0]
+            .latest_delivery;
+        let through = hull_core::ClearedResults {
+            tasks: vec![],
+            through: Some(through),
+        };
         assert!(
             store
-                .work_snapshot(project, original, 1)
+                .project_completed_work(list, 0, &through)
                 .unwrap()
-                .completion
-                .is_some()
+                .items
+                .is_empty()
         );
     }
 }
