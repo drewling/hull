@@ -615,7 +615,7 @@ fn images_from(outcome: &ToolOutcome) -> Vec<ContentBlock> {
 fn retain_output(
     runtime: &crate::Runtime,
     run: RunId,
-    mut output: String,
+    output: String,
     reserved_bytes: usize,
 ) -> String {
     if output.len().saturating_add(reserved_bytes) > MAX_OUTPUT_BYTES {
