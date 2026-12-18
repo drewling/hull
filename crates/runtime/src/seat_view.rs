@@ -255,10 +255,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads the last non-empty assistant text from a run using bounded transcript pages.
-    ///
-    /// # Errors
-    /// Returns a Runtime or Store error if any transcript page cannot be loaded.
     /// Reads the complete durable project seat view without waking seats.
     ///
     /// The snapshot and its event cursor come from the same `SQLite` read transaction.
@@ -271,12 +267,14 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<SeatViewSnapshot, RuntimeError> {
-        let page = self.seat_view_page(project, None, limit).await?;
-        if page.next_cursor.is_some() {
-            return Err(RuntimeError::from_store(hull_store::StoreError::Read(
-                hull_store::ReadErrorKind::LimitExceeded,
-            )));
-        }
+        let page = self
+            .live_seat_view(project, move |store| {
+                Ok(hull_core::SeatViewPage {
+                    snapshot: store.seat_view_snapshot(project, limit)?,
+                    next_cursor: None,
+                })
+            })
+            .await?;
         Ok(page.snapshot)
     }
 
@@ -286,9 +284,23 @@ impl Runtime {
         after: Option<hull_core::ProjectSeatCursor>,
         limit: usize,
     ) -> Result<hull_core::SeatViewPage, RuntimeError> {
+        self.live_seat_view(project, move |store| {
+            store.seat_view_page(project, after, limit)
+        })
+        .await
+    }
+
+    /// Adds the attention and background commands only the running Runtime knows to a stored page.
+    async fn live_seat_view(
+        &self,
+        project: ProjectId,
+        load: impl FnOnce(&hull_store::Store) -> Result<hull_core::SeatViewPage, hull_store::StoreError>
+        + Send
+        + 'static,
+    ) -> Result<hull_core::SeatViewPage, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         self.store_call(move |store| {
-            let mut page = store.seat_view_page(project, after, limit)?;
+            let mut page = load(&store)?;
             let waiting: std::collections::HashSet<_> = store
                 .pending_messages(Some(project))?
                 .iter()
