@@ -1,6 +1,6 @@
 //! Durable, display-only instruction warnings, committed before model dispatch.
 
-use super::{MAX_INSTRUCTION_BYTES, PromptContextLayer, PromptLayerKind};
+use super::{PromptContextLayer, PromptLayerKind};
 use crate::{Runtime, RuntimeError, generation_activation::GenerationActivation};
 use hull_core::{ContentBlock, Message, Role};
 
@@ -24,7 +24,7 @@ pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
             |name| name.to_string_lossy(),
         );
     format!(
-        "{WARNING_PREFIX}{label} ({filename}) was truncated at the combined 32 KiB ({MAX_INSTRUCTION_BYTES}-byte) instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."
+        "{WARNING_PREFIX}{label} ({filename}) was truncated at the combined 1 MiB instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."
     )
 }
 
