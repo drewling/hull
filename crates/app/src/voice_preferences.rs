@@ -375,10 +375,15 @@ pub(crate) fn has_queued_seat_drafts(path: &Path) -> bool {
         .is_some_and(|pending| pending.keys().any(|(queued, _)| queued == path))
 }
 
-pub(crate) fn has_any_queued_seat_drafts() -> bool {
-    pending_drafts()
-        .as_ref()
-        .is_some_and(|pending| !pending.is_empty())
+/// Check on the UI thread just before quitting. Another writer may have dequeued a new edit
+/// while the final flush was returning to the UI.
+pub(crate) fn drafts_saved() -> bool {
+    let _file = match FILE_WRITE.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return false,
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+    };
+    pending_drafts().as_ref().is_none_or(HashMap::is_empty)
 }
 
 /// Writes every queued draft of `path` in one update. On failure they stay queued, except where a
@@ -709,6 +714,7 @@ mod tests {
             }
         });
         ready_rx.recv().unwrap();
+        assert!(!drafts_saved());
 
         let (final_saved, final_save) = std::sync::mpsc::channel();
         let saver = std::thread::spawn(move || {

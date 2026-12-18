@@ -564,7 +564,7 @@ pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
         let saved = cx
             .background_spawn(async move { voice_preferences::write_all_queued_seat_drafts() })
             .await;
-        if saved.is_ok() && !voice_preferences::has_any_queued_seat_drafts() {
+        if saved.is_ok() && voice_preferences::drafts_saved() {
             break;
         }
         let Err(error) = saved else { continue };
