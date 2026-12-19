@@ -265,6 +265,10 @@ async fn install_and_restart(
     };
     if let Err(error) = install.await {
         tracing::error!(%error, "update failed before bundle exchange");
+        cx.update(|cx| {
+            cx.global::<crate::quit_warning::QuitWarningState>()
+                .cancel_shutdown()
+        });
         let response = cx.update(|cx| {
             let window = cx
                 .active_window()

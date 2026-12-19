@@ -558,14 +558,40 @@ fn begin_graceful_quit(cx: &mut App) {
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
         if let Some(host) = host {
-            if host
+            if let Err(error) = host
                 .shutdown(hull_runtime::ShutdownMode::CancelActive)
                 .await
-                .is_err()
             {
                 let _ = cx.update(|cx| {
                     cx.global::<QuitWarningState>().cancel_shutdown();
                 });
+                let response = cx
+                    .update(|cx| {
+                        let window = cx
+                            .active_window()
+                            .or_else(|| cx.windows().first().copied())?;
+                        window
+                            .update(cx, |_, window, cx| {
+                                window.prompt(
+                                    PromptLevel::Warning,
+                                    "Finished background command results couldn’t be saved.",
+                                    Some(&error),
+                                    &[
+                                        PromptButton::cancel("Cancel quit"),
+                                        PromptButton::new("Quit and lose results"),
+                                    ],
+                                    cx,
+                                )
+                            })
+                            .ok()
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(response) = response
+                    && response.await == Ok(1)
+                {
+                    save_drafts_and_quit(cx).await;
+                }
                 return;
             }
         }
