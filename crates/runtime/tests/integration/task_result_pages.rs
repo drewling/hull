@@ -41,7 +41,7 @@ async fn runtime(
             name: "fixture".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_read_task_result(project)],
+        vec![ToolRegistration::project_read_work_outcome(project)],
         None,
     )
     .await
@@ -175,8 +175,8 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
         };
         assert!(text.len() < 65_536 && !text.contains("PRIVATE-USER-MESSAGE"));
         let page: serde_json::Value = serde_json::from_str(text).unwrap();
-        if page["result"].is_string() {
-            actual_pages.push((page["result"].as_str().unwrap().to_owned(), page));
+        if page["attempt"]["result"].is_string() {
+            actual_pages.push((page["attempt"]["result"].as_str().unwrap().to_owned(), page));
         }
     }
     assert_eq!(actual_pages.len(), expected.len());
@@ -185,7 +185,7 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
         assert_eq!(actual, expected);
         assembled.push_str(actual);
         let has_next = index + 1 < actual_pages.len();
-        assert_eq!(page.get("next_cursor").is_some(), has_next);
+        assert_eq!(page["attempt"].get("next_cursor").is_some(), has_next);
     }
     assert_eq!(assembled, result);
 }
