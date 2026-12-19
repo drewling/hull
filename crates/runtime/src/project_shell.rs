@@ -431,9 +431,9 @@ impl Runtime {
         }
         if unsaved {
             tracing::error!(
-                "background command results could not be saved before shutdown; keep Hull open and retry shutdown"
+                "finished background command results could not be saved and will be unavailable after shutdown"
             );
-            return Err(crate::RuntimeError::StoreWorkerFailed);
+            return Err(crate::RuntimeError::ShellCompletionPersistenceLost);
         }
         Ok(())
     }
