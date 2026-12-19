@@ -398,7 +398,7 @@ pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
 mod tests {
     use super::*;
     use crate::NewRun;
-    use hull_core::RunTarget;
+    use hull_core::{RunState, RunTarget, Timestamp};
 
     fn shell_context(id: &str) -> String {
         format!(r#"{{"kind":"shell_completion","results":[{{"result":{{"task_id":"{id}"}}}}]}}"#)
@@ -496,6 +496,41 @@ mod tests {
         let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
         assert!(context.contains("\"a\""));
         assert!(!context.contains("\"b\""));
+        store
+            .finish_run(run, RunState::Cancelled, SeatId::HULL_LEAD, None)
+            .unwrap();
+        assert!(
+            store
+                .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+                .unwrap()
+                .wakes
+                .is_empty(),
+            "a shell continuation from a cancelled source is never due"
+        );
+    }
+
+    #[test]
+    fn mixed_batch_reports_only_reservations_that_remain_durable() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let run = persisted_host_run(&store);
+        for task in ["a", "b"] {
+            store
+                .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, task)
+                .unwrap();
+        }
+        store.stop_shell_completion_wake("b").unwrap();
+        let retained = store
+            .create_shell_completion_wake_batch(
+                None,
+                None,
+                SeatId::HULL_LEAD,
+                run,
+                &["a".into(), "b".into()],
+                r#"{"kind":"shell_completion","results":[{"result":{"task_id":"a"}},{"result":{"task_id":"b"}}]}"#,
+            )
+            .unwrap();
+        assert_eq!(retained, vec!["a"]);
     }
 
     #[test]
