@@ -473,7 +473,7 @@ mod tests {
                 .all(|row| row.task == request || row.task == part)
         );
         for _ in 0..PROJECT_COMPLETED_WORK_PAGE_SIZE {
-            deliver(worker, SeatId::HULL_LEAD, None, false, false);
+            deliver(worker, SeatId::HULL_LEAD, None, false, true);
         }
         let home = Scope::of_project(project);
         let page = store

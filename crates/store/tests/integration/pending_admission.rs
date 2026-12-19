@@ -900,7 +900,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,state,attempts,last_failure,stop_reason)
-                 VALUES('w','{project}','{routine_task}','{worker}','d','pending',3,'transient','attempts_exhausted');"
+                 VALUES('w','{project}','{routine_task}','{worker}',NULL,'pending',3,'transient','attempts_exhausted');"
         ))
         .unwrap();
     drop(connection);
