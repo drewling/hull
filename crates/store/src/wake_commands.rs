@@ -397,16 +397,32 @@ pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NewRun;
+    use hull_core::RunTarget;
 
     fn shell_context(id: &str) -> String {
         format!(r#"{{"kind":"shell_completion","results":[{{"result":{{"task_id":"{id}"}}}}]}}"#)
+    }
+
+    fn persisted_host_run(store: &Store) -> RunId {
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Host,
+                seat: SeatId::HULL_LEAD,
+                route_id: "test".into(),
+                model: "test".into(),
+            })
+            .unwrap();
+        run
     }
 
     #[test]
     fn aggregate_retains_unread_results_and_retires_sibling_reservations() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-        let run = RunId::new();
+        let run = persisted_host_run(&store);
         for task in ["a", "b"] {
             store
                 .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, task)
@@ -444,7 +460,7 @@ mod tests {
     fn cancelled_reservation_is_not_appended_to_an_aggregate() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-        let run = RunId::new();
+        let run = persisted_host_run(&store);
         store
             .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, "a")
             .unwrap();
@@ -482,7 +498,7 @@ mod tests {
     fn a_late_completion_appends_without_retiring_a_still_running_sibling() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-        let run = RunId::new();
+        let run = persisted_host_run(&store);
         for task in ["a", "b", "c"] {
             store
                 .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, task)
