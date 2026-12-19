@@ -739,7 +739,10 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
 
     runtime.cancel(run).await.unwrap();
     release.notify_waiters();
-    handle.wait_for_completion().await.unwrap();
+    assert!(
+        handle.wait_for_completion().await.is_err(),
+        "the deliberately interrupted source turn must not report success"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 

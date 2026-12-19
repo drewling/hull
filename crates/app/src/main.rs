@@ -586,7 +586,6 @@ fn begin_graceful_quit(cx: &mut App) {
                             })
                             .ok()
                     })
-                    .ok()
                     .flatten();
                 if let Some(response) = response {
                     match response.await {
