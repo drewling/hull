@@ -22,6 +22,7 @@ pub(crate) enum HostStartupIssue {
     DriverStopped,
     CoordinatorBusy,
     SqliteTooOld,
+    NewerData,
     StoreOpen,
     McpConfig,
     ProjectRoot,
@@ -300,6 +301,14 @@ fn host_runtime_startup_error(error: hull_runtime::OpenHostRuntimeError) -> Host
             HostStartupIssue::CoordinatorBusy
         }
         hull_runtime::OpenHostRuntimeError::SqliteTooOld { .. } => HostStartupIssue::SqliteTooOld,
+        hull_runtime::OpenHostRuntimeError::NewerData { found, current } => {
+            tracing::error!(
+                store_schema = found,
+                app_schema = current,
+                "Data was written by a newer Hull"
+            );
+            HostStartupIssue::NewerData
+        }
         hull_runtime::OpenHostRuntimeError::DataUnavailable { .. }
         | hull_runtime::OpenHostRuntimeError::DataReset { .. } => HostStartupIssue::StoreOpen,
         hull_runtime::OpenHostRuntimeError::McpConfig(_) => HostStartupIssue::McpConfig,

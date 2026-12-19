@@ -917,3 +917,44 @@ mod activation_tests {
         assert!(!press("a", false));
     }
 }
+
+#[cfg(test)]
+mod plain_text_tests {
+    use super::plain_text;
+
+    #[test]
+    fn questions_lose_markdown_marks_but_keep_literal_characters() {
+        assert_eq!(
+            plain_text("## **Yes**, `*.rs`\n#12 is 2 * 3"),
+            "Yes, *.rs\n#12 is 2 * 3"
+        );
+        // What the user approves is what the seat asked, character for character.
+        for (asked, shown) in [
+            (
+                "Delete build/**/*.json and **/tmp/**?",
+                "Delete build/**/*.json and **/tmp/**?",
+            ),
+            (
+                "Run ```rm a``` or ``echo `b` `` (**now**)?",
+                "Run rm a or echo `b`  (now)?",
+            ),
+            ("```\n# **all**\n```", "# **all**"),
+            (
+                "**Run `rm -rf build/** dist/**`?**",
+                "Run rm -rf build/** dist/**?",
+            ),
+            (
+                "**Check ``a`b``** then run `rm build/** dist/**`",
+                "Check a`b then run rm build/** dist/**",
+            ),
+            (
+                "Use \\` to quote `**bold** text`.",
+                "Use ` to quote **bold** text.",
+            ),
+            ("**Delete build/** now?**", "Delete build/** now?"),
+            ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
+        ] {
+            assert_eq!(plain_text(asked), shown);
+        }
+    }
+}

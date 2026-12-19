@@ -77,8 +77,8 @@ impl TranscriptView {
         let sent: HashMap<SharedString, ImageOrigin> = self
             .rows
             .iter()
-            .flat_map(|row| {
-                let message = row.message();
+            .filter_map(|row| row.message())
+            .flat_map(|message| {
                 message_images(message).map(|artifact| {
                     let origin = ImageOrigin::Sent(message.id(), artifact.clone());
                     (origin.key(), origin)
@@ -88,7 +88,7 @@ impl TranscriptView {
         let loaded: HashSet<String> = self
             .rows
             .iter()
-            .map(|row| row.message().id().to_string())
+            .filter_map(|row| row.message().map(|message| message.id().to_string()))
             .collect();
         let shown = |key: &SharedString| match key.split_once('/') {
             Some((LIVE, url)) => self.provisional_text.contains(url),

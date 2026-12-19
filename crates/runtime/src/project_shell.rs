@@ -1,4 +1,4 @@
-use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
     CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
     shell,
@@ -139,7 +139,7 @@ impl Runtime {
                         .and_then(|permit| worker_manager.mark_running(&worker_id, permit))
                     {
                         Ok(()) => {
-                            run_bounded_process_with_output(
+                            run_bounded_process(
                                 ProcessRunConfig {
                                     authority,
                                     root,
@@ -150,13 +150,13 @@ impl Runtime {
                                     environment,
                                     max_input_bytes: 0,
                                     max_output_bytes: 64 * 1024,
-                                    capture_error_output: false,
                                 },
                                 &worker_context,
                                 task_cancellation,
                                 Some(worker_output.clone()),
                             )
                             .await
+                            .0
                         }
                         Err(shell::ShellTaskAdmissionError::Cancelled) => ToolOutcome::Cancelled,
                         Err(shell::ShellTaskAdmissionError::Unavailable) => ToolOutcome::Error {

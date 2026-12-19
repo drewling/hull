@@ -103,7 +103,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
         view.copied.get().is_some(),
         view.rows
             .iter()
-            .map(|row| row.message().role())
+            .filter_map(|row| row.message().map(Message::role))
             .collect::<Vec<_>>()
     )
 }
@@ -138,7 +138,9 @@ pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
 
 pub(crate) fn has_user_prompt_display_text(view: &TranscriptView, expected: &str) -> bool {
     view.rows.iter().any(|row| {
-        row.message().role() == Role::User && row.message().display_text() == Some(expected)
+        row.message().is_some_and(|message| {
+            message.role() == Role::User && message.display_text() == Some(expected)
+        })
     })
 }
 

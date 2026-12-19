@@ -295,9 +295,7 @@ fn secret_output_is_redacted_across_streaming_chunks() {
 
 #[tokio::test]
 async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
-    use crate::bounded_process::{
-        ProcessAuthority, ProcessRunConfig, run_bounded_process_with_output,
-    };
+    use crate::bounded_process::{ProcessAuthority, ProcessRunConfig, run_bounded_process};
     let root = tempfile::tempdir().unwrap();
     let tasks = ShellTasks::default();
     let project = ProjectId::new();
@@ -327,13 +325,14 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
         environment: Vec::new(),
         max_input_bytes: 0,
         max_output_bytes: MAX_READ_BYTES,
-        capture_error_output: false,
     };
     let cancellation = handle.cancellation.clone();
     let output = handle.output.clone();
     let worker_cancellation = cancellation.clone();
     let mut worker = tokio::spawn(async move {
-        run_bounded_process_with_output(config, &context, worker_cancellation, Some(output)).await
+        run_bounded_process(config, &context, worker_cancellation, Some(output))
+            .await
+            .0
     });
     let completed = tokio::time::timeout(std::time::Duration::from_secs(3), &mut worker).await;
     if completed.is_err() {

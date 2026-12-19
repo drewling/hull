@@ -1,137 +1,113 @@
 use super::{
-    BeforeDispatchDecision, post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome,
+    BeforeDispatchDecision, HookResult, post_tool_use_feedback, pre_tool_use_decision,
     redact_sensitive_text, session_start_context, stop_decision, user_prompt_submit_decision,
 };
-use hull_core::{ContentBlock, ToolOutcome};
+use crate::bounded_process::ProcessOutput;
+use hull_core::ToolOutcome;
 
-#[test]
-fn session_start_accepts_only_matching_bounded_context_and_redacts_sensitive_lines() {
-    let outcome = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Use the project guide.\"}}\nstderr:\n".into(),
-        }],
-    };
-    assert_eq!(
-        session_start_context(&outcome).unwrap().as_deref(),
-        Some("Use the project guide.")
-    );
-
-    let wrong_event = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"additionalContext\":\"do not apply\"}}\nstderr:\n".into(),
-        }],
-    };
-    assert!(session_start_context(&wrong_event).is_err());
-    assert_eq!(
-        redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
-        "[redacted sensitive hook output]"
-    );
-    let framed_output = "stdout:\n{}\nstderr:\n";
-    assert_eq!(redact_sensitive_text(framed_output), framed_output);
+fn result(code: i32, stdout: &str) -> HookResult {
+    HookResult {
+        outcome: if code == 0 {
+            ToolOutcome::Success {
+                content: Vec::new(),
+            }
+        } else {
+            ToolOutcome::Error {
+                code: "process_failed".into(),
+                message: "failure".into(),
+            }
+        },
+        output: Some(ProcessOutput {
+            exit_code: Some(code),
+            stdout: stdout.into(),
+            stderr: String::new(),
+        }),
+    }
 }
 
 #[test]
-fn prompt_and_tool_hooks_apply_only_their_explicit_event_contracts() {
-    let veto = ToolOutcome::Error {
-        code: "process_exit_2".into(),
-        message: "blocked by policy".into(),
-    };
+fn hook_decisions_use_structured_output_and_validate_event() {
+    let session = result(
+        0,
+        r#"{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Use the project guide."}}"#,
+    );
     assert_eq!(
-        user_prompt_submit_decision(&veto).unwrap(),
+        session_start_context(&session).unwrap().as_deref(),
+        Some("Use the project guide.")
+    );
+    assert!(pre_tool_use_decision(&session).is_err());
+    assert!(session_start_context(&result(0, "not json")).is_err());
+    assert_eq!(
+        user_prompt_submit_decision(&result(2, "")).unwrap(),
         BeforeDispatchDecision::Veto {
             reason: "prompt was blocked by a configured hook".into()
         }
     );
-
-    let prompt_block = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"decision\":\"block\",\"reason\":\"prompt policy\"}\nstderr:\n"
-                .into(),
-        }],
-    };
+    let prompt_block = result(0, r#"{"decision":"block","reason":"prompt policy"}"#);
     assert_eq!(
         user_prompt_submit_decision(&prompt_block).unwrap(),
         BeforeDispatchDecision::Veto {
             reason: "prompt policy".into()
         }
     );
-
-    let transformed = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"path\":\"safe.txt\"}}}\nstderr:\n".into(),
-        }],
-    };
+    let transformed = result(
+        0,
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"path":"safe.txt"}}}"#,
+    );
     assert_eq!(
         pre_tool_use_decision(&transformed).unwrap(),
         BeforeDispatchDecision::Transform(serde_json::json!({"path":"safe.txt"}))
     );
-
-    let denied = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"tool policy\",\"updatedInput\":{\"path\":\"unsafe.txt\"}}}\nstderr:\nblocked by policy\ninternal detail".into(),
-        }],
-    };
+    let denied = result(
+        0,
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"tool policy","updatedInput":{"path":"unsafe.txt"}}}"#,
+    );
     assert_eq!(
         pre_tool_use_decision(&denied).unwrap(),
         BeforeDispatchDecision::Veto {
             reason: "tool policy".into()
         }
     );
-
-    let wrong_event = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"updatedInput\":{}}}\nstderr:\n".into(),
-        }],
-    };
-    assert!(pre_tool_use_decision(&wrong_event).is_err());
-
-    let redacted_error = redact_hook_outcome(ToolOutcome::Error {
-        code: "process_exit_2".into(),
-        message: "blocked\nAPI_KEY=private".into(),
-    });
-    assert!(
-        matches!(redacted_error, ToolOutcome::Error { message, .. } if message.contains("[redacted sensitive hook output]"))
+    let post = result(
+        0,
+        r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"checked"}}"#,
     );
-}
-
-#[test]
-fn stop_requires_an_authored_reason_for_exit_two_continuation() {
-    let continuation = ToolOutcome::Error {
-        code: "process_exit_2".into(),
-        message: "exit_status: Some(2)\nstdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the requested test.\"}}\nstderr:\n".into(),
-    };
     assert_eq!(
-        stop_decision(&continuation).unwrap(),
+        post_tool_use_feedback(&post).unwrap().as_deref(),
+        Some("checked")
+    );
+    assert!(post_tool_use_feedback(&result(1, "{}")).is_err());
+    let mut with_stderr = result(
+        0,
+        r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"stdout: checked"}}"#,
+    );
+    with_stderr.output.as_mut().unwrap().stderr = "stderr: ignored".into();
+    assert_eq!(
+        post_tool_use_feedback(&with_stderr).unwrap().as_deref(),
+        Some("stdout: checked")
+    );
+    let stop = result(
+        2,
+        r#"{"hookSpecificOutput":{"hookEventName":"Stop","decision":"continue","reason":"Finish the test."}}"#,
+    );
+    assert_eq!(
+        stop_decision(&stop).unwrap(),
         super::StopDecision::Continue {
-            reason: "Finish the requested test.".into()
+            reason: "Finish the test.".into()
         }
     );
-
-    let missing_reason = ToolOutcome::Error {
-        code: "process_exit_2".into(),
-        message: "exit_status: Some(2)\nstdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\"}}\nstderr:\n".into(),
-    };
-    assert!(stop_decision(&missing_reason).is_err());
-}
-
-#[test]
-fn post_tool_use_accepts_bounded_feedback_and_rejects_other_event_output() {
-    let output = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Recorded result checked\"}}\nstderr:\n".into(),
-        }],
-    };
-    assert_eq!(
-        post_tool_use_feedback(&output).unwrap().as_deref(),
-        Some("Recorded result checked")
+    assert!(stop_decision(&result(2, "{}")).is_err());
+    assert!(
+        stop_decision(&result(
+            2,
+            r#"{"hookSpecificOutput":{"hookEventName":"Stop","decision":"continue"}}"#
+        ))
+        .is_err()
     );
-
-    let wrong_event = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"ignored\"}}\nstderr:\n".into(),
-        }],
-    };
-    assert!(post_tool_use_feedback(&wrong_event).is_err());
+    assert_eq!(
+        redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
+        "[redacted sensitive hook output]"
+    );
 }
 
 #[test]
@@ -149,7 +125,7 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
         "UserPromptSubmit": [group("other"), {"hooks": [{"type":"command", "command":"true"}]}]
     }});
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    let loaded = load_hook_files(vec![(HookSource::UserHooks, path)]);
+    let loaded = load_hook_files(&[(HookSource::UserHooks, path)]);
     assert_eq!(
         loaded
             .diagnostics
@@ -183,4 +159,40 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
             1
         );
     }
+}
+
+#[test]
+fn cached_config_tracks_created_changed_invalid_and_removed_files() {
+    use super::{HookConfigCache, HookConfigPaths, HookIssue, HookScope};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = HookConfigPaths {
+        user_data_dir: dir.path().to_owned(),
+        user_root: None,
+        scope: HookScope::Host {
+            cwd: dir.path().to_owned(),
+        },
+    };
+    let file = dir.path().join("hooks.json");
+    let mut cache = HookConfigCache::default();
+    assert!(cache.load(&paths).handlers.is_empty());
+    assert!(cache.load(&paths).handlers.is_empty());
+    std::fs::write(
+        &file,
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+    )
+    .unwrap();
+    assert_eq!(cache.load(&paths).handlers[0].command, "true");
+    std::fs::write(
+        &file,
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"false"}]}]}}"#,
+    )
+    .unwrap();
+    assert_eq!(cache.load(&paths).handlers[0].command, "false");
+    std::fs::write(&file, "invalid").unwrap();
+    assert_eq!(
+        cache.load(&paths).diagnostics[0].issue,
+        HookIssue::InvalidJson
+    );
+    std::fs::remove_file(file).unwrap();
+    assert!(cache.load(&paths).diagnostics.is_empty());
 }

@@ -219,30 +219,8 @@ impl AppShell {
                 {
                     self.handoff_return = None;
                 }
-                cx.observe(&view, |shell, view, cx| {
-                    if shell.outgoing_seat_view.is_some()
-                        && shell.seat_view.as_ref() == Some(&view)
-                        && view.read(cx).is_history_settled(cx)
-                    {
-                        shell.outgoing_seat_view = None;
-                        cx.notify();
-                    }
-                })
-                .detach();
                 if let Some(previous) = self.seat_view.replace(view.clone()) {
-                    if self.team_tiles.is_some() {
-                        // The split around the shared grid stays; the old file shuts inside it.
-                        SeatViewEntity::hand_file_viewer(&previous, &view, cx);
-                    }
                     previous.update(cx, |view, cx| view.set_active(false, cx));
-                    // Keep the last fully drawn view; a half-loaded one is no better than the new one.
-                    // Tiled chats keep their transcripts, so the new recipient shows at once.
-                    if self.team_tiles.is_none()
-                        && self.outgoing_seat_view.is_none()
-                        && previous.read(cx).is_history_settled(cx)
-                    {
-                        self.outgoing_seat_view = Some(previous);
-                    }
                 }
                 view
             }
@@ -296,7 +274,6 @@ impl AppShell {
             )
             .detach();
             self.team_tiles = Some(tiles);
-            self.outgoing_seat_view = None;
         }
         self.sync_seat_view(window, cx);
         // Typing after the toggle reaches the selected seat, not the toolbar button.

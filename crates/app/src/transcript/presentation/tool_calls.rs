@@ -104,7 +104,7 @@ struct RowShape {
 
 /// `None` when the row shows nothing.
 fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<RowShape> {
-    let message = transcript_message_for_display(row.message())?;
+    let message = transcript_message_for_display(row.message()?)?;
     // A paired result usually shows nothing, but a hook's result keeps its own row.
     let visible = transcript_message_without_paired_results(&message, row.run, pairs)?;
     let calls = visible
@@ -291,8 +291,8 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
         if groups.start(index, CALLS) == Some(start) {
             calls.extend(
                 row.message()
-                    .content()
-                    .iter()
+                    .into_iter()
+                    .flat_map(|message| message.content().iter())
                     .filter_map(|block| match block {
                         ContentBlock::ToolCall(call) => {
                             Some((call, tool_result(call, row.key(), render_context)))
@@ -637,10 +637,12 @@ impl TranscriptView {
             this.live_shell = std::rc::Rc::new(live);
             // Only open running rows change height.
             for (index, row) in this.rows.iter().enumerate() {
-                let open = row.message().content().iter().any(|block| {
-                    matches!(block, ContentBlock::ToolCall(call)
+                let open = row.message().is_some_and(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::ToolCall(call)
                         if this.live_shell.contains_key(&call.id())
                             && this.expanded_tool_calls.is_open(&(row.key(), call.id())))
+                    })
                 });
                 if open {
                     this.list.remeasure_items(index..index + 1);
@@ -655,7 +657,11 @@ impl TranscriptView {
         let mut calls = Vec::new();
         let mut finished = HashSet::new();
         for row in self.rows.iter().filter(|row| row.run == run) {
-            for block in row.message().content() {
+            for block in row
+                .message()
+                .into_iter()
+                .flat_map(|message| message.content())
+            {
                 match block {
                     ContentBlock::ToolCall(call) if shell_command_action(call).is_some() => {
                         calls.push(call.id());
@@ -802,9 +808,9 @@ fn render_tool_call_card(
             let _released_view = weak.update(cx, |this, cx| {
                     let Some(index) = this.rows.iter().position(|row| {
                         row.key() == message_key
-                            && row.message().content().iter().any(|block| {
+                            && row.message().is_some_and(|message| message.content().iter().any(|block| {
                                 matches!(block, ContentBlock::ToolCall(call) if call.id() == call_key.1)
-                            })
+                            }))
                     }) else {
                         return;
                     };

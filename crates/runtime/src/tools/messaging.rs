@@ -39,6 +39,13 @@ impl From<RuntimeError> for SendMessageFailure {
             {
                 Self::Revision
             }
+            RuntimeError::Store(failure)
+                if failure
+                    .0
+                    .is_kind(&StoreError::Work(hull_store::WorkErrorKind::RevisionScope)) =>
+            {
+                Self::Scope
+            }
             _ => Self::Failed,
         }
     }
@@ -118,7 +125,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a revision of a previous assignment, pass its task ID from send_message; unrelated work must omit this."},
+                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission and slice are inherited and any explicit scope must match."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true for information or an urgent stop that needs no answer. Can be combined with interrupt."},
@@ -372,7 +379,7 @@ pub(crate) async fn send_message(
         ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
-            "`mission_id` and `slice_id` must name an existing mission or slice of the recipient's project, and the slice must belong to the mission.",
+            "`mission_id` and `slice_id` must name an existing mission or slice of the recipient's project, and the slice must belong to the mission; revision scope must match the original.",
         ),
     }
 }

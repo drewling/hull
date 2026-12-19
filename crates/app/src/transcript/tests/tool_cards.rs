@@ -171,7 +171,7 @@ fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
         }
     });
     window.update(|_, cx| {
-        assert!(view.read(cx).rows.iter().any(|row| row.message().content().iter().any(|block| {
+        assert!(view.read(cx).rows.iter().any(|row| row.message().into_iter().flat_map(|message| message.content()).any(|block| {
             matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path))
         })));
     });

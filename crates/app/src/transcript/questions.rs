@@ -38,10 +38,11 @@ impl TranscriptView {
         let decisions: HashSet<_> = self
             .rows
             .iter()
-            .flat_map(|row| {
+            .filter_map(|row| row.message().map(|message| (row, message)))
+            .flat_map(|(row, message)| {
                 row_question_decisions(row, &self.rows, &self.tool_pairs)
                     .into_iter()
-                    .map(move |decision| (decision, row.run, row.message().id()))
+                    .map(move |decision| (decision, row.run, message.id()))
             })
             .collect();
         let window = self.window;
@@ -161,7 +162,10 @@ fn row_question_decisions(
     pairs: &TranscriptToolPairs,
 ) -> Vec<DecisionId> {
     let mut decisions = Vec::new();
-    for block in row.message().content() {
+    let Some(message) = row.message() else {
+        return decisions;
+    };
+    for block in message.content() {
         if let ContentBlock::ToolCall(call) = block
             && call.name() == "project.ask_user"
             && let Some(decision) = pairs

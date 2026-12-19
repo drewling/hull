@@ -511,7 +511,8 @@ impl BlockNode {
         }
     }
 
-    pub(super) fn text(&self) -> String {
+    /// The visible plain text of this block, without Markdown syntax.
+    pub fn text(&self) -> String {
         self.text_by_kind(BlockTextKind::All)
     }
 

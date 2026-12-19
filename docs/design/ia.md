@@ -7,6 +7,7 @@ The app's structure and jobs. The [product FigCraft file](product.figcraft) is t
 Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **projects**; the open project lists its seats, those without a pod first, then each pod's name above its seats. Footer: away switch and settings. It collapses to a 48px icon rail and never hides entirely. The main area shows whatever is selected.
 
 - One rolled-up needs-you count sits on the open project row; seats carry no waiting badges. [Project home](screens/project-home.md) lists questions under Needs you and missions in their own section.
+- The [Delivered card](previews/project-home-delivered-light.png) shows collapsed results as plain text, including link labels and table cell text; expanded results retain their Markdown rendering.
 - Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs. Keep the same Stop controls available for background commands after the turn ends, until delivery or cancellation. The [menu bar status](previews/menu-bar-and-quit-hint-light.png) counts each working seat once, including seats with those commands.
 - In [About and updates](previews/about-updates-light.png), Check for Updates refreshes an existing offer. [Try again](previews/about-update-failed-light.png) checks for the latest release before offering another download. On quit or update restart, wait for draft saves. If a save fails, offer to retry or quit anyway.
@@ -16,6 +17,10 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 - Settings Back returns to the same seat chat and draft even if the roster changes. If that seat is gone, show Project Home and focus its content. The [seat chat](previews/transcript-bottom-edge-light.png) and [Settings](previews/settings-appearance-light.png) frames remain unchanged.
 
 ## Shared patterns
+
+- In the [conversation composer](previews/transcript-bottom-edge-light.png), a newer database shows the update instruction inline and has no retry action.
+
+- **Context usage** (composer): show the latest known usage and window in a solid popup on hover or keyboard focus. Keep it open while the pointer is over the trigger or popup; Escape closes it. Unknown values are explicit. If the last reading precedes the current response, label it as a previous response; clear it when the seat, conversation or model changes. On narrow windows keep the ring and place the details in the popup, constrained to the window.
 
 Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-component widget when one exists.
 

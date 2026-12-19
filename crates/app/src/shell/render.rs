@@ -784,6 +784,7 @@ impl AppShell {
         {
             self.startup_composer_failure = failure.clone();
             self.startup_composer_synced = true;
+            let retry_allowed = self.startup_retry_allowed;
             composer.update(cx, |composer, cx| {
                 composer.set_status(
                     ComposerStatus {
@@ -793,18 +794,22 @@ impl AppShell {
                         editor_disabled: true,
                         host_unavailable: true,
                         send_disabled_reason: Some("Hull is not connected".into()),
-                        recovery_notice: failure.map(|_| ComposerRecoveryNotice {
+                        recovery_notice: failure.map(|failure| ComposerRecoveryNotice {
                             identity: Rc::new(()),
-                            message: "Hull couldn’t start.".to_owned(),
+                            message: failure.to_string(),
                             card: (
                                 "Retry starting Hull".to_owned(),
                                 "Hull couldn’t start. Try again.".to_owned(),
                             ),
-                            action_label: "Retry".to_owned(),
-                            actions: vec!["Retry starting Hull".to_owned()],
+                            action_label: if retry_allowed { "Retry" } else { "" }.to_owned(),
+                            actions: if retry_allowed {
+                                vec!["Retry starting Hull".to_owned()]
+                            } else {
+                                vec![]
+                            },
                             busy: false,
                             inline: true,
-                            welcome: true,
+                            welcome: retry_allowed,
                         }),
                         ..ComposerStatus::default()
                     },
@@ -892,21 +897,24 @@ impl AppShell {
                         div()
                             .flex()
                             .gap(px(spacing::XS))
-                            .when_some(failure.clone(), |row, failure| {
-                                row.child(
-                                    crate::components::action_button(
-                                        "inbox-runtime-retry",
-                                        crate::components::ActionVariant::Primary,
-                                        crate::components::ActionSize::Small,
+                            .when_some(
+                                failure.clone().filter(|_| self.startup_retry_allowed),
+                                |row, failure| {
+                                    row.child(
+                                        crate::components::action_button(
+                                            "inbox-runtime-retry",
+                                            crate::components::ActionVariant::Primary,
+                                            crate::components::ActionSize::Small,
+                                        )
+                                        .label("Retry starting Hull")
+                                        .on_click(
+                                            cx.listener(move |shell, _, window, cx| {
+                                                shell.retry_startup_failure(&failure, window, cx);
+                                            }),
+                                        ),
                                     )
-                                    .label("Retry starting Hull")
-                                    .on_click(cx.listener(
-                                        move |shell, _, window, cx| {
-                                            shell.retry_startup_failure(&failure, window, cx);
-                                        },
-                                    )),
-                                )
-                            })
+                                },
+                            )
                             .child(
                                 crate::components::action_button(
                                     "inbox-runtime-open-settings",
@@ -963,31 +971,41 @@ impl AppShell {
                 window.remove_toast::<RuntimeStartupToast>(cx);
                 return;
             };
+            let retry_allowed = shell.startup_retry_allowed;
             let retry_view = cx.weak_entity();
             let retry_failure = failure.clone();
             let details_view = cx.weak_entity();
             let details_failure = failure.clone();
+            let notice = Notice::error()
+                .id::<RuntimeStartupToast>()
+                .message(if retry_allowed {
+                    "Couldn’t start agents.".to_owned()
+                } else {
+                    failure.to_string()
+                });
+            let notice = if retry_allowed {
+                notice.action(move |_, _| {
+                    let weak = retry_view.clone();
+                    let failure = retry_failure.clone();
+                    crate::components::toast_retry("runtime-bootstrap-retry").on_click(
+                        move |_, window, cx| {
+                            // The failure may have changed since this action was painted.
+                            drop(weak.update(cx, |shell, cx| {
+                                if same_startup_failure(
+                                    shell.runtime_startup_toast_failure.as_ref(),
+                                    Some(&failure),
+                                ) {
+                                    shell.retry_startup_failure(&failure, window, cx);
+                                }
+                            }));
+                        },
+                    )
+                })
+            } else {
+                notice
+            };
             window.push_toast(
-                Notice::error()
-                    .id::<RuntimeStartupToast>()
-                    .message("Couldn’t start agents.")
-                    .action(move |_, _| {
-                        let weak = retry_view.clone();
-                        let failure = retry_failure.clone();
-                        crate::components::toast_retry("runtime-bootstrap-retry").on_click(
-                            move |_, window, cx| {
-                                // The failure may have changed since this action was painted.
-                                drop(weak.update(cx, |shell, cx| {
-                                    if same_startup_failure(
-                                        shell.runtime_startup_toast_failure.as_ref(),
-                                        Some(&failure),
-                                    ) {
-                                        shell.retry_startup_failure(&failure, window, cx);
-                                    }
-                                }));
-                            },
-                        )
-                    })
+                notice
                     .with_dismiss("runtime-bootstrap-dismiss")
                     .on_dismiss(move |window, cx| {
                         drop(details_view.update(cx, |shell, cx| {
@@ -1028,7 +1046,8 @@ impl AppShell {
     ) {
         use crate::toast_stack::ToastWindowExt as _;
 
-        if self.destination != AppDestination::Settings
+        if self.startup_retry_allowed
+            && self.destination != AppDestination::Settings
             && self.runtime_bootstrap_task.is_none()
             && self
                 .runtime_startup_error
@@ -1048,20 +1067,10 @@ impl AppShell {
     fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.selected_index.is_some() {
             if let Some(view) = self.active_seat_view(cx) {
-                let backdrop = cx.hull_theme().bg;
                 div()
-                    .relative()
                     .flex_1()
                     .h_full()
                     .child(view.clone())
-                    .children(self.outgoing_seat_view.clone().map(|outgoing| {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(backdrop)
-                            .child(outgoing)
-                            .child(div().absolute().inset_0().occlude())
-                    }))
                     .into_any_element()
             } else {
                 empty_state(

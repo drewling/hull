@@ -881,7 +881,7 @@ impl RuntimeTool for BoundedProcessTool {
                     "Login shell environment is unavailable; command was not started.",
                 ));
             };
-            Ok(crate::bounded_process::run_bounded_process_with_output(
+            Ok(crate::bounded_process::run_bounded_process(
                 crate::bounded_process::ProcessRunConfig {
                     authority: crate::bounded_process::ProcessAuthority::Project(self.project),
                     root: self.root.clone(),
@@ -892,13 +892,13 @@ impl RuntimeTool for BoundedProcessTool {
                     environment: environment.values.clone(),
                     max_input_bytes: self.limits.max_input_bytes,
                     max_output_bytes: self.limits.max_output_bytes,
-                    capture_error_output: false,
                 },
                 &context.run,
                 cancellation,
                 None,
             )
-            .await)
+            .await
+            .0)
         })
     }
 }

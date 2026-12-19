@@ -45,7 +45,6 @@ pub(super) struct ProcessRunConfig {
     pub(super) environment: Vec<(OsString, OsString)>,
     pub(super) max_input_bytes: usize,
     pub(super) max_output_bytes: usize,
-    pub(super) capture_error_output: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -84,16 +83,23 @@ enum ProcessWait {
     TimedOut,
 }
 
+pub(super) struct ProcessOutput {
+    pub(super) exit_code: Option<i32>,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+}
+
+/// Runs the process and returns its outcome, plus its exit status and output when it exited.
 #[expect(
     clippy::too_many_lines,
     reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
 )]
-pub(super) async fn run_bounded_process_with_output(
+pub(super) async fn run_bounded_process(
     config: ProcessRunConfig,
     context: &RunContext,
     cancellation: CancellationToken,
     task_output: Option<shell::ShellTaskOutput>,
-) -> ToolOutcome {
+) -> (ToolOutcome, Option<ProcessOutput>) {
     let ProcessRunConfig {
         authority,
         root,
@@ -104,35 +110,43 @@ pub(super) async fn run_bounded_process_with_output(
         environment,
         max_input_bytes,
         max_output_bytes,
-        capture_error_output,
     } = config;
     if stdin_data
         .as_ref()
         .is_some_and(|input| input.len() > max_input_bytes)
     {
-        return ToolOutcome::Error {
-            code: "process_input_limit".into(),
-            message: "process input exceeds the configured limit".into(),
-        };
+        return (
+            ToolOutcome::Error {
+                code: "process_input_limit".into(),
+                message: "process input exceeds the configured limit".into(),
+            },
+            None,
+        );
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
+        return (ToolOutcome::Cancelled, None);
     }
     {
         if cancellation.is_cancelled() || !authority.permits(context) {
-            return ToolOutcome::Denied {
-                reason: "process execution is not authorized for this project".into(),
-            };
+            return (
+                ToolOutcome::Denied {
+                    reason: "process execution is not authorized for this project".into(),
+                },
+                None,
+            );
         }
         let input = stdin_data.unwrap_or_default();
         let deadline = match timeout {
             Some(timeout) => match tokio::time::Instant::now().checked_add(timeout) {
                 Some(deadline) => Some(deadline),
                 None => {
-                    return ToolOutcome::Error {
-                        code: "invalid_process_timeout".into(),
-                        message: "process timeout exceeds the supported timer range".into(),
-                    };
+                    return (
+                        ToolOutcome::Error {
+                            code: "invalid_process_timeout".into(),
+                            message: "process timeout exceeds the supported timer range".into(),
+                        },
+                        None,
+                    );
                 }
             },
             None => None,
@@ -149,26 +163,32 @@ pub(super) async fn run_bounded_process_with_output(
             environment,
             ProcessScope::Run { authority, context },
         ) else {
-            return ToolOutcome::Error {
-                code: "process_start_failed".into(),
-                message: "authorized process could not be started".into(),
-            };
+            return (
+                ToolOutcome::Error {
+                    code: "process_start_failed".into(),
+                    message: "authorized process could not be started".into(),
+                },
+                None,
+            );
         };
         let Some(process_group) = child.id() else {
-            return ToolOutcome::Error {
+            return (ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: "process started without a recoverable process identity; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-            };
+            }, None);
         };
         let Some(mut stdin) = child.stdin.take() else {
             kill_group_best_effort(process_group, libc::SIGKILL);
             if let Err(error) = child.wait().await {
                 tracing::warn!(kind = ?error.kind(), "could not reap process after stdin setup failed");
             }
-            return ToolOutcome::Error {
-                code: "process_io_unavailable".into(),
-                message: "process stdin could not be established".into(),
-            };
+            return (
+                ToolOutcome::Error {
+                    code: "process_io_unavailable".into(),
+                    message: "process stdin could not be established".into(),
+                },
+                None,
+            );
         };
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -177,20 +197,26 @@ pub(super) async fn run_bounded_process_with_output(
             if let Err(error) = child.wait().await {
                 tracing::warn!(kind = ?error.kind(), "could not reap process after stdout setup failed");
             }
-            return ToolOutcome::Error {
-                code: "process_io_unavailable".into(),
-                message: "process stdout could not be established".into(),
-            };
+            return (
+                ToolOutcome::Error {
+                    code: "process_io_unavailable".into(),
+                    message: "process stdout could not be established".into(),
+                },
+                None,
+            );
         };
         let Some(stderr) = stderr else {
             kill_group_best_effort(process_group, libc::SIGKILL);
             if let Err(error) = child.wait().await {
                 tracing::warn!(kind = ?error.kind(), "could not reap process after stderr setup failed");
             }
-            return ToolOutcome::Error {
-                code: "process_io_unavailable".into(),
-                message: "process stderr could not be established".into(),
-            };
+            return (
+                ToolOutcome::Error {
+                    code: "process_io_unavailable".into(),
+                    message: "process stderr could not be established".into(),
+                },
+                None,
+            );
         };
         let mut stdin_task = tokio::spawn(async move {
             stdin.write_all(input.as_bytes()).await?;
@@ -226,7 +252,7 @@ pub(super) async fn run_bounded_process_with_output(
                 stdin_task.abort();
                 reader_cancellation.cancel();
                 drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                return ToolOutcome::Cancelled;
+                return (ToolOutcome::Cancelled, None);
             }
             ProcessWait::TimedOut => {
                 let cleanup_complete = terminate_process_group(&mut child, process_group).await;
@@ -259,13 +285,16 @@ pub(super) async fn run_bounded_process_with_output(
                         None
                     }
                 };
-                return ToolOutcome::Error {
-                    code: "process_timeout".into(),
-                    message: format!(
-                        "process timed out; it may have partly run and is not retried{}",
-                        partial_output.unwrap_or_default()
-                    ),
-                };
+                return (
+                    ToolOutcome::Error {
+                        code: "process_timeout".into(),
+                        message: format!(
+                            "process timed out; it may have partly run and is not retried{}",
+                            partial_output.unwrap_or_default()
+                        ),
+                    },
+                    None,
+                );
             }
         };
         if let Some(output) = task_output.as_ref() {
@@ -281,10 +310,10 @@ pub(super) async fn run_bounded_process_with_output(
                 stdin_task.abort();
                 reader_cancellation.cancel();
                 drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                return ToolOutcome::Error {
+                return (ToolOutcome::Error {
                     code: "outcome_unknown".into(),
                     message: "process group could not be safely verified; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-                };
+                }, None);
             }
             kill_group_best_effort(process_group, libc::SIGTERM);
             loop {
@@ -299,7 +328,7 @@ pub(super) async fn run_bounded_process_with_output(
                     stdin_task.abort();
                     reader_cancellation.cancel();
                     drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                    return ToolOutcome::Cancelled;
+                    return (ToolOutcome::Cancelled, None);
                 }
                 if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                     let cleanup_complete = terminate_process_group(&mut child, process_group).await;
@@ -309,10 +338,10 @@ pub(super) async fn run_bounded_process_with_output(
                     stdin_task.abort();
                     reader_cancellation.cancel();
                     drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                    return ToolOutcome::Error {
+                    return (ToolOutcome::Error {
                         code: "outcome_unknown".into(),
                             message: "process descendants did not quiesce before the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-                    };
+                    }, None);
                 }
                 tokio::select! {
                     () = cancellation.cancelled() => {}
@@ -359,61 +388,60 @@ pub(super) async fn run_bounded_process_with_output(
                 stdout_task.abort();
                 stderr_task.abort();
             }
-            return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                message: if cancellation.is_cancelled() {
-                    "process pipe drain was cancelled; outcome unknown; it may have partly run. Inspect state before retrying.".into()
-                } else {
-                    "process pipe drain exceeded the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into()
+            return (
+                ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: if cancellation.is_cancelled() {
+                        "process pipe drain was cancelled; outcome unknown; it may have partly run. Inspect state before retrying.".into()
+                    } else {
+                        "process pipe drain exceeded the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into()
+                    },
                 },
-            };
+                None,
+            );
         };
         if stdout_overflow || stderr_overflow {
-            return ToolOutcome::Error {
-                code: "process_output_limit".into(),
-                message: format!(
-                    "process output exceeded the configured limit; captured output is partial (stdout truncated: {stdout_overflow}; stderr truncated: {stderr_overflow})\nstdout:\n{}\nstderr:\n{}",
-                    String::from_utf8_lossy(&stdout),
-                    String::from_utf8_lossy(&stderr)
-                ),
-            };
-        }
-        match status {
-            Some(status) if status.success() => ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: format!(
-                        "stdout:\n{}\nstderr:\n{}",
+            return (
+                ToolOutcome::Error {
+                    code: "process_output_limit".into(),
+                    message: format!(
+                        "process output exceeded the configured limit; captured output is partial (stdout truncated: {stdout_overflow}; stderr truncated: {stderr_overflow})\nstdout:\n{}\nstderr:\n{}",
                         String::from_utf8_lossy(&stdout),
                         String::from_utf8_lossy(&stderr)
                     ),
-                }],
-            },
-            Some(status) => {
-                let exit_code = status.code();
-                let message = if capture_error_output {
-                    format!(
-                        "exit_status: {exit_code:?}\nstdout:\n{}\nstderr:\n{}",
-                        String::from_utf8_lossy(&stdout),
-                        String::from_utf8_lossy(&stderr)
-                    )
-                } else {
-                    "authorized process exited unsuccessfully".to_owned()
-                };
-                ToolOutcome::Error {
-                    code: if exit_code == Some(2) {
-                        "process_exit_2"
-                    } else {
-                        "process_failed"
-                    }
-                    .into(),
-                    message,
-                }
-            }
-            None => ToolOutcome::Error {
+                },
+                None,
+            );
+        }
+        let Some(status) = status else {
+            return (ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: "process exit status is unavailable; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-            },
-        }
+            }, None);
+        };
+        let output = ProcessOutput {
+            exit_code: status.code(),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        };
+        let outcome = if status.success() {
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!("stdout:\n{}\nstderr:\n{}", output.stdout, output.stderr),
+                }],
+            }
+        } else {
+            ToolOutcome::Error {
+                code: if output.exit_code == Some(2) {
+                    "process_exit_2"
+                } else {
+                    "process_failed"
+                }
+                .into(),
+                message: "authorized process exited unsuccessfully".to_owned(),
+            }
+        };
+        (outcome, Some(output))
     }
 }
 
@@ -540,7 +568,7 @@ pub(super) fn kill_group_best_effort(process_group: u32, signal: i32) {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{ProcessRunConfig, run_bounded_process_with_output, signalable_process_group};
+    use super::{ProcessRunConfig, run_bounded_process, signalable_process_group};
     use hull_core::{ProjectId, RunContext, RunId, SeatId, TaskId, ToolOutcome};
     use std::{ffi::OsString, path::PathBuf, time::Duration};
     use tokio_util::sync::CancellationToken;
@@ -621,7 +649,7 @@ mod tests {
                 task: TaskId::new(),
             },
         };
-        let outcome = run_bounded_process_with_output(
+        let outcome = run_bounded_process(
             ProcessRunConfig {
                 authority: super::ProcessAuthority::Project(project),
                 root: root.path().to_path_buf(),
@@ -637,13 +665,13 @@ mod tests {
                 environment: vec![(OsString::from("PATH"), OsString::from("/bin:/usr/bin"))],
                 max_input_bytes: 0,
                 max_output_bytes: 64 * 1024,
-                capture_error_output: false,
             },
             &context,
             CancellationToken::new(),
             None,
         )
-        .await;
+        .await
+        .0;
 
         let ToolOutcome::Error {
             code,

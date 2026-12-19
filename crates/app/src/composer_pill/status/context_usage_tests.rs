@@ -1,9 +1,10 @@
 use super::context_usage_presentation;
+use crate::transcript::ContextUsage;
 use hull_core::TokenUsage;
-use hull_runtime::{ContextUsageSnapshot, ContextUsageState};
+use hull_runtime::ContextUsageSnapshot;
 
-fn reported(input: u64, cached: Option<u64>, window: Option<u32>) -> ContextUsageState {
-    ContextUsageState::Reported(ContextUsageSnapshot {
+fn reported(input: u64, cached: Option<u64>, window: Option<u32>) -> ContextUsageSnapshot {
+    ContextUsageSnapshot {
         tokens: TokenUsage {
             input,
             cache_read: cached,
@@ -11,57 +12,67 @@ fn reported(input: u64, cached: Option<u64>, window: Option<u32>) -> ContextUsag
             ..TokenUsage::default()
         },
         context_window_tokens: window,
-    })
+    }
 }
 
 #[test]
 fn context_usage_states_what_is_known_and_never_reads_unknown_as_zero() {
-    for (state, catalog, percent, tooltip) in [
+    for (state, catalog, percent, detail) in [
         (
-            ContextUsageState::Unknown,
+            ContextUsage::Unknown,
             None,
             None,
-            "Context usage unknown\nShown after the next response that reports it.",
+            "Used: Unknown\nWindow: Unknown\nAwaiting a reported response",
         ),
         (
-            ContextUsageState::Unknown,
+            ContextUsage::Unknown,
             Some(200_000),
             None,
-            "Context usage unknown\nShown after the next response that reports it.\nWindow: 200,000 tokens",
+            "Used: Unknown\nWindow: 200,000 tokens\nAwaiting a reported response",
         ),
         (
-            reported(80, None, Some(200)),
+            ContextUsage::Latest(reported(80, None, Some(200))),
             None,
             None,
-            "Context usage unknown\n80 uncached input tokens reported; cached input unknown.\nWindow: 200 tokens",
+            "Used: Unknown\nWindow: 200 tokens\n80 uncached input tokens; cached input unknown\nLatest response",
         ),
         (
-            reported(10_000, Some(0), None),
+            ContextUsage::Latest(reported(10_000, Some(0), None)),
             Some(200_000),
             None,
-            "10,000 tokens used\nThe model’s context window is unknown.",
+            "Used: 10,000 tokens\nWindow: Unknown\nLatest response",
         ),
         (
-            reported(0, Some(0), Some(200_000)),
+            ContextUsage::Latest(reported(0, Some(0), Some(200_000))),
             None,
             Some(0),
-            "0 of 200,000 tokens used (0%)\nReported by the latest response",
+            "Used: 0 tokens\nWindow: 200,000 tokens\nRemaining: 200,000 tokens\nLatest response",
         ),
         (
-            reported(6_000, Some(4_000), Some(200_000)),
+            ContextUsage::Latest(reported(6_000, Some(4_000), Some(200_000))),
             None,
             Some(5),
-            "10,000 of 200,000 tokens used (5%)\nLatest response · 190,000 remaining\nCache hit rate 40%",
+            "Used: 10,000 tokens\nWindow: 200,000 tokens\nRemaining: 190,000 tokens\nCache hit rate: 40%\nLatest response",
         ),
         (
-            reported(300_000, Some(0), Some(200_000)),
+            ContextUsage::Latest(reported(300_000, Some(0), Some(200_000))),
             None,
             Some(100),
-            "300,000 of 200,000 tokens used (100%)\nCompact soon to keep room for replies",
+            "Used: 300,000 tokens\nWindow: 200,000 tokens\nRemaining: 0 tokens\nLatest response\nCompact soon to keep room for replies",
         ),
     ] {
         let presentation = context_usage_presentation(state, catalog);
-        assert_eq!(presentation.percent, percent, "{tooltip}");
-        assert_eq!(presentation.tooltip, tooltip);
+        assert_eq!(presentation.percent, percent, "{detail}");
+        assert_eq!(presentation.detail, detail);
     }
+}
+
+#[test]
+fn previous_reading_is_labeled_without_changing_usage() {
+    let presentation = context_usage_presentation(
+        ContextUsage::Previous(reported(10, Some(0), Some(100))),
+        None,
+    );
+    assert_eq!(presentation.percent, Some(10));
+    assert!(presentation.detail.ends_with("Previous reading"));
 }

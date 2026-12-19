@@ -394,7 +394,9 @@ impl SeatView {
             }
             ComposerEvent::ModelChanged(target) => {
                 self.clear_effort_retry(window, cx);
-                self.context_usage = hull_runtime::ContextUsageState::Unknown;
+                self.transcript
+                    .update(cx, |transcript, cx| transcript.clear_context_usage(cx));
+                self.context_usage = crate::transcript::ContextUsage::Unknown;
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }

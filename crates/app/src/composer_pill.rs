@@ -224,7 +224,7 @@ pub(crate) struct ComposerStatus {
     pub host_unavailable: bool,
     pub progress: Option<String>,
     pub sending: bool,
-    pub context_usage: Option<hull_runtime::ContextUsageState>,
+    pub context_usage: Option<crate::transcript::ContextUsage>,
     /// The selected model's catalog limit while response usage is unknown.
     pub context_window_tokens: Option<u32>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,

@@ -93,11 +93,10 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 cx,
             )
             .unwrap();
-            assert!(
-                view.rows
-                    .iter()
-                    .any(|row| row.message().id() == answer.id())
-            );
+            assert!(view.rows.iter().any(|row| {
+                row.message()
+                    .is_some_and(|message| message.id() == answer.id())
+            }));
         })
     });
     window.update(|window, cx| {
@@ -109,13 +108,10 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 .is_some_and(|label| label.contains("Internal system prompt")
                     || label.contains("from System")))
         );
-        assert!(
-            !view
-                .read(cx)
-                .rows
-                .iter()
-                .any(|row| row.message().id() == system.id())
-        );
+        assert!(!view.read(cx).rows.iter().any(|row| {
+            row.message()
+                .is_some_and(|message| message.id() == system.id())
+        }));
     });
 }
 
@@ -206,10 +202,10 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            let mut loaded = super::super::LoadedTranscriptRun::new(
+            view.insert_loaded_run(
                 hull_runtime::SeatTranscriptRun {
                     run,
-                    state: None,
+                    state: Some(hull_core::RunState::Failed),
                     error: None,
                     task: None,
                     user_messages: vec![],
@@ -217,12 +213,13 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                     fresh_start: None,
                 },
                 0,
+                cx,
             );
+            let loaded = &mut view.loaded_runs[0];
             let second = TranscriptCursor::new(None, run, Some(1), 200);
             loaded.pages = vec![None, Some(second)];
             loaded.resident = 1..2;
             loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
-            view.loaded_runs.push(loaded);
             let page = |blocks: Vec<(u64, Message)>, next_cursor| hull_core::TranscriptPage {
                 project: None,
                 run,
@@ -257,10 +254,17 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                 .unwrap();
             assert_eq!(
                 (view.rows.len(), view.loaded_runs[0].resident.clone()),
-                (120, 0..2)
+                (121, 0..2)
             );
             view.drop_far_pages(0, cx);
             assert_eq!(view.loaded_runs[0].resident, 1..2);
+            assert_eq!(
+                view.rows
+                    .iter()
+                    .filter(|row| matches!(row.kind, TranscriptRowKind::TerminalNotice))
+                    .count(),
+                1
+            );
         });
     });
 }
@@ -336,7 +340,7 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
         );
         assert!(
             view.rows.last().is_some_and(|row| matches!(
-                row.message().content(),
+                row.message().unwrap().content(),
                 [hull_core::ContentBlock::Text { text }] if text == "end of reply"
             )),
             "the latest message stays loaded"
@@ -426,12 +430,12 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
         .condition(&view, |view, _| view.error.is_some())
         .await;
     window.update(|_, cx| {
-        assert!(
-            view.read(cx)
-                .rows
-                .iter()
-                .any(|row| row.run == run && row.message().role() == Role::User)
-        );
+        assert!(view.read(cx).rows.iter().any(|row| {
+            row.run == run
+                && row
+                    .message()
+                    .is_some_and(|message| message.role() == Role::User)
+        }));
     });
     drop(guards);
     let mut focused = false;
@@ -514,7 +518,10 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
             view.read(cx)
                 .rows
                 .iter()
-                .filter(|row| row.run == run && row.message().role() == Role::User)
+                .filter(|row| row.run == run
+                    && row
+                        .message()
+                        .is_some_and(|message| message.role() == Role::User))
                 .count(),
             1
         );
@@ -670,7 +677,10 @@ async fn held_descriptor_read_reloads_new_run(
         window
             .condition(&view, |view, _| {
                 view.rows.iter().any(|row| {
-                    row.run == prior_run && message_text(row.message()).contains("earlier result")
+                    row.run == prior_run
+                        && row
+                            .message()
+                            .is_some_and(|message| message_text(message).contains("earlier result"))
                 })
             })
             .await;
@@ -698,7 +708,9 @@ async fn held_descriptor_read_reloads_new_run(
                 view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
                     && view.rows.iter().any(|row| {
                         row.run == prior_run
-                            && message_text(row.message()).contains("earlier result")
+                            && row.message().is_some_and(|message| {
+                                message_text(message).contains("earlier result")
+                            })
                     })
             })
             .await;
@@ -758,14 +770,22 @@ async fn held_descriptor_read_reloads_new_run(
                     })
                     && view.rows.iter().any(|row| {
                         row.run == prior_run
-                            && message_text(row.message()).contains("earlier result")
+                            && row.message().is_some_and(|message| {
+                                message_text(message).contains("earlier result")
+                            })
                     })
                     && view.rows.iter().any(|row| {
-                        row.run == run && message_text(row.message()).contains("late result")
+                        row.run == run
+                            && row.message().is_some_and(|message| {
+                                message_text(message).contains("late result")
+                            })
                     })
             } else {
                 view.rows.iter().any(|row| {
-                    row.run == run && message_text(row.message()).contains("late result")
+                    row.run == run
+                        && row
+                            .message()
+                            .is_some_and(|message| message_text(message).contains("late result"))
                 })
             }
     });
@@ -842,7 +862,10 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
         let view = view.read(cx);
         assert_eq!(view.target, hull);
         assert!(view.rows.iter().all(|row| row.run == run));
-        assert_eq!(message_text(view.rows[0].message()), "Hull's conversation");
+        assert_eq!(
+            message_text(view.rows[0].message().unwrap()),
+            "Hull's conversation"
+        );
     });
 }
 
@@ -929,7 +952,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let (_executor, host) = open_seeded_host_history(root.path());
-    let ids: [RunId; 4] = std::array::from_fn(|_| RunId::new());
+    let ids: [RunId; 7] = std::array::from_fn(|_| RunId::new());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -979,11 +1002,13 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 )
                 .unwrap();
             }
+            let ended =
+                "The provider connection ended before it sent output. Try again in a moment.";
             view.insert_loaded_run(
                 hull_runtime::SeatTranscriptRun {
                     run: ids[3],
                     state: Some(RunState::Failed),
-                    error: Some("The provider connection ended before it sent output. Try again in a moment.".into()),
+                    error: Some(ended.into()),
                     task: None,
                     user_messages: Vec::new(),
                     started_at: hull_core::Timestamp::now(),
@@ -992,22 +1017,71 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 3,
                 cx,
             );
+            let ended_runs = [
+                (4, RunState::Cancelled),
+                (5, RunState::Interrupted),
+                (6, RunState::Failed),
+            ];
+            for (index, state) in ended_runs {
+                let run = ids[index];
+                view.insert_loaded_run(
+                    hull_runtime::SeatTranscriptRun {
+                        run,
+                        state: Some(state),
+                        error: None,
+                        task: None,
+                        user_messages: Vec::new(),
+                        started_at: hull_core::Timestamp::now(),
+                        fresh_start: None,
+                    },
+                    index,
+                    cx,
+                );
+                if index == 6 {
+                    let hook = TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::from_text(Role::HookNote, "hook"),
+                        committed_at: None,
+                    };
+                    view.accept_content_page(
+                        run,
+                        None,
+                        hull_core::TranscriptPage {
+                            project: None,
+                            run,
+                            high_water_sequence: Some(1),
+                            blocks: vec![hook],
+                            fragment: None,
+                            next_cursor: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                }
+            }
+            // Reloading the same run after it leaves memory keeps one run-owned notice.
+            let metadata = view
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == ids[3])
+                .unwrap()
+                .metadata
+                .clone();
+            view.remove_run(ids[3]);
+            view.insert_loaded_run(metadata, 3, cx);
         })
     });
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
-        // The empty failed run was loaded as the oldest.
-        assert_eq!(
-            actual,
-            [ids[3], ids[0], ids[1], ids[2]],
-            "older messages precede newer messages"
-        );
+        for run in ids {
+            assert_eq!(view.read(cx).rows.iter().filter(|row| row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice)).count(), 1);
+            assert!(actual.contains(&run));
+        }
         let messages: Vec<_> = view
             .read(cx)
             .rows
             .iter()
-            .skip(1)
-            .map(|row| message_text(row.message()))
+            .filter_map(|row| row.message().filter(|message| message.role() == Role::Assistant).map(message_text))
             .collect();
         assert_eq!(
             messages,
@@ -1041,6 +1115,77 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                     .label()
                     .is_some_and(|label| label == "Response interrupted.")),
             "interrupted runs remain visible"
+        );
+    });
+}
+
+#[gpui::test]
+async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppContext) {
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution, testing::ScriptedProvider,
+    };
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let run = RunId::new();
+    executor.block_on(async {
+        let provider =
+            ScriptedProvider::new(vec![vec![Err(hull_runtime::ProviderError::InvalidRequest)]]);
+        let runtime = crate::runtime_data::test_support::scripted_host_runtime(
+            root.path(),
+            std::sync::Arc::new(provider),
+        )
+        .await;
+        let handle = runtime
+            .send_to_seat_with_cancellation(
+                DeliverSeatMessageInput {
+                    seat: runtime.hull_seat_id(),
+                    message: Message::from_text(Role::User, "Fail this run"),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: RouteId::from("host-wake-test"),
+                        max_output_tokens: None,
+                    },
+                },
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(handle.completion.await.unwrap().is_err());
+        assert_eq!(
+            runtime.run_record(None, run).await.unwrap().unwrap().state,
+            hull_core::RunState::Failed
+        );
+    });
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime,
+        executor.handle().clone(),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .rows
+                .iter()
+                .filter(
+                    |row| row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice)
+                )
+                .count(),
+            1
         );
     });
 }
@@ -1196,10 +1341,10 @@ fn assert_one_transcript_message(
     let rows: Vec<_> = view
         .rows
         .iter()
-        .filter(|row| row.run == run && row.message().id() == message)
+        .filter(|row| row.run == run && row.message().is_some_and(|value| value.id() == message))
         .collect();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].message(), expected);
+    assert_eq!(rows[0].message(), Some(expected));
 }
 
 fn assert_transcript_order(view: &TranscriptView, run: RunId, ids: [MessageId; 3]) {
@@ -1207,7 +1352,7 @@ fn assert_transcript_order(view: &TranscriptView, run: RunId, ids: [MessageId; 3
         .rows
         .iter()
         .filter(|row| row.run == run)
-        .map(|row| row.message().id())
+        .filter_map(|row| row.message().map(Message::id))
         .collect();
     let before = positions
         .iter()
@@ -1259,7 +1404,10 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
             assert_eq!(view.loaded_runs[0].next_cursor, Some(before_cursor));
             assert_eq!(view.loaded_runs[0].next_page(), Some(continuation));
             assert!(view.fragment_progress().is_some());
-            assert!(!view.rows.iter().any(|row| row.message().id() == large.id()));
+            assert!(!view.rows.iter().any(|row| {
+                row.message()
+                    .is_some_and(|message| message.id() == large.id())
+            }));
             assert!(
                 view.page_label()
                     .is_some_and(|label| label.contains("memory proportional"))
@@ -1290,7 +1438,7 @@ fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
             assert_eq!(error, "This transcript message is incomplete or invalid and remains hidden. Retry to reload it.");
             assert_eq!(view.loaded_runs[0].next_page(), Some(cursor));
             assert_eq!(view.fragment_progress().map(|(offset, _)| offset), cursor.fragment().map(|fragment| fragment.offset));
-            assert!(view.rows.iter().all(|row| row.message().id() != large.id()));
+            assert!(view.rows.iter().all(|row| row.message().is_none_or(|message| message.id() != large.id())));
         }
     }));
 }
@@ -1337,7 +1485,11 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.target, alternate);
-        assert!(view.rows.iter().all(|row| row.message().id() != message));
+        assert!(
+            view.rows
+                .iter()
+                .all(|row| row.message().is_none_or(|value| value.id() != message))
+        );
         assert!(view.fragment_progress().is_none());
     });
 }

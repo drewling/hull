@@ -203,7 +203,7 @@ pub(crate) struct SeatView {
     terminal: Option<terminal::TerminalPanel>,
     terminal_task: Option<Task<()>>,
     _transcript_subscription: Subscription,
-    context_usage: hull_runtime::ContextUsageState,
+    context_usage: crate::transcript::ContextUsage,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     todo_subscription: Option<Subscription>,
     todo_open: bool,
@@ -916,7 +916,7 @@ impl SeatView {
             self.clear_effort_retry(window, cx);
             self.target = target;
             self.refresh_queued_messages(cx);
-            self.context_usage = hull_runtime::ContextUsageState::Unknown;
+            self.context_usage = self.transcript.read(cx).context_usage();
             self.message_task = None;
             self.attachment_task = None;
             self.command_task = None;
@@ -1133,19 +1133,6 @@ impl SeatView {
                 }
             }
         }));
-    }
-
-    pub(crate) fn is_history_settled(&self, cx: &gpui::App) -> bool {
-        self.transcript.read(cx).is_history_settled()
-    }
-
-    /// Passes `from`'s open file viewer to the view replacing it, which draws it shutting.
-    pub(crate) fn hand_file_viewer(from: &Entity<Self>, to: &Entity<Self>, cx: &mut gpui::App) {
-        let (from, to) = (
-            from.read(cx).file_preview.clone(),
-            to.read(cx).file_preview.clone(),
-        );
-        from.update(cx, |from, cx| to.update(cx, |to, _| from.hand_over(to)));
     }
 
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {

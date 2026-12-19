@@ -142,6 +142,47 @@ pub(super) fn remove_claimed_triage(
     Ok(transaction.execute("DELETE FROM pending_messages WHERE id=?1", [id.to_string()])? == 1)
 }
 
+/// The first assignment in a revision chain with its mission and slice. Every revision names
+/// that assignment, and only the seat that sent it can revise it.
+fn revision_chain(
+    transaction: &Transaction<'_>,
+    revises: TaskId,
+    project: ProjectId,
+    requester: SeatId,
+) -> Result<
+    (
+        String,
+        Option<hull_core::MissionId>,
+        Option<hull_core::SliceId>,
+    ),
+    StoreError,
+> {
+    let (root, mission, slice) = transaction
+        .query_row(
+            "SELECT COALESCE(revision_root,id), mission_id, slice_id FROM tasks
+              WHERE id=?1 AND project_id=?2 AND requester_seat=?3",
+            params![
+                revises.to_string(),
+                project.to_string(),
+                requester.to_string()
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))?;
+    Ok((
+        root,
+        mission.as_deref().map(parse_id).transpose()?,
+        slice.as_deref().map(parse_id).transpose()?,
+    ))
+}
+
 pub(super) fn framed_pending_text(
     transaction: &rusqlite::Transaction<'_>,
     pending: &PendingMessage,
@@ -634,25 +675,32 @@ impl Store {
                         crate::WorkErrorKind::InvalidExecutionInput,
                     ));
                 }
-                // Every revision names the chain's first assignment, which this seat sent.
-                let revision_root = revises
+                let revision = revises
                     .map(|revises| {
-                        transaction
-                            .query_row(
-                                "SELECT COALESCE(revision_root,id) FROM tasks
-                                  WHERE id=?1 AND project_id=?2 AND requester_seat=?3",
-                                params![
-                                    revises.to_string(),
-                                    work.scope.project().to_string(),
-                                    message.from_seat.to_string()
-                                ],
-                                |row| row.get::<_, String>(0),
-                            )
-                            .optional()?
-                            .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
+                        revision_chain(
+                            &transaction,
+                            revises,
+                            work.scope.project(),
+                            message.from_seat,
+                        )
                     })
                     .transpose()?;
-                persist_create_work(&transaction, work)?;
+                let mut work = std::borrow::Cow::Borrowed(work);
+                let revision_root = if let Some((root, mission, slice)) = revision {
+                    if work.scope.mission().is_some_and(|id| Some(id) != mission)
+                        || work.scope.slice().is_some_and(|id| Some(id) != slice)
+                    {
+                        return Err(StoreError::Work(crate::WorkErrorKind::RevisionScope));
+                    }
+                    work.to_mut().scope =
+                        hull_core::Scope::new(work.scope.project(), mission, slice).map_err(
+                            |_| StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput),
+                        )?;
+                    Some(root)
+                } else {
+                    None
+                };
+                persist_create_work(&transaction, &work)?;
                 // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,

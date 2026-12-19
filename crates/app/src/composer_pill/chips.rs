@@ -1,5 +1,7 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
+use crate::components::{
+    ActionSize, ActionVariant, MenuStyle as _, action_button, inset_focus_control,
+};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -103,9 +105,10 @@ impl Composer {
     }
 
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = self.status.context_usage?;
-        let presentation =
-            super::status::context_usage_presentation(state, self.status.context_window_tokens);
+        let presentation = super::status::context_usage_presentation(
+            self.status.context_usage?,
+            self.status.context_window_tokens,
+        );
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let color = match presentation.percent {
@@ -117,13 +120,13 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.tooltip.replace('\n', " · ");
+        let detail = presentation.detail;
+        let accessibility_label = detail.replace('\n', " · ");
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
             .accessibility_id(id.clone())
             .accessibility_label(accessibility_label)
-            .tooltip(presentation.tooltip)
             .small()
             .rounded(px(CONTROL_RADIUS))
             .tab_stop(false)
@@ -155,13 +158,37 @@ impl Composer {
                     .when(!narrow, |row| row.child(percent)),
             )
             .into_any_element();
-        Some(
-            Self::focusable_control(
+        let trigger = div()
+            .debug_selector(|| "context-usage-trigger".to_owned())
+            .child(Self::focusable_control(
                 crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
                 &listener,
-            )
-            .into_any_element(),
-        )
+            ));
+        let max_width = window.bounds().size.width.min(px(296.)) - px(16.);
+        let heading = match presentation.percent {
+            Some(percent) => format!("Context usage · {percent}%"),
+            None => "Context usage".to_owned(),
+        };
+        let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
+            .anchor(gpui::Anchor::BottomRight)
+            .open_delay(std::time::Duration::ZERO)
+            .close_delay(std::time::Duration::from_millis(150))
+            .open_on_focus(&self.focus.context_usage)
+            .trigger(trigger)
+            .content(move |_, _, cx| {
+                let theme = cx.hull_theme();
+                div()
+                    .debug_selector(|| "context-usage-details".to_owned())
+                    .id(format!("{id}.details"))
+                    .menu_surface_style(cx)
+                    .p(px(spacing::COMPACT))
+                    .max_w(max_width)
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text)
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
+                    .child(detail)
+            });
+        Some(card.into_any_element())
     }
 
     pub(super) fn toolbar(

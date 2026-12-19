@@ -204,6 +204,43 @@ fn hook_transcript_text(messages: &[Message]) -> String {
 }
 
 #[tokio::test]
+async fn empty_hook_events_do_not_write_completion_rows() {
+    for config in [
+        None,
+        Some(
+            r#"{"hooks":{"SessionStart":[{"matcher":"never", "hooks":[{"type":"command","command":"true"}]}]}}"#,
+        ),
+        Some("{"),
+    ] {
+        let (root, project_root, user_data_dir) = hook_roots();
+        if let Some(config) = config {
+            fs::write(user_data_dir.join("hooks.json"), config).unwrap();
+        }
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
+        let runtime =
+            test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider).await;
+        let (project, seat, task, run) =
+            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        create_project_and_task(&runtime, project, seat, task).await;
+        run_task(&runtime, run, project, task, seat, "answer", 64)
+            .await
+            .unwrap();
+        let transcript = runtime.load_transcript_history(run).await.unwrap();
+        let text = hook_transcript_text(&transcript);
+        assert!(!text.contains("SessionStart: completed"), "{text}");
+        assert!(!text.contains("UserPromptSubmit: accepted"), "{text}");
+        if config == Some("{") {
+            assert!(
+                transcript
+                    .iter()
+                    .any(|message| message.role() == Role::HookNote)
+            );
+        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript() {
     let (root, project_root, user_data_dir) = hook_roots();
     let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}'"#;

@@ -146,7 +146,9 @@ impl TranscriptView {
             &self.rows
         };
         for (row_index, row) in rows.iter().enumerate() {
-            let message = row.message();
+            let Some(message) = row.message() else {
+                continue;
+            };
             if !matches!(
                 message.role(),
                 hull_core::Role::User | hull_core::Role::Assistant

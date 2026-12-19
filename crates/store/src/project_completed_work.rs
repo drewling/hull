@@ -524,7 +524,9 @@ mod tests {
         store.accept_task(original, Actor::User).unwrap();
         let independent = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
         next_revision.set(Some(original));
+        lead_scope.set(Scope::of_project(project));
         let update = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
+        lead_scope.set(list);
         store
             .with_connection(|connection| {
                 connection.execute(

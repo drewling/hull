@@ -12,7 +12,8 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             {"matcher": "manual", "hooks": [{"type": "command", "command": "touch manual-ran"}]},
             {"matcher": "auto", "hooks": [
                 {"type": "command", "command": "cat > hook-input; printf x >> hook-count; printf '{}' > hooks.json; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreCompact\",\"additionalContext\":\"PRESERVE_HOOK_GUIDANCE\"}}'"},
-                {"type": "command", "command": "exit 2"}
+                {"type": "command", "command": "exit 2"},
+                {"type": "command", "command": "kill -TERM $$"}
             ]}
         ]}
     })).unwrap()).unwrap();
@@ -79,7 +80,8 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             })
     }));
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
-    assert!(audit.contains("PreCompact hook failed (exit Some(2))"));
+    assert!(audit.contains("PreCompact hook failed (exit 2)"));
+    assert!(audit.contains("PreCompact hook failed (terminated by signal)"));
     {
         let requests = observed.lock().unwrap();
         let summary_request = serde_json::to_string(&requests[1]).unwrap();
@@ -87,9 +89,9 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
         assert!(summary_request.contains("PRESERVE_HOOK_GUIDANCE"));
         assert!(!continuation_request.contains("PRESERVE_HOOK_GUIDANCE"));
         assert!(!summary_request.contains("hook_note"));
-        assert!(!summary_request.contains("PreCompact hook failed (exit Some(2))"));
+        assert!(!summary_request.contains("PreCompact hook failed (exit 2)"));
         assert!(!continuation_request.contains("hook_note"));
-        assert!(!continuation_request.contains("PreCompact hook failed (exit Some(2))"));
+        assert!(!continuation_request.contains("PreCompact hook failed (exit 2)"));
     }
     let projected = crate::generation_activation::transcript_without_builtin_prompt(&history)
         .into_iter()

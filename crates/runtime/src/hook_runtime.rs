@@ -1,4 +1,4 @@
-use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
     AttemptId, CancellationToken, ContentBlock, Message, MessageId, PathBuf, PreToolUseSpec,
     ProjectId, ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
@@ -24,20 +24,19 @@ struct PreparedHookInvocation {
 
 fn hook_failure_detail(
     handler: &hooks::HookHandler,
-    outcome: &ToolOutcome,
+    result: &hooks::HookResult,
     parse_error: &str,
 ) -> String {
-    let status = match outcome {
-        ToolOutcome::Error { code, message } => message
-            .lines()
-            .find_map(|line| line.strip_prefix("exit_status: "))
-            .map_or_else(
-                || code.as_str().to_owned(),
-                |status| format!("exit {status}"),
-            ),
-        ToolOutcome::Success { .. } => "exit 0".to_owned(),
-        ToolOutcome::Denied { .. } => "denied".to_owned(),
-        ToolOutcome::Cancelled => "cancelled".to_owned(),
+    let outcome = &result.outcome;
+    let status = match (&result.output, outcome) {
+        (Some(output), _) => output.exit_code.map_or_else(
+            || "terminated by signal".to_owned(),
+            |code| format!("exit {code}"),
+        ),
+        (_, ToolOutcome::Error { code, .. }) => code.clone(),
+        (_, ToolOutcome::Success { .. }) => "exit 0".to_owned(),
+        (_, ToolOutcome::Denied { .. }) => "denied".to_owned(),
+        (_, ToolOutcome::Cancelled) => "cancelled".to_owned(),
     };
     if matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_timeout") {
         let detail = format!(
@@ -117,8 +116,15 @@ impl Runtime {
         let paths = self
             .hook_paths_for_project(project)
             .ok_or(RuntimeError::ProjectRootChanged)?;
-        self.blocking_call(move || Ok(hooks::project_hooks(&paths)))
-            .await
+        let cache = self.inner.hook_config_cache.clone();
+        self.blocking_call(move || {
+            let config = cache
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .load(&paths);
+            Ok(hooks::project_hooks(&paths, config))
+        })
+        .await
     }
 
     async fn load_hook_config(
@@ -127,6 +133,7 @@ impl Runtime {
         cancellation: CancellationToken,
     ) -> Result<hooks::HookConfig, RuntimeError> {
         let paths = paths.clone();
+        let cache = self.inner.hook_config_cache.clone();
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
@@ -134,7 +141,7 @@ impl Runtime {
                 if let hooks::HookScope::Project { root } = &paths.scope {
                     hull_store::validate_project_root(root).map_err(|_| RuntimeError::ProjectRootChanged)?;
                 }
-                Ok(hooks::load_hook_config(&paths))
+                Ok(cache.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?.load(&paths))
             }) => config,
         }
     }
@@ -299,7 +306,7 @@ impl Runtime {
         &self,
         spec: HookExecutionSpec<'_>,
         cancellation: CancellationToken,
-    ) -> Result<(Vec<Message>, ToolOutcome), RuntimeError> {
+    ) -> Result<(Vec<Message>, hooks::HookResult), RuntimeError> {
         let (messages, outcome, ()) = self
             .execute_hook_handler_with_output(spec, cancellation, |_| ())
             .await?;
@@ -311,9 +318,9 @@ impl Runtime {
         spec: HookExecutionSpec<'_>,
         cancellation: CancellationToken,
         before_redaction: F,
-    ) -> Result<(Vec<Message>, ToolOutcome, Output), RuntimeError>
+    ) -> Result<(Vec<Message>, hooks::HookResult, Output), RuntimeError>
     where
-        F: FnOnce(&ToolOutcome) -> Output + Send,
+        F: FnOnce(&hooks::HookResult) -> Output + Send,
         Output: Send,
     {
         let HookExecutionSpec {
@@ -351,7 +358,7 @@ impl Runtime {
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
         let max_input_bytes = invocation.stdin.len();
-        let outcome = run_bounded_process_with_output(
+        let (outcome, output) = run_bounded_process(
             ProcessRunConfig {
                 authority,
                 root: paths.cwd().to_path_buf(),
@@ -362,20 +369,26 @@ impl Runtime {
                 environment,
                 max_input_bytes,
                 max_output_bytes: 64 * 1024,
-                capture_error_output: true,
             },
             context,
             cancellation,
             None,
         )
         .await;
+        let mut outcome = hooks::HookResult { outcome, output };
         let parsed_output = before_redaction(&outcome);
-        let outcome = hooks::redact_hook_outcome(outcome);
+        if let Some(output) = &mut outcome.output {
+            let text = format!("stdout:\n{}\nstderr:\n{}", output.stdout, output.stderr);
+            if hooks::redact_sensitive_text(&text) != text {
+                output.stdout = "[redacted sensitive hook output]".into();
+            }
+            output.stderr.clear();
+        }
         tracing::info!(
-            outcome = tool_outcome_class(&outcome),
+            outcome = tool_outcome_class(&outcome.outcome),
             "hook handler finished"
         );
-        let detail = if matches!(&outcome, ToolOutcome::Success { .. }) {
+        let detail = if matches!(&outcome.outcome, ToolOutcome::Success { .. }) {
             "completed".to_owned()
         } else {
             hook_failure_detail(handler, &outcome, "hook process did not exit successfully")
