@@ -126,6 +126,12 @@ impl Runtime {
         {
             return Err(hull_providers::ProviderError::Cancelled.into());
         }
+        // A saved message keeps the context it was saved with; one from before contexts has none.
+        if pending_message.is_none()
+            && let Some(context) = self.message_path_context(project, input.seat).await
+        {
+            input.message = input.message.with_path_context(context);
+        }
         self.deliver_seat_message_inner(input, pending_message, cancellation)
             .await
     }

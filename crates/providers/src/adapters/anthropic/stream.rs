@@ -1,5 +1,5 @@
 use crate::adapters::Secret;
-use crate::adapters::shared::WireToolNames;
+use crate::adapters::shared::{self, WireToolNames};
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -25,6 +25,7 @@ pub(super) struct AnthropicStreamState {
     tool_names: WireToolNames,
     stop_reason: Option<&'static str>,
     stop_seen: bool,
+    activity_seen: bool,
     http_status: u16,
     max_output_tokens: u32,
     /// The request credential, so an error event that echoes it is dropped.
@@ -58,6 +59,7 @@ impl AnthropicStreamState {
             max_output_tokens,
             stop_reason: None,
             stop_seen: false,
+            activity_seen: false,
             http_status,
             secret,
             usage: TokenUsage::default(),
@@ -78,6 +80,7 @@ impl AnthropicStreamState {
                 return Some((Err(ProviderError::Cancelled), self));
             }
             if let Some(event) = self.pending.pop_front() {
+                self.activity_seen |= shared::is_answer_activity(&event);
                 return Some((event, self));
             }
             if self.done {
@@ -94,7 +97,10 @@ impl AnthropicStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.stop_seen || !self.tools.is_empty() {
-                        self.pending.push_back(Err(ProviderError::Protocol));
+                        self.pending.push_back(Err(shared::unfinished_stream_error(
+                            !self.tools.is_empty(),
+                            self.activity_seen,
+                        )));
                     }
                 }
                 Err(error) => {

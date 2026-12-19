@@ -330,6 +330,8 @@ pub enum ProviderError {
     RateLimited { retry_after: Option<Duration> },
     #[error("The provider could not complete the request. Try again in a moment.")]
     Transient,
+    #[error("The provider is temporarily unavailable. Try again in {} seconds.", .retry_after.as_secs().max(1))]
+    ServiceUnavailable { retry_after: Duration },
     #[error(
         "The provider connection ended {}. Try again in a moment.",
         if *after_activity { "before the response was complete" } else { "before it sent output" }
@@ -611,7 +613,9 @@ impl ProviderError {
             Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
             Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
-            Self::Transient | Self::StreamEnded { .. } => FailureKind::Transient,
+            Self::Transient | Self::ServiceUnavailable { .. } | Self::StreamEnded { .. } => {
+                FailureKind::Transient
+            }
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {

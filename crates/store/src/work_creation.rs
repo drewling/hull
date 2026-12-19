@@ -54,6 +54,9 @@ fn first_task_input(
             if let Some(display) = messages[0].display_text() {
                 message = message.with_display_text(display.to_owned());
             }
+            if let Some(context) = messages[0].path_context() {
+                message = message.with_path_context(context.clone());
+            }
             task_input_json(&[message])
         }
         Some(brief) => task_input_json(

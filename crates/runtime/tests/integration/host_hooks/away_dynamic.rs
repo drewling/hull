@@ -150,7 +150,7 @@ async fn assert_post_hook_keeps_question_manually_answerable(command: &str) {
     std::fs::write(
         root.path().join("hooks.json"),
         serde_json::to_vec(&json!({
-            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":command}]}]}
+            "hooks": {"PostToolUse": [{"matcher":"project.*", "hooks":[{"type":"command", "command":command}]}]}
         }))
         .unwrap(),
     )

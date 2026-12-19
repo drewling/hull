@@ -535,6 +535,20 @@ async fn a_declared_result_appears_while_other_work_is_still_open() {
         panic!("expected one card, got {:?}", page.items)
     };
     assert_eq!(item.task, task);
+    let origin = item
+        .path_context
+        .as_ref()
+        .expect("delivery has its originating folder");
+    assert_eq!(
+        origin.working_directory,
+        data.path().canonicalize().unwrap()
+    );
+    assert_eq!(
+        origin
+            .folders
+            .resolve(&origin.working_directory, std::path::Path::new("report.md")),
+        data.path().canonicalize().unwrap().join("report.md")
+    );
     assert_eq!(item.scope, hull_core::Scope::of_project(project));
     let other = hull_core::Scope::new(project, Some(hull_core::MissionId::new()), None).unwrap();
     assert!(

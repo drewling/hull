@@ -1,7 +1,12 @@
 //! Images in chat: a small copy in the message and the full image in a lightbox. Covers images
 //! sent with a message and local files an assistant shows with Markdown `![](path)`.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
     App, AppContext as _, Context, Entity, Image, ImageFormat, ImageSource,
@@ -9,7 +14,7 @@ use gpui::{
     Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
-use hull_core::{ArtifactRef, ContentBlock, Message, MessageId, Role};
+use hull_core::{ArtifactRef, Message, MessageId, Role};
 
 use super::TranscriptView;
 use crate::{dialogs::WindowDialogExt as _, theme::ActiveHullTheme as _};
@@ -36,8 +41,8 @@ pub(super) enum Thumbnail {
 #[derive(Clone)]
 enum ImageOrigin {
     Sent(MessageId, ArtifactRef),
-    /// A local path an assistant wrote, as it appears in the message, under its cache key.
-    Shown(SharedString, String),
+    /// A local image file a Markdown image names, under its cache key.
+    Shown(SharedString, PathBuf),
 }
 
 impl ImageOrigin {
@@ -80,21 +85,15 @@ impl TranscriptView {
                 })
             })
             .collect();
-        // ponytail: a substring scan per cached Markdown image, only when rows change.
-        let texts: Vec<&str> = self
+        let loaded: HashSet<String> = self
             .rows
             .iter()
-            .flat_map(|row| row.message().content())
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .chain([self.provisional_text.as_str()])
+            .map(|row| row.message().id().to_string())
             .collect();
-        let prefix = self.shown_key("");
-        let shown = |key: &SharedString| {
-            key.strip_prefix(prefix.as_ref())
-                .is_some_and(|url| texts.iter().any(|text| text.contains(url)))
+        let shown = |key: &SharedString| match key.split_once('/') {
+            Some((LIVE, url)) => self.provisional_text.contains(url),
+            Some((message, _)) => loaded.contains(message),
+            None => false,
         };
         let stale: Vec<SharedString> = self
             .message_images
@@ -109,7 +108,6 @@ impl TranscriptView {
                 cx.drop_image(image, None);
             }
         }
-        drop(texts);
         for origin in sent.into_values() {
             self.load_thumbnail(origin, cx);
         }
@@ -145,11 +143,6 @@ impl TranscriptView {
         .detach();
     }
 
-    /// A Markdown image's cache key: the same path means a different file in another seat.
-    fn shown_key(&self, url: &str) -> SharedString {
-        format!("{}/{url}", self.target.seat).into()
-    }
-
     /// Reads an image's saved bytes, or the local file a Markdown image names.
     fn image_bytes(
         &self,
@@ -163,12 +156,7 @@ impl TranscriptView {
         async move {
             match origin {
                 ImageOrigin::Sent(message, artifact) => data.message_image(message, artifact).await,
-                ImageOrigin::Shown(_, url) => {
-                    let Some(super::links::OpenLink::File(path, _)) =
-                        super::links::resolve_link(&url, None)
-                    else {
-                        return Err("This image is not a local file.".to_owned());
-                    };
+                ImageOrigin::Shown(_, path) => {
                     // Larger local files show their alt text and are not read.
                     data.seat_image_file(seat, path, hull_runtime::MAX_IMAGE_BYTES as u64)
                         .await
@@ -383,32 +371,46 @@ pub(super) fn render_message_images(
     any.then_some(row)
 }
 
-/// The source for a Markdown image in assistant text: a local file's thumbnail, loaded on
-/// first draw. Remote and unreadable images draw nothing.
-pub(super) fn markdown_image(
-    weak: gpui::WeakEntity<TranscriptView>,
-) -> impl Fn(&gpui::SharedUri) -> ImageSource + 'static {
-    move |url| {
-        let url = url.to_string();
-        let local = matches!(
-            super::links::resolve_link(&url, None),
-            Some(super::links::OpenLink::File(path, _)) if path
+/// The cache key for the reply still arriving, in place of a message id.
+const LIVE: &str = "live";
+
+/// A Markdown image as the message that shows it names it: its cache key and the local image file
+/// it leads to. Remote images, other files and paths whose folder is unknown have no file.
+fn shown_image(message: Option<&Message>, url: &str) -> (SharedString, Option<PathBuf>) {
+    let owner = message.map_or_else(|| LIVE.to_owned(), |message| message.id().to_string());
+    let path = match super::links::resolve_link(url, None) {
+        Some(super::links::OpenLink::File(path, _))
+            if path
                 .extension()
                 .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| SHOWN_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
-        );
+                .is_some_and(|extension| {
+                    SHOWN_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+                }) =>
+        {
+            super::links::message_path(path, message.and_then(Message::path_context))
+        }
+        _ => None,
+    };
+    (format!("{owner}/{url}").into(), path)
+}
+
+/// The source for a Markdown image in a message, or in the reply still arriving when there is no
+/// message: a local file's thumbnail, loaded on first draw. Other images draw nothing.
+pub(super) fn markdown_image(
+    weak: gpui::WeakEntity<TranscriptView>,
+    message: Option<Message>,
+) -> impl Fn(&gpui::SharedUri) -> ImageSource + 'static {
+    move |url| {
+        let (key, path) = shown_image(message.as_ref(), url.as_ref());
         let weak = weak.clone();
         ImageSource::Custom(Arc::new(move |_, cx| {
-            if !local {
-                return None;
-            }
+            let path = path.clone()?;
             let view = weak.upgrade()?;
-            let key = view.read(cx).shown_key(&url);
             match view.read(cx).message_images.get(&key) {
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
                 None => {
-                    let origin = ImageOrigin::Shown(key, url.clone());
+                    let origin = ImageOrigin::Shown(key.clone(), path);
                     // Drawing cannot update the view, so the load starts after this frame.
                     cx.defer(move |cx| {
                         view.update(cx, |this, cx| this.load_thumbnail(origin, cx));
@@ -424,11 +426,12 @@ pub(super) fn markdown_image(
 /// Until then, and for remote images, the Markdown view draws it from `markdown_image`.
 pub(super) fn markdown_thumbnail(
     weak: gpui::WeakEntity<TranscriptView>,
+    message: Option<Message>,
 ) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
     move |url, alt, cx| {
         let view = weak.upgrade()?;
-        let url = url.to_string();
-        let key = view.read(cx).shown_key(&url);
+        let (key, path) = shown_image(message.as_ref(), url.as_ref());
+        let path = path?;
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
         };
@@ -438,7 +441,7 @@ pub(super) fn markdown_thumbnail(
         } else {
             format!("Open image: {}", alt.trim()).into()
         };
-        let origin = ImageOrigin::Shown(key, url);
+        let origin = ImageOrigin::Shown(key, path);
         Some(
             thumbnail_button(id, origin, (image, *size), &weak, cx)
                 .accessibility_label(label)

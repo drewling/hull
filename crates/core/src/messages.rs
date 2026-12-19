@@ -1,7 +1,7 @@
-use crate::{ArtifactRef, ContentHash, MessageId, ProviderCallId, ToolCallId};
+use crate::{ArtifactRef, ContentHash, MessageId, ProjectFolders, ProviderCallId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,6 +198,13 @@ impl ToolResult {
     }
 }
 
+/// The folders and working directory in effect when an assistant message was committed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MessagePathContext {
+    pub folders: ProjectFolders,
+    pub working_directory: PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MessageRepr", into = "MessageRepr")]
 pub struct Message {
@@ -216,6 +223,7 @@ struct MessageNotes {
     /// The readable reasoning summary the model shared before this message; never sent back.
     reasoning_summary: Option<String>,
     covered_up_to: Option<MessageId>,
+    path_context: Option<MessagePathContext>,
 }
 
 /// The stored shape of a [`Message`].
@@ -232,6 +240,8 @@ struct MessageRepr {
     reasoning_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path_context: Option<MessagePathContext>,
 }
 
 impl From<MessageRepr> for Message {
@@ -241,6 +251,7 @@ impl From<MessageRepr> for Message {
             display_text: repr.display_text,
             reasoning_summary: repr.reasoning_summary,
             covered_up_to: repr.covered_up_to,
+            path_context: repr.path_context,
         };
         Self {
             id: repr.id,
@@ -262,6 +273,7 @@ impl From<Message> for MessageRepr {
             display_text: notes.display_text,
             reasoning_summary: notes.reasoning_summary,
             covered_up_to: notes.covered_up_to,
+            path_context: notes.path_context,
         }
     }
 }
@@ -285,6 +297,17 @@ impl Message {
             role,
             vec![ContentBlock::Text { text: text.into() }],
         )
+    }
+
+    #[must_use]
+    pub fn with_path_context(mut self, context: MessagePathContext) -> Self {
+        self.notes_mut().path_context = Some(context);
+        self
+    }
+
+    #[must_use]
+    pub fn path_context(&self) -> Option<&MessagePathContext> {
+        self.notes.as_ref()?.path_context.as_ref()
     }
 
     fn notes_mut(&mut self) -> &mut MessageNotes {

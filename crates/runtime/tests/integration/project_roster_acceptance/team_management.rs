@@ -45,7 +45,7 @@ async fn team_fixture(
         ("cheap", "small"),
         ("alternate", "small"),
     ];
-    let runtime = Runtime::open_with_providers(
+    let runtime = Runtime::open_with_tools(
         root.path(),
         routes
             .iter()
@@ -64,6 +64,16 @@ async fn team_fixture(
             name: "scripted".into(),
             adapter: provider,
         }],
+        vec![ToolRegistration::project_set_working_directory(project)],
+        Some(
+            hull_runtime::capture_login_shell_environment(
+                std::path::Path::new("/bin/sh"),
+                vec![("HOME".into(), root.path().as_os_str().to_owned())],
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap(),
+        ),
     )
     .await
     .unwrap();
@@ -329,5 +339,191 @@ async fn a_fresh_start_waits_for_open_work_then_applies_once() {
             None
         ]
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn seat_briefs_follow_the_creators_working_folder() {
+    let root = TempDir::new().unwrap();
+    let extra = TempDir::new().unwrap();
+    std::fs::create_dir(root.path().join("sub")).unwrap();
+    std::fs::write(root.path().join("brief.md"), "root brief").unwrap();
+    std::fs::write(root.path().join("sub/brief.md"), "nested brief").unwrap();
+    std::fs::write(extra.path().join("brief.md"), "added brief").unwrap();
+    let (project, lead, scout) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "cwd",
+            "project.set_working_directory",
+            serde_json::json!({"path":"sub"}),
+        )]),
+        tool_calls_turn(&[
+            (
+                "nested",
+                "project.create_seat",
+                serde_json::json!({"name":"Nested", "instructions_path":"brief.md"}),
+            ),
+            (
+                "named",
+                "project.create_seat",
+                serde_json::json!({"name":"Named", "instructions_path":format!("{}/brief.md", extra.path().file_name().unwrap().to_str().unwrap())}),
+            ),
+            (
+                "unsafe",
+                "project.create_seat",
+                serde_json::json!({"name":"Unsafe", "instructions_path":"../brief.md"}),
+            ),
+        ]),
+        text_turn("done"),
+        tool_calls_turn(&[(
+            "cwd",
+            "project.set_working_directory",
+            serde_json::json!({"path":extra.path().file_name().unwrap().to_str().unwrap()}),
+        )]),
+        tool_calls_turn(&[
+            (
+                "added",
+                "project.create_seat",
+                serde_json::json!({"name":"Added", "instructions_path":"brief.md"}),
+            ),
+            (
+                "missing",
+                "project.create_seat",
+                serde_json::json!({"name":"Missing", "instructions_path":"only-root.md"}),
+            ),
+        ]),
+        text_turn("done"),
+    ]));
+    std::fs::write(root.path().join("only-root.md"), "wrong root brief").unwrap();
+    let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
+    runtime
+        .add_project_folder(project, extra.path().to_path_buf())
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        run_team_request(&runtime, project, lead, &RouteId::from("cheap")).await;
+    }
+    provider.requests(|requests| {
+        assert!(tool_errors(&requests[2]).ends_with(&[
+            None,
+            None,
+            Some("invalid_seat_command".into())
+        ]));
+        assert!(
+            tool_errors(&requests[5])
+                .ends_with(&[None, Some("seat_instructions_unavailable".into())])
+        );
+    });
+    let roster = runtime.project_roster(project, 500).await.unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    for (name, brief) in [
+        ("Nested", "nested brief"),
+        ("Named", "added brief"),
+        ("Added", "added brief"),
+    ] {
+        let seat = roster
+            .seats
+            .iter()
+            .find(|seat| seat.name == name)
+            .unwrap()
+            .id;
+        let task = TaskId::new();
+        runtime
+            .create_task_with_input(
+                project,
+                task,
+                "First task".into(),
+                seat,
+                vec![Message::from_text(Role::User, "Start")],
+            )
+            .await
+            .unwrap();
+        let input: String = database
+            .query_row(
+                "SELECT input_json FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(input.contains(brief), "{input}");
+        assert!(!input.contains("root brief"), "{input}");
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn seat_brief_is_read_from_creators_checkout() {
+    let root = TempDir::new().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    std::fs::write(root.path().join("brief.md"), "root brief").unwrap();
+    git(&["add", "brief.md"]);
+    git(&["commit", "-qm", "initial"]);
+    let (project, lead, scout) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "worktree",
+            "project.create_seat",
+            serde_json::json!({"name":"Checkout", "instructions":"create a seat", "checkout":"worktree"}),
+        )]),
+        text_turn("done"),
+        tool_calls_turn(&[(
+            "child",
+            "project.create_seat",
+            serde_json::json!({"name":"Child", "instructions_path":"brief.md"}),
+        )]),
+        text_turn("done"),
+    ]));
+    let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
+    run_team_request(&runtime, project, lead, &RouteId::from("cheap")).await;
+    let roster = runtime.project_roster(project, 500).await.unwrap();
+    let creator = roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Checkout")
+        .unwrap()
+        .id;
+    let (folders, _) = runtime.seat_folders(project, creator).await.unwrap();
+    std::fs::write(folders.root().join("brief.md"), "checkout brief").unwrap();
+    run_team_request(&runtime, project, creator, &RouteId::from("cheap")).await;
+    provider.requests(|requests| assert_eq!(tool_errors(&requests[3]), [None]));
+    let roster = runtime.project_roster(project, 500).await.unwrap();
+    let child = roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Child")
+        .unwrap()
+        .id;
+    let task = TaskId::new();
+    runtime
+        .create_task_with_input(
+            project,
+            task,
+            "First task".into(),
+            child,
+            vec![Message::from_text(Role::User, "Start")],
+        )
+        .await
+        .unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let input: String = database
+        .query_row(
+            "SELECT input_json FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(input.contains("checkout brief"), "{input}");
+    assert!(!input.contains("root brief"), "{input}");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

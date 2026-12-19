@@ -35,7 +35,8 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
 }
 
 impl Store {
-    /// Declares a work-level result while completing its task.
+    /// Declares a work-level result while completing its task, with the folders its relative
+    /// paths resolve against.
     ///
     /// Runtime is
     /// responsible for verifying referenced bytes and hashes before calling this Store boundary.
@@ -57,6 +58,7 @@ impl Store {
         result: String,
         evidence: Vec<ArtifactRef>,
         audience: Option<WorkOutcomeAudience>,
+        path_context: Option<hull_core::MessagePathContext>,
     ) -> Result<(), StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
@@ -73,7 +75,7 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            persist_declaration(&transaction, &declaration, audience)?;
+            persist_declaration(&transaction, &declaration, audience, path_context.as_ref())?;
             transaction.commit()?;
             Ok(())
         })
@@ -137,6 +139,7 @@ fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
     audience: Option<WorkOutcomeAudience>,
+    path_context: Option<&hull_core::MessagePathContext>,
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
@@ -147,7 +150,7 @@ fn persist_declaration(
         &declaration.evidence,
     )?;
     transaction.execute(
-        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_audience=?6,state='completed' WHERE id=?1",
+        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_audience=?6,outcome_path_context=?7,state='completed' WHERE id=?1",
         params![
             declaration.task.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
@@ -155,6 +158,7 @@ fn persist_declaration(
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
             audience.map(WorkOutcomeAudience::as_str),
+            path_context.map(serde_json::to_string).transpose()?,
         ],
     )?;
     crate::work_activity::append_work_activity(

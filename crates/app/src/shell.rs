@@ -110,7 +110,7 @@ impl gpui::Global for RuntimeHostGlobal {}
 
 struct SettingsReturnState {
     destination: AppDestination,
-    selected_index: Option<usize>,
+    selected_seat: Option<(hull_core::ProjectId, hull_core::SeatId)>,
     focus: Option<WeakFocusHandle>,
 }
 

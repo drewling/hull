@@ -5,6 +5,8 @@ use hull_core::{
 };
 use hull_core::{ProjectFolders, ProjectRecord};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 mod generation;
@@ -203,7 +205,7 @@ impl Runtime {
 
     /// The project's folders and the folder a seat works in: its saved working directory, else
     /// the registered root.
-    pub(crate) async fn resolved_seat_working_directory(
+    pub async fn resolved_seat_working_directory(
         &self,
         project: ProjectId,
         seat: SeatId,
@@ -282,7 +284,7 @@ pub(crate) async fn load_prompt_instructions(
     };
     let mut layers = Vec::new();
     let mut diagnostics = Vec::new();
-    let mut byte_budget = 0usize;
+    let mut loading = InstructionLoading::default();
 
     if let Some(source) = seat_source {
         let loaded = load_project_instruction_source(
@@ -290,7 +292,7 @@ pub(crate) async fn load_prompt_instructions(
                 .ok_or(RuntimeError::ContextSourceUnavailable)?,
             &source.path,
             &source.content_hash,
-            &mut byte_budget,
+            &mut loading,
         )
         .await?;
         if loaded.truncated {
@@ -310,7 +312,7 @@ pub(crate) async fn load_prompt_instructions(
             let boundary = tokio::fs::canonicalize(data_dir)
                 .await
                 .map_err(context_source_error)?;
-            if let Some(loaded) = load_instruction_path(&path, &boundary, &mut byte_budget).await? {
+            if let Some(loaded) = load_instruction_path(&path, &boundary, &mut loading).await? {
                 if loaded.truncated {
                     diagnostics.push(truncation_diagnostic(&loaded.path));
                 }
@@ -338,7 +340,7 @@ pub(crate) async fn load_prompt_instructions(
             append_project_instruction_layers(
                 project_root,
                 project_root,
-                &mut byte_budget,
+                &mut loading,
                 &mut layers,
                 &mut diagnostics,
             )
@@ -347,7 +349,7 @@ pub(crate) async fn load_prompt_instructions(
         append_project_instruction_layers(
             folder,
             working_directory,
-            &mut byte_budget,
+            &mut loading,
             &mut layers,
             &mut diagnostics,
         )
@@ -362,7 +364,7 @@ pub(crate) async fn load_prompt_instructions(
 async fn append_project_instruction_layers(
     root: &Path,
     working_directory: &Path,
-    byte_budget: &mut usize,
+    loading: &mut InstructionLoading,
     layers: &mut Vec<PromptContextLayer>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), RuntimeError> {
@@ -395,7 +397,7 @@ async fn append_project_instruction_layers(
             None
         };
         if let Some(path) = selected
-            && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
+            && let Some(loaded) = load_instruction_path(&path, root, loading).await?
         {
             if loaded.truncated {
                 diagnostics.push(truncation_diagnostic(&loaded.path));
@@ -490,10 +492,28 @@ async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
     }
 }
 
+/// What the instruction files loaded so far hold: their bytes, and each file's identity, so a file
+/// reached by two paths (a symlink, or one folder inside another) loads once.
+#[derive(Default)]
+struct InstructionLoading {
+    bytes: usize,
+    files: HashSet<(u64, u64)>,
+}
+
+impl InstructionLoading {
+    /// Records the file at `canonical`; false when it is already loaded.
+    async fn first_load(&mut self, canonical: &Path) -> Result<bool, RuntimeError> {
+        let metadata = tokio::fs::metadata(canonical)
+            .await
+            .map_err(context_source_error)?;
+        Ok(self.files.insert((metadata.dev(), metadata.ino())))
+    }
+}
+
 async fn load_instruction_path(
     path: &Path,
     boundary: &Path,
-    budget: &mut usize,
+    loading: &mut InstructionLoading,
 ) -> Result<Option<LoadedText>, RuntimeError> {
     let canonical = match tokio::fs::canonicalize(path).await {
         Ok(path) => path,
@@ -503,7 +523,10 @@ async fn load_instruction_path(
     if !canonical.starts_with(boundary) {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    read_instruction_file(canonical, None, budget)
+    if !loading.first_load(&canonical).await? {
+        return Ok(None);
+    }
+    read_instruction_file(canonical, None, &mut loading.bytes)
         .await
         .map(Some)
 }
@@ -512,7 +535,7 @@ async fn load_project_instruction_source(
     root: &Path,
     relative: &hull_core::ProjectRelativePath,
     expected_hash: &ContentHash,
-    budget: &mut usize,
+    loading: &mut InstructionLoading,
 ) -> Result<LoadedText, RuntimeError> {
     let candidate = root.join(relative.as_str());
     let canonical = tokio::fs::canonicalize(candidate)
@@ -521,7 +544,8 @@ async fn load_project_instruction_source(
     if !canonical.starts_with(root) {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    read_instruction_file(canonical, Some(expected_hash), budget).await
+    loading.first_load(&canonical).await?;
+    read_instruction_file(canonical, Some(expected_hash), &mut loading.bytes).await
 }
 
 async fn environment_layer(

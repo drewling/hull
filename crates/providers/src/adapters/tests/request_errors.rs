@@ -1,4 +1,5 @@
 use super::*;
+use crate::FailureKind;
 
 #[tokio::test]
 async fn authenticated_http_errors_preserve_status_without_provider_text() {
@@ -32,6 +33,15 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
             "invalid_request_error",
             None,
             ProviderError::InvalidRequest,
+        ),
+        (
+            "503 Service Unavailable",
+            503,
+            "api_error",
+            Some("60"),
+            ProviderError::ServiceUnavailable {
+                retry_after: Duration::from_secs(60),
+            },
         ),
         (
             "503 Service Unavailable",
@@ -102,6 +112,11 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
                 ProviderError::RateLimited { retry_after: actual_retry_after }
                     if actual_retry_after == retry_after
             ));
+        }
+        if let ProviderError::ServiceUnavailable { retry_after } = &expected {
+            assert!(
+                matches!(actual_source, ProviderError::ServiceUnavailable { retry_after: actual } if actual == retry_after)
+            );
         }
         assert_eq!(error.failure_kind(), expected.failure_kind());
         let rendered = format!("{error:?} {error}");
@@ -289,5 +304,51 @@ async fn authenticated_errors_show_the_provider_text_and_when_to_retry() {
         };
         server.join().unwrap();
         assert!(error.to_string().ends_with(expected), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn retryable_statuses_preserve_retry_after_headers() {
+    let date = httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(60));
+    for (status, rate_limited) in [
+        ("429 Too Many Requests", true),
+        ("503 Service Unavailable", false),
+    ] {
+        for header in [Some("60"), Some(date.as_str()), None, Some("invalid")] {
+            let (endpoint, _captured, server) = fixture(status, "{}".into(), header);
+            let adapter = AnthropicAdapter::new(
+                ProviderId::from("anthropic"),
+                endpoint.clone(),
+                Arc::new(FixtureCredentials),
+            );
+            let error = adapter
+                .stream(
+                    request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                    CancellationToken::new(),
+                )
+                .await
+                .err()
+                .unwrap();
+            server.join().unwrap();
+            let delay = match error.response_cause() {
+                ProviderError::RateLimited { retry_after } => *retry_after,
+                ProviderError::ServiceUnavailable { retry_after } => Some(*retry_after),
+                ProviderError::Transient => None,
+                other => panic!("unexpected error: {other:?}"),
+            };
+            assert_eq!(
+                error.failure_kind(),
+                if rate_limited {
+                    FailureKind::RateLimited
+                } else {
+                    FailureKind::Transient
+                }
+            );
+            if header.is_some_and(|h| h != "invalid") {
+                assert!(delay.unwrap() >= Duration::from_secs(58));
+            } else {
+                assert!(delay.is_none());
+            }
+        }
     }
 }

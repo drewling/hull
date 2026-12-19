@@ -46,7 +46,8 @@ pub use ids::{
 };
 pub use mcp::McpCall;
 pub use messages::{
-    ContentBlock, InvalidToolName, Message, Role, ToolCall, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, InvalidToolName, Message, MessagePathContext, Role, ToolCall, ToolOutcome,
+    ToolResult, ToolSchema,
 };
 pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
@@ -87,7 +88,7 @@ pub use usage::{
 };
 pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,
-    UserProfileSnapshot,
+    USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 pub use work::{
     ClearedResults, CreateWorkInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE,

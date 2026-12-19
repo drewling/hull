@@ -22,6 +22,7 @@ impl ThinkingRow {
 
 pub(in crate::transcript) fn render_thinking_row(
     which: ThinkingRow,
+    path_context: Option<&hull_core::MessagePathContext>,
     summary: Option<gpui_kit::base::text::TextView>,
     state: Option<crate::components::DisclosureState>,
     weak: &gpui::WeakEntity<TranscriptView>,
@@ -63,6 +64,7 @@ pub(in crate::transcript) fn render_thinking_row(
             ),
         );
     let link_owner = weak.clone();
+    let path_context = path_context.cloned();
     let weak = weak.clone();
     let toggle = tool_row_button(
         id.clone(),
@@ -96,7 +98,13 @@ pub(in crate::transcript) fn render_thinking_row(
                 summary
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::open_link(&link_owner, url, None, window, cx);
+                        crate::transcript::links::open_link(
+                            &link_owner,
+                            url,
+                            path_context.as_ref(),
+                            window,
+                            cx,
+                        );
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::BODY_SIZE))

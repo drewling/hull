@@ -112,11 +112,11 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     assert_eq!(existing.evidence.len(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    Store::open(&path)
+    rusqlite::Connection::open(&path)
         .unwrap()
-        .commit_profile_rewrite(
-            existing.revision,
-            &"x".repeat(hull_core::USER_PROFILE_MAX_BYTES - 1200),
+        .execute(
+            "UPDATE user_profile SET text=?1,revision=revision+1 WHERE singleton=1",
+            [&"x".repeat(hull_core::USER_PROFILE_MAX_BYTES - 1200)],
         )
         .unwrap();
     let runtime = Runtime::open_local(root.path()).await.unwrap();

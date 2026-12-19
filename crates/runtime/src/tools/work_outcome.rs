@@ -240,6 +240,9 @@ async fn record_work_outcome(
             evidence,
             audience,
         } => {
+            let path_context = runtime
+                .message_path_context(Some(project), context.run.owner)
+                .await;
             runtime
                 .store_change(Some(project), None, move |store| {
                     store.declare_work_completed(
@@ -250,6 +253,7 @@ async fn record_work_outcome(
                         result,
                         evidence,
                         audience,
+                        path_context,
                     )
                 })
                 .await

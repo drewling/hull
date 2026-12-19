@@ -651,6 +651,7 @@ async fn seed_completed_result(
         outcome,
         vec![conversation, archive],
         None,
+        None,
     )?;
     store.finish_run(run, RunState::Completed, seat, None)?;
     fs::write(

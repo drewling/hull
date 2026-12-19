@@ -34,6 +34,27 @@ impl HookEvent {
         }
     }
 
+    /// The values a matcher is tested against, or None when it is any tool name. Events without
+    /// a subject are tested against "", so only a bare `*` matches them.
+    fn subjects(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::PreToolUse | Self::PostToolUse => None,
+            Self::SessionStart => Some(&["startup", "resume"]),
+            Self::PreCompact => Some(&["auto"]),
+            Self::UserPromptSubmit | Self::Stop => Some(&[""]),
+        }
+    }
+
+    /// Whether `matcher` can select anything for this event: an exact value or a trailing `*`
+    /// prefix, as for tool names.
+    fn accepts_matcher(self, matcher: &str) -> bool {
+        self.subjects().is_none_or(|subjects| {
+            subjects
+                .iter()
+                .any(|subject| crate::tools::matches_name(matcher, subject))
+        })
+    }
+
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "SessionStart" => Some(Self::SessionStart),
@@ -83,12 +104,26 @@ pub struct HookHandler {
     pub skipped_duplicates: Vec<HookSource>,
 }
 
+impl HookHandler {
+    /// Whether this handler runs for `event` with `subject`: a tool name, a session source or a
+    /// compaction trigger, and None for events without one.
+    pub(crate) fn matches(&self, event: HookEvent, subject: Option<&str>) -> bool {
+        self.event == event
+            && self.matcher.as_deref().is_none_or(|matcher| {
+                crate::tools::matches_name(matcher, subject.unwrap_or_default())
+            })
+    }
+}
+
 /// Why a hook file, or an entry in it, was not loaded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HookIssue {
     Unreadable,
     InvalidJson,
     NoHooksObject,
+    /// A matcher group selects nothing Hull sends for its event, such as a regular expression or
+    /// a Claude Code-only value. Shown in Settings only, since settings files are shared.
+    UnsupportedMatcher,
     /// One entry was ignored; the text says which and why.
     Entry(&'static str),
 }
@@ -99,6 +134,7 @@ impl HookIssue {
             Self::Unreadable => "could not read hook configuration",
             Self::InvalidJson => "hook configuration is not valid JSON",
             Self::NoHooksObject => "hook configuration must contain a hooks object",
+            Self::UnsupportedMatcher => "unsupported matcher for hook event",
             Self::Entry(message) => message,
         }
     }
@@ -272,11 +308,11 @@ fn append_event_groups(
             MatcherParse::Valid(matcher) => matcher,
             MatcherParse::Invalid => continue,
         };
-        if event == HookEvent::SessionStart
-            && matcher
-                .as_deref()
-                .is_some_and(|value| !matches!(value, "startup" | "resume"))
+        if !matcher
+            .as_deref()
+            .is_none_or(|matcher| event.accepts_matcher(matcher))
         {
+            push_diagnostic(config, source, HookIssue::UnsupportedMatcher);
             continue;
         }
         let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {

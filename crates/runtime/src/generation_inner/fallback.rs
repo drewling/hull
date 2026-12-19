@@ -35,7 +35,7 @@ impl RouteRecovery {
     }
 
     /// Waits on the same connection while that fits the recovery budget, otherwise moves to
-    /// an independent route.
+    /// an independent route. Without one, the run stops with the error, which names the wait.
     pub(super) fn next(
         &mut self,
         error: &ProviderError,
@@ -98,6 +98,7 @@ fn connection_retry_delay(error: &ProviderError, retry: u8) -> Option<Duration> 
     }
     let delay = Duration::from_secs(5_u64 << retry);
     match error.response_cause() {
+        ProviderError::ServiceUnavailable { retry_after } => Some((*retry_after).max(delay)),
         error if error.failure_kind() == FailureKind::Transient => Some(delay),
         ProviderError::RateLimited { retry_after } => Some(retry_after.unwrap_or(delay).max(delay)),
         _ => None,
@@ -174,6 +175,13 @@ mod tests {
         };
         assert_eq!(
             connection_retry_delay(&error, 0),
+            Some(Duration::from_secs(60))
+        );
+        let unavailable = ProviderError::ServiceUnavailable {
+            retry_after: Duration::from_secs(60),
+        };
+        assert_eq!(
+            connection_retry_delay(&unavailable, 0),
             Some(Duration::from_secs(60))
         );
     }

@@ -244,12 +244,55 @@ impl Runtime {
         answer_unfinished_tool_calls(history)
     }
 
+    /// The folders and working directory a new message's relative links resolve against: the
+    /// seat's folders in a project, the user's home in Hull chat. None when they cannot be read.
+    pub(crate) async fn message_path_context(
+        &self,
+        project: Option<ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Option<hull_core::MessagePathContext> {
+        let Some(project) = project else {
+            let home = self.inner.shell_environment.as_ref()?.user_root.clone()?;
+            return Some(hull_core::MessagePathContext {
+                folders: hull_core::ProjectFolders::new(home.clone(), Vec::new()),
+                working_directory: home,
+            });
+        };
+        match self.resolved_seat_working_directory(project, seat).await {
+            Ok((folders, working_directory)) => Some(hull_core::MessagePathContext {
+                folders,
+                working_directory,
+            }),
+            Err(error) => {
+                tracing::warn!(%project, %seat, %error, "message path context unavailable");
+                None
+            }
+        }
+    }
+
     pub(super) async fn persist_transcript(
         &self,
         run: RunId,
         attempt: hull_core::AttemptId,
         message: Message,
     ) -> Result<(), RuntimeError> {
+        // Links in what a seat or its user wrote resolve against the folders in effect now.
+        let message = if matches!(message.role(), Role::Assistant | Role::User)
+            && message.path_context().is_none()
+        {
+            let context = self
+                .store_call(move |store| store.transcript_run_context(run))
+                .await?;
+            match self
+                .message_path_context(context.project(), context.owner)
+                .await
+            {
+                Some(path_context) => message.with_path_context(path_context),
+                None => message,
+            }
+        } else {
+            message
+        };
         let changes = self.inner.changes.clone();
         let active = self
             .inner

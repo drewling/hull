@@ -129,3 +129,134 @@ async fn detached_work_without_a_route_reports_why_it_cannot_start() {
     assert_eq!(status["blocked_reason"], created["start_reason"]);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
+    use hull_runtime::{
+        HostProviderRouteSettings, ProviderError, ProviderId, ProviderRegistration,
+        ProviderRequestDefaults, Route, RouteId,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+
+    let directory = tempfile::tempdir().unwrap();
+    let too_long = || {
+        vec![Err(ProviderError::MaxTokens {
+            max_output_tokens: 250,
+        })]
+    };
+    let primary = Arc::new(ScriptedProvider::new(vec![
+        too_long(),
+        too_long(),
+        too_long(),
+    ]));
+    let fallback = Arc::new(ScriptedProvider::new(vec![
+        text_turn("Done"),
+        text_turn("Done"),
+        text_turn("Done"),
+    ]));
+    let providers = [("primary", primary), ("fallback", fallback.clone())];
+    let routes = providers
+        .iter()
+        .map(|(name, _)| {
+            Route::new(
+                RouteId::from(*name),
+                ProviderId::from(*name),
+                format!("https://{name}.invalid"),
+                "scripted-model",
+                None,
+            )
+        })
+        .collect();
+    let registrations = providers
+        .into_iter()
+        .map(|(name, adapter)| ProviderRegistration {
+            id: ProviderId::from(name),
+            name: name.into(),
+            adapter,
+        })
+        .collect();
+    let runtime =
+        hull_runtime::Runtime::open_with_providers(directory.path(), routes, registrations)
+            .await
+            .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("primary")),
+            configured_routes: vec![RouteId::from("primary"), RouteId::from("fallback")],
+            request_defaults: [("primary", "low", 250), ("fallback", "high", 900)]
+                .map(|(id, effort, max)| {
+                    (
+                        RouteId::from(id),
+                        ProviderRequestDefaults {
+                            effort: Some(effort.into()),
+                            max_output_tokens: Some(max),
+                        },
+                    )
+                })
+                .into(),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    std::fs::write(directory.path().join("provider-routes.json"), serde_json::json!({
+        "default_route": "primary", "routes": [
+            {"id":"primary", "provider_id":"primary", "provider":"chat_completions", "endpoint":"https://primary.invalid", "model":"scripted-model", "effort":"low", "max_output_tokens":250},
+            {"id":"fallback", "provider_id":"fallback", "provider":"chat_completions", "endpoint":"https://fallback.invalid", "model":"scripted-model", "effort":"high", "max_output_tokens":900}
+        ]
+    }).to_string()).unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    runtime
+        .create_project(project, "Fallback".into(), directory.path().to_owned())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+
+    super::work_create(
+        &runtime,
+        project,
+        None,
+        "Hello",
+        false,
+        &directory.path().join("artifacts"),
+    )
+    .await
+    .unwrap();
+    for (effort, max_output_tokens) in [(None, None), (Some("medium".into()), Some(300))] {
+        let request = crate::seat_send::SeatTurnRequest {
+            seat,
+            text: "Hello",
+            route: Some("primary"),
+            effort,
+            max_output_tokens,
+        };
+        crate::seat_send::send_message(
+            &runtime,
+            project,
+            &request,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    }
+
+    // Work and a plain send take the fallback's own defaults; explicit values still win.
+    fallback.requests(|requests| {
+        let sent = requests
+            .iter()
+            .map(|request| (request.effort.as_deref(), request.max_output_tokens))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sent,
+            [
+                (Some("high"), Some(900)),
+                (Some("high"), Some(900)),
+                (Some("medium"), Some(300)),
+            ]
+        );
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

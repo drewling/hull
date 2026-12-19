@@ -220,3 +220,55 @@ async fn stream_error_events_keep_the_provider_message_and_category() {
         }
     }
 }
+
+#[tokio::test]
+async fn anthropic_eof_distinguishes_output_and_unfinished_tools() {
+    for (events, expected) in [
+        (vec![], 0),
+        (
+            vec![
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}),
+            ],
+            1,
+        ),
+        (
+            vec![
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"lookup","input":{}}}),
+            ],
+            2,
+        ),
+    ] {
+        let body = events.iter().map(event).collect::<String>();
+        let (endpoint, _captured, server) = fixture("200 OK", body, None);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let events = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        server.join().unwrap();
+        assert!(match expected {
+            0 => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEnded {
+                    after_activity: false
+                }))
+            ),
+            1 => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEnded {
+                    after_activity: true
+                }))
+            ),
+            _ => matches!(events.last(), Some(Err(ProviderError::UnfinishedToolCall))),
+        });
+    }
+}

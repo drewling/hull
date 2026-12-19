@@ -66,7 +66,7 @@ pub(super) async fn send(
     if let Some(compact) = compact {
         return compact_seat(runtime, project, artifact_root, &request, compact).await;
     }
-    let turn = send_message(runtime, project, artifact_root, &request, cancellation).await?;
+    let turn = send_message(runtime, project, &request, cancellation).await?;
     Ok(json!({ "seat": turn.seat, "task": turn.task, "run": turn.run, "completed": true }))
 }
 
@@ -106,7 +106,6 @@ fn data_dir(artifact_root: &Path) -> Result<&Path, CliError> {
 pub(super) async fn send_message(
     runtime: &Runtime,
     project: ProjectId,
-    artifact_root: &Path,
     request: &SeatTurnRequest<'_>,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<SentTurn, CliError> {
@@ -144,16 +143,6 @@ pub(super) async fn send_message(
         }
         None
     };
-    let (effort, max_output_tokens) = match &route {
-        Some(route) => {
-            let defaults = request_defaults(data_dir(artifact_root)?, route).await?;
-            (
-                effort.clone().or(defaults.effort),
-                max_output_tokens.or(defaults.max_output_tokens),
-            )
-        }
-        None => (effort.clone(), *max_output_tokens),
-    };
     let task = TaskId::new();
     let run = RunId::new();
     if let Err(error) = runtime
@@ -181,8 +170,8 @@ pub(super) async fn send_message(
         owner: seat,
         message,
         route,
-        effort,
-        max_output_tokens,
+        effort: effort.clone(),
+        max_output_tokens: *max_output_tokens,
     });
     tokio::pin!(generation);
     // A cancelled caller stops this run only; keep polling so the run can finish its cancellation.

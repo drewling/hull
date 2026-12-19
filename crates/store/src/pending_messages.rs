@@ -329,6 +329,7 @@ impl Store {
             for row in pending {
                 let (mut text, sender) = framed_pending_text(&transaction, &row)?;
                 let mut display = row.display_text;
+                let mut path_context = None;
                 if let Some((_, task)) = row.work {
                     // The saved input may also carry a new seat's first brief.
                     let input: Option<String> = transaction.query_row(
@@ -338,10 +339,11 @@ impl Store {
                     )?;
                     let input: Vec<Message> =
                         serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-                    if let [saved] = input.as_slice()
-                        && let [ContentBlock::Text { text: saved }] = saved.content()
-                    {
-                        text.clone_from(saved);
+                    if let [saved] = input.as_slice() {
+                        path_context = saved.path_context().cloned();
+                        if let [ContentBlock::Text { text: saved }] = saved.content() {
+                            text.clone_from(saved);
+                        }
                     }
                     display.get_or_insert_with(|| text.clone());
                     text.push_str(STEERED_NOTE);
@@ -351,6 +353,9 @@ impl Store {
                         .with_sender_label(sender);
                 if let Some(display) = display {
                     message = message.with_display_text(display);
+                }
+                if let Some(path_context) = path_context {
+                    message = message.with_path_context(path_context);
                 }
                 transaction.execute(
                     "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2",
@@ -430,7 +435,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, &[], None, false)
+        self.insert_pending_message_inner(message, work, None, &[], None, false, None)
             .map(|_| ())
     }
 
@@ -445,6 +450,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
         needs_no_answer: bool,
+        revises: Option<TaskId>,
     ) -> Result<(), StoreError> {
         self.insert_pending_message_inner(
             message,
@@ -453,6 +459,7 @@ impl Store {
             &[],
             None,
             needs_no_answer,
+            revises,
         )
         .map(|_| ())
     }
@@ -465,7 +472,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, requests, None, true)
+        self.insert_pending_message_inner(message, work, None, requests, None, true, None)
     }
 
     /// Records an explicit final reply while its sender’s run still owns its project.
@@ -477,7 +484,15 @@ impl Store {
         authority: (RunId, Option<&str>),
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), requests, None, true)
+        self.insert_pending_message_inner(
+            message,
+            work,
+            Some(authority),
+            requests,
+            None,
+            true,
+            None,
+        )
     }
 
     /// Retains a status update for Hull until the final reply to the same request arrives.
@@ -490,8 +505,16 @@ impl Store {
         authority: (RunId, Option<&str>),
         request: TaskId,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request), false)
-            .map(|_| ())
+        self.insert_pending_message_inner(
+            message,
+            None,
+            Some(authority),
+            &[],
+            Some(request),
+            false,
+            None,
+        )
+        .map(|_| ())
     }
 
     fn insert_pending_message_inner(
@@ -502,6 +525,7 @@ impl Store {
         settles: &[TaskId],
         deferred_progress_for: Option<TaskId>,
         needs_no_answer: bool,
+        revises: Option<TaskId>,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -601,21 +625,45 @@ impl Store {
                 if let Some(display) = &message.display_text {
                     framed = framed.with_display_text(display.clone());
                 }
+                // The folder its links resolve against is the recipient's, which Runtime reads.
+                if let Some(context) = work.input.first().and_then(Message::path_context) {
+                    framed = framed.with_path_context(context.clone());
+                }
                 if work.input != [framed.with_sender_label(sender)] {
                     return Err(StoreError::Work(
                         crate::WorkErrorKind::InvalidExecutionInput,
                     ));
                 }
+                // Every revision names the chain's first assignment, which this seat sent.
+                let revision_root = revises
+                    .map(|revises| {
+                        transaction
+                            .query_row(
+                                "SELECT COALESCE(revision_root,id) FROM tasks
+                                  WHERE id=?1 AND project_id=?2 AND requester_seat=?3",
+                                params![
+                                    revises.to_string(),
+                                    work.scope.project().to_string(),
+                                    message.from_seat.to_string()
+                                ],
+                                |row| row.get::<_, String>(0),
+                            )
+                            .optional()?
+                            .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
+                    })
+                    .transpose()?;
                 persist_create_work(&transaction, work)?;
                 // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,
+                     revision_root=?6 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        needs_no_answer.then(|| message.id.to_string())
+                        needs_no_answer.then(|| message.id.to_string()),
+                        revision_root
                     ],
                 )?;
             }
@@ -1198,6 +1246,7 @@ mod tests {
                     settles.as_slice(),
                     None,
                     settles.is_some(),
+                    None,
                 )
                 .unwrap();
             task

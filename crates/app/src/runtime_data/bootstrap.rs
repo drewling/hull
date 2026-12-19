@@ -216,28 +216,23 @@ impl RuntimeHostData {
         let Some(origin) = origin else {
             return (self.resolve_user_file_path(None, path).await, None);
         };
-        let folders = self.seat_folders(origin).await;
+        let runtime = self.runtime.clone();
+        let (project, seat) = origin;
+        let folders = self
+            .executor
+            .spawn(async move { runtime.resolved_seat_working_directory(project, seat).await })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result.map_err(|error| error.to_string()));
         let result = if path.is_absolute() || path.starts_with("~") {
             self.resolve_user_file_path(None, path).await
         } else {
             match &folders {
-                Ok(folders) => {
-                    let runtime = self.runtime.clone();
-                    let (project, seat) = origin;
-                    match self
-                        .executor
-                        .spawn(async move { runtime.seat_working_directory(project, seat).await })
-                        .await
-                    {
-                        Ok(Ok(directory)) => Ok(folders.resolve(&directory, &path)),
-                        Ok(Err(error)) => Err(error.to_string()),
-                        Err(error) => Err(error.to_string()),
-                    }
-                }
+                Ok((folders, directory)) => Ok(folders.resolve(directory, &path)),
                 Err(error) => Err(error.clone()),
             }
         };
-        (result, folders.ok())
+        (result, folders.ok().map(|(folders, _)| folders))
     }
 
     /// The bytes of a local image a seat named, refused past `max_bytes`.

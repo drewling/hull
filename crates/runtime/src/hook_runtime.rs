@@ -143,9 +143,12 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        diagnostics: Vec<hooks::HookDiagnostic>,
+        mut diagnostics: Vec<hooks::HookDiagnostic>,
         session_start: bool,
     ) -> Result<Vec<Message>, RuntimeError> {
+        // Settings files are often shared with Claude Code, so a matcher only it uses is listed in
+        // Settings instead of noted in every turn.
+        diagnostics.retain(|diagnostic| diagnostic.issue != hooks::HookIssue::UnsupportedMatcher);
         let active = self
             .inner
             .active
@@ -224,13 +227,7 @@ impl Runtime {
         let handlers = config
             .handlers
             .into_iter()
-            .filter(|handler| {
-                handler.event == hooks::HookEvent::PreToolUse
-                    && handler
-                        .matcher
-                        .as_deref()
-                        .is_none_or(|matcher| matcher == call.name())
-            })
+            .filter(|handler| handler.matches(hooks::HookEvent::PreToolUse, Some(call.name())))
             .collect::<Vec<_>>();
         for handler in &handlers {
             let input = serde_json::json!({

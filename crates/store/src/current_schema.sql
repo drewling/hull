@@ -224,6 +224,8 @@ CREATE TABLE tasks(
     -- The request this task serves for its requester: an answer coming back to that request's
     -- owner continues it, so a delegated request stays open until its result returns.
     origin_task TEXT,
+    -- The first assignment of the chain this one revises; Delivered shows only a chain's latest.
+    revision_root TEXT REFERENCES tasks(id),
     -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
@@ -239,6 +241,7 @@ CREATE TABLE tasks(
     outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
     outcome_source_task_id TEXT REFERENCES tasks(id),
     outcome_result TEXT,
+    outcome_path_context TEXT,
     outcome_actor_json TEXT,
     outcome_declared_at TEXT,
     outcome_audience TEXT CHECK(outcome_audience IN ('user','team')),
@@ -276,6 +279,7 @@ CREATE TABLE transcripts(
     attempt INTEGER NOT NULL CHECK(attempt > 0),
     message_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    -- Message JSON may include the folders its relative links resolve against.
     message_json TEXT NOT NULL,
     -- Left out of the chat after a rewind; its sequence may be reused by a later message.
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),

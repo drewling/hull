@@ -240,3 +240,58 @@ pub(super) fn create_question(
         continuation_wake: None,
     }
 }
+
+#[tokio::test]
+async fn stalled_profile_does_not_delay_due_routine() {
+    let fixture = scheduler_fixture().await;
+    submit_answers(&fixture, 0).await;
+    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
+        .await
+        .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let project_root = fixture.root.path().join("scheduled");
+    std::fs::create_dir(&project_root).unwrap();
+    fixture
+        .runtime
+        .create_project(project, "Scheduled work".into(), project_root)
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    let mut changes = fixture.runtime.subscribe_changes();
+    let routine = super::routine_work_acceptance::create_one_off(
+        &fixture.runtime,
+        project,
+        seat,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if fixture
+                .runtime
+                .routine(project, routine)
+                .await
+                .unwrap()
+                .unwrap()
+                .has_scheduled_occurrence
+            {
+                break;
+            }
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("routine started while profile provider is stalled");
+    assert_eq!(fixture.provider.request_count(), 1);
+    fixture
+        .runtime
+        .shutdown(ShutdownMode::CancelActive)
+        .await
+        .unwrap();
+}

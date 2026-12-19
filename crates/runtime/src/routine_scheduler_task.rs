@@ -69,6 +69,9 @@ async fn scheduler_loop(
     stop: CancellationToken,
 ) {
     let mut pending_deadline = None;
+    let mut profile_tasks = tokio::task::JoinSet::new();
+    let mut attempted_revision = None;
+    let mut profile_check = true;
     loop {
         if pending_deadline.is_some_and(|deadline| deadline <= Timestamp::now()) {
             pending_deadline = None;
@@ -84,7 +87,16 @@ async fn scheduler_loop(
             return;
         }
         let host = crate::Runtime { inner };
-        host.rewrite_due_user_profile(&changed, &stop).await;
+        if profile_check && profile_tasks.is_empty() {
+            profile_check = false;
+            let profile_host = host.clone();
+            let profile_stop = stop.clone();
+            profile_tasks.spawn(async move {
+                profile_host
+                    .rewrite_due_user_profile(&profile_stop, attempted_revision)
+                    .await
+            });
+        }
         let now = Timestamp::now();
         let contexts = contexts.as_ref().and_then(Weak::upgrade);
         let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
@@ -106,17 +118,35 @@ async fn scheduler_loop(
             let now = tokio::time::Instant::now();
             let deadline = now.checked_add(delay).unwrap_or(now);
             tokio::select! {
-                () = tokio::time::sleep_until(deadline) => pending_deadline = None,
-                () = &mut notified => {},
+                () = tokio::time::sleep_until(deadline) => { pending_deadline = None; profile_check = true; },
+                () = &mut notified => profile_check = true,
+                Some(result) = profile_tasks.join_next() => {
+                    attempted_revision = profile_attempt(result, attempted_revision);
+                },
                 () = stop.cancelled() => return,
             }
         } else {
             tokio::select! {
-                () = &mut notified => {},
+                () = &mut notified => profile_check = true,
+                Some(result) = profile_tasks.join_next() => {
+                    attempted_revision = profile_attempt(result, attempted_revision);
+                },
                 () = stop.cancelled() => return,
             }
         }
     }
+}
+
+/// The profile revision the finished rewrite attempted. A rewrite that failed is retried only
+/// once the revision changes, the user asks or Hull restarts.
+fn profile_attempt(
+    result: Result<Option<u64>, tokio::task::JoinError>,
+    previous: Option<u64>,
+) -> Option<u64> {
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "automatic profile rewrite task ended unexpectedly");
+        previous
+    })
 }
 
 async fn scan_and_fire(

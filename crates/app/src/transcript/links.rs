@@ -351,14 +351,16 @@ pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Optio
     }
 }
 
+/// Opens a clicked link in a message. A relative path resolves against the folder the message was
+/// written in, and is refused when that folder is unknown.
 pub(crate) fn open_link(
     weak: &WeakEntity<TranscriptView>,
     value: &str,
-    base: Option<&std::path::Path>,
-    _window: &mut Window,
+    context: Option<&hull_core::MessagePathContext>,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    match resolve_link(value, base) {
+    match resolve_message_link(value, context) {
         Some(OpenLink::File(path, lines)) => {
             let Some(transcript) = weak.upgrade() else {
                 return;
@@ -373,8 +375,31 @@ pub(crate) fn open_link(
             });
         }
         Some(OpenLink::Web(url)) => open_browser(url, cx),
-        None => {}
+        None => notify_file_unavailable(window, cx),
     }
+}
+
+fn resolve_message_link(
+    value: &str,
+    context: Option<&hull_core::MessagePathContext>,
+) -> Option<OpenLink> {
+    match resolve_link(value, None)? {
+        OpenLink::File(path, lines) => Some(OpenLink::File(message_path(path, context)?, lines)),
+        web => Some(web),
+    }
+}
+
+/// Where a path in a message leads. A relative path joins the folder the message was written in;
+/// without that folder it leads nowhere, so an old message never opens today's file.
+pub(crate) fn message_path(
+    path: PathBuf,
+    context: Option<&hull_core::MessagePathContext>,
+) -> Option<PathBuf> {
+    if path.is_absolute() || path.starts_with("~") {
+        return Some(path);
+    }
+    let context = context?;
+    Some(context.folders.resolve(&context.working_directory, &path))
 }
 
 pub(crate) fn review_web_destination(value: &str) -> Option<String> {
@@ -469,6 +494,25 @@ fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn message_links_keep_the_original_folder_and_refuse_unknown_context() {
+        use super::{OpenLink, resolve_message_link};
+        use std::path::PathBuf;
+        let context = hull_core::MessagePathContext {
+            folders: hull_core::ProjectFolders::new(PathBuf::from("/project"), vec![]),
+            working_directory: PathBuf::from("/project/old"),
+        };
+        assert!(matches!(
+            resolve_message_link("brief.md:12", Some(&context)),
+            Some(OpenLink::File(path, Some(lines)))
+                if path == std::path::Path::new("/project/old/brief.md") && lines == (12..=12)
+        ));
+        assert!(resolve_message_link("brief.md", None).is_none());
+        assert!(matches!(
+            resolve_message_link("/project/new/brief.md", None),
+            Some(OpenLink::File(_, _))
+        ));
+    }
     #[test]
     fn locations_name_the_cited_lines() {
         for (value, path, lines) in [

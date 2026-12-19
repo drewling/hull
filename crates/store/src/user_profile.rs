@@ -1,9 +1,13 @@
 use crate::{Store, StoreError, parse_id, parse_timestamp};
 use hull_core::{
     EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp, USER_PROFILE_MAX_BYTES,
-    USER_PROFILE_MAX_EVIDENCE, UserProfileSnapshot,
+    USER_PROFILE_MAX_EVIDENCE, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
+
+/// The serialized profile limit, less room for revision digit growth and control changes so
+/// those are never blocked.
+const PROFILE_BUDGET: usize = USER_PROFILE_MAX_BYTES - 128;
 
 impl Store {
     /// Reads the one global profile and evidence from a single snapshot.
@@ -20,6 +24,46 @@ impl Store {
         })
     }
 
+    /// Frees automatic evidence space for a rewrite, retaining explicit corrections.
+    ///
+    /// # Errors
+    /// Returns an error if the profile changed or the database cannot be updated.
+    pub fn prepare_profile_rewrite(
+        &self,
+        expected_revision: u64,
+    ) -> Result<UserProfileSnapshot, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let profile = read_profile(&transaction)?;
+            if profile.revision != expected_revision || !profile.learning_enabled {
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
+            }
+            let mut changed = false;
+            loop {
+                match check_rewrite_budget(&transaction) {
+                    Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
+                        if delete_oldest_answer(&transaction)? =>
+                    {
+                        changed = true;
+                    }
+                    result => break result?,
+                }
+            }
+            if changed {
+                transaction.execute(
+                    "UPDATE user_profile SET revision=revision+1 WHERE singleton=1",
+                    [],
+                )?;
+            }
+            let profile = read_profile(&transaction)?;
+            transaction.commit()?;
+            Ok(profile)
+        })
+    }
+
     /// Installs rewritten text only if the entire profile state remains unchanged and learning is on.
     ///
     /// # Errors
@@ -31,6 +75,10 @@ impl Store {
     ) -> Result<(), StoreError> {
         if text.trim().is_empty() {
             return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+        }
+        // Measure the text as the profile JSON stores it, plus its two quotes.
+        if serde_json::to_vec(text)?.len() > USER_PROFILE_MAX_TEXT_BYTES + 2 {
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -161,6 +209,7 @@ pub(crate) fn record_decision_evidence(
     transaction.execute(
         "DELETE FROM user_profile_evidence WHERE id IN (
             SELECT id FROM user_profile_evidence
+            WHERE json_extract(source_json, '$.kind') = 'answer'
             ORDER BY rowid
             LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
         )",
@@ -168,18 +217,10 @@ pub(crate) fn record_decision_evidence(
             .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?],
     )?;
     loop {
-        match check_budget(transaction) {
-            Ok(()) => break,
-            Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)) => {
-                let deleted = transaction.execute(
-                    "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence ORDER BY rowid LIMIT 1)",
-                    [],
-                )?;
-                if deleted == 0 {
-                    return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
-                }
-            }
-            Err(error) => return Err(error),
+        match check_rewrite_budget(transaction) {
+            Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
+                if delete_oldest_answer(transaction)? => {}
+            result => break result?,
         }
     }
     let retained: bool = transaction.query_row(
@@ -214,7 +255,7 @@ pub(crate) fn record_explicit_correction(
     if usize::try_from(count).map_or(true, |count| count > USER_PROFILE_MAX_EVIDENCE) {
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
-    check_budget(transaction)?;
+    check_rewrite_budget(transaction)?;
     transaction.execute(
         "UPDATE user_profile SET rewrite_required=1,new_evidence_count=new_evidence_count+1,revision=revision+1 WHERE singleton=1", [],
     )?;
@@ -277,9 +318,36 @@ fn insert_evidence(
 }
 
 fn check_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
-    // Reserve room for revision digit growth and control changes without blocking them.
-    if serde_json::to_vec(&read_profile(transaction)?)?.len() > USER_PROFILE_MAX_BYTES - 128 {
+    if serde_json::to_vec(&read_profile(transaction)?)?.len() > PROFILE_BUDGET {
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     Ok(())
+}
+
+/// Whether a rewrite of the largest allowed text still fits once the current text becomes the
+/// previous one.
+fn check_rewrite_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let mut profile = read_profile(transaction)?;
+    profile.previous_text = Some(std::mem::replace(
+        &mut profile.text,
+        "x".repeat(USER_PROFILE_MAX_TEXT_BYTES),
+    ));
+    if serde_json::to_vec(&profile)?.len() > PROFILE_BUDGET {
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+    }
+    Ok(())
+}
+
+/// Deletes the oldest automatic answer; explicit corrections are kept. Returns whether one went.
+///
+/// The kind stays in `source_json`: only this eviction reads it, and a column would need a
+/// migration for no other query.
+fn delete_oldest_answer(transaction: &Transaction<'_>) -> Result<bool, StoreError> {
+    Ok(transaction.execute(
+        "DELETE FROM user_profile_evidence WHERE id=(
+            SELECT id FROM user_profile_evidence
+             WHERE json_extract(source_json,'$.kind')='answer' ORDER BY rowid LIMIT 1
+        )",
+        [],
+    )? == 1)
 }

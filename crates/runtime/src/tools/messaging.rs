@@ -20,18 +20,26 @@ pub(crate) enum SendMessageFailure {
     SelfTarget,
     /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
     Scope,
+    /// The revised task is not an assignment the sender made to a project seat.
+    Revision,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
     fn from(error: RuntimeError) -> Self {
-        if matches!(
-            error,
-            RuntimeError::Store(ref failure)
-                if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound
-        ) {
-            Self::UnknownProject
-        } else {
-            Self::Failed
+        match error {
+            RuntimeError::Store(failure)
+                if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound =>
+            {
+                Self::UnknownProject
+            }
+            RuntimeError::Store(failure)
+                if failure.0.is_kind(&StoreError::Work(
+                    hull_store::WorkErrorKind::RevisionNotFound,
+                )) =>
+            {
+                Self::Revision
+            }
+            _ => Self::Failed,
         }
     }
 }
@@ -44,6 +52,7 @@ struct SendMessageArguments {
     seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
     slice_id: Option<SliceId>,
+    revises_task_id: Option<TaskId>,
     text: String,
     #[serde(default)]
     wait_for_reply: bool,
@@ -76,6 +85,8 @@ pub(crate) enum Settle {
     No,
     /// A non-final status update. A reply to Hull waits for the final result it belongs to.
     Progress,
+    /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
+    Revision(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
     /// Save an urgent instruction before stopping the recipient's current turn.
@@ -106,7 +117,8 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Reuse it for revisions: Delivered shows the latest result per slice. Omit for ordinary work."},
+                "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
+                "revises_task_id": {"type": "string", "description": "For a revision of a previous assignment, pass its task ID from send_message; unrelated work must omit this."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true for information or an urgent stop that needs no answer. Can be combined with interrupt."},
@@ -161,6 +173,14 @@ pub(crate) async fn send_message(
             return tool_error("invalid_message", hint);
         }
     };
+    if arguments.revises_task_id.is_some()
+        && (arguments.is_final || arguments.no_reply || arguments.interrupt)
+    {
+        return tool_error(
+            "invalid_message",
+            "revises_task_id is only for a new assignment expecting a result.",
+        );
+    }
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
     }
@@ -267,6 +287,8 @@ pub(crate) async fn send_message(
                 Settle::Final(context.effect.clone())
             } else if arguments.no_reply {
                 Settle::Inform
+            } else if let Some(task) = arguments.revises_task_id {
+                Settle::Revision(task)
             } else if arguments.wait_for_reply {
                 Settle::No
             } else {
@@ -344,6 +366,10 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::SelfTarget) => {
             tool_error("self_message", "A seat cannot send a message to itself.")
         }
+        Err(SendMessageFailure::Revision) => tool_error(
+            "invalid_message",
+            "`revises_task_id` must name an earlier assignment this seat sent within the recipient's project.",
+        ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
             "`mission_id` and `slice_id` must name an existing mission or slice of the recipient's project, and the slice must belong to the mission.",
@@ -460,6 +486,9 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
+        if matches!(settles, Settle::Revision(_)) && (project.is_none() || run.is_none()) {
+            return Err(SendMessageFailure::Revision);
+        }
         if seat == from_seat {
             return Err(SendMessageFailure::SelfTarget);
         }
@@ -532,6 +561,9 @@ impl Runtime {
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }
+            if let Some(context) = self.message_path_context(Some(project), seat).await {
+                framed = framed.with_path_context(context);
+            }
             let title = match &settles {
                 Settle::Request { title, .. } | Settle::Continue { title, .. } => title.clone(),
                 _ => hull_core::work::work_title(&message.text),
@@ -598,6 +630,7 @@ impl Runtime {
                 let mut settles_requests = match &settles {
                     Settle::No
                     | Settle::Progress
+                    | Settle::Revision(_)
                     | Settle::Inform
                     | Settle::Interrupt(_)
                     | Settle::Continue { .. } => Vec::new(),
@@ -647,6 +680,10 @@ impl Runtime {
                             work,
                             (*run, expected_name.as_deref()),
                             no_reply,
+                            match &settles {
+                                Settle::Revision(task) => Some(*task),
+                                _ => None,
+                            },
                         )
                         .map(|_| true)
                 } else if settles_requests.is_empty() {

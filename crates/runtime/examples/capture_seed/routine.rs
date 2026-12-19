@@ -56,6 +56,7 @@ pub(super) async fn seed_result(
         "Checklist reviewed.".into(),
         vec![evidence],
         None,
+        None,
     )?;
     store.finish_run(run, RunState::Completed, target, None)?;
     Ok(())

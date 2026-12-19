@@ -402,6 +402,7 @@ impl TranscriptView {
                         .children(has_reasoning.then(|| {
                             render_thinking_row(
                                 ThinkingRow::Live,
+                                None,
                                 reasoning.as_ref().map(TextView::new),
                                 live_thinking,
                                 weak,
@@ -702,6 +703,7 @@ impl TranscriptView {
                                         .when(has_reasoning, |row| {
                                             let header = render_thinking_row(
                                                 ThinkingRow::Live,
+                                                None,
                                                 reasoning.as_ref().map(TextView::new),
                                                 live_thinking,
                                                 render_context.weak,
@@ -967,6 +969,7 @@ fn render_message_row(
             let which = ThinkingRow::Saved(key);
             render_thinking_row(
                 which,
+                message.path_context(),
                 state.map(|_| {
                     TextView::markdown(
                         format!("{}-markdown", which.id()),
@@ -1110,6 +1113,7 @@ fn render_plain_message_row(
     if let Some(sender) = sender.as_deref() {
         return row.child(render_relayed_message(
             key,
+            message,
             sender,
             &body,
             message_copy,
@@ -1120,7 +1124,7 @@ fn render_plain_message_row(
         render_inbox_question_details(result, expanded, cx)
     } else {
         research_result.as_ref().map_or_else(
-            || render_message_content(key, &body, markdown, display_role, render_context),
+            || render_message_content(key, message, &body, markdown, display_role, render_context),
             |result| render_research_result_details(result, expanded, cx),
         )
     };
@@ -1210,6 +1214,7 @@ pub(super) fn relay_body(body: &str) -> String {
 
 fn render_relayed_message(
     key: TranscriptMessageKey,
+    message: &Message,
     sender: &str,
     body: &str,
     message_copy: Button,
@@ -1221,7 +1226,7 @@ fn render_relayed_message(
     let state = render_context.expanded_relayed_messages.state(&key);
     let expanded = state.is_some_and(crate::components::DisclosureState::is_open);
     let is_long = crate::components::needs_message_preview(body);
-    let content = render_message_content(key, body, true, sender, render_context);
+    let content = render_message_content(key, message, body, true, sender, render_context);
     let body = if is_long {
         crate::components::DisclosureReveal::new(format!("relay-body-{suffix}"), content)
             .preview(px(crate::theme::BODY_LINE_HEIGHT * 3.))

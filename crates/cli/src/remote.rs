@@ -285,7 +285,7 @@ async fn respond(
             ..
         } => {
             let project = require_project(project)?;
-            run_pipe_prompt(runtime, project, data_dir, &artifact_root, prompt, &gone).await
+            run_pipe_prompt(runtime, project, data_dir, prompt, &gone).await
         }
         _ => execute_with_cancellation(runtime, project, &artifact_root, &command, gone).await,
     };

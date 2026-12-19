@@ -142,6 +142,40 @@ async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui
 }
 
 #[gpui::test]
+async fn settings_returns_to_the_same_seat_after_roster_changes(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use super::super::AppDestination;
+    use crate::view_model::{CaptureState, fixture_snapshot};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.snapshot = fixture_snapshot(CaptureState::Populated);
+            shell.selected_index = Some(1);
+            shell.set_destination(AppDestination::Seats, cx);
+            let selected = shell.snapshot.seats[1].seat;
+            shell.open_settings(window, cx);
+            shell.snapshot.seats.remove(0);
+            assert!(shell.return_from_settings(window, cx));
+            assert_eq!(
+                shell.snapshot.seats[shell.selected_index.unwrap()].seat,
+                selected
+            );
+            shell.open_settings(window, cx);
+            shell.snapshot.seats.retain(|row| row.seat != selected);
+            assert!(shell.return_from_settings(window, cx));
+            assert_eq!(shell.destination, AppDestination::ProjectHome);
+            assert!(shell.selected_index.is_none());
+        });
+    });
+}
+
+#[gpui::test]
 async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {

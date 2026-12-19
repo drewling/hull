@@ -41,6 +41,10 @@ fn issue_text(issue: HookIssue) -> String {
         }
         HookIssue::Unreadable => "Hull couldn’t read this file.".to_owned(),
         HookIssue::NoHooksObject => "Has no hooks object.".to_owned(),
+        HookIssue::UnsupportedMatcher => {
+            "Has a matcher Hull never sends for its event, so those hooks don’t run in Hull."
+                .to_owned()
+        }
         HookIssue::Entry(message) => {
             let mut chars = message.chars();
             chars.next().map_or_else(String::new, |first| {
