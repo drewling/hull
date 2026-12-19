@@ -323,6 +323,60 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     );
 }
 
+#[test]
+fn seat_can_request_reports_only_for_user_requested_work() {
+    let fixture = fixture();
+    let (_, run, seat) = start_routine_run(&fixture);
+    let (_, existing) = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap();
+    let mut definition = existing.definition;
+    definition.id = RoutineId::new();
+    definition.report_requested = true;
+    if let Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff { routine, .. },
+        ..
+    }) = &mut definition.next_due
+    {
+        *routine = definition.id;
+    }
+    assert!(matches!(
+        fixture.store.create_routine_for_seat(
+            CreateRoutineInput {
+                scheduled_at: Timestamp::now(),
+                definition: definition.clone()
+            },
+            run,
+            seat,
+        ),
+        Err(StoreError::Routine(crate::RoutineErrorKind::Invalid))
+    ));
+
+    fixture
+        .store
+        .with_connection(|connection| {
+            connection.execute(
+                "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
+                [fixture.input.task.unwrap().to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    fixture
+        .store
+        .create_routine_for_seat(
+            CreateRoutineInput {
+                scheduled_at: Timestamp::now(),
+                definition,
+            },
+            run,
+            seat,
+        )
+        .unwrap();
+}
+
 fn scheduled_input(
     fixture: &Fixture,
     due: NextDue,

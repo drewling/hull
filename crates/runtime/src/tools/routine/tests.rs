@@ -82,6 +82,7 @@ fn routine_schedule_rejects_an_invalid_time() {
         timezone: Some("America/Chicago".into()),
         weekdays: None,
         day_of_month: None,
+        report_requested: false,
     };
     assert!(recurrence(&arguments).is_none());
 }
@@ -105,6 +106,6 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges: Vec::new(),
         next_due: None,
-    report_requested: false,
-        }
+        report_requested: false,
+    }
 }

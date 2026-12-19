@@ -605,7 +605,7 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
         "project.create_routine",
         serde_json::json!({
             "type": "object",
-            "description": "Schedule a one-off or repeating instruction for a project target.",
+            "description": "Schedule a one-off or repeating instruction for a project target. Set report_requested only when the user asked to receive every report from this routine; Hull accepts it only while this turn serves that user request.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
@@ -639,6 +639,10 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
                 "day_of_month": {
                     "type": "integer",
                     "description": "Required for monthly: day of month from 1 to 31. Months without the selected day are skipped."
+                },
+                "report_requested": {
+                    "type": "boolean",
+                    "description": "Set true only when the user explicitly asked to receive each recurring report."
                 }
             },
             "required": ["title", "instruction", "target", "schedule_kind"],
