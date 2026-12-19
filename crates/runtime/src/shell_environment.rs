@@ -105,10 +105,26 @@ impl ShellEnvironmentState {
     }
 
     /// Waits for an in-progress login-shell capture without creating one.
-    pub async fn wait_for_capture(&self) {
+    ///
+    /// Returns false when the caller is cancelled before capture is ready.
+    pub async fn wait_for_capture(&self, cancellation: &CancellationToken) -> bool {
         let mut complete = self.0.capture_complete.subscribe();
-        if !*complete.borrow_and_update() {
-            let _ = complete.changed().await;
+        loop {
+            if cancellation.is_cancelled() {
+                return false;
+            }
+            if *complete.borrow_and_update() {
+                return true;
+            }
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return false,
+                changed = complete.changed() => {
+                    if changed.is_err() {
+                        return true;
+                    }
+                }
+            }
         }
     }
 }

@@ -359,7 +359,14 @@ impl Runtime {
         // Every run initiator reaches this shared path. Startup does not wait for login-shell
         // capture, but hook commands must not use a guessed environment or skip a configured
         // veto while the bounded capture is still in progress.
-        self.inner.shell_environment.wait_for_capture().await;
+        if !self
+            .inner
+            .shell_environment
+            .wait_for_capture(&cancellation)
+            .await
+        {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
         let environment = self
             .inner
             .shell_environment
