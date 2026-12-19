@@ -114,33 +114,23 @@ impl Runtime {
                     Some(SeatTurnLimit::Limited(limit)) => Some(limit),
                     Some(SeatTurnLimit::Unlimited) | None => None,
                 });
+                let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
+                prompt_messages.insert(0, default_system_message.clone());
                 let context::RouteContext {
-                    mut conversation,
-                    raw_projected_transcript,
-                    projected_transcript,
+                    protected: mut protected_context,
+                    history: mut compaction_history,
+                    mut current_transcript_ids,
+                    mut last_anchor,
                 } = context::prepare_route_context(
-                    &prompt_context::system_messages(prompt_layers.iter().cloned()),
+                    &prompt_messages,
                     &prior_chat_history,
                     &messages,
                     &transcript_history,
                 );
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
-                conversation.insert(0, default_system_message.clone());
-                let (mut protected_context, mut compaction_history) = context::prepare_compaction_context(
-                    &conversation,
-                    &projected_transcript,
-                    &prior_chat_history,
-                    &raw_projected_transcript,
-                );
-                // Later tool rows belong after this turn's input, not before it as prior history.
-                let mut current_transcript_ids: std::collections::HashSet<_> = raw_projected_transcript
-                    .iter()
-                    .map(hull_core::Message::id)
-                    .collect();
-                // `compaction_history` and `conversation` carry the history from here; each of these
-                // is another full copy of it that every concurrent seat would otherwise keep.
-                drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
+                let mut conversation;
+                drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut todo_nudge = None;
                 let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
 
@@ -182,7 +172,7 @@ impl Runtime {
                         tool_turn::ToolTurnState {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
-                            conversation: &mut conversation,
+                            last_anchor: &mut last_anchor,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
@@ -281,7 +271,7 @@ impl Runtime {
                         match self.unfinished_todo_nudge(project, owner).await {
                             Ok(nudge) if !cancellation.is_cancelled() => {
                                 let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or_else(|| {
-                                    conversation.last().map(hull_core::Message::id)
+                                    last_anchor
                                 });
                                 todo_nudge = nudge.zip(anchor);
                             }
@@ -327,6 +317,7 @@ impl Runtime {
                         stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
+                    last_anchor = conversation.last().map(hull_core::Message::id);
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
                         self, conversation.clone(), call_kind != turn_loop::CallKind::Landing, true,
                     ).await?;
@@ -516,6 +507,7 @@ impl Runtime {
                             }
                             compaction_history.push(summary_message.clone());
                             conversation = compacted;
+                            last_anchor = conversation.last().map(hull_core::Message::id);
                             outbound_request = request;
                             last_context_tokens = None;
                             compaction_applied = true;
@@ -713,7 +705,7 @@ impl Runtime {
                         tool_turn::ToolTurnState {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
-                            conversation: &mut conversation,
+                            last_anchor: &mut last_anchor,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,

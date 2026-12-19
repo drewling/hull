@@ -24,7 +24,7 @@ pub(super) struct ToolTurnInput<'a> {
 pub(super) struct ToolTurnState<'a> {
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
-    pub(super) conversation: &'a mut Vec<Message>,
+    pub(super) last_anchor: &'a mut Option<MessageId>,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
@@ -60,7 +60,7 @@ pub(super) async fn run(
     let ToolTurnState {
         compaction_history,
         current_transcript_ids,
-        conversation,
+        last_anchor,
         provider_error,
         awaiting_user_answer,
         final_text,
@@ -87,9 +87,9 @@ pub(super) async fn run(
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
-    compaction_history.push(assistant_message.clone());
+    *last_anchor = Some(assistant_message.id());
     current_transcript_ids.insert(assistant_message.id());
-    conversation.push(assistant_message);
+    compaction_history.push(assistant_message);
     for call in tool_calls {
         let call_id = call.id();
         let effect = std::sync::Arc::<std::sync::OnceLock<crate::tools::TurnEffect>>::default();
@@ -200,17 +200,19 @@ pub(super) async fn run(
         runtime
             .persist_transcript(run, attempt, result_message.clone())
             .await?;
+        *last_anchor = Some(result_message.id());
         compaction_history.push(result_message.clone());
         current_transcript_ids.insert(result_message.id());
-        conversation.push(result_message.clone());
         while let Some(Ok(feedback)) = feedback_receiver
             .as_mut()
             .map(|receiver| receiver.try_recv())
         {
             match feedback {
                 Ok(feedback) => {
+                    if let Some(message) = feedback.last() {
+                        *last_anchor = Some(message.id());
+                    }
                     protected_context.extend(feedback.iter().cloned());
-                    conversation.extend(feedback);
                 }
                 Err(error) => *provider_error = Some(error),
             }
@@ -242,8 +244,10 @@ pub(super) async fn run(
                 cancellation.clone(),
             )
             .await?;
+        if let Some(message) = feedback.last() {
+            *last_anchor = Some(message.id());
+        }
         protected_context.extend(feedback.iter().cloned());
-        conversation.extend(feedback);
         all_tools_succeeded &= post_hooks_succeeded;
         if cancellation.is_cancelled() {
             *provider_error = Some(RuntimeError::Provider(
