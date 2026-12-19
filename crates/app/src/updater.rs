@@ -254,26 +254,28 @@ async fn install_and_restart(
         });
         return Err(error.to_string());
     }
-    let install = async {
-        runtime_host
-            .shutdown(ShutdownMode::Drain)
-            .await
-            .map_err(|error| error.to_string())?;
-        cx.background_spawn(async move { update::install_update(staged) })
-            .await
-            .map_err(|error| error.to_string())
-    };
-    if let Err(error) = install.await {
-        tracing::error!(%error, "update failed before bundle exchange");
+    // A failed shutdown leaves Runtime open with results it could not save, so Hull stays open
+    // and a later quit can retry. Once Runtime has stopped, a failed swap restarts this version.
+    if let Err(error) = runtime_host.shutdown(ShutdownMode::Drain).await {
         cx.update(|cx| {
             cx.global::<crate::quit_warning::QuitWarningState>()
                 .cancel_shutdown()
         });
-        let title = if error.contains("background command results") {
-            "Hull couldn’t save finished background command results."
-        } else {
-            "Hull couldn’t install the update."
-        };
+        return Err(match error {
+            hull_runtime::RuntimeError::ShellCompletionPersistenceLost => {
+                "Hull couldn’t save finished background command results, so the update wasn’t \
+                 installed. Quit Hull to try saving them again."
+                    .to_owned()
+            }
+            error => error.to_string(),
+        });
+    }
+    if let Err(error) = cx
+        .background_spawn(async move { update::install_update(staged) })
+        .await
+    {
+        let error = error.to_string();
+        tracing::error!(%error, "update failed before bundle exchange");
         let response = cx.update(|cx| {
             let window = cx
                 .active_window()
@@ -282,7 +284,7 @@ async fn install_and_restart(
                 .update(cx, |_, window, cx| {
                     window.prompt(
                         gpui::PromptLevel::Warning,
-                        title,
+                        "Hull couldn’t install the update.",
                         Some(&error),
                         &[gpui::PromptButton::new("Restart current version")],
                         cx,
@@ -293,7 +295,6 @@ async fn install_and_restart(
         if let Some(response) = response {
             let _acknowledgement = response.await;
         }
-        return Err(error);
     }
     save_drafts_and_quit(cx).await;
     Ok(())

@@ -51,7 +51,8 @@ pub struct RuntimeHost {
     stop: Mutex<Option<oneshot::Sender<ShutdownMode>>>,
     driver: Option<thread::JoinHandle<()>>,
     shutdown_retry: tokio::sync::mpsc::UnboundedSender<ShutdownMode>,
-    shutdown_complete: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<(), String>>>,
+    shutdown_complete:
+        tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<(), hull_runtime::RuntimeError>>>,
 }
 
 #[derive(Clone)]
@@ -243,7 +244,7 @@ impl RuntimeHost {
                     shell_capture.shutdown().await;
                     let mut mode = mode;
                     loop {
-                        let result = project_contexts.shutdown(mode).await.map_err(|error| error.to_string());
+                        let result = project_contexts.shutdown(mode).await;
                         let retryable = result.is_err();
                         if shutdown_complete_tx.send(result).is_err() {
                             break;
@@ -296,18 +297,21 @@ impl RuntimeHost {
     ///
     /// This is intentionally separate from GPUI's app-quit hook: native app-quit hooks have a
     /// short platform timeout and cannot safely wait for a provider response.
-    pub(crate) async fn shutdown(&self, mode: ShutdownMode) -> Result<(), String> {
+    pub(crate) async fn shutdown(
+        &self,
+        mode: ShutdownMode,
+    ) -> Result<(), hull_runtime::RuntimeError> {
         if !self.request_stop(mode) {
             self.shutdown_retry
                 .send(mode)
-                .map_err(|_| "Runtime driver stopped before retrying shutdown.".to_owned())?;
+                .map_err(|_| hull_runtime::RuntimeError::ShuttingDown)?;
         }
         self.shutdown_complete
             .lock()
             .await
             .recv()
             .await
-            .ok_or_else(|| "Runtime driver stopped before completing shutdown.".to_owned())?
+            .ok_or(hull_runtime::RuntimeError::ShuttingDown)?
     }
 
     #[cfg(test)]

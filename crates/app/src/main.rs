@@ -574,7 +574,7 @@ fn begin_graceful_quit(cx: &mut App) {
                             window.prompt(
                                 PromptLevel::Warning,
                                 "Finished background command results couldn’t be saved.",
-                                Some(&error),
+                                Some(&error.to_string()),
                                 &[
                                     PromptButton::cancel("Cancel quit"),
                                     PromptButton::new("Retry saving results"),
