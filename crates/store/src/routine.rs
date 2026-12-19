@@ -264,7 +264,7 @@ impl Store {
             )?;
             let now = Timestamp::now();
             transaction.execute(
-                "UPDATE routines SET revision=?2,definition_json=?3,updated_at=?4
+                "UPDATE routines SET revision=?2,definition_json=?3,delivery_requested=?4,updated_at=?5
                  WHERE routine_id=?1",
                 params![
                     input.routine.to_string(),
@@ -275,6 +275,7 @@ impl Store {
                         )
                     })?,
                     serde_json::to_string(&input.definition)?,
+                    input.definition.report_requested,
                     timestamp_text(now),
                 ],
             )?;

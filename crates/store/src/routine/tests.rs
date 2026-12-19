@@ -15,6 +15,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_report_requested(false)
+}
+
+fn fixture_with_report_requested(report_requested: bool) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("routine-run-now.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -52,7 +56,7 @@ fn fixture() -> Fixture {
             },
             resolved_at: Some(at),
         }),
-        report_requested: false,
+        report_requested,
     };
     store
         .create_routine(CreateRoutineInput {
@@ -90,6 +94,20 @@ fn fixture() -> Fixture {
         project,
         input,
     }
+}
+
+fn task_delivery_requested(store: &Store, task: TaskId) -> bool {
+    store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT delivery_requested FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap()
 }
 
 impl Fixture {
@@ -418,6 +436,63 @@ fn persisted_count(store: &Store, table: &str, column: &str, value: &str) -> i64
                 .map_err(StoreError::from)
         })
         .unwrap()
+}
+
+#[test]
+fn editing_report_request_updates_delivery_for_future_routine_runs() {
+    let enabled = fixture();
+    let mut definition = enabled
+        .store
+        .routine(enabled.project, enabled.input.routine)
+        .unwrap()
+        .unwrap()
+        .definition;
+    definition.revision = RoutineRevision::new(2).unwrap();
+    definition.report_requested = true;
+    definition.next_due = None;
+    enabled
+        .store
+        .edit_routine(EditRoutineInput {
+            routine: enabled.input.routine,
+            expected_revision: RoutineRevision::FIRST,
+            scheduled_at: Timestamp::now(),
+            definition,
+        })
+        .unwrap();
+    let mut enabled_input = enabled.input.clone();
+    enabled_input.routine_revision = RoutineRevision::new(2).unwrap();
+    let enabled_run = enabled.run_now(enabled_input).unwrap();
+    assert!(task_delivery_requested(
+        &enabled.store,
+        enabled_run.task.unwrap()
+    ));
+
+    let disabled = fixture_with_report_requested(true);
+    let mut definition = disabled
+        .store
+        .routine(disabled.project, disabled.input.routine)
+        .unwrap()
+        .unwrap()
+        .definition;
+    definition.revision = RoutineRevision::new(2).unwrap();
+    definition.report_requested = false;
+    definition.next_due = None;
+    disabled
+        .store
+        .edit_routine(EditRoutineInput {
+            routine: disabled.input.routine,
+            expected_revision: RoutineRevision::FIRST,
+            scheduled_at: Timestamp::now(),
+            definition,
+        })
+        .unwrap();
+    let mut disabled_input = disabled.input.clone();
+    disabled_input.routine_revision = RoutineRevision::new(2).unwrap();
+    let disabled_run = disabled.run_now(disabled_input).unwrap();
+    assert!(!task_delivery_requested(
+        &disabled.store,
+        disabled_run.task.unwrap()
+    ));
 }
 
 #[test]
