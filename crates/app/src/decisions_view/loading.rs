@@ -68,17 +68,23 @@ impl DecisionsView {
                     .load_decision_snapshot(projects, project, decision)
                     .await;
                 this.update(cx, |this, cx| {
-                    if (this.submitted_decisions.contains_key(&decision)
-                        || this.state.selected == Some(decision))
-                        && result.is_ok_and(|record| {
-                            record.is_some_and(|record| {
-                                record.continuation_stop
-                                    == Some(hull_core::WakeStopReason::SourceInterrupted)
-                            })
-                        })
+                    if this.submitted_decisions.contains_key(&decision)
+                        || this.state.selected == Some(decision)
                     {
-                        this.interrupted_decisions.insert(decision);
-                        cx.notify();
+                        if let Ok(Some(record)) = result {
+                            this.interrupted_decisions.remove(&decision);
+                            this.continuation_failures.remove(&decision);
+                            if record.continuation_stop
+                                == Some(hull_core::WakeStopReason::SourceInterrupted)
+                            {
+                                this.interrupted_decisions.insert(decision);
+                            } else if let (Some(stop), Some(failure)) =
+                                (record.continuation_stop, record.continuation_failure)
+                            {
+                                this.continuation_failures.insert(decision, (stop, failure));
+                            }
+                            cx.notify();
+                        }
                     }
                 })
                 .ok();
@@ -443,8 +449,14 @@ impl DecisionsView {
                 this.direct_decision_loading = None;
                 match result {
                     Ok((projects, names, Some(record))) => {
+                        this.interrupted_decisions.remove(&decision);
+                        this.continuation_failures.remove(&decision);
                         if record.continuation_stop == Some(hull_core::WakeStopReason::SourceInterrupted) {
                             this.interrupted_decisions.insert(decision);
+                        } else if let (Some(stop), Some(failure)) =
+                            (record.continuation_stop, record.continuation_failure)
+                        {
+                            this.continuation_failures.insert(decision, (stop, failure));
                         }
                         let snapshot = record.snapshot;
                         if this.inline_source.is_some_and(|(seat, run, message, call)| {

@@ -250,6 +250,38 @@ impl DecisionsView {
             content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
                 "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
             ));
+        } else if let Some((stop, failure)) = self.continuation_failures.get(&request.id) {
+            let reason = match (stop, failure) {
+                (hull_core::WakeStopReason::Cancelled, _) => {
+                    "This question’s continuation was cancelled."
+                }
+                (
+                    hull_core::WakeStopReason::AttemptsExhausted,
+                    hull_core::WakeFailure::TargetUnavailable,
+                ) => "This question’s continuation could not reach its seat after every retry.",
+                (
+                    hull_core::WakeStopReason::AttemptsExhausted,
+                    hull_core::WakeFailure::StaleOwner,
+                ) => "This question’s continuation no longer has its original owner.",
+                (
+                    hull_core::WakeStopReason::AttemptsExhausted,
+                    hull_core::WakeFailure::Transient,
+                ) => "This question’s continuation failed after every retry.",
+                (
+                    hull_core::WakeStopReason::AttemptsExhausted,
+                    hull_core::WakeFailure::Cancelled,
+                ) => "This question’s continuation was cancelled.",
+                (hull_core::WakeStopReason::SourceInterrupted, _) => {
+                    "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
+                }
+            };
+            content = content.child(
+                div()
+                    .id("question-continuation-failed")
+                    .debug_selector(|| "question-continuation-failed".to_owned())
+                    .text_color(theme.text_muted)
+                    .child(reason),
+            );
         }
         let requester = seat_name(
             request.scope.project(),
