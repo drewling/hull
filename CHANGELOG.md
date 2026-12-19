@@ -7,15 +7,15 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - Scheduled routines can start while Hull updates its understanding of your preferences. Preference updates keep room for new observations without discarding your corrections.
-- Hooks can match families of events using a trailing wildcard.
+- Hook matchers accept a trailing wildcard, and `*` matches every event. Settings › Hooks lists matchers Hull can't use.
 
 ### Fixed
 
 - Separate results in the same slice stay visible, while revisions of a result appear together.
-- Old file links and images keep the folder they came from when a seat changes its working directory.
+- File links and images in messages keep the folder they came from when a seat changes its working directory, including links in messages you and teammates send.
 - Returning from Settings restores the seat you were viewing, even if the team changed while Settings was open.
 - Seats use their own model settings for CLI work and messages. Project instructions and seat briefs resolve from their intended folders without being repeated.
-- Interrupted provider streams report a connection failure, and long server-requested retry waits stop with an explanation.
+- Interrupted provider streams report a connection failure, and a long server-requested retry wait switches to your fallback model, or stops with an explanation when there isn't one.
 
 ## v0.1.1-beta.23 (2026-12-18) — Second Wind
 
