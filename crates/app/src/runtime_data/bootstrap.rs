@@ -1054,8 +1054,10 @@ fn validate_viewer_path(path: &std::path::Path) -> Result<(), String> {
 
 fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
     requested_seat.map_or_else(
-        || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
-        |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
+        || "The user selected Routine intent without a target seat.".to_owned(),
+        |(seat_id, name)| {
+            format!("The user selected Routine intent and target seat {name} (ID: {seat_id}).")
+        },
     )
 }
 
