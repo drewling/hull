@@ -1124,6 +1124,72 @@ async fn only_the_users_queued_message_can_be_taken_back() {
 }
 
 #[tokio::test]
+async fn busy_delivery_preference_is_saved_when_the_message_is_queued() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("one"), text_turn("two")]).with_gate_at_call(
+            0,
+            started.clone(),
+            release.clone(),
+        ),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider, ids).await;
+    let first = runtime
+        .send_to_seat_with_cancellation(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "first".into(),
+                }],
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+
+    let queued = runtime
+        .send_to_seat_with_cancellation_and_busy_delivery(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "correct the count".into(),
+                }],
+            ),
+            CancellationToken::new(),
+            true,
+        )
+        .await
+        .unwrap();
+    until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+    assert!(queued.queued);
+    assert!(
+        runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()[0]
+            .steering,
+        "the queued row records delivery intent before admission returns"
+    );
+
+    release.notify_waiters();
+    first.wait_for_completion().await.unwrap();
+    drop(queued);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn steering_delivers_each_correction_once_even_across_cancellation() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Stop {

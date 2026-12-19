@@ -139,16 +139,24 @@ impl SeatView {
                     if target.project == Some(project.project()) && seat.seat == target.seat =>
                 {
                     project
-                        .send_follow_up(seat, message, &follow_up, submitted_run, blocks)
+                        .send_follow_up_with_busy_delivery(
+                            seat,
+                            message,
+                            &follow_up,
+                            submitted_run,
+                            blocks,
+                            steer_busy,
+                        )
                         .await
                 }
                 (Ok(blocks), true, Some((project, _)), _) => project
-                    .send_routine_intent_to_lead(
+                    .send_routine_intent_to_lead_with_busy_delivery(
                         message,
                         None,
                         Some(target.seat),
                         submitted_run,
                         blocks,
+                        steer_busy,
                     )
                     .await
                     .map(|(_, result)| result),

@@ -595,6 +595,26 @@ impl RuntimeProjectData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<(SeatId, SeatMessageResult), String> {
+        self.send_routine_intent_to_lead_with_busy_delivery(
+            text,
+            requested_seat,
+            expected_lead,
+            run,
+            attachments,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn send_routine_intent_to_lead_with_busy_delivery(
+        &self,
+        text: String,
+        requested_seat: Option<SeatId>,
+        expected_lead: Option<SeatId>,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
+    ) -> Result<(SeatId, SeatMessageResult), String> {
         let (seat, requested_seat) = self.current_lead(requested_seat, expected_lead).await?;
         let lead = seat.seat;
         let instruction = routine_target_guidance(requested_seat);
@@ -606,7 +626,7 @@ impl RuntimeProjectData {
             attachments,
         );
         let result = self
-            .send_seat_message_with_instruction_inner(seat, text, message, run, false)
+            .send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await?;
         Ok((lead, result))
     }
@@ -620,6 +640,19 @@ impl RuntimeProjectData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
+        self.send_follow_up_with_busy_delivery(seat, text, follow_up, run, attachments, false)
+            .await
+    }
+
+    pub(crate) async fn send_follow_up_with_busy_delivery(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+        follow_up: &crate::seat_view::ResultFollowUp,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
+    ) -> Result<SeatMessageResult, String> {
         let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
         let message = user_message(
             Some(follow_up.instruction()),
@@ -627,7 +660,7 @@ impl RuntimeProjectData {
             Some(display_text),
             attachments,
         );
-        self.send_seat_message_with_instruction_inner(seat, text, message, run, false)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await
     }
 
