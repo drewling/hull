@@ -922,6 +922,21 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         )
         .unwrap();
     assert_eq!(wakes, 1, "retry must retain one durable completion wake");
+    drop(database);
+    drop(runtime);
+
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("result read")]));
+    let reopened = scripted_runtime(root.path(), project, resumed_provider).await;
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let stopped: Option<String> = database
+        .query_row(
+            "SELECT stop_reason FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stopped, None, "restart must keep a saved shell result");
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
