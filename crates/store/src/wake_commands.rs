@@ -165,6 +165,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         reason: WakeStopReason,
+        failure: WakeFailure,
     ) -> Result<(), StoreError> {
         if reason == WakeStopReason::SourceInterrupted {
             return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
@@ -200,10 +201,11 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
             transaction.execute(
-                "UPDATE wake_intents SET stop_reason=?2,revision=?3 WHERE id=?1",
+                "UPDATE wake_intents SET stop_reason=?2,last_failure=?3,revision=?4 WHERE id=?1",
                 params![
                     wake.to_string(),
                     wake_stop_reason_text(reason),
+                    wake_failure_text(failure),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                 ],
             )?;

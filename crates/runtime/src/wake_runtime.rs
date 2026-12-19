@@ -1,8 +1,7 @@
 use super::{
     DueWakePage, DueWakeProjectPage, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
-    RuntimeError, StoreError,
-    Timestamp, WakeFailure, WakeId, WakeIntent, WakeState, WakeStopReason,
-    wake_scan::decide_wake_retry, workflows,
+    RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeState,
+    WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::tools::messaging::FinalAnswer;
@@ -808,6 +807,7 @@ impl Runtime {
                         } else {
                             WakeStopReason::AttemptsExhausted
                         },
+                        failure,
                     )
                 })
                 .await

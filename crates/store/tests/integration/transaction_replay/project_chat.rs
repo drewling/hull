@@ -533,6 +533,7 @@ fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states()
             running.owner,
             running.wake.revision,
             hull_core::WakeStopReason::SourceInterrupted,
+            hull_core::WakeFailure::Transient,
         ),
         Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
