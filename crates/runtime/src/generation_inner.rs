@@ -735,35 +735,41 @@ impl Runtime {
                     provider_error = Some(error);
                 }
             }
-            let provider_cancelled = matches!(
-                provider_error.as_ref(),
-                Some(RuntimeError::Provider(ProviderError::Cancelled))
-            );
-            let cancelled = cancellation.is_cancelled();
-            let was_cancelled = cancelled || provider_cancelled;
-            let mut completed = provider_error.is_none();
-            let mut finalization_error = None;
+            let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
+            let mut outcome = if cancellation.is_cancelled()
+                || matches!(
+                    provider_error,
+                    Some(RuntimeError::Provider(ProviderError::Cancelled))
+                ) {
+                generation_finalization::Outcome::Cancelled
+            } else if let Some(error) = provider_error {
+                generation_finalization::Outcome::Failed(error)
+            } else if yielding_for_reply {
+                generation_finalization::Outcome::WaitingForReply
+            } else if awaiting_user_answer {
+                generation_finalization::Outcome::WaitingForUser
+            } else {
+                generation_finalization::Outcome::Completed
+            };
             let mut final_assistant_message = None;
             let mut source_work_evidence = None;
             // A failed run publishes no partial answer, except the notice for a blocked prompt.
-            let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
-            if (completed && !was_cancelled && !yielding_for_reply)
-                || (!final_text.is_empty() && (was_cancelled || prompt_blocked))
+            if matches!(
+                outcome,
+                generation_finalization::Outcome::Completed
+                    | generation_finalization::Outcome::WaitingForUser
+            ) || (!final_text.is_empty()
+                && (matches!(outcome, generation_finalization::Outcome::Cancelled)
+                    || prompt_blocked))
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
                 match self.persist_transcript(run, attempt, message.clone()).await {
                     Ok(()) => final_assistant_message = Some(message),
-                    Err(error) => {
-                        completed = false;
-                        finalization_error = Some(error);
-                    }
+                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
-            if completed
-                && finalization_error.is_none()
-                && !was_cancelled
-                && !awaiting_user_answer
+            if matches!(outcome, generation_finalization::Outcome::Completed)
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)
@@ -774,106 +780,86 @@ impl Runtime {
                     })
                     .await
                 {
-                    // An explicit completion leaves nothing to complete, and a reply that came back
-                    // needs no acknowledgement, so a blank final answer only fails work the run
-                    // never finished.
                     Ok(hull_store::RunWorkCompletion::AnswerNeeded)
                         if final_text.trim().is_empty() =>
                     {
-                        completed = false;
-                        finalization_error.get_or_insert(RuntimeError::EmptyResponse);
+                        outcome =
+                            generation_finalization::Outcome::Failed(RuntimeError::EmptyResponse);
                     }
                     Ok(
                         hull_store::RunWorkCompletion::AnswerNeeded
                         | hull_store::RunWorkCompletion::Ready,
-                    ) => match self
-                        .write_work_evidence_artifact(project, run, &message)
-                        .await
-                    {
-                        Ok(evidence) => source_work_evidence = Some((task, evidence)),
-                        Err(error) => {
-                            completed = false;
-                            finalization_error.get_or_insert(error);
+                    ) => {
+                        match self
+                            .write_work_evidence_artifact(project, run, &message)
+                            .await
+                        {
+                            Ok(evidence) => source_work_evidence = Some((task, evidence)),
+                            Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                         }
-                    },
-                    Ok(hull_store::RunWorkCompletion::NotNeeded) => {}
-                    Err(error) => {
-                        completed = false;
-                        finalization_error.get_or_insert(error);
                     }
+                    Ok(hull_store::RunWorkCompletion::NotNeeded) => {}
+                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
 
-            // A cancellation may arrive while the last assistant message or evidence is saved.
-            let was_cancelled = was_cancelled || cancellation.is_cancelled();
+            // Stop wins if it arrives while the answer or its evidence is being saved.
+            if cancellation.is_cancelled() {
+                outcome = generation_finalization::Outcome::Cancelled;
+            }
             let mut joined_tasks = Vec::new();
-            let mut released_messages = Vec::new();
-            let mut state = if was_cancelled {
-                RunState::Cancelled
-            } else if completed && finalization_error.is_none() {
-                RunState::Completed
-            } else {
-                RunState::Failed
-            };
-            if state == RunState::Completed && claimed_updates {
+            if outcome.state() == RunState::Completed && claimed_updates {
                 match self.store_call(move |store| store.joined_tasks(run)).await {
                     Ok(tasks) => joined_tasks = tasks,
-                    Err(error) => {
-                        state = RunState::Failed;
-                        finalization_error.get_or_insert(error);
-                    }
+                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
-            let error = (state == RunState::Failed)
-                .then(|| {
-                    generation_finalization::failure_detail(
-                        provider_error.as_ref().or(finalization_error.as_ref()),
-                    )
-                })
-                .flatten();
-            let mut terminal_state = Some(state);
-            let completes_work = source_work_evidence.is_some();
+            if cancellation.is_cancelled() {
+                outcome = generation_finalization::Outcome::Cancelled;
+            }
+            let mut terminal_state = Some(outcome.state());
+            let completes_work =
+                source_work_evidence.is_some() && outcome.state() == RunState::Completed;
             let persisted = generation_finalization::persist_terminal_state(
                 self,
                 &context,
-                state,
-                error,
+                outcome.state(),
+                outcome.failure_detail(),
                 source_work_evidence,
             )
             .await;
             let persisted = match persisted {
                 Err(error) if completes_work => {
                     // Nothing was written, so end the run as failed rather than leave it running.
+                    outcome = generation_finalization::Outcome::Failed(error);
                     terminal_state = Some(RunState::Failed);
-                    let failed = generation_finalization::persist_terminal_state(
+                    generation_finalization::persist_terminal_state(
                         self,
                         &context,
-                        RunState::Failed,
-                        generation_finalization::failure_detail(Some(&error)),
+                        outcome.state(),
+                        outcome.failure_detail(),
                         None,
                     )
-                    .await;
-                    finalization_error.get_or_insert(error);
-                    failed
+                    .await
                 }
                 other => other,
             };
             match persisted {
-                Ok(released) => released_messages = released,
+                Ok(released_messages) => {
+                    for message in released_messages {
+                        self.spawn_delivery(message);
+                    }
+                }
                 Err(error) => {
                     terminal_state = None;
-                    finalization_error.get_or_insert(error);
+                    outcome = generation_finalization::Outcome::Failed(error);
                 }
             }
             *terminal = terminal_state;
-            for message in released_messages {
-                self.spawn_delivery(message);
-            }
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project
                 && !joined_tasks.is_empty()
             {
-                // Answered together, so a sender with several requests here hears back once.
                 let own = task.filter(|_| answers_own_task);
                 self.send_final_answer(crate::tools::messaging::FinalAnswer {
                     run,
@@ -883,16 +869,7 @@ impl Runtime {
                 })
                 .await;
             }
-            if let Some(error) = finalization_error {
-                return Err(error);
-            }
-            if was_cancelled {
-                return Err(RuntimeError::Provider(ProviderError::Cancelled));
-            }
-            if let Some(error) = provider_error {
-                return Err(error);
-            }
-            Ok(())
+            outcome.into_result()
         }
     }
 }

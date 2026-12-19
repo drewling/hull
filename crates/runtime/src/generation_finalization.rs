@@ -2,6 +2,39 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, SeatId, TaskId};
 use hull_store::RunWorkCompletion;
 
+pub(super) enum Outcome {
+    Completed,
+    WaitingForReply,
+    WaitingForUser,
+    Cancelled,
+    Failed(RuntimeError),
+}
+
+impl Outcome {
+    pub(super) fn state(&self) -> RunState {
+        match self {
+            Self::Completed | Self::WaitingForReply | Self::WaitingForUser => RunState::Completed,
+            Self::Cancelled => RunState::Cancelled,
+            Self::Failed(_) => RunState::Failed,
+        }
+    }
+
+    pub(super) fn failure_detail(&self) -> Option<String> {
+        match self {
+            Self::Failed(error) => failure_detail(Some(error)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn into_result(self) -> Result<(), RuntimeError> {
+        match self {
+            Self::Failed(error) => Err(error),
+            Self::Cancelled => Err(RuntimeError::Provider(crate::ProviderError::Cancelled)),
+            _ => Ok(()),
+        }
+    }
+}
+
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
 /// The stored reason a run failed, shown after reopening and relayed to the requester. Messages

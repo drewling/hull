@@ -327,6 +327,39 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
 }
 
 #[tokio::test]
+async fn failed_notice_save_replaces_the_prompt_failure_in_the_run_result() {
+    let (root, project_root, user_data_dir) = hook_roots();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks": {
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf '%s' '{\"decision\":\"block\",\"reason\":\"not yet\"}'"}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_assistant BEFORE INSERT ON transcripts WHEN json_extract(NEW.message_json, '$.role') = 'assistant' BEGIN SELECT RAISE(ABORT, 'injected save failure'); END;").unwrap();
+    let result = run_task(&runtime, run, project, task, seat, "submit prompt", 64).await;
+    assert!(matches!(result, Err(RuntimeError::Store(_))));
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, RunState::Failed);
+    assert!(
+        record
+            .error
+            .unwrap()
+            .contains("couldn't update its saved data")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
