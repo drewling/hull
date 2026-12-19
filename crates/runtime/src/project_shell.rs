@@ -53,6 +53,14 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
+                if !self
+                    .inner
+                    .shell_environment
+                    .wait_for_capture(&cancellation)
+                    .await
+                {
+                    return ToolOutcome::Cancelled;
+                }
                 let Some(environment) = self.inner.shell_environment.current() else {
                     return ToolOutcome::Error {
                         code: "shell_environment_unavailable".into(),

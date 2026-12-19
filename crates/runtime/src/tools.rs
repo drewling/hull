@@ -771,6 +771,15 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
+            if !context
+                .runtime
+                .inner
+                .shell_environment
+                .wait_for_capture(&cancellation)
+                .await
+            {
+                return Ok(ToolOutcome::Cancelled);
+            }
             let Some(environment) = context.runtime.inner.shell_environment.current() else {
                 return Ok(tool_error(
                     "shell_environment_unavailable",
@@ -1413,6 +1422,7 @@ impl RuntimeTool for RoutineCancelTool {
 
 struct SkillTool {
     project: Option<ProjectId>,
+    user_root: Option<PathBuf>,
     schema: ToolSchema,
 }
 
@@ -1437,12 +1447,14 @@ impl RuntimeTool for SkillTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let user_root = context
-                .runtime
-                .inner
-                .shell_environment
-                .current()
-                .and_then(|environment| environment.user_root().map(PathBuf::from));
+            let user_root = self.user_root.clone().or_else(|| {
+                context
+                    .runtime
+                    .inner
+                    .shell_environment
+                    .current()
+                    .and_then(|environment| environment.user_root().map(PathBuf::from))
+            });
             let name = call
                 .arguments()
                 .get("name")
@@ -1621,7 +1633,11 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        let mut registration = Self::new(Arc::new(SkillTool { project, schema }));
+        let mut registration = Self::new(Arc::new(SkillTool {
+            project,
+            user_root: user_root.clone(),
+            schema,
+        }));
         registration.skill_user_root = Some(user_root);
         registration
     }
