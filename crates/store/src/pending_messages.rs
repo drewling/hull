@@ -652,7 +652,7 @@ impl Store {
                             .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
                     })
                     .transpose()?;
-                let mut work = work.clone();
+                let mut work = std::borrow::Cow::Borrowed(work);
                 let revision_root = if let Some((root, mission, slice)) = revision {
                     let mission = mission.as_deref().map(parse_id).transpose()?;
                     let slice = slice.as_deref().map(parse_id).transpose()?;
@@ -661,7 +661,7 @@ impl Store {
                     {
                         return Err(StoreError::Work(crate::WorkErrorKind::RevisionScope));
                     }
-                    work.scope = hull_core::Scope::new(work.scope.project(), mission, slice)
+                    work.to_mut().scope = hull_core::Scope::new(work.scope.project(), mission, slice)
                         .map_err(|_| StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput))?;
                     Some(root)
                 } else { None };
