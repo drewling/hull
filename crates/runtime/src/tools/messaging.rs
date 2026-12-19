@@ -96,9 +96,6 @@ pub(crate) enum Settle {
     OneWay,
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
-    /// The seat's own message, read by the turn that answers this open request of its own. Its task
-    /// takes the request's title.
-    Continue { request: TaskId, title: String },
     /// The automatic answer to these requests, whose task takes the first one's title.
     Request { tasks: Vec<TaskId>, title: String },
 }
@@ -565,7 +562,6 @@ impl Runtime {
                 Settle::No
                     | Settle::OneWay
                     | Settle::Revision(_)
-                    | Settle::Continue { .. }
                     | Settle::Interrupt(Answer::Owed | Answer::OneWay)
             );
         let is_notice = matches!(settles, Settle::Inform)
@@ -604,7 +600,7 @@ impl Runtime {
                 framed = framed.with_path_context(context);
             }
             let title = match &settles {
-                Settle::Request { title, .. } | Settle::Continue { title, .. } => title.clone(),
+                Settle::Request { title, .. } => title.clone(),
                 _ => hull_core::work::work_title(&message.text),
             };
             message_work(&message, framed, scope, title)?
@@ -729,15 +725,13 @@ impl Runtime {
                     | Settle::OneWay
                     | Settle::Revision(_)
                     | Settle::Inform
-                    | Settle::Interrupt(_)
-                    | Settle::Continue { .. } => Vec::new(),
+                    | Settle::Interrupt(_) => Vec::new(),
                     Settle::Request { tasks, .. } => tasks.clone(),
                 };
                 // An automatic answer continues the request its recipient was asked. A routine can
                 // deliver to Hull directly without a requesting seat.
                 let origin = match (settles_requests.first(), &settles) {
                     (Some(request), _) => store.request_origin(*request)?,
-                    (None, Settle::Continue { request, .. }) => Some(*request),
                     // The sender's own answer does not wait for it.
                     (None, _) if no_reply => None,
                     (None, _) => owed.first().map(|(task, _, _)| *task),

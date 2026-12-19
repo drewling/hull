@@ -6,7 +6,7 @@ use super::{
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use hull_core::{ContentBlock, Message, MessageId, Role, ToolCallId, ToolOutcome, ToolResult};
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 fn answer_context_message(context: &str, away: bool) -> Message {
@@ -41,6 +41,35 @@ fn cancellation_context_messages(context: &str) -> [Message; 2] {
 fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     let data = serde_json::from_str::<serde_json::Value>(context).ok();
     if data
+        .as_ref()
+        .is_some_and(|value| value["kind"] == "shell_completion")
+    {
+        let Some(call) = data
+            .as_ref()
+            .and_then(|value| value["call_id"].as_str())
+            .and_then(|id| serde_json::from_value::<ToolCallId>(id.into()).ok())
+        else {
+            // A malformed durable record is presented as data rather than inventing a tool call.
+            messages.push(answer_context_message(context, false));
+            return;
+        };
+        let result = data
+            .as_ref()
+            .and_then(|value| value.get("result"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+            .to_string();
+        messages.push(Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text { text: result }],
+                },
+            ))],
+        ));
+    } else if data
         .as_ref()
         .is_some_and(|value| value["kind"] == "cancelled")
     {
@@ -79,6 +108,28 @@ mod handoff_message_tests {
             matches!(block, ContentBlock::Text { text }
                 if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
         }));
+    }
+
+    #[test]
+    fn shell_completion_is_attached_to_its_original_tool_call() {
+        let call = ToolCallId::new();
+        let context = serde_json::json!({
+            "kind": "shell_completion",
+            "call_id": call.to_string(),
+            "result": {"status": "completed", "output": "done"},
+        })
+        .to_string();
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, &context);
+
+        let [message] = messages.as_slice() else {
+            panic!("expected one tool result");
+        };
+        assert_eq!(message.role(), Role::Tool);
+        let [ContentBlock::ToolResult(result)] = message.content() else {
+            panic!("expected a tool result");
+        };
+        assert_eq!(result.call_id(), call);
     }
 }
 

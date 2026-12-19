@@ -410,6 +410,31 @@ CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
     "ALTER TABLE tasks ADD COLUMN outcome_path_context TEXT",
     "ALTER TABLE pending_messages ADD COLUMN is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))",
     "ALTER TABLE tasks ADD COLUMN needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1))",
+    // Shell completions are durable wakes too. Unlike decision continuations, their source is a
+    // command, so retain its unique id and permit project-chat and host routes without a decision.
+    "ALTER TABLE wake_intents RENAME TO wake_intents_before_shell_wakes;
+CREATE TABLE wake_intents(
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id),
+    task_id TEXT REFERENCES tasks(id),
+    target_seat TEXT NOT NULL,
+    decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id),
+    delivered_run_id TEXT UNIQUE REFERENCES runs(id),
+    state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
+    continuation_context TEXT,
+    shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
+);
+INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context)
+ SELECT id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context FROM wake_intents_before_shell_wakes;
+DROP TABLE wake_intents_before_shell_wakes;
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
