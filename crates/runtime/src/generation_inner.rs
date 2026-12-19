@@ -1,7 +1,7 @@
 use super::{
     ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role, RunState, Runtime,
     RuntimeError, ToolOutcome, ToolResult, context_compaction, generation_activation,
-    generation_finalization, generation_payload, hook_runtime, hooks, prompt_context, turn_loop,
+    generation_finalization, generation_payload, hook_runtime, hooks, prompt_context,
 };
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
@@ -102,7 +102,7 @@ impl Runtime {
                 }
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
-                let mut turn_loop = turn_loop::TurnLoop::default();
+                let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
                 let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
@@ -585,7 +585,7 @@ impl Runtime {
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
                             if !final_landing_turn
-                                && (completed_auto_skill || turn_loop.current_tool_round() > 1)
+                                && (completed_auto_skill || tool_round > 1)
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
@@ -663,7 +663,7 @@ impl Runtime {
                             reasoning,
                             tool_calls,
                             unrequested_tool_calls,
-                            tool_round: turn_loop.current_tool_round(),
+                            tool_round,
                             attempt,
                             context: &context,
                             provider_adapter: &provider.adapter,
@@ -688,7 +688,7 @@ impl Runtime {
                     if should_stop_generation {
                         break 'generation_turns;
                     }
-                    turn_loop.record_tool_round();
+                    tool_round = tool_round.saturating_add(1);
                 }
                 Ok(())
             }.await;

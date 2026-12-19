@@ -643,17 +643,15 @@ async fn seed_completed_result(
         route_id: "capture".into(),
         model: "capture".into(),
     })?;
-    store.declare_work_completed(
-        task,
+    store.finish_run_completing_work(
         run,
-        AttemptId::FIRST,
         seat,
+        AttemptId::FIRST,
+        task,
         outcome,
-        vec![conversation, archive],
-        None,
+        &[conversation, archive],
         None,
     )?;
-    store.finish_run(run, RunState::Completed, seat, None)?;
     fs::write(
         root.join("last-destination.json"),
         serde_json::to_vec(&serde_json::json!({

@@ -501,7 +501,7 @@ impl ContinuationConflictFixture {
     ) -> Runtime {
         use hull_core::{
             ArtifactRef, AttemptId, ContentHash, CreateWorkInput, Message, ProjectRelativePath,
-            Role, RunId, RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+            Role, RunId, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         };
         use hull_runtime::testing::ScriptedProvider;
         use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
@@ -586,19 +586,15 @@ impl ContinuationConflictFixture {
         };
         store.begin_run(&run).unwrap();
         store
-            .declare_work_completed(
-                task,
+            .finish_run_completing_work(
                 run.id,
-                AttemptId::FIRST,
                 seat,
+                AttemptId::FIRST,
+                task,
                 "Recorded work".into(),
-                evidence,
-                None,
+                &evidence,
                 None,
             )
-            .unwrap();
-        store
-            .finish_run(run.id, RunState::Completed, seat, None)
             .unwrap();
         drop(store);
         Runtime::open_with_tools(

@@ -332,7 +332,6 @@ impl Store {
         task: TaskId,
         result: String,
         evidence: &[hull_core::ArtifactRef],
-        audience: Option<hull_core::WorkOutcomeAudience>,
         path_context: Option<hull_core::MessagePathContext>,
     ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         self.with_connection(|connection| {
@@ -363,7 +362,6 @@ impl Store {
                     crate::work_outcome::persist_declaration(
                         &transaction,
                         &declaration,
-                        audience,
                         path_context.as_ref(),
                     )?;
                 }

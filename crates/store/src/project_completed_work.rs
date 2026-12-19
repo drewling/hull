@@ -428,25 +428,35 @@ mod tests {
                 .unwrap();
             (task, run)
         };
-        let deliver = |owner, requester, origin, notice, audience| {
-            let (task, run) = start(owner, requester, origin, notice);
-            store
-                .declare_work_completed(
-                    task,
-                    run,
-                    AttemptId::FIRST,
-                    owner,
-                    "Report".into(),
-                    Vec::new(),
-                    audience,
-                    None,
-                )
-                .unwrap();
-            store
-                .finish_run(run, hull_core::RunState::Completed, owner, None)
-                .unwrap();
-            task
-        };
+        let deliver =
+            |owner, requester, origin, notice, audience: Option<hull_core::WorkOutcomeAudience>| {
+                let (task, run) = start(owner, requester, origin, notice);
+                store
+                    .finish_run_completing_work(
+                        run,
+                        owner,
+                        AttemptId::FIRST,
+                        task,
+                        "Report".into(),
+                        &[],
+                        None,
+                    )
+                    .unwrap();
+                // Completions saved before audiences were retired keep theirs.
+                store
+                    .with_connection(|connection| {
+                        connection.execute(
+                            "UPDATE tasks SET outcome_audience=?2 WHERE id=?1",
+                            params![
+                                task.to_string(),
+                                audience.map(hull_core::WorkOutcomeAudience::as_str)
+                            ],
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
+                task
+            };
         use hull_core::WorkOutcomeAudience::{Team, User};
         let request = deliver(lead, SeatId::HULL_LEAD, None, false, None);
         let part = deliver(worker, lead, Some(request), false, Some(User));

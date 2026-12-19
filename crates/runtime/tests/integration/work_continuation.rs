@@ -341,19 +341,15 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
     };
     store.begin_run(&source_run).unwrap();
     store
-        .declare_work_completed(
-            target_task,
+        .finish_run_completing_work(
             source_run.id,
-            AttemptId::FIRST,
             worker,
+            AttemptId::FIRST,
+            target_task,
             result.clone(),
-            evidence,
-            None,
+            &evidence,
             None,
         )
-        .unwrap();
-    store
-        .finish_run(source_run.id, hull_core::RunState::Completed, worker, None)
         .unwrap();
     let first_page = store
         .get_work_outcome_page_for_user(&[project], project, target_task, None)

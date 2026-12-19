@@ -121,7 +121,6 @@ mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 pub use transcript_artifacts::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
-mod turn_loop;
 pub mod update;
 mod user_profile;
 mod web_fetch;

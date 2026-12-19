@@ -90,7 +90,6 @@ pub(super) async fn persist_terminal_state(
                         *task,
                         result.clone(),
                         std::slice::from_ref(evidence),
-                        None,
                         path_context.clone(),
                     )?
                 }
