@@ -233,7 +233,7 @@ impl DecisionRequest {
         if self.question.trim().is_empty() {
             return Err(DecisionError::EmptyQuestion);
         }
-        if self.response_options.is_empty() {
+        if self.response_options.is_empty() && self.question_kind != DecisionQuestionKind::Choose {
             return Err(DecisionError::NoResponseOptions);
         }
         if self.question_kind == DecisionQuestionKind::ResolveBlock && self.blocked.items.is_empty()
@@ -331,8 +331,16 @@ impl DecisionAnswer {
         let option = request
             .response_options
             .iter()
-            .find(|option| option.id == self.selected_option)
-            .ok_or(DecisionError::OptionNotAllowed)?;
+            .find(|option| option.id == self.selected_option);
+        if option.is_none()
+            && request.response_options.is_empty()
+            && request.question_kind == DecisionQuestionKind::Choose
+            && self.selected_option == open_text_option_id(request.id)
+            && matches!(&self.payload, DecisionResponsePayload::Choose { value: DecisionValue::Text(text) } if !text.trim().is_empty())
+        {
+            return Ok(());
+        }
+        let option = option.ok_or(DecisionError::OptionNotAllowed)?;
         if !payload_matches(option.response, &self.payload) {
             return Err(DecisionError::ResponseKindMismatch);
         }
@@ -343,6 +351,15 @@ impl DecisionAnswer {
         }
         Ok(())
     }
+}
+
+/// The answer identifier for an open question. It is never offered as a choice.
+#[must_use]
+pub fn open_text_option_id(decision: DecisionId) -> DecisionOptionId {
+    DecisionOptionId::from_uuid(uuid::Uuid::new_v5(
+        &decision.as_uuid(),
+        b"hull.open-text-answer.v1",
+    ))
 }
 
 fn payload_matches(kind: DecisionResponseKind, payload: &DecisionResponsePayload) -> bool {

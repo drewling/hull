@@ -69,7 +69,7 @@ struct AskUserTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Ask the user for a decision needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. If you settle it another way, withdraw it with withdraw_question. Provide at least two distinct options and optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
+        "description": "Ask the user for a decision or missing fact needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. If you settle it another way, withdraw it with withdraw_question. Options are optional; omit them when the user needs to write a fact. This does not open a reference, deliver externally, or imply an answer.",
         "properties": {
             "question": {
                 "type": "string",
@@ -79,7 +79,7 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
             },
             "options": {
                 "type": "array",
-                "description": "Give at least two short, distinct actions. Name the outcome and any material tradeoff. Omit option numbers.",
+                "description": "Optional short, distinct actions. Name the outcome and any material tradeoff. Omit option numbers.",
                 "maxItems": MAX_OPTIONS,
                 "items": {
                     "type": "string",
@@ -302,8 +302,8 @@ fn build_decision_request(
     {
         return Err("Question text may contain line breaks, but no other control characters.");
     }
-    if !(2..=MAX_OPTIONS).contains(&arguments.options.len()) {
-        return Err("Provide between 2 and 8 answer options.");
+    if arguments.options.len() > MAX_OPTIONS {
+        return Err("A question may have at most 8 answer options.");
     }
     if arguments
         .options

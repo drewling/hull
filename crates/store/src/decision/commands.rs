@@ -234,8 +234,13 @@ impl Store {
                 )?;
             }
             let scope = snapshot.request.scope;
-            let option = snapshot.request.response_options.iter()
+            let option_label = snapshot.request.response_options.iter()
                 .find(|option| option.id == answer.selected_option)
+                .map(|option| option.label.as_str())
+                .or_else(|| match (&answer.payload, snapshot.request.response_options.is_empty()) {
+                    (hull_core::DecisionResponsePayload::Choose { value: hull_core::DecisionValue::Text(text) }, true) => Some(text.as_str()),
+                    _ => None,
+                })
                 .ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
             transaction.execute(
                 "UPDATE decisions SET state='answered', revision=?2, answer_command_json=?3 WHERE decision_id=?1",
@@ -247,7 +252,7 @@ impl Store {
             )?;
             super::append_decision_activity(
                 &transaction, &snapshot, answer.actor,
-                super::DecisionActivity::Answered { label: &option.label, reason: answer.note.as_deref() },
+                super::DecisionActivity::Answered { label: option_label, reason: answer.note.as_deref() },
             )?;
             if answer.actor == Actor::User && answer.origin == hull_core::AnswerOrigin::Manual {
                 let evidence_id = hull_core::EventId::new();
@@ -258,7 +263,7 @@ impl Store {
                     evidence_id,
                     &format!("Question: {}\nChoice: {}\nAnswer: {}\nReason: {}",
                         crate::user_profile::bounded_evidence_field(&snapshot.request.question, 384),
-                        crate::user_profile::bounded_evidence_field(&option.label, 256),
+                        crate::user_profile::bounded_evidence_field(option_label, 256),
                         crate::user_profile::bounded_evidence_field(&payload, 768),
                         crate::user_profile::bounded_evidence_field(answer.note.as_deref().unwrap_or(""), 512),
                     ),
@@ -295,7 +300,7 @@ impl Store {
                         hull_core::AnswerOrigin::Automatic { .. } => "away",
                     },
                     "question": &snapshot.request.question,
-                    "selected_option": &option.label,
+                    "selected_option": option_label,
                     "response": &answer.payload,
                     "note": &answer.note,
                 })).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?;
