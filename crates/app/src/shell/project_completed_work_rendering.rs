@@ -71,7 +71,7 @@ fn render_ready(
         return div().into_any_element();
     }
     let shell = cx.weak_entity();
-    let rows = render_rows(model, items, window, cx);
+    let rows = render_rows(model, items, cx);
     let status = if items.is_empty() && model.error.is_none() && model.loading_offset.is_none() {
         String::new()
     } else {
@@ -128,7 +128,6 @@ fn render_ready(
 fn render_rows(
     model: &CompletedResults,
     items: &[hull_core::ProjectCompletedWorkItem],
-    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::Div {
     div()
