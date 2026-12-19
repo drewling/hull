@@ -1002,11 +1002,13 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 )
                 .unwrap();
             }
+            let ended =
+                "The provider connection ended before it sent output. Try again in a moment.";
             view.insert_loaded_run(
                 hull_runtime::SeatTranscriptRun {
                     run: ids[3],
                     state: Some(RunState::Failed),
-                    error: Some("The provider connection ended before it sent output. Try again in a moment.".into()),
+                    error: Some(ended.into()),
                     task: None,
                     user_messages: Vec::new(),
                     started_at: hull_core::Timestamp::now(),
@@ -1015,22 +1017,56 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 3,
                 cx,
             );
-            for (index, state) in [(4, RunState::Cancelled), (5, RunState::Interrupted), (6, RunState::Failed)] {
+            let ended_runs = [
+                (4, RunState::Cancelled),
+                (5, RunState::Interrupted),
+                (6, RunState::Failed),
+            ];
+            for (index, state) in ended_runs {
                 let run = ids[index];
-                view.insert_loaded_run(hull_runtime::SeatTranscriptRun {
-                    run, state: Some(state), error: None, task: None, user_messages: Vec::new(),
-                    started_at: hull_core::Timestamp::now(), fresh_start: None,
-                }, index, cx);
+                view.insert_loaded_run(
+                    hull_runtime::SeatTranscriptRun {
+                        run,
+                        state: Some(state),
+                        error: None,
+                        task: None,
+                        user_messages: Vec::new(),
+                        started_at: hull_core::Timestamp::now(),
+                        fresh_start: None,
+                    },
+                    index,
+                    cx,
+                );
                 if index == 6 {
-                    view.accept_content_page(run, None, hull_core::TranscriptPage {
-                        project: None, run, high_water_sequence: Some(1),
-                        blocks: vec![TranscriptMessageBlock { sequence: 1, message: Message::from_text(Role::HookNote, "hook"), committed_at: None }],
-                        fragment: None, next_cursor: None,
-                    }, cx).unwrap();
+                    let hook = TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::from_text(Role::HookNote, "hook"),
+                        committed_at: None,
+                    };
+                    view.accept_content_page(
+                        run,
+                        None,
+                        hull_core::TranscriptPage {
+                            project: None,
+                            run,
+                            high_water_sequence: Some(1),
+                            blocks: vec![hook],
+                            fragment: None,
+                            next_cursor: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
                 }
             }
             // Reloading the same run after it leaves memory keeps one run-owned notice.
-            let metadata = view.loaded_runs.iter().find(|loaded| loaded.metadata.run == ids[3]).unwrap().metadata.clone();
+            let metadata = view
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == ids[3])
+                .unwrap()
+                .metadata
+                .clone();
             view.remove_run(ids[3]);
             view.insert_loaded_run(metadata, 3, cx);
         })
@@ -1117,7 +1153,7 @@ async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppCon
             )
             .await
             .unwrap();
-        let _ = handle.completion.await;
+        assert!(handle.completion.await.unwrap().is_err());
         assert_eq!(
             runtime.run_record(None, run).await.unwrap().unwrap().state,
             hull_core::RunState::Failed
