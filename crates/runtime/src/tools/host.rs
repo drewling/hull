@@ -339,7 +339,8 @@ async fn execute(
             .await
         }
         "project.read_work_outcome" => {
-            crate::team_composition::read_host_work_outcome(runtime, call, cancellation).await
+            crate::team_composition::read_host_work_outcome(runtime, &context, call, cancellation)
+                .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "mcp_servers" => tokio::select! {
