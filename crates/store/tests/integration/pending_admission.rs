@@ -923,5 +923,12 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             },
         )
         .unwrap();
-    assert_eq!(wake, (0, None, None));
+    assert_eq!(
+        wake,
+        (
+            3,
+            Some("attempts_exhausted".into()),
+            Some("transient".into())
+        )
+    );
 }

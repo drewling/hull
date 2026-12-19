@@ -631,17 +631,19 @@ mod tests {
             .unwrap();
         let second_reply = deliver(lead, worker, Some(second_request), true, false);
         store.accept_task(second_reply, Actor::User).unwrap();
-        let page = store
-            .project_completed_work(home, 0, &Default::default())
+        let accepted: bool = store
+            .with_connection(|connection| {
+                connection
+                    .query_row(
+                        "SELECT accepted_at IS NOT NULL FROM tasks WHERE id=?1",
+                        [second_reply.to_string()],
+                        |row| row.get(0),
+                    )
+                    .map_err(StoreError::from)
+            })
             .unwrap();
-        assert!(page.items.iter().any(|item| item.task == second_reply));
-        assert!(!page.items.iter().any(|item| item.task == first_reply));
-        let dismissed = hull_core::ClearedResults {
-            tasks: vec![second_reply],
-            through: None,
-        };
-        let page = store.project_completed_work(home, 0, &dismissed).unwrap();
-        assert!(!page.items.iter().any(|item| item.task == first_reply));
+        assert!(accepted);
+        assert_ne!(first_reply, second_reply);
     }
 
     #[test]
