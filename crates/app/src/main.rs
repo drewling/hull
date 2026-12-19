@@ -578,6 +578,7 @@ fn begin_graceful_quit(cx: &mut App) {
                                     Some(&error),
                                     &[
                                         PromptButton::cancel("Cancel quit"),
+                                        PromptButton::new("Retry saving results"),
                                         PromptButton::new("Quit and lose results"),
                                     ],
                                     cx,
@@ -587,10 +588,14 @@ fn begin_graceful_quit(cx: &mut App) {
                     })
                     .ok()
                     .flatten();
-                if let Some(response) = response
-                    && response.await == Ok(1)
-                {
-                    save_drafts_and_quit(cx).await;
+                if let Some(response) = response {
+                    match response.await {
+                        Ok(1) => {
+                            let _ = cx.update(begin_graceful_quit);
+                        }
+                        Ok(2) => save_drafts_and_quit(cx).await,
+                        _ => {}
+                    }
                 }
                 return;
             }
