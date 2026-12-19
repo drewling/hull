@@ -278,11 +278,6 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Schedule one-off or repeating work for a seat.",
             ),
             (
-                "project.create_own_routine",
-                "Add own routine",
-                "Schedule one-off or repeating work for itself.",
-            ),
-            (
                 "project.list_own_routines",
                 "List own routines",
                 "See the routines it has scheduled.",

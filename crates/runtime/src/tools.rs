@@ -73,7 +73,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),
-        ToolRegistration::project_create_own_routine(project),
         ToolRegistration::project_create_routine(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_list_own_routines(project),
@@ -1378,34 +1377,6 @@ impl RuntimeTool for RoutineCreateTool {
             let runtime = context.runtime.clone();
             Ok(routine::create_routine(&runtime, context, &call, cancellation).await)
         })
-    }
-}
-
-struct RoutineCreateOwnTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RoutineCreateOwnTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move { Ok(routine::create_own_routine(context, &call, cancellation).await) })
     }
 }
 

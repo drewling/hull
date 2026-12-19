@@ -15,7 +15,8 @@ use tokio_util::sync::CancellationToken;
 struct CreateRoutineArguments {
     title: String,
     instruction: String,
-    target: String,
+    #[serde(default)]
+    target: Option<String>,
     schedule_kind: String,
     at: Option<Timestamp>,
     delay_seconds: Option<i64>,
@@ -25,15 +26,6 @@ struct CreateRoutineArguments {
     day_of_month: Option<u8>,
     #[serde(default)]
     report_requested: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreateOwnRoutineArguments {
-    title: String,
-    instruction: String,
-    at: Option<Timestamp>,
-    delay_seconds: Option<i64>,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -323,15 +315,34 @@ pub(crate) async fn create_routine(
     let Some(project) = context.run.project() else {
         return super::no_project();
     };
-    let target = match resolve_routine_target(runtime, project, &arguments.target).await {
-        Ok(Some(target)) => target,
-        Ok(None) => {
-            return tool_error(
-                "routine_target_not_found",
-                "No seat in this project matches that routine target. Use project.list_seats to get a target seat name or ID.",
-            );
-        }
+    let is_lead = match runtime.project_lead_designation(project).await {
+        Ok(designation) => designation.seat == Some(context.run.owner),
         Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
+    };
+    if arguments.target.is_some() && !is_lead {
+        return tool_error(
+            "routine_target_not_authorized",
+            "Only the project lead can target another seat. Omit target to schedule yourself.",
+        );
+    }
+    if arguments.schedule_kind != "one_off" && !is_lead {
+        return tool_error(
+            "routine_schedule_not_authorized",
+            "Only the project lead can create repeating routines.",
+        );
+    }
+    let target = match arguments.target.as_deref() {
+        None => context.run.owner,
+        Some(target) => match resolve_routine_target(runtime, project, target).await {
+            Ok(Some(target)) => target,
+            Ok(None) => {
+                return tool_error(
+                    "routine_target_not_found",
+                    "No seat in this project matches that routine target. Use project.list_seats to get a target seat name or ID.",
+                );
+            }
+            Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
+        },
     };
     let Some(recurrence) = recurrence(&arguments) else {
         return tool_error(
@@ -370,37 +381,6 @@ pub(crate) async fn resolve_routine_target(
     runtime
         .store_call(move |store| store.unique_project_seat(project, &target))
         .await
-}
-
-pub(crate) async fn create_own_routine(
-    context: ToolExecutionContext,
-    call: &hull_core::ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(arguments) =
-        serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
-    else {
-        return invalid_arguments();
-    };
-    let Some(recurrence) = one_off(arguments.at, arguments.delay_seconds, Timestamp::now()) else {
-        return tool_error(
-            "invalid_routine",
-            "Provide either a positive delay_seconds or an RFC 3339 at timestamp.",
-        );
-    };
-    save_routine(
-        &context,
-        call,
-        arguments.title,
-        arguments.instruction,
-        context.run.owner,
-        recurrence,
-        false,
-    )
-    .await
 }
 
 async fn save_routine(
