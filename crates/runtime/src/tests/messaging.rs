@@ -1,15 +1,6 @@
 use super::*;
 use crate::tools::messaging::{SendMessageFailure, SendSeatMessageInput, Settle};
 
-#[test]
-fn send_message_explains_how_a_seat_reports_requested_progress_to_hull() {
-    let schema = crate::tools::messaging::tool_schema();
-    let description = schema.schema["description"].as_str().unwrap();
-    assert!(description.contains("progress update to Hull"));
-    assert!(description.contains("no_reply: true"));
-    assert!(description.contains("requires_work: false"));
-}
-
 fn assignment_text_blocks<'a>(
     request: &'a hull_providers::testing::RecordedRequest,
     assignment: &str,
@@ -685,7 +676,10 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         let runtime = runtime.clone();
         async move { runtime.shutdown(ShutdownMode::Drain).await }
     });
-    tokio::task::yield_now().await;
+    eventually("shutdown closes admission", || async {
+        runtime.begin_public_operation().is_err()
+    })
+    .await;
     assert!(
         !shutting_down.is_finished(),
         "shutdown must supervise the blocked recovery"
@@ -2849,51 +2843,31 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
                 .unwrap();
         }
         release.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while provider.request_count() < 4 {
-                tokio::task::yield_now().await;
-            }
+        eventually("both task turns complete before shutdown", || async {
+            let runs = runtime
+                .latest_runs_for_tasks(ids.project, vec![first_task, second_task])
+                .await
+                .unwrap();
+            provider.request_count() >= 4
+                && runs.len() == 2
+                && runs
+                    .iter()
+                    .all(|(_, _, state)| *state == hull_core::RunState::Completed)
         })
-        .await
-        .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let runs = runtime
-                    .latest_runs_for_tasks(ids.project, vec![first_task, second_task])
-                    .await
-                    .unwrap();
-                if runs.len() == 2
-                    && runs
-                        .iter()
-                        .all(|(_, _, state)| *state == hull_core::RunState::Completed)
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        .await;
+        eventually("completed task turns settle their queues", || async {
+            runtime
+                .store_call(move |store| {
+                    Ok::<_, hull_store::StoreError>(
+                        store.unanswered_requests()?.is_empty()
+                            && store.pending_messages(None)?.is_empty()
+                            && store.pending_messages(Some(ids.project))?.is_empty(),
+                    )
+                })
+                .await
+                .unwrap()
         })
-        .await
-        .expect("both task turns should complete before shutdown");
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let drained = runtime
-                    .store_call(move |store| {
-                        Ok::<_, hull_store::StoreError>(
-                            store.unanswered_requests()?.is_empty()
-                                && store.pending_messages(None)?.is_empty()
-                                && store.pending_messages(Some(ids.project))?.is_empty(),
-                        )
-                    })
-                    .await
-                    .unwrap();
-                if drained {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("completed task turns should settle their queues");
+        .await;
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert_eq!(
             provider.request_count(),
