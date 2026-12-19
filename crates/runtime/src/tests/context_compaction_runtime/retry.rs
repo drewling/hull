@@ -30,6 +30,7 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
             counted_requests: counted_requests.clone(),
             options: CompactionProviderOptions {
                 context_window_calls: vec![1, 4],
+                second_tool_call: Some(3),
                 transient_summary_call: None,
                 fixed_input_tokens: Some(100),
                 saved_plan: None,

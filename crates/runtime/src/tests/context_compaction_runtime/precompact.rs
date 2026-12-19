@@ -32,6 +32,7 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             counted_requests: Arc::default(),
             options: CompactionProviderOptions {
                 context_window_calls: Vec::new(),
+                second_tool_call: None,
                 transient_summary_call: None,
                 fixed_input_tokens: None,
                 saved_plan: None,

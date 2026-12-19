@@ -28,6 +28,8 @@ struct CountingCompactionProvider {
 
 struct CompactionProviderOptions {
     context_window_calls: Vec<usize>,
+    /// The model call that asks for the tool a second time.
+    second_tool_call: Option<usize>,
     transient_summary_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     saved_plan: Option<Vec<TodoItem>>,
@@ -75,7 +77,7 @@ impl CountingCompactionProvider {
         if self.options.context_window_calls.contains(&invocation) {
             return Err(ProviderError::ContextWindowExceeded);
         }
-        if self.options.context_window_calls.len() > 1 && invocation == 3 {
+        if self.options.second_tool_call == Some(invocation) {
             return Ok(Self::tool_call_stream(
                 "second-tool",
                 "echo",
@@ -352,6 +354,7 @@ fn compaction_runtime_with_tool(
         observed_requests,
         CompactionProviderOptions {
             context_window_calls: context_window_call.into_iter().collect(),
+            second_tool_call: None,
             transient_summary_call: None,
             fixed_input_tokens,
             saved_plan: None,
