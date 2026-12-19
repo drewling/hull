@@ -21,14 +21,27 @@ pub(super) async fn validate_destination(
         }
         _ => None,
     };
-    let project = match project_id {
-        Some(project) if host.runtime.project_is_archived(project).await == Ok(false) => host
-            .runtime
-            .project_roster(project, 1)
-            .await
-            .ok()
-            .map(|roster| (project, roster.project.name)),
-        None => None,
+    let project = if let Some(project) = project_id {
+        match host.runtime.project_is_archived(project).await {
+            Ok(false) => {
+                let roster = host
+                    .runtime
+                    .project_roster(project, 1)
+                    .await
+                    .map_err(|_| "The last screen could not be restored.".to_owned())?;
+                Some((project, roster.project.name))
+            }
+            Ok(true) => None,
+            Err(error)
+                if error.store_error_kind()
+                    == Some(hull_runtime::RuntimeStoreErrorKind::ProjectNotFound) =>
+            {
+                None
+            }
+            Err(_) => return Err("The last screen could not be restored.".to_owned()),
+        }
+    } else {
+        None
     };
     let project_required = matches!(
         saved.destination,
