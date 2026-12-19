@@ -29,6 +29,7 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             calls: calls.clone(),
             count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed.clone(),
+            counted_requests: Arc::default(),
             options: CompactionProviderOptions {
                 context_window_calls: Vec::new(),
                 transient_summary_call: None,

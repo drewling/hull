@@ -22,6 +22,7 @@ struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
     count_mode: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
+    counted_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     options: CompactionProviderOptions,
 }
 
@@ -277,6 +278,10 @@ impl Provider for CountingCompactionProvider {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
+            self.counted_requests
+                .lock()
+                .unwrap()
+                .push(request.messages().to_vec());
             match self.count_mode.load(Ordering::SeqCst) {
                 1 if self
                     .count_mode
@@ -375,6 +380,7 @@ fn compaction_runtime_with_plan(
             calls,
             count_mode: count_mode.clone(),
             observed_requests,
+            counted_requests: Arc::default(),
             options,
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {

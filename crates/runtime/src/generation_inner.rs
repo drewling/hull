@@ -303,6 +303,7 @@ impl Runtime {
                         prepared.schemas.clone()
                     };
                     let mut compaction_applied = false;
+                    let mut outbound_request;
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
@@ -326,29 +327,34 @@ impl Runtime {
                         stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
+                    let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
+                        self, conversation.clone(), call_kind != turn_loop::CallKind::Landing, true,
+                    ).await?;
                     images = self
                         .load_request_attachments(
                             &*provider.adapter,
                             &route,
-                            &mut conversation,
+                            &mut outbound_messages,
                             &images,
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;
                     let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
-                    let size = context_compaction::count_request_input(
+                    let (size, request) = context_compaction::count_outbound_request(
                         context_compaction::CountRequest {
                             adapter: provider.adapter.clone(),
                             route: route.clone(),
-                            messages: conversation.clone(),
+                            messages: outbound_messages,
                             tools: call_tools.clone(),
                             max_output_tokens,
                             effort: effort.clone(),
                             images: images.clone(),
                         },
+                        Some(owner.to_string()),
                         cancellation.clone(),
                     )
                     .await?;
+                    outbound_request = request;
                     if !size.counted && !compaction_limits.known && !context_window_retry_pending {
                         // Neither the size nor the limit is known: let the request report its outcome.
                         break 'prepare_compaction;
@@ -446,7 +452,7 @@ impl Runtime {
                             let compacted_history = std::iter::once(summary_message.clone())
                                 .chain(recent)
                                 .collect::<Vec<_>>();
-                            let mut compacted = context_compaction::complete_projection(
+                            let compacted = context_compaction::complete_projection(
                                 &protected_context,
                                 &compacted_history,
                                 &messages,
@@ -454,25 +460,29 @@ impl Runtime {
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                                 stop_continuation.as_ref(),
                             );
+                            let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
+                                self, compacted.clone(), call_kind != turn_loop::CallKind::Landing, true,
+                            ).await?;
                             images = self
                                 .load_request_attachments(
                                     &*provider.adapter,
                                     &route,
-                                    &mut compacted,
+                                    &mut outbound_messages,
                                     &images,
                                     KeepAttachments::Turn(&current_message),
                                 )
                                 .await?;
-                            let compacted_size = context_compaction::count_request_input(
+                            let (compacted_size, request) = context_compaction::count_outbound_request(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),
                                     route: route.clone(),
-                                    messages: compacted.clone(),
+                                    messages: outbound_messages,
                                     tools: call_tools.clone(),
                                     max_output_tokens,
                                     effort: effort.clone(),
                                     images: images.clone(),
                                 },
+                                Some(owner.to_string()),
                                 cancellation.clone(),
                             )
                             .await?;
@@ -506,6 +516,7 @@ impl Runtime {
                             }
                             compaction_history.push(summary_message.clone());
                             conversation = compacted;
+                            outbound_request = request;
                             last_context_tokens = None;
                             compaction_applied = true;
                     }
@@ -525,13 +536,8 @@ impl Runtime {
                         model_call::ProviderCallInput {
                             context: &context,
                             attempt,
-                            route: &route,
                             adapter: &provider.adapter,
-                            conversation: &conversation,
-                            tools: &call_tools,
-                            images: &images,
-                            max_output_tokens,
-                            effort: effort.clone(),
+                            request: outbound_request,
                             cancellation: &cancellation,
                             call_kind,
                             usage_source,

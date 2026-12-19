@@ -160,9 +160,17 @@ pub(super) async fn count_request_input(
     count: CountRequest,
     cancellation: CancellationToken,
 ) -> Result<InputSize, RuntimeError> {
+    Ok(count_outbound_request(count, None, cancellation).await?.0)
+}
+
+pub(super) async fn count_outbound_request(
+    count: CountRequest,
+    cache_key: Option<String>,
+    cancellation: CancellationToken,
+) -> Result<(InputSize, ProviderRequest), RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
     let estimate = estimated_tokens(&count)?;
-    let request = ProviderRequest::new(
+    let mut request = ProviderRequest::new(
         count.route,
         count.messages,
         count.tools,
@@ -170,24 +178,33 @@ pub(super) async fn count_request_input(
     )
     .with_effort(count.effort)
     .with_images(count.images);
+    if let Some(cache_key) = cache_key {
+        request = request.with_cache_key(cache_key);
+    }
     let result = tokio::select! {
         () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
-        result = count.adapter.count_input_tokens(request, cancellation.clone()) => result,
+        result = count.adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
     };
     match result {
-        Ok(tokens) => Ok(InputSize {
-            tokens,
-            counted: true,
-        }),
+        Ok(tokens) => Ok((
+            InputSize {
+                tokens,
+                counted: true,
+            },
+            request,
+        )),
         Err(error) if error.failure_kind() == hull_providers::FailureKind::Cancelled => {
             Err(RuntimeError::Provider(ProviderError::Cancelled))
         }
         Err(error) => {
             tracing::debug!(kind = ?error.failure_kind(), estimate, "input token count unavailable");
-            Ok(InputSize {
-                tokens: estimate,
-                counted: false,
-            })
+            Ok((
+                InputSize {
+                    tokens: estimate,
+                    counted: false,
+                },
+                request,
+            ))
         }
     }
 }
@@ -481,9 +498,13 @@ impl Runtime {
                 .is_some_and(|message| message.covered_up_to().is_some()),
         );
         let mut left_out = 0;
-        let (request_messages, images) = loop {
-            let mut messages = build_summary_request(&older, &request, what_to_keep.as_deref())
+        let outbound_request = loop {
+            let messages = build_summary_request(&older, &request, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
+            let mut messages =
+                crate::provider_dispatch::prepare_dispatch(self, messages, false, false)
+                    .await
+                    .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             let images = self
                 .load_request_attachments(
                     &*adapter,
@@ -494,7 +515,7 @@ impl Runtime {
                 )
                 .await
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
-            let size = count_request_input(
+            let (size, outbound_request) = count_outbound_request(
                 CountRequest {
                     adapter: adapter.clone(),
                     route: route.clone(),
@@ -504,12 +525,13 @@ impl Runtime {
                     effort: effort.clone(),
                     images: images.clone(),
                 },
+                Some(dispatch_context.1.to_string()),
                 cancellation.clone(),
             )
             .await
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             if size.tokens <= limits.summary_input_limit() {
-                break (messages, images);
+                break outbound_request;
             }
             if std::mem::take(&mut newer_whole) {
                 shorten_tool_outputs(&mut older[newer..]);
@@ -536,17 +558,10 @@ impl Runtime {
             .run_provider(
                 run,
                 attempt,
-                route,
                 adapter,
-                request_messages,
-                Arc::default(),
-                Some(summary_output_limit),
-                effort,
+                outbound_request,
                 cancellation.child_token(),
                 false,
-                dispatch_context,
-                false,
-                &images,
             )
             .await;
         let turn = match turn {

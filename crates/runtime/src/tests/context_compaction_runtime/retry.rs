@@ -13,6 +13,7 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let counted_requests = Arc::new(Mutex::new(Vec::new()));
     let schema_value = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
@@ -26,6 +27,7 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
             calls: calls.clone(),
             count_mode: Arc::new(AtomicUsize::new(count_mode)),
             observed_requests: observed_requests.clone(),
+            counted_requests: counted_requests.clone(),
             options: CompactionProviderOptions {
                 context_window_calls: vec![1, 4],
                 transient_summary_call: None,
@@ -48,6 +50,18 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
+    rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap()
+        .execute("UPDATE user_profile SET text='Prefers concise reports', rewrite_required=0 WHERE singleton=1", []).unwrap();
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(hull_core::SetPresenceInput {
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
 
     let result = runtime
         .generate(
@@ -74,6 +88,20 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
         2,
         "neither tool is replayed"
     );
+    let counted = counted_requests.lock().unwrap();
+    for sent in observed_requests.lock().unwrap().iter() {
+        assert!(
+            counted.contains(sent),
+            "every sent request was counted in the same form"
+        );
+        let text = format!("{sent:?}");
+        if text.contains("Summarize the supplied conversation") {
+            assert!(!text.contains("Prefers concise reports"));
+        } else {
+            assert!(text.contains("Prefers concise reports"));
+        }
+    }
+    drop(counted);
     assert!(observed_requests.lock().unwrap().iter().any(|request| {
         request.iter().any(|message| {
             message.content().iter().any(|block| {

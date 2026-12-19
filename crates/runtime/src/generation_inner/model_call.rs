@@ -1,20 +1,14 @@
 use crate::provider_usage::ResponseSource;
-use crate::{AttemptId, Provider, Route, Runtime, RuntimeError};
-use hull_core::{Message, RunContext, ToolSchema};
-use hull_providers::ProviderEffort;
+use crate::{AttemptId, Provider, Runtime, RuntimeError};
+use hull_core::RunContext;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderCallInput<'a> {
     pub(super) context: &'a RunContext,
     pub(super) attempt: AttemptId,
-    pub(super) route: &'a Route,
     pub(super) adapter: &'a Arc<dyn Provider>,
-    pub(super) conversation: &'a [Message],
-    pub(super) tools: &'a Arc<[ToolSchema]>,
-    pub(super) images: &'a [(hull_core::ArtifactRef, Arc<[u8]>)],
-    pub(super) max_output_tokens: Option<u32>,
-    pub(super) effort: Option<ProviderEffort>,
+    pub(super) request: hull_providers::ProviderRequest,
     pub(super) cancellation: &'a CancellationToken,
     pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) usage_source: ResponseSource<'a>,
@@ -52,17 +46,10 @@ pub(super) async fn run(
         .run_provider(
             input.context.run,
             input.attempt,
-            input.route.clone(),
             input.adapter.clone(),
-            input.conversation.to_vec(),
-            input.tools.clone(),
-            input.max_output_tokens,
-            input.effort,
+            input.request,
             input.cancellation.clone(),
             true,
-            (input.context.project(), input.context.owner),
-            input.call_kind != super::turn_loop::CallKind::Landing,
-            input.images,
         )
         .await;
     let turn = match turn {

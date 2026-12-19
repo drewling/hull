@@ -17,9 +17,6 @@ pub(crate) enum KeepAttachments<'a> {
     Turn(&'a (dyn Fn(MessageId) -> bool + Sync)),
     /// A summary request: any attachment that does not fit gives way.
     None,
-    /// Dispatch of a conversation already fitted for this route when it was counted, so the
-    /// budget is not applied again.
-    Fitted,
 }
 
 impl Runtime {
@@ -61,7 +58,6 @@ impl Runtime {
         let current: &dyn Fn(MessageId) -> bool = match keep {
             KeepAttachments::Turn(current) => current,
             KeepAttachments::None => &|_| false,
-            KeepAttachments::Fitted => return Ok(attachments),
         };
         if let Some(budget) = limits.attachment_budget {
             fit_attachments(messages, &attachments, budget, current).map_err(|names| {
