@@ -559,7 +559,7 @@ impl TranscriptView {
                                 |row| {
                                     let display_message =
                                         row.message().and_then(transcript_message_for_display);
-                                    let rendered = match (&row.kind, display_message.as_deref()) {
+                                    let message = match (&row.kind, display_message.as_deref()) {
                                         (TranscriptRowKind::TerminalNotice, _) => {
                                             terminal_notices.get(&row.run).map_or_else(
                                                 || div().into_any(),
@@ -619,7 +619,6 @@ impl TranscriptView {
                                         )
                                         .into_any(),
                                     };
-                                    let message = rendered;
                                     let rewound = rewind_boundary.is_some_and(|end| index >= end);
                                     div()
                                         .w_full()

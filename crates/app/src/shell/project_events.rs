@@ -634,10 +634,10 @@ impl AppShell {
 
     /// Ends every Terminal of an archived or deleted project, including one on screen.
     pub(super) fn end_project_terminals(&mut self, project: ProjectId, cx: &mut Context<Self>) {
-        for view in [self.seat_view.clone()].into_iter().flatten() {
-            if view.read(cx).target().project == Some(project) {
-                view.update(cx, |view, cx| view.end_terminal(cx));
-            }
+        if let Some(view) = &self.seat_view
+            && view.read(cx).target().project == Some(project)
+        {
+            view.update(cx, |view, cx| view.end_terminal(cx));
         }
         self.seat_terminals
             .retain(|target, _| target.project != Some(project));
@@ -654,10 +654,10 @@ impl AppShell {
                 target.project == Some(project)
                     && !roster.seats.iter().any(|seat| seat.seat == target.seat)
             };
-            for view in [self.seat_view.clone()].into_iter().flatten() {
-                if deleted(&view.read(cx).target()) {
-                    view.update(cx, |view, cx| view.end_terminal(cx));
-                }
+            if let Some(view) = &self.seat_view
+                && deleted(&view.read(cx).target())
+            {
+                view.update(cx, |view, cx| view.end_terminal(cx));
             }
             self.seat_terminals.retain(|target, _| !deleted(target));
         }
