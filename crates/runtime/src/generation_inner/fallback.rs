@@ -35,7 +35,7 @@ impl RouteRecovery {
     }
 
     /// Waits on the same connection while that fits the recovery budget, otherwise moves to
-    /// an independent route.
+    /// an independent route. Without one, the run stops with the error, which names the wait.
     pub(super) fn next(
         &mut self,
         error: &ProviderError,
@@ -51,14 +51,6 @@ impl RouteRecovery {
                     retry: self.retries,
                     delay,
                 };
-            }
-            if matches!(
-                error.response_cause(),
-                ProviderError::RateLimited {
-                    retry_after: Some(_)
-                } | ProviderError::ServiceUnavailable { .. }
-            ) {
-                return Recovery::Fail;
             }
         }
         let out_of_tokens = matches!(error, ProviderError::MaxTokens { .. });

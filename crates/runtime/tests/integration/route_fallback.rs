@@ -138,7 +138,13 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
 
 #[tokio::test(start_paused = true)]
 async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
-    for (failures, primary_requests) in [(vec![ProviderError::Transient; 5], 5)] {
+    // Retries that fit the recovery budget come first; a Retry-After beyond it switches at once.
+    let long_wait = ProviderError::RateLimited {
+        retry_after: Some(Duration::from_secs(300)),
+    };
+    for (failures, primary_requests) in
+        [(vec![ProviderError::Transient; 5], 5), (vec![long_wait], 1)]
+    {
         let root = tempfile::tempdir().unwrap();
         let (runtime, primary, fallback) = runtime(
             root.path(),
@@ -422,39 +428,29 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn server_waits_are_cancellable_and_long_waits_stop_without_fallback() {
-    for (error, seconds) in [
-        (
-            ProviderError::RateLimited {
-                retry_after: Some(Duration::from_secs(60)),
-            },
-            60,
-        ),
-        (
-            ProviderError::ServiceUnavailable {
-                retry_after: Duration::from_secs(60),
-            },
-            60,
-        ),
-        (
-            ProviderError::RateLimited {
-                retry_after: Some(Duration::from_secs(300)),
-            },
-            300,
-        ),
-        (
-            ProviderError::ServiceUnavailable {
-                retry_after: Duration::from_secs(300),
-            },
-            300,
-        ),
-    ] {
+async fn server_waits_are_cancellable_and_long_waits_stop_once_routes_run_out() {
+    for (rate_limited, seconds) in [(true, 60), (false, 60), (true, 300), (false, 300)] {
+        let error = || {
+            let retry_after = Duration::from_secs(seconds);
+            if rate_limited {
+                ProviderError::RateLimited {
+                    retry_after: Some(retry_after),
+                }
+            } else {
+                ProviderError::ServiceUnavailable { retry_after }
+            }
+        };
+        let long = seconds > 60;
         let root = tempfile::tempdir().unwrap();
         let (runtime, primary, fallback) = runtime(
             root.path(),
             0,
-            vec![vec![Err(error)]],
-            vec![text_turn("should not run")],
+            vec![vec![Err(error())]],
+            if long {
+                vec![vec![Err(error())]]
+            } else {
+                vec![text_turn("should not run")]
+            },
         )
         .await;
         let run = RunId::new();
@@ -466,7 +462,17 @@ async fn server_waits_are_cancellable_and_long_waits_stop_without_fallback() {
             )
             .await
             .unwrap();
-        if seconds == 60 {
+        if long {
+            // The wait is too long, so the fallback runs; when it must wait as long, the run stops.
+            assert!(delivery.wait_for_completion().await.is_err());
+            let record = runtime.run_record(None, run).await.unwrap().unwrap();
+            assert!(
+                record
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("300"))
+            );
+        } else {
             let retry = activity
                 .receiver_mut()
                 .wait_for(|snapshot| snapshot.description.is_some())
@@ -476,17 +482,11 @@ async fn server_waits_are_cancellable_and_long_waits_stop_without_fallback() {
             assert_eq!(retry.description.as_deref(), Some("Retry 1 after 60s"));
             runtime.cancel(run).await.unwrap();
             assert!(delivery.wait_for_completion().await.is_err());
-        } else {
-            assert!(delivery.wait_for_completion().await.is_err());
-            let record = runtime.run_record(None, run).await.unwrap().unwrap();
-            assert!(
-                record
-                    .error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("300"))
-            );
         }
-        assert_eq!((primary.request_count(), fallback.request_count()), (1, 0));
+        assert_eq!(
+            (primary.request_count(), fallback.request_count()),
+            (1, usize::from(long))
+        );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
