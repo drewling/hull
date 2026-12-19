@@ -455,9 +455,11 @@ impl TranscriptView {
             && !(quiet_tool
                 && rows.iter().any(|row| {
                     self.run == Some(row.run)
-                        && row.message().content().iter().any(|block| {
-                            matches!(block, ContentBlock::ToolCall(call)
+                        && row.message().is_some_and(|message| {
+                            message.content().iter().any(|block| {
+                                matches!(block, ContentBlock::ToolCall(call)
                                 if !tool_pairs.results.contains_key(&(row.run, call.id())))
+                            })
                         })
                 }));
         let terminal_notices: HashMap<_, _> = self
@@ -556,11 +558,10 @@ impl TranscriptView {
                                 || div().into_any(),
                                 |row| {
                                     let display_message =
-                                        transcript_message_for_display(row.message());
+                                        row.message().and_then(transcript_message_for_display);
                                     let rendered = match (&row.kind, display_message.as_deref()) {
-                                        // A failed run with nothing else to show is just its notice.
-                                        (TranscriptRowKind::TerminalFailure { .. }, _) => {
-                                            return terminal_notices.get(&row.run).map_or_else(
+                                        (TranscriptRowKind::TerminalNotice, _) => {
+                                            terminal_notices.get(&row.run).map_or_else(
                                                 || div().into_any(),
                                                 |(notice, interrupted)| {
                                                     render_run_notice(
@@ -570,7 +571,7 @@ impl TranscriptView {
                                                         render_context.cx,
                                                     )
                                                 },
-                                            );
+                                            )
                                         }
                                         (_, None) => {
                                             return div().w_full().h(px(0.)).min_h_0().into_any();
@@ -618,28 +619,7 @@ impl TranscriptView {
                                         )
                                         .into_any(),
                                     };
-                                    let last_visible = !rows
-                                        .iter()
-                                        .skip(index + 1)
-                                        .take_while(|next| next.run == row.run)
-                                        .any(|next| {
-                                            transcript_message_for_display(next.message()).is_some()
-                                        });
-                                    let message = if let Some((notice, interrupted)) =
-                                        terminal_notices.get(&row.run).filter(|_| last_visible)
-                                    {
-                                        div()
-                                            .child(rendered)
-                                            .child(render_run_notice(
-                                                row.run,
-                                                notice,
-                                                *interrupted,
-                                                render_context.cx,
-                                            ))
-                                            .into_any()
-                                    } else {
-                                        rendered
-                                    };
+                                    let message = rendered;
                                     let rewound = rewind_boundary.is_some_and(|end| index >= end);
                                     div()
                                         .w_full()

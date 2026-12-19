@@ -131,7 +131,7 @@ pub struct AppShell {
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
     pending_data_reset_notice: Option<String>,
-    pending_lead_chat: Option<(ProjectId, AppDestination)>,
+    lead_navigation_task: Option<gpui::Task<()>>,
     pending_lead_command: Option<String>,
     pending_palette_draft: Option<Rc<crate::palette::PaletteDraft>>,
     lead_read_failure: Option<Rc<project_events::LeadReadFailure>>,
@@ -168,6 +168,7 @@ pub struct AppShell {
     startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<Rc<str>>,
+    startup_retry_allowed: bool,
     startup_composer: gpui::Entity<crate::composer_pill::Composer>,
     startup_composer_failure: Option<Rc<str>>,
     startup_composer_synced: bool,
@@ -194,9 +195,6 @@ pub struct AppShell {
         SeatViewTarget,
         (gpui::Entity<crate::seat_view::TerminalTabs>, Subscription),
     >,
-    /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
-    /// switch changes the screen in one frame instead of showing a loading skeleton.
-    outgoing_seat_view: Option<gpui::Entity<SeatViewEntity>>,
     /// The project's seat chats tiled beside the lead, while the seat header's toggle is on.
     team_tiles: Option<gpui::Entity<crate::seat_view::TeamTiles>>,
     /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
@@ -295,6 +293,7 @@ impl AppShell {
             self.destination_restore_overridden = false;
         }
         self.runtime_startup_error = None;
+        self.startup_retry_allowed = true;
         self.runtime_startup_toast_dismissed = None;
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
@@ -528,7 +527,7 @@ impl AppShell {
             settings_subscription: None,
             new_work_notice: None,
             pending_data_reset_notice: None,
-            pending_lead_chat: None,
+            lead_navigation_task: None,
             pending_lead_command: None,
             pending_palette_draft: None,
             lead_read_failure: None,
@@ -556,6 +555,7 @@ impl AppShell {
             startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
+            startup_retry_allowed: true,
             startup_composer,
             startup_composer_failure: None,
             startup_composer_synced: false,
@@ -583,7 +583,6 @@ impl AppShell {
             started_seat_to_select: None,
             seat_view: None,
             seat_terminals: std::collections::HashMap::new(),
-            outgoing_seat_view: None,
             team_tiles: None,
             handoff_return: None,
             runtime_bootstrap_task: None,
@@ -749,6 +748,8 @@ impl AppShell {
                         eprintln!("hull: runtime host attached to shell");
                     }
                     Err(error) => {
+                        shell.startup_retry_allowed =
+                            error.issue != crate::runtime_data::HostStartupIssue::NewerData;
                         shell.runtime_startup_error =
                             Some(startup_error::startup_error_copy(error).into());
                         if let Some(view) = &shell.settings_view {

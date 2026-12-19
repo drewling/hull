@@ -42,66 +42,80 @@ pub(super) struct ContextUsagePresentation {
 pub(super) fn context_usage_presentation(
     state: hull_runtime::ContextUsageState,
     catalog_window: Option<u32>,
+    previous: bool,
 ) -> ContextUsagePresentation {
     let count = crate::format::grouped_count;
-    let window_line = |window: Option<u32>| {
-        window.map(|window| format!("Window: {} tokens", count(u64::from(window))))
-    };
-    let unknown = |lines: [Option<String>; 3]| ContextUsagePresentation {
-        percent: None,
-        tooltip: lines.into_iter().flatten().collect::<Vec<_>>().join("\n"),
-    };
     let hull_runtime::ContextUsageState::Reported(snapshot) = state else {
-        return unknown([
-            Some("Context usage unknown".to_owned()),
-            Some("Shown after the next response that reports it.".to_owned()),
-            window_line(catalog_window),
-        ]);
+        return ContextUsagePresentation {
+            percent: None,
+            tooltip: format!(
+                "Used: Unknown\nWindow: {}\nAwaiting a reported response",
+                catalog_window.filter(|window| *window > 0).map_or_else(
+                    || "Unknown".to_owned(),
+                    |window| format!("{} tokens", count(u64::from(window)))
+                )
+            ),
+        };
     };
     let tokens = snapshot.tokens;
-    let window = snapshot.context_window_tokens.filter(|window| *window > 0);
-    let used = tokens
-        .cache_read
-        .zip(tokens.cache_write)
-        .and_then(|(read, write)| tokens.input.checked_add(read)?.checked_add(write));
-    let Some(used) = used else {
-        return unknown([
-            Some("Context usage unknown".to_owned()),
-            Some(format!(
-                "{} uncached input tokens reported; cached input unknown.",
-                count(tokens.input)
-            )),
-            window_line(window),
-        ]);
-    };
-    let cache_hits = tokens.cache_read.filter(|read| *read > 0).map(|read| {
+    let used = crate::transcript::context_used_tokens(snapshot);
+    let window = snapshot
+        .context_window_tokens
+        .filter(|window| *window > 0)
+        .map(u64::from);
+    let percent = used
+        .zip(window)
+        .map(|(used, window)| (u128::from(used) * 100 / u128::from(window)).min(100) as u8);
+    let mut lines = vec![
         format!(
-            "Cache hit rate {}%",
+            "Used: {}",
+            used.map_or_else(
+                || "Unknown".to_owned(),
+                |used| format!("{} tokens", count(used))
+            )
+        ),
+        format!(
+            "Window: {}",
+            window.map_or_else(
+                || "Unknown".to_owned(),
+                |window| format!("{} tokens", count(window))
+            )
+        ),
+    ];
+    if let (Some(used), Some(window)) = (used, window) {
+        lines.push(format!(
+            "Remaining: {} tokens",
+            count(window.saturating_sub(used))
+        ));
+    } else if used.is_none() {
+        lines.push(format!(
+            "{} uncached input tokens; cached input unknown",
+            count(tokens.input)
+        ));
+    }
+    if let (Some(used), Some(read)) = (
+        used.filter(|used| *used > 0),
+        tokens.cache_read.filter(|read| *read > 0),
+    ) {
+        lines.push(format!(
+            "Cache hit rate: {}%",
             u128::from(read) * 100 / u128::from(used)
-        )
-    });
-    let Some(window) = window.map(u64::from) else {
-        return unknown([
-            Some(format!("{} tokens used", count(used))),
-            Some("The model’s context window is unknown.".to_owned()),
-            cache_hits,
-        ]);
-    };
-    let percent = (u128::from(used) * 100 / u128::from(window)).min(100) as u8;
-    let detail = match percent {
-        80.. => "Compact soon to keep room for replies".to_owned(),
-        _ if used == 0 => "Reported by the latest response".to_owned(),
-        _ => format!("Latest response · {} remaining", count(window - used)),
-    };
-    let usage = format!(
-        "{} of {} tokens used ({percent}%)",
-        count(used),
-        count(window)
+        ));
+    }
+    lines.push(
+        if previous {
+            "Previous reading"
+        } else {
+            "Latest response"
+        }
+        .to_owned(),
     );
-    let lines = [Some(usage), Some(detail), cache_hits];
+    if percent.is_some_and(|percent| percent >= 80) {
+        lines.push("Compact soon to keep room for replies".to_owned());
+    }
     ContextUsagePresentation {
-        percent: Some(percent),
-        ..unknown(lines)
+        percent,
+        tooltip: lines.join("\n"),
     }
 }
 

@@ -218,25 +218,6 @@ impl FilePreview {
         self.file_viewer.is_some()
     }
 
-    /// Hands what this panel shows to `next` to draw shutting, for a host replaced by another seat's
-    /// while the split stays on screen. This panel is left closed.
-    pub(crate) fn hand_over(&mut self, next: &mut Self) {
-        let closing = match (self.file_viewer.take(), self.file_tree.take()) {
-            (Some(viewer), tree) => Some(Closing {
-                viewer,
-                tree,
-                started: false,
-            }),
-            (None, _) => self.closing.take().map(|closing| Closing {
-                started: false,
-                ..closing
-            }),
-        };
-        next.file_viewer_width = self.file_viewer_width;
-        next.file_tree_width = self.file_tree_width;
-        next.closing = closing.filter(|_| next.file_viewer.is_none());
-    }
-
     pub(crate) fn set_active(&mut self, active: bool) {
         self.active = active;
     }

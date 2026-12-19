@@ -1,5 +1,7 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
+use crate::components::{
+    ActionSize, ActionVariant, MenuStyle as _, action_button, inset_focus_control,
+};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -102,10 +104,62 @@ impl Composer {
             .into_any_element()
     }
 
+    fn context_hover_changed(&mut self, popup: bool, hovered: bool, cx: &mut Context<Self>) {
+        if popup {
+            self.context_popup_hover = hovered;
+        } else {
+            self.context_hover = hovered;
+        }
+        if hovered {
+            self.context_close = None;
+            self.context_suppressed = false;
+            self.context_open = true;
+        } else {
+            self.context_close = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                // The composer can disappear before the pointer leaves the popup.
+                this.update(cx, |this, cx| {
+                    if !this.context_hover && !this.context_popup_hover {
+                        this.context_open = false;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_context_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_suppressed = true;
+        self.context_open = false;
+        self.context_popup_hover = false;
+        if self.focus.context_usage.is_focused(window) && self.context_blur.is_none() {
+            let weak = cx.weak_entity();
+            self.context_blur =
+                Some(
+                    window.on_focus_out(&self.focus.context_usage, cx, move |_, _, cx| {
+                        // The composer may close before focus leaves.
+                        weak.update(cx, |this, cx| {
+                            this.context_suppressed = false;
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+                );
+        }
+        cx.notify();
+    }
+
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.status.context_usage?;
-        let presentation =
-            super::status::context_usage_presentation(state, self.status.context_window_tokens);
+        let presentation = super::status::context_usage_presentation(
+            state.state,
+            self.status.context_window_tokens,
+            state.previous,
+        );
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let color = match presentation.percent {
@@ -117,13 +171,13 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.tooltip.replace('\n', " · ");
+        let detail = presentation.tooltip.clone();
+        let accessibility_label = detail.replace('\n', " · ");
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
             .accessibility_id(id.clone())
             .accessibility_label(accessibility_label)
-            .tooltip(presentation.tooltip)
             .small()
             .rounded(px(CONTROL_RADIUS))
             .tab_stop(false)
@@ -155,13 +209,50 @@ impl Composer {
                     .when(!narrow, |row| row.child(percent)),
             )
             .into_any_element();
-        Some(
-            Self::focusable_control(
+        let trigger = div()
+            .debug_selector(|| "context-usage-trigger".to_owned())
+            .id(format!("{id}.hover"))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.context_hover_changed(false, *hovered, cx)
+            }))
+            .child(Self::focusable_control(
                 crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
                 &listener,
-            )
-            .into_any_element(),
-        )
+            ));
+        let open = !self.context_suppressed
+            && (self.context_open || self.focus.context_usage.is_focused(window));
+        let mut popup = gpui_kit::base::Popup::new(format!("{id}.popup"), trigger)
+            .anchor(gpui::Anchor::BottomRight)
+            .key_context("Popover")
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    this.dismiss_context_popup(window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        if open {
+            popup = popup.content(
+                div()
+                    .debug_selector(|| "context-usage-details".to_owned())
+                    .id(format!("{id}.details"))
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.context_hover_changed(true, *hovered, cx)
+                    }))
+                    .menu_surface_style(cx)
+                    .p(px(spacing::COMPACT))
+                    .max_w(window.bounds().size.width.min(px(296.)) - px(16.))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text)
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
+                        match presentation.percent {
+                            Some(percent) => format!("Context usage · {percent}%"),
+                            None => "Context usage".to_owned(),
+                        },
+                    ))
+                    .child(detail),
+            );
+        }
+        Some(popup.into_any_element())
     }
 
     pub(super) fn toolbar(

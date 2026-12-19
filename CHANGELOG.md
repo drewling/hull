@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.25 (2026-12-18) — Clear Signals
+
+### Improved
+
+- Opening a project lead no longer waits for the rest of Project Home. Hook settings are reused between actions and changes take effect before the next action.
+- The context meter keeps its latest reading during a response and shows a detailed breakdown on hover or keyboard focus.
+
+### Fixed
+
+- Switching seats shows the selected conversation immediately, without briefly covering it with the previous seat’s chat.
+- Failed, stopped and interrupted runs keep one clear status in conversation history, including after restarting Hull.
+- Long Delivered previews display link labels and table text without Markdown syntax. Revisions keep the mission and slice of the original result.
+- When data was saved by a newer Hull, startup explains that Hull needs an update instead of offering a retry.
+
 ## v0.1.1-beta.24 (2026-12-18) — Staying Put
 
 ### Improved

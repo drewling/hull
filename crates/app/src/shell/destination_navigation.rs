@@ -87,10 +87,13 @@ impl AppShell {
                 cx.notify();
             });
         }
+        if self.lead_navigation_task.take().is_some() {
+            self.retain_pending_palette_draft(cx);
+            self.pending_lead_command = None;
+        }
         if self.destination != destination {
             self.destination_restore_error = None;
             self.pending_inbox_seat = None;
-            self.pending_lead_chat = None;
             self.retain_pending_palette_draft(cx);
             self.pending_lead_command = None;
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
@@ -270,22 +273,41 @@ impl AppShell {
             }
             return;
         };
-        if self.project_home.as_ref().is_none_or(|home| {
-            home.project != project
-                || matches!(
-                    home.lead_designation,
-                    crate::project_home::ProjectHomeSection::Loading
-                        | crate::project_home::ProjectHomeSection::Failed(_)
-                )
-        }) {
-            self.pending_lead_chat = Some((project, self.destination));
-            if self.project_home_task.is_none() {
-                self.request_project_home_load(cx);
-            }
+        let Some(host) = self.host_runtime_data() else {
+            self.show_lead_unavailable("Couldn’t load project lead.", window, cx);
+            self.retain_pending_palette_draft(cx);
+            self.pending_lead_command = None;
             return;
-        }
-        self.pending_lead_chat = None;
-        let Some(index) = self.project_lead_index(project, window, cx) else {
+        };
+        drop(self.lead_navigation_task.take());
+        self.lead_navigation_task = Some(cx.spawn_in(window, async move |shell, cx| {
+            let result = host
+                .submit_project_command(move |runtime| async move {
+                    runtime.project_lead_designation(project).await
+                })
+                .await;
+            drop(shell.update_in(cx, |shell, window, cx| {
+                drop(shell.lead_navigation_task.take());
+                match result {
+                    Ok(designation) => shell.open_designated_lead(project, designation, window, cx),
+                    Err(_) => {
+                        shell.show_lead_unavailable("Couldn’t load project lead.", window, cx);
+                        shell.retain_pending_palette_draft(cx);
+                        shell.pending_lead_command = None;
+                    }
+                }
+            }));
+        }));
+    }
+
+    fn open_designated_lead(
+        &mut self,
+        project: ProjectId,
+        designation: hull_core::ProjectLeadDesignation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.project_lead_index(project, designation, window, cx) else {
             self.retain_pending_palette_draft(cx);
             self.pending_lead_command = None;
             return;
@@ -315,27 +337,17 @@ impl AppShell {
     fn project_lead_index(
         &mut self,
         project: ProjectId,
+        designation: hull_core::ProjectLeadDesignation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let designation = self
-            .project_home
-            .as_ref()
-            .filter(|home| home.project == project)
-            .and_then(|home| match &home.lead_designation {
-                crate::project_home::ProjectHomeSection::Ready(designation) => Some(*designation),
-                _ => None,
-            });
-        let lead = match designation.map(|designation| designation.state) {
-            Some(hull_core::ProjectLeadState::Uninitialized) => {
+        let lead = match designation.state {
+            hull_core::ProjectLeadState::Uninitialized => {
                 self.request_project_load(cx);
                 self.show_lead_unavailable("Project lead is still starting.", window, cx);
                 return None;
             }
-            Some(hull_core::ProjectLeadState::Designated) => {
-                designation.and_then(|designation| designation.seat)
-            }
-            None => None,
+            hull_core::ProjectLeadState::Designated => designation.seat,
         };
         let Some(index) = lead.and_then(|lead| {
             self.snapshot

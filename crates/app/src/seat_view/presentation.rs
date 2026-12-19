@@ -243,7 +243,7 @@ impl SeatView {
         let effort_levels = self.effort_levels(cx);
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
-            initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
+            initial_history_pending: self.target.project.is_none() && !self.is_history_settled(cx),
             routine_selected: self.schedule_selected,
             show_open_folder,
             glow: self.transcript.read(cx).composer_glow(),
@@ -394,7 +394,9 @@ impl SeatView {
             }
             ComposerEvent::ModelChanged(target) => {
                 self.clear_effort_retry(window, cx);
-                self.context_usage = hull_runtime::ContextUsageState::Unknown;
+                self.transcript
+                    .update(cx, |transcript, cx| transcript.clear_context_usage(cx));
+                self.context_usage = crate::transcript::ContextUsage::default();
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }

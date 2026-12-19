@@ -1,4 +1,5 @@
 use super::*;
+use crate::transcript::ContextUsage;
 use hull_runtime::ProvisionalOutput;
 
 #[gpui::test]
@@ -111,6 +112,53 @@ async fn streamed_response_stays_visible_until_durable_completion(
         .await;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
+            let reading =
+                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+                    tokens: hull_core::TokenUsage {
+                        input: 10,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
+                        ..Default::default()
+                    },
+                    context_window_tokens: Some(100),
+                });
+            view.update_context_usage(reading, cx);
+            assert_eq!(
+                view.context_usage(),
+                ContextUsage {
+                    state: reading,
+                    previous: false
+                }
+            );
+            let partial =
+                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+                    tokens: hull_core::TokenUsage {
+                        input: 12,
+                        ..Default::default()
+                    },
+                    context_window_tokens: Some(100),
+                });
+            view.update_context_usage(partial, cx);
+            assert_eq!(
+                view.context_usage(),
+                ContextUsage {
+                    state: reading,
+                    previous: true
+                }
+            );
+            view.update_context_usage(reading, cx);
+            view.update_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
+            assert_eq!(
+                view.context_usage(),
+                ContextUsage {
+                    state: reading,
+                    previous: true
+                }
+            );
+            view.update_context_usage(reading, cx);
+            assert!(!view.context_usage().previous);
+            view.clear_context_usage(cx);
+            assert_eq!(view.context_usage(), ContextUsage::default());
             view.provisional_text.clear();
             view.recover_after_stream_lag(target, run, cx);
             assert_eq!(view.provisional_text, "streamed answer");
@@ -166,7 +214,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
         );
     });
     release.send(()).unwrap();
-    window.condition(&view, |view, _| view.provisional_text.is_empty() && view.rows.iter().any(|row| row.message().content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text == "streamed answer")))).await;
+    window.condition(&view, |view, _| view.provisional_text.is_empty() && view.rows.iter().any(|row| row.message().into_iter().flat_map(|message| message.content()).any(|block| matches!(block, ContentBlock::Text { text } if text == "streamed answer")))).await;
     server.join().unwrap();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -175,6 +223,37 @@ async fn streamed_response_stays_visible_until_durable_completion(
                 .iter()
                 .any(|item| item.label().is_some_and(|label| label == "Hull responding"))
         );
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let reading =
+                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+                    tokens: hull_core::TokenUsage {
+                        input: 10,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
+                        ..Default::default()
+                    },
+                    context_window_tokens: Some(100),
+                });
+            view.update_context_usage(reading, cx);
+            let other = crate::seat_view::SeatViewTarget {
+                project: Some(hull_core::ProjectId::new()),
+                seat: hull_core::SeatId::new(),
+            };
+            view.set_target(data.clone(), other, "Other".into(), None, cx);
+            assert_eq!(
+                view.context_usage(),
+                ContextUsage::default(),
+                "switching seats clears the reading"
+            );
+            view.set_target(data.clone(), target, "Hull".into(), None, cx);
+            assert_eq!(
+                view.context_usage(),
+                ContextUsage::default(),
+                "returning to history does not restore another seat's reading"
+            );
+        });
     });
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);

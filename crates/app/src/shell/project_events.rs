@@ -383,58 +383,12 @@ impl AppShell {
                         cx.notify();
                     }
                     shell.sync_seat_view(window, cx);
-                    shell.finish_pending_lead_chat(selection.project(), window, cx);
                 })
                 .ok();
             })
             .ok();
         }));
         cx.notify();
-    }
-
-    pub(super) fn finish_pending_lead_chat(
-        &mut self,
-        project: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.pending_lead_chat != Some((project, self.destination)) {
-            return;
-        }
-        self.pending_lead_chat = None;
-        if self
-            .runtime_data
-            .as_ref()
-            .is_none_or(|data| data.project() != project)
-        {
-            return;
-        }
-        if self.project_home.as_ref().is_some_and(|home| {
-            matches!(
-                home.lead_designation,
-                crate::project_home::ProjectHomeSection::Loading
-                    | crate::project_home::ProjectHomeSection::Failed(_)
-            )
-        }) {
-            let had_command = self.pending_lead_command.take().is_some();
-            if self.destination == AppDestination::ProjectHome && !had_command {
-                if let (Some(home), Some(data)) = (&self.project_home, &self.runtime_data) {
-                    self.lead_read_failure = Some(Rc::new(LeadReadFailure {
-                        selection: home.selection,
-                        host: data.host_data(),
-                    }));
-                    cx.notify();
-                }
-            } else if had_command {
-                self.lead_read_failure = None;
-                self.retain_pending_palette_draft(cx);
-                self.show_palette_draft_notice(window, cx);
-            } else {
-                Self::show_seat_notice("Couldn’t load project lead.", window, cx);
-            }
-        } else {
-            self.open_lead_chat(window, cx);
-        }
     }
 
     pub(super) fn reconcile_project_lead_failure(&mut self) {
@@ -680,10 +634,7 @@ impl AppShell {
 
     /// Ends every Terminal of an archived or deleted project, including one on screen.
     pub(super) fn end_project_terminals(&mut self, project: ProjectId, cx: &mut Context<Self>) {
-        for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
-            .into_iter()
-            .flatten()
-        {
+        for view in [self.seat_view.clone()].into_iter().flatten() {
             if view.read(cx).target().project == Some(project) {
                 view.update(cx, |view, cx| view.end_terminal(cx));
             }
@@ -703,10 +654,7 @@ impl AppShell {
                 target.project == Some(project)
                     && !roster.seats.iter().any(|seat| seat.seat == target.seat)
             };
-            for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
-                .into_iter()
-                .flatten()
-            {
+            for view in [self.seat_view.clone()].into_iter().flatten() {
                 if deleted(&view.read(cx).target()) {
                     view.update(cx, |view, cx| view.end_terminal(cx));
                 }

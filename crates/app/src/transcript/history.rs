@@ -551,19 +551,17 @@ impl TranscriptView {
                 })
                 .collect()
         });
-        if rows.is_empty()
-            && loaded.metadata.state == Some(hull_core::RunState::Failed)
-            && !self.rows.iter().any(|row| {
-                row.run == run
-                    && matches!(row.kind, TranscriptRowKind::Block(_))
-                    && transcript_message_for_display(row.message()).is_some()
-            })
-        {
+        if matches!(
+            loaded.metadata.state,
+            Some(
+                hull_core::RunState::Failed
+                    | hull_core::RunState::Interrupted
+                    | hull_core::RunState::Cancelled
+            )
+        ) {
             rows.push(TranscriptRow {
                 run,
-                kind: TranscriptRowKind::TerminalFailure {
-                    message: Message::from_text(Role::HookNote, String::new()),
-                },
+                kind: TranscriptRowKind::TerminalNotice,
             });
         }
         rows
@@ -591,13 +589,16 @@ impl TranscriptView {
             .filter(|row| {
                 row.run == run
                     && matches!(row.kind, TranscriptRowKind::Block(_))
-                    && !replacement
-                        .iter()
-                        .any(|prompt| prompt.message().id() == row.message().id())
+                    && !replacement.iter().any(|prompt| {
+                        prompt.message().map(Message::id) == row.message().map(Message::id)
+                    })
             })
             .cloned()
             .collect::<Vec<_>>();
+        let notice =
+            replacement.pop_if(|row| matches!(row.kind, TranscriptRowKind::TerminalNotice));
         replacement.extend(old_blocks);
+        replacement.extend(notice);
         self.replace_rows(start..start + old_count, replacement);
         self.rebuild_find(cx);
         cx.notify();
@@ -1186,15 +1187,6 @@ impl TranscriptView {
                 kind: TranscriptRowKind::Block(block),
             })
             .collect::<Vec<_>>();
-        if rows
-            .iter()
-            .any(|row| transcript_message_for_display(row.message()).is_some())
-            && let Some(status) = self.rows.iter().position(|row| {
-                row.run == run && matches!(row.kind, TranscriptRowKind::TerminalFailure { .. })
-            })
-        {
-            self.replace_rows(status..status + 1, Vec::new());
-        }
         let first_block = self
             .rows
             .iter()
@@ -1202,10 +1194,10 @@ impl TranscriptView {
         let range = if let Some(rows) = reloaded_rows {
             rows
         } else if earlier {
-            let start = first_block.unwrap_or_else(|| self.row_end_for_run(run));
+            let start = first_block.unwrap_or_else(|| self.block_end_for_run(run));
             start..start
         } else {
-            self.row_end_for_run(run)..self.row_end_for_run(run)
+            self.block_end_for_run(run)..self.block_end_for_run(run)
         };
         self.replace_rows(range, rows);
         self.drop_armed_provisional();
@@ -1252,6 +1244,19 @@ impl TranscriptView {
                 },
                 |index| index + 1,
             )
+    }
+
+    fn block_end_for_run(&self, run: RunId) -> usize {
+        let end = self.row_end_for_run(run);
+        if end > 0
+            && self.rows.get(end - 1).is_some_and(|row| {
+                row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice)
+            })
+        {
+            end - 1
+        } else {
+            end
+        }
     }
 
     fn pageable_run(&self) -> Option<&LoadedTranscriptRun> {

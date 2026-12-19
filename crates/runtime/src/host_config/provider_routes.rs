@@ -188,6 +188,8 @@ pub enum OpenHostRuntimeError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    #[error("data was written by a newer Hull (database schema {found}; app schema {current})")]
+    NewerData { found: i64, current: i64 },
     #[error("could not open the Hull Store: {source}")]
     DataUnavailable {
         #[source]
@@ -203,6 +205,14 @@ pub enum OpenHostRuntimeError {
 
 impl OpenHostRuntimeError {
     pub(super) fn data_open(error: hull_store::StoreError) -> Self {
+        if let hull_store::StoreError::Open(hull_store::StoreOpenError::NewerData { found }) =
+            &error
+        {
+            return Self::NewerData {
+                found: *found,
+                current: hull_store::CURRENT_SCHEMA_VERSION,
+            };
+        }
         let direct = matches!(
             error,
             hull_store::StoreError::Open(hull_store::StoreOpenError::CoordinatorAlreadyRunning)

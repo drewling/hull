@@ -176,6 +176,12 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
             shell.update(cx, |shell, cx| {
                 shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
                 shell.sync_seat_view(window, cx);
+                assert_eq!(
+                    shell
+                        .active_seat_view(cx)
+                        .map(|view| view.read(cx).target().seat),
+                    Some(seat)
+                );
             });
         });
     };
@@ -222,11 +228,6 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
     assert!(height > panel.size.height, "the drag made the panel taller");
 
     select(second, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the other seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
         window.debug_bounds("terminal-panel").is_none(),
@@ -239,11 +240,6 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
         .await;
 
     select(first.seat, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the first seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
         window
@@ -284,14 +280,6 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
             shell.apply_project_event_seat_snapshot(&snapshot, cx);
         });
     });
-    window
-        .real_condition_for(
-            &shell,
-            SHELL_WAIT,
-            "the old chat is released",
-            |shell, _| shell.outgoing_seat_view.is_none(),
-        )
-        .await;
     window.run_until_parked();
     window.update(|_, cx| {
         assert!(!shell.read(cx).seat_terminals.contains_key(&first_target));
@@ -357,6 +345,12 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
             shell.update(cx, |shell, cx| {
                 shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
                 shell.sync_seat_view(window, cx);
+                assert_eq!(
+                    shell
+                        .active_seat_view(cx)
+                        .map(|view| view.read(cx).target().seat),
+                    Some(seat)
+                );
             });
         });
     };
@@ -427,17 +421,7 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
 
     wait_for_composer(window, "");
     select(second, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the other seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     select(first_seat, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the first seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let take_back = window
         .debug_bounds("seat-chat.take-back-0")
@@ -472,14 +456,22 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
     let (shell, window) = mount_roster_shell_at(test_cx, root.path()).await;
     let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
     let project = hull_core::ProjectId::new();
-    let [first_seat, second] = [hull_core::SeatId::new(), hull_core::SeatId::new()];
+    let [first_seat, second, third] = [
+        hull_core::SeatId::new(),
+        hull_core::SeatId::new(),
+        hull_core::SeatId::new(),
+    ];
     executor
         .block_on(
             host.runtime
                 .create_project(project, "Project".into(), root.path().to_owned()),
         )
         .unwrap();
-    for (seat, name) in [(first_seat, "Builder"), (second, "Reviewer")] {
+    for (seat, name) in [
+        (first_seat, "Builder"),
+        (second, "Reviewer"),
+        (third, "Tester"),
+    ] {
         executor
             .block_on(
                 host.runtime
@@ -502,6 +494,12 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
             shell.update(cx, |shell, cx| {
                 shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
                 shell.sync_seat_view(window, cx);
+                assert_eq!(
+                    shell
+                        .active_seat_view(cx)
+                        .map(|view| view.read(cx).target().seat),
+                    Some(seat)
+                );
             });
         });
     };
@@ -528,6 +526,7 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
     window.simulate_input("queued alpha");
     for _ in 0..3 {
         select(second, window);
+        select(third, window);
         select(first_seat, window);
     }
     let kept = window.update(|window, cx| {
@@ -537,4 +536,83 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
             .any(|item| item.value() == Some("queued alpha"))
     });
     assert!(kept, "the composer keeps the unsent draft");
+}
+
+#[gpui::test]
+async fn lead_navigation_uses_current_designation_without_project_home(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (shell, window, root) = mount_roster_shell(test_cx).await;
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let project = hull_core::ProjectId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Project".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    let lead = executor
+        .block_on(host.runtime.ensure_default_project_lead(project))
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let next = hull_core::SeatId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_seat(project, next, "Next".into(), "worker".into()),
+        )
+        .unwrap();
+    let seats = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats;
+    let first = seats.iter().find(|seat| seat.seat == lead).unwrap().clone();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(
+                shell,
+                host.for_project(project, "Project"),
+                first,
+                window,
+                cx,
+            );
+            shell.snapshot.seats = seats;
+            // The rest of Project Home stays loading throughout this lookup.
+            shell.open_lead_chat(window, cx);
+        })
+    });
+    window
+        .real_condition(&shell, "lead opens", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == lead)
+        })
+        .await;
+    executor
+        .block_on(host.runtime.transfer_project_lead(project, lead, next))
+        .unwrap();
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_lead_chat(window, cx)));
+    window
+        .real_condition(&shell, "new lead opens", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == next)
+        })
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_lead_chat(window, cx);
+            shell.set_destination(AppDestination::Settings, cx);
+            assert!(shell.lead_navigation_task.is_none());
+        })
+    });
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Settings));
 }

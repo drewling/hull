@@ -263,7 +263,6 @@ impl AppShell {
         if let Some(view) = &self.seat_view {
             view.update(cx, |view, cx| view.refresh_todo(window, cx));
         }
-        self.finish_pending_lead_chat(project, window, cx);
         cx.notify();
     }
 }

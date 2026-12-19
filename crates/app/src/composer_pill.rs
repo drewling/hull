@@ -224,7 +224,7 @@ pub(crate) struct ComposerStatus {
     pub host_unavailable: bool,
     pub progress: Option<String>,
     pub sending: bool,
-    pub context_usage: Option<hull_runtime::ContextUsageState>,
+    pub context_usage: Option<crate::transcript::ContextUsage>,
     /// The selected model's catalog limit while response usage is unknown.
     pub context_window_tokens: Option<u32>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
@@ -243,6 +243,12 @@ pub(crate) struct Composer {
     /// The messages currently owed to the user: toasts, never rows inside the pill.
     message_toasts: [Option<status::ComposerMessage>; 2],
     toast_window: Option<gpui::AnyWindowHandle>,
+    context_hover: bool,
+    context_popup_hover: bool,
+    context_open: bool,
+    context_suppressed: bool,
+    context_close: Option<gpui::Task<()>>,
+    context_blur: Option<gpui::Subscription>,
     pub(crate) focus: ComposerPillFocusHandles,
 }
 
@@ -313,6 +319,12 @@ impl Composer {
             dictation,
             message_toasts: [None, None],
             toast_window: None,
+            context_hover: false,
+            context_popup_hover: false,
+            context_open: false,
+            context_suppressed: false,
+            context_close: None,
+            context_blur: None,
             focus,
         }
     }
