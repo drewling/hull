@@ -265,12 +265,13 @@ fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
         let submitted_run = RunId::new();
         let (sent_to, result) = fixture
             .data
-            .send_routine_intent_to_lead(
+            .send_routine_intent_to_lead_with_busy_delivery(
                 "Review support tickets once now".into(),
                 Some(fixture.target),
                 Some(fixture.lead),
                 submitted_run,
                 Vec::new(),
+                false,
             )
             .await
             .expect("routine intent reaches current project lead");

@@ -587,25 +587,6 @@ impl RuntimeProjectData {
             .await
     }
 
-    pub(crate) async fn send_routine_intent_to_lead(
-        &self,
-        text: String,
-        requested_seat: Option<SeatId>,
-        expected_lead: Option<SeatId>,
-        run: RunId,
-        attachments: Vec<hull_core::ContentBlock>,
-    ) -> Result<(SeatId, SeatMessageResult), String> {
-        self.send_routine_intent_to_lead_with_busy_delivery(
-            text,
-            requested_seat,
-            expected_lead,
-            run,
-            attachments,
-            false,
-        )
-        .await
-    }
-
     pub(crate) async fn send_routine_intent_to_lead_with_busy_delivery(
         &self,
         text: String,
@@ -632,18 +613,6 @@ impl RuntimeProjectData {
     }
 
     /// Sends `text` to the seat that delivered `follow_up`, with that result as context.
-    pub(crate) async fn send_follow_up(
-        &self,
-        seat: RuntimeSeatView,
-        text: String,
-        follow_up: &crate::seat_view::ResultFollowUp,
-        run: RunId,
-        attachments: Vec<hull_core::ContentBlock>,
-    ) -> Result<SeatMessageResult, String> {
-        self.send_follow_up_with_busy_delivery(seat, text, follow_up, run, attachments, false)
-            .await
-    }
-
     pub(crate) async fn send_follow_up_with_busy_delivery(
         &self,
         seat: RuntimeSeatView,
