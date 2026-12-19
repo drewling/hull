@@ -24,26 +24,19 @@ pub(crate) fn discover(
     for source in roots {
         if let Some(diagnostic) = source_validation_issue(source) {
             discovery.diagnostics.push(diagnostic);
-            break;
+            priority += 1;
+            continue;
         }
         let context = DiscoverySource {
             id: &source.id,
             scope: source.scope,
             priority,
         };
-        let candidate_start = discovery.candidates.len();
-        let diagnostic_start = discovery.diagnostics.len();
         discovery.discover_root(&source.path, &context, directory_limit);
-        if discovery.has_incomplete_since(diagnostic_start) {
-            discovery.candidates.truncate(candidate_start);
-            break;
-        }
         priority += 1;
     }
 
-    if !discovery.is_incomplete() {
-        discovery.append_builtins(priority);
-    }
+    discovery.append_builtins(priority);
     SkillRegistry::from_candidates(
         discovery.candidates,
         disabled,

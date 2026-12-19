@@ -43,6 +43,28 @@ fn skill_unavailable_explains_disabled_and_invalid_definitions_without_leaking_c
     assert!(message.contains("invalid definition"));
 }
 
+#[test]
+fn missing_skill_suggests_available_matches_without_loading_them() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    let user = tempfile::tempdir().expect("temporary user root");
+    let skill = project.path().join(".agents/skills/review/SKILL.md");
+    fs::create_dir_all(skill.parent().expect("skill directory")).expect("create skill folder");
+    fs::write(
+        skill,
+        "---\nname: review\ndescription: Review a pull request.\n---\nprivate body",
+    )
+    .expect("write skill");
+
+    let outcome = load(Some(project.path()), Some(user.path()), "pull");
+    let ToolOutcome::Error { code, message } = outcome else {
+        panic!("expected a skill load error");
+    };
+    assert_eq!(code, "skill_unavailable");
+    assert!(message.contains("review"));
+    assert!(message.contains("exact name"));
+    assert!(!message.contains("private body"));
+}
+
 #[tokio::test]
 async fn cancelled_skill_worker_stays_accounted_until_shutdown_drain() {
     let root = tempfile::tempdir().expect("temporary runtime root");
