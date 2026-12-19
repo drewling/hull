@@ -1086,7 +1086,7 @@ impl Store {
                 arguments,
             )?;
             let wakes = transaction.execute(
-                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='attempts_exhausted', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
+                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
                 arguments,
             )?;
             transaction.commit()?;

@@ -166,7 +166,10 @@ impl Store {
         expected_revision: u64,
         reason: WakeStopReason,
     ) -> Result<(), StoreError> {
-        if reason == WakeStopReason::SourceInterrupted {
+        if matches!(
+            reason,
+            WakeStopReason::SourceInterrupted | WakeStopReason::Cancelled
+        ) {
             return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
         }
         self.with_connection(|connection| {
@@ -285,6 +288,7 @@ pub(crate) fn stop_shell_completion_wake(
 pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
     match reason {
         WakeStopReason::AttemptsExhausted => "attempts_exhausted",
+        WakeStopReason::Cancelled => "cancelled",
         WakeStopReason::SourceInterrupted => "source_interrupted",
     }
 }
@@ -292,6 +296,7 @@ pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
 pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
     match value {
         "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
+        "cancelled" => Ok(WakeStopReason::Cancelled),
         "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
         _ => Err(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,

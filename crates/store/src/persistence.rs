@@ -536,6 +536,22 @@ ALTER TABLE tasks DROP COLUMN outcome_audience;",
          SELECT child.id FROM tasks child JOIN descendants parent ON parent.id=child.origin_task
      )
      UPDATE tasks SET delivery_requested=1 WHERE id IN descendants",
+    "ALTER TABLE wake_intents RENAME TO wake_intents_before_cancelled_stop_reason;
+CREATE TABLE wake_intents(
+    id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), task_id TEXT REFERENCES tasks(id),
+    target_seat TEXT NOT NULL, decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id), delivered_run_id TEXT UNIQUE REFERENCES runs(id),
+    state TEXT NOT NULL CHECK(state IN ('pending','delivered')), attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
+    continuation_context TEXT, shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
+);
+INSERT INTO wake_intents SELECT * FROM wake_intents_before_cancelled_stop_reason;
+DROP TABLE wake_intents_before_cancelled_stop_reason;
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

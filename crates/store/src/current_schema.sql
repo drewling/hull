@@ -337,7 +337,7 @@ CREATE TABLE wake_intents(
     next_attempt_at TEXT,
     last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
-    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
     continuation_context TEXT,
     -- A shell completion is tied to its source command rather than a decision. The unique
     -- command id makes persisting a completion idempotent after a transient store failure.

@@ -381,10 +381,11 @@ fn baseline_plus_migrations_equals_the_fresh_install_schema() {
 #[test]
 fn delivery_inheritance_backfill_marks_existing_descendants() {
     let connection = Connection::open_in_memory().unwrap();
+    let backfill = MIGRATIONS.iter().position(|step| step.contains("WITH RECURSIVE descendants(id)")).unwrap();
     connection
         .execute_batch(include_str!("../baseline_schema.sql"))
         .unwrap();
-    for step in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+    for step in &MIGRATIONS[..backfill] {
         connection.execute_batch(step).unwrap();
     }
     connection
@@ -398,7 +399,7 @@ fn delivery_inheritance_backfill_marks_existing_descendants() {
         .unwrap();
 
     connection
-        .execute_batch(MIGRATIONS.last().unwrap())
+        .execute_batch(MIGRATIONS[backfill])
         .unwrap();
 
     let flags: Vec<(String, bool)> = connection
@@ -429,6 +430,7 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .iter()
         .position(|step| step.contains("delivery_requested INTEGER"))
         .unwrap();
+    let column_drop = MIGRATIONS.iter().position(|step| step.contains("DROP COLUMN source_revision_json")).unwrap();
     for step in &MIGRATIONS[..delivery_step] {
         connection.execute_batch(step).unwrap();
     }
@@ -453,7 +455,7 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             )
             .unwrap();
     }
-    for step in &MIGRATIONS[delivery_step..MIGRATIONS.len() - 2] {
+    for step in &MIGRATIONS[delivery_step..column_drop] {
         connection.execute_batch(step).unwrap();
     }
     connection
@@ -482,13 +484,13 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .pragma_update(
             None,
             "user_version",
-            BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 2,
+            BASELINE_SCHEMA_VERSION + column_drop as i64,
         )
         .unwrap();
     migrate(
         &mut connection,
         MIGRATIONS,
-        BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 2,
+        BASELINE_SCHEMA_VERSION + column_drop as i64,
     )
     .unwrap();
 

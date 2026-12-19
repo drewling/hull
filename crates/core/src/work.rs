@@ -37,6 +37,7 @@ pub enum WakeFailure {
 #[serde(rename_all = "snake_case")]
 pub enum WakeStopReason {
     AttemptsExhausted,
+    Cancelled,
     SourceInterrupted,
 }
 
