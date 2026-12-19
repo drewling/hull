@@ -737,9 +737,7 @@ impl TranscriptView {
     }
 
     pub(crate) fn is_initial_hull_history_pending(&self) -> bool {
-        self.target.project.is_none()
-            && self.history_lookup_allowed
-            && self.initial_history == InitialHistory::Pending
+        self.target.project.is_none() && !self.is_history_settled()
     }
 
     pub(crate) fn is_hull_history_unresolved(&self) -> bool {

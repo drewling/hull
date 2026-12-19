@@ -364,10 +364,11 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
     select(first_seat, window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the seat history loads", |shell, cx| {
-            shell
-                .seat_view
-                .as_ref()
-                .is_some_and(|view| view.read(cx).is_history_settled(cx))
+            shell.seat_view.as_ref().is_some_and(|view| {
+                crate::seat_view::tests::transcript(view.read(cx))
+                    .read(cx)
+                    .is_history_settled()
+            })
         })
         .await;
     let send = |text: &str, window: &mut gpui::VisualTestContext| {
@@ -513,10 +514,11 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
     select(first_seat, window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the seat history loads", |shell, cx| {
-            shell
-                .seat_view
-                .as_ref()
-                .is_some_and(|view| view.read(cx).is_history_settled(cx))
+            shell.seat_view.as_ref().is_some_and(|view| {
+                crate::seat_view::tests::transcript(view.read(cx))
+                    .read(cx)
+                    .is_history_settled()
+            })
         })
         .await;
     window.update(|window, cx| {

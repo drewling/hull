@@ -243,7 +243,7 @@ impl SeatView {
         let effort_levels = self.effort_levels(cx);
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
-            initial_history_pending: self.target.project.is_none() && !self.is_history_settled(cx),
+            initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
             routine_selected: self.schedule_selected,
             show_open_folder,
             glow: self.transcript.read(cx).composer_glow(),
