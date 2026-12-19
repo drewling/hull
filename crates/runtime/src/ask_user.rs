@@ -33,6 +33,7 @@ const MAX_OPTION_LABEL_BYTES: usize = 256;
 #[serde(deny_unknown_fields)]
 struct AskUserArguments {
     question: String,
+    #[serde(default)]
     options: Vec<String>,
     #[serde(default)]
     references: Vec<ReviewReferenceInput>,
@@ -134,7 +135,7 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
                 }
             }
         },
-        "required": ["question", "options"],
+        "required": ["question"],
         "additionalProperties": false
     });
     let schema_hash = ContentHash::sha256(
