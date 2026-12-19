@@ -311,8 +311,7 @@ CREATE TABLE user_profile(
     rewrite_required INTEGER NOT NULL CHECK(rewrite_required IN (0,1)),
     new_evidence_count INTEGER NOT NULL CHECK(new_evidence_count>=0),
     forget_rebuild_required INTEGER NOT NULL CHECK(forget_rebuild_required IN (0,1)),
-    revision INTEGER NOT NULL CHECK(revision>=0),
-    attempted_revision INTEGER
+    revision INTEGER NOT NULL CHECK(revision>=0)
 );
 INSERT INTO user_profile(singleton,text,previous_text,learning_enabled,rewrite_required,new_evidence_count,forget_rebuild_required,revision) VALUES(1,'',NULL,1,0,0,0,0);
 CREATE TABLE user_profile_evidence(

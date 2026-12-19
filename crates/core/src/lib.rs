@@ -88,7 +88,7 @@ pub use usage::{
 };
 pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,
-    UserProfileSnapshot,
+    USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 pub use work::{
     ClearedResults, CreateWorkInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE,

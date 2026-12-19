@@ -407,7 +407,6 @@ CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
     "ALTER TABLE tasks ADD COLUMN revision_root TEXT REFERENCES tasks(id)",
     // Message JSON and work outcomes now carry optional originating path context.
     "ALTER TABLE tasks ADD COLUMN outcome_path_context TEXT",
-    "ALTER TABLE user_profile ADD COLUMN attempted_revision INTEGER",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

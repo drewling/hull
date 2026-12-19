@@ -120,21 +120,33 @@ async fn scheduler_loop(
             tokio::select! {
                 () = tokio::time::sleep_until(deadline) => { pending_deadline = None; profile_check = true; },
                 () = &mut notified => profile_check = true,
-                result = profile_tasks.join_next(), if !profile_tasks.is_empty() => {
-                    if let Some(Ok(revision)) = result { attempted_revision = revision; }
+                Some(result) = profile_tasks.join_next() => {
+                    attempted_revision = profile_attempt(result, attempted_revision);
                 },
                 () = stop.cancelled() => return,
             }
         } else {
             tokio::select! {
                 () = &mut notified => profile_check = true,
-                result = profile_tasks.join_next(), if !profile_tasks.is_empty() => {
-                    if let Some(Ok(revision)) = result { attempted_revision = revision; }
+                Some(result) = profile_tasks.join_next() => {
+                    attempted_revision = profile_attempt(result, attempted_revision);
                 },
                 () = stop.cancelled() => return,
             }
         }
     }
+}
+
+/// The profile revision the finished rewrite attempted. A rewrite that failed is retried only
+/// once the revision changes, the user asks or Hull restarts.
+fn profile_attempt(
+    result: Result<Option<u64>, tokio::task::JoinError>,
+    previous: Option<u64>,
+) -> Option<u64> {
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "automatic profile rewrite task ended unexpectedly");
+        previous
+    })
 }
 
 async fn scan_and_fire(
