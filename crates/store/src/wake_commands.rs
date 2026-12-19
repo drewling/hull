@@ -382,6 +382,82 @@ pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell_context(id: &str) -> String {
+        format!(r#"{{"kind":"shell_completion","results":[{{"task_id":"{id}"}}]}}"#)
+    }
+
+    #[test]
+    fn aggregate_retains_unread_results_and_retires_sibling_reservations() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let run = RunId::new();
+        for task in ["a", "b"] {
+            store
+                .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, task)
+                .unwrap();
+            store
+                .create_shell_completion_wake_batch(
+                    None,
+                    None,
+                    SeatId::HULL_LEAD,
+                    run,
+                    &[task.into()],
+                    &shell_context(task),
+                )
+                .unwrap();
+        }
+        let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite")).unwrap();
+        let live: i64 = connection.query_row("SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
+        assert_eq!(live, 1);
+        store.stop_shell_completion_wake("a").unwrap();
+        let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
+        assert!(!context.contains("\"a\""));
+        assert!(context.contains("\"b\""));
+    }
+
+    #[test]
+    fn cancelled_reservation_is_not_appended_to_an_aggregate() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let run = RunId::new();
+        store
+            .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, "a")
+            .unwrap();
+        store
+            .create_shell_completion_wake_batch(
+                None,
+                None,
+                SeatId::HULL_LEAD,
+                run,
+                &["a".into()],
+                &shell_context("a"),
+            )
+            .unwrap();
+        store
+            .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, "b")
+            .unwrap();
+        store.stop_shell_completion_wake("b").unwrap();
+        store
+            .create_shell_completion_wake_batch(
+                None,
+                None,
+                SeatId::HULL_LEAD,
+                run,
+                &["b".into()],
+                &shell_context("b"),
+            )
+            .unwrap();
+        let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite")).unwrap();
+        let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
+        assert!(context.contains("\"a\""));
+        assert!(!context.contains("\"b\""));
+    }
+}
+
 pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
     match value {
         "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
