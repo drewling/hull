@@ -36,7 +36,7 @@ const DIRECT_ONLY: [&str; 4] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the raw result, text has its text-block strings, and json parses one complete JSON text block when present), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.text;`. Use toolSchema(name) for the full argument guidance of one listed tool. If output names a retained result, call codeOutput(id, offset, maxBytes) to read its next text page without rerunning the script. Images arrive separately. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), for example `return (await tools[\"x\"]({})).text;`. Use toolSchema(name) for a listed tool's authoritative arguments and server guidance. Calls return {status, detail}; inspect a non-success result. codeOutput(id, offset, maxBytes) reads a retained text page. A script may start at most 32 tool calls. tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
 
 #[derive(Default)]
 pub(crate) struct OutputCache {
@@ -50,91 +50,26 @@ struct StoredOutput {
     text: String,
 }
 
-/// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
-/// one-line signature here. Types repeated across tools are named once and a field nearly
-/// every tool takes is listed once, because this text starts every request.
-pub(crate) fn schema(
-    code_only: &[ToolSchema],
-    instructions: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-) -> ToolSchema {
+/// The `code_mode` schema. MCP tools are discovered here; their full contract is loaded only
+/// when the model asks for one by name.
+pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
     let mut description = DESCRIPTION.to_owned();
     if !code_only.is_empty() {
         description.push_str("\nMCP tools, callable only from here:");
-        let mut counts = std::collections::BTreeMap::new();
-        for field in code_only
-            .iter()
-            .filter_map(|tool| tool.schema["properties"].as_object())
-            .flat_map(|fields| fields.values())
-        {
-            count_types(field, &mut counts);
-        }
-        counts.retain(|key, (_, count)| {
-            let length = key.len();
-            *count > 1 && (*count - 1) * length > *count * 3 + length + 6
-        });
-        let mut aliases = Aliases::new();
-        for (index, key) in counts.keys().enumerate() {
-            aliases.insert(key.clone(), format!("T{}", index + 1));
-        }
-        for (key, (schema, _)) in &counts {
-            let mut others = aliases.clone();
-            let name = others.remove(key).unwrap_or_default();
-            description.push_str(&format!("\n{name} = {}", type_of(schema, &others)));
-        }
-        // A field most tools take, once, instead of on every signature.
-        let mut fields = std::collections::BTreeMap::<(String, String), usize>::new();
-        let tool_fields = code_only
-            .iter()
-            .map(|tool| optional_fields(&tool.schema, &aliases))
-            .collect::<Vec<_>>();
-        for field in tool_fields.iter().flatten() {
-            *fields.entry(field.clone()).or_default() += 1;
-        }
-        let common = fields
-            .into_iter()
-            .filter(|(_, count)| code_only.len() >= 4 && count * 4 >= code_only.len() * 3)
-            .map(|(field, _)| field)
-            .collect::<Vec<_>>();
-        for (name, kind) in &common {
-            let without = code_only
-                .iter()
-                .zip(&tool_fields)
-                .filter(|(tool, _)| {
-                    tool.schema["properties"].get(name).is_none() || is_required(&tool.schema, name)
-                })
-                .map(|(tool, _)| tool.name.as_str())
-                .collect::<Vec<_>>();
-            let except = if without.is_empty() {
-                String::new()
-            } else {
-                format!(" except {}", without.join(", "))
-            };
-            description.push_str(&format!(
-                "\nEvery tool{except} also takes {name}?: {kind} unless its signature gives it."
-            ));
-        }
         for tool in code_only {
             let summary = tool.schema["description"].as_str().unwrap_or_default();
             // Server-supplied text: one line, so it cannot forge further signature lines.
             let summary = summary.lines().next().unwrap_or_default();
             let summary = summary.split(". ").next().unwrap_or_default();
             let summary: String = summary.chars().take(160).collect();
-            description.push_str(&format!(
-                "\n- tools[\"{}\"]({}) {summary}",
-                tool.name,
-                signature(&tool.schema, &aliases, &common)
-            ));
+            description.push_str(&format!("\n- {}: {summary}", tool.name));
         }
-    }
-    // Each server's own usage guidance, such as which arguments every call needs.
-    for (text, servers) in instructions {
-        let text: String = text.chars().take(4096).collect();
-        let servers = servers
+        if code_only
             .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
-        description.push_str(&format!("\n\nFrom MCP {servers}:\n{text}"));
+            .any(|tool| tool.name.starts_with("mcp__computer-use__"))
+        {
+            description.push_str("\nFor computer use, refresh window state after each change and use only tokens from that read.");
+        }
     }
     tool_schema(
         "code_mode",
@@ -148,113 +83,14 @@ pub(crate) fn schema(
     )
 }
 
-type Aliases = std::collections::BTreeMap<String, String>;
-
-/// Counts each enum or object type by how it renders, keeping one schema per rendering.
-fn count_types(schema: &Value, counts: &mut std::collections::BTreeMap<String, (Value, usize)>) {
-    let rendered = type_of(schema, &Aliases::new());
-    if rendered.len() >= 18 && (schema["enum"].is_array() || schema["properties"].is_object()) {
-        counts
-            .entry(rendered)
-            .or_insert_with(|| (schema.clone(), 0))
-            .1 += 1;
-    }
-    for field in schema["properties"]
-        .as_object()
-        .into_iter()
-        .flat_map(|fields| fields.values())
+pub(crate) fn schema_for_lookup(tool: &crate::ToolRegistration) -> ToolSchema {
+    let mut schema = tool.schema().clone();
+    if let crate::ToolBackend::Mcp { session, .. } = &tool.backend
+        && let Some(instructions) = session.instructions()
     {
-        count_types(field, counts);
+        schema.schema["x-hull-server-instructions"] = instructions.into();
     }
-    let options = ["anyOf", "oneOf"]
-        .into_iter()
-        .filter_map(|key| schema[key].as_array())
-        .flatten();
-    for child in schema.get("items").into_iter().chain(options) {
-        count_types(child, counts);
-    }
-}
-
-fn is_required(schema: &Value, name: &str) -> bool {
-    schema["required"]
-        .as_array()
-        .is_some_and(|required| required.iter().any(|item| item == name))
-}
-
-/// The optional fields of a tool's arguments as (name, type).
-fn optional_fields(schema: &Value, aliases: &Aliases) -> Vec<(String, String)> {
-    schema["properties"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(name, _)| !is_required(schema, name))
-        .map(|(name, field)| (name.clone(), type_of(field, aliases)))
-        .collect()
-}
-
-/// A tool's arguments as one object type, without the fields listed once for every tool.
-fn signature(schema: &Value, aliases: &Aliases, common: &[(String, String)]) -> String {
-    let Some(properties) = schema["properties"].as_object() else {
-        return type_of(schema, aliases);
-    };
-    let fields = properties
-        .iter()
-        .filter(|(name, field)| {
-            is_required(schema, name)
-                || !common.contains(&((*name).clone(), type_of(field, aliases)))
-        })
-        .map(|(name, field)| {
-            let optional = if is_required(schema, name) { "" } else { "?" };
-            format!("{name}{optional}: {}", type_of(field, aliases))
-        })
-        .collect::<Vec<_>>();
-    format!("{{{}}}", fields.join(", "))
-}
-
-/// A compact TypeScript-like type for a JSON Schema, enough to call the tool correctly. A type
-/// named in `aliases` is written as its name.
-fn type_of(schema: &Value, aliases: &Aliases) -> String {
-    if !aliases.is_empty()
-        && let Some(name) = aliases.get(&type_of(schema, &Aliases::new()))
-    {
-        return name.clone();
-    }
-    if let Some(values) = schema["enum"].as_array() {
-        return values
-            .iter()
-            .map(Value::to_string)
-            .collect::<Vec<_>>()
-            .join("|");
-    }
-    let union = |options: &Vec<Value>| {
-        options
-            .iter()
-            .map(|option| type_of(option, aliases))
-            .collect::<Vec<_>>()
-            .join("|")
-    };
-    if let Some(options) = schema["anyOf"].as_array().or(schema["oneOf"].as_array()) {
-        return union(options);
-    }
-    if let Some(names) = schema["type"].as_array() {
-        let options = names
-            .iter()
-            .map(|name| {
-                let mut option = schema.clone();
-                option["type"] = name.clone();
-                option
-            })
-            .collect();
-        return union(&options);
-    }
-    match schema["type"].as_str() {
-        Some("array") => format!("{}[]", type_of(&schema["items"], aliases)),
-        Some("integer") => "number".into(),
-        Some(name @ ("string" | "number" | "boolean" | "null")) => name.into(),
-        _ if schema["properties"].is_object() => signature(schema, aliases, &[]),
-        _ if schema["type"] == "object" => "object".into(),
-        _ => "any".into(),
-    }
+    schema
 }
 
 pub(crate) struct CodeModeContext {
@@ -297,7 +133,7 @@ pub(super) async fn execute(
     let schemas = match context.runtime.scope_tools(context.run.project()) {
         Ok(tools) => tools
             .into_values()
-            .map(|tool| tool.schema().clone())
+            .map(|tool| schema_for_lookup(&tool))
             .filter(|schema| names.contains(&schema.name))
             .collect(),
         Err(error) => {
@@ -856,7 +692,7 @@ mod tests {
 
     #[test]
     fn code_mode_exposes_text_and_one_tool_schema() {
-        let schema = tool_schema(
+        let tool = tool_schema(
             "example",
             serde_json::json!({
                 "type": "object",
@@ -867,7 +703,7 @@ mod tests {
         let output = run(
             "const result = await tools.example({when: 'soon'}); const page = codeOutput('retained', 3, 4); return {text: result.text, parsed: result.json.label, page: page.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
             &["example".into()],
-            vec![schema],
+            vec![tool],
             (CancellationToken::new(), Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT))),
             |id, offset, max| {
                 assert_eq!((id.as_str(), offset, max), ("retained", 3, 4));
@@ -880,6 +716,37 @@ mod tests {
             output.contains("readable") && output.contains("tail") && output.contains("date-time")
         );
         assert!(output.contains("\"outside\":true"));
+    }
+
+    #[test]
+    fn code_mode_discovers_tools_without_repeating_their_arguments() {
+        let tool = tool_schema(
+            "mcp__fixture__nested",
+            serde_json::json!({
+                "type": "object",
+                "description": "Creates a nested fixture.",
+                "properties": {"required": {"type": "object", "properties": {"name": {"type": "string"}}}},
+                "required": ["required"]
+            }),
+        );
+        let description = schema(&[tool]).schema["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(description.contains("mcp__fixture__nested: Creates a nested fixture"));
+        assert!(!description.contains("required:"));
+        assert!(!description.contains("computer use"));
+    }
+
+    #[test]
+    fn code_mode_shows_computer_guidance_only_when_its_tools_exist() {
+        let tool = tool_schema(
+            "mcp__computer-use__read_window",
+            serde_json::json!({"type": "object", "description": "Reads a window."}),
+        );
+        let description = schema(&[tool]).schema["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(description.contains("refresh window state"));
     }
 
     #[test]

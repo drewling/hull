@@ -24,7 +24,7 @@ struct ProjectEntry {
 /// Hull lead tools: `dispatch` validates and runs them, outside any one project's registrations.
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
-        super::code_mode::schema(&[], &std::collections::BTreeMap::new()),
+        super::code_mode::schema(&[]),
         schema(
             "list_projects",
             serde_json::json!({
