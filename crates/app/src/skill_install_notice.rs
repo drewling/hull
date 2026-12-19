@@ -1,4 +1,5 @@
 use crate::toast_stack::ToastWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
 
 pub(crate) fn install(runtime: hull_runtime::Runtime, cx: &mut gpui::App) {
     let mut presentations = runtime.register_skill_install_surface();
@@ -8,16 +9,20 @@ pub(crate) fn install(runtime: hull_runtime::Runtime, cx: &mut gpui::App) {
                 let Some(window) = cx.active_window().filter(|window| window.is_visible()) else {
                     return false;
                 };
+                let destination = presentation.destination().to_owned();
+                let presentation = Rc::new(RefCell::new(Some(presentation)));
                 window
                     .update(cx, |_, window, cx| {
                         window.push_toast(
                             crate::toast_stack::Notice::default()
-                                .message(format!(
-                                    "Installing skill to {}",
-                                    presentation.destination()
-                                ))
-                                .on_full_message(move |window, cx| {
-                                    window.on_next_frame(move |_, _| presentation.acknowledge());
+                                .message(format!("Installing skill to {destination}"))
+                                .show_full_message()
+                                .on_full_message(move |_, _| {
+                                    // The toast witness has just confirmed that the complete
+                                    // destination is painted inside this visible window.
+                                    if let Some(presentation) = presentation.borrow_mut().take() {
+                                        presentation.acknowledge();
+                                    }
                                 }),
                             cx,
                         );

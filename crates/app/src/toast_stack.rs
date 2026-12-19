@@ -55,6 +55,20 @@ type FullMessageCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 type PillBounds = Cell<Option<gpui::Bounds<gpui::Pixels>>>;
 
+fn full_message_is_visible(
+    visible: gpui::Bounds<gpui::Pixels>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    lines: usize,
+    text_matches: bool,
+    allow_wrapping: bool,
+) -> bool {
+    visible == bounds
+        && bounds.size.width > px(0.)
+        && bounds.size.height > px(0.)
+        && (allow_wrapping || lines <= 1)
+        && text_matches
+}
+
 #[derive(Clone)]
 pub(crate) struct ToastScope {
     pill: Rc<RefCell<std::rc::Weak<PillBounds>>>,
@@ -98,6 +112,7 @@ pub(crate) struct Notice {
     key: Option<Key>,
     error: bool,
     message: Option<SharedString>,
+    show_full_message: bool,
     on_full_message: Option<FullMessageCallback>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
@@ -139,6 +154,13 @@ impl Notice {
 
     pub(crate) fn message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = Some(message.into());
+        self
+    }
+
+    /// Lets the message use as many wrapped lines as it needs. The normal toast
+    /// presentation remains deliberately compact.
+    pub(crate) fn show_full_message(mut self) -> Self {
+        self.show_full_message = true;
         self
     }
 
@@ -302,6 +324,7 @@ impl Render for Notice {
         let measured_message = self.message.clone().map(|message| {
             let text = gpui::StyledText::new(message.clone());
             let layout = text.layout().clone();
+            let show_full_message = self.show_full_message;
             let callback = (self.status == Some(ToastTransitionStatus::Present)
                 && (self.front || in_flow))
                 .then(|| self.on_full_message.clone())
@@ -316,11 +339,13 @@ impl Render for Notice {
                             .iter()
                             .map(|line| 1 + line.wrap_boundaries.len())
                             .sum();
-                        if visible == bounds
-                            && bounds.size.width > px(0.)
-                            && bounds.size.height > px(0.)
-                            && lines <= 1
-                            && layout.text() == message.as_ref()
+                        if full_message_is_visible(
+                            visible,
+                            bounds,
+                            lines,
+                            layout.text() == message.as_ref(),
+                            show_full_message,
+                        )
                         {
                             callback(window, cx);
                         }
@@ -399,10 +424,10 @@ impl Render for Notice {
                         div()
                             .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
-                            .max_h(px(18.))
                             .whitespace_normal()
-                            .line_clamp(1)
-                            .text_ellipsis()
+                            .when(!self.show_full_message, |message| {
+                                message.max_h(px(18.)).line_clamp(1).text_ellipsis()
+                            })
                             .children(measured_message.map(|(text, witness)| {
                                 div().relative().child(text).children(witness)
                             }))
@@ -682,5 +707,38 @@ fn remove(window: &Window, key: Key, cx: &mut App) {
             cx.notify();
             cx.refresh_windows();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn full_message_visibility_accepts_a_fully_visible_wrapped_destination() {
+        let bounds = gpui::Bounds {
+            origin: point(px(12.), px(12.)),
+            size: size(px(240.), px(54.)),
+        };
+
+        assert!(full_message_is_visible(bounds, bounds, 3, true, true));
+        assert!(
+            !full_message_is_visible(bounds, bounds, 3, true, false),
+            "compact notices remain single-line"
+        );
+        assert!(
+            !full_message_is_visible(
+                gpui::Bounds {
+                    origin: point(px(12.), px(12.)),
+                    size: size(px(240.), px(36.)),
+                },
+                bounds,
+                3,
+                true,
+                true,
+            ),
+            "a clipped destination must not acknowledge the install"
+        );
     }
 }
