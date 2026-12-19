@@ -697,7 +697,7 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
             })
             .with_gate_at_call(1, gate.clone(), release.clone()),
     );
-    let runtime = scripted_runtime(root.path(), project, provider).await;
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
             default_route: Some(RouteId::from("scripted")),
