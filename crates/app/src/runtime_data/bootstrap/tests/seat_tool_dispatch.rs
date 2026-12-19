@@ -102,9 +102,7 @@ fn app_runtime_host_hook_veto_child_process() {
         uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
     );
     let mut host = crate::runtime_data::test_support::start_test_host(data_dir).unwrap();
-    let data = host
-        .selected_project_data()
-        .expect("saved hook test project");
+    let data = host.data().for_project(project, "App hook proof".into());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
