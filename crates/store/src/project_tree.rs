@@ -48,61 +48,27 @@ fn load_missions(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
 ) -> Result<Vec<ProjectMission>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 AND retired=0 ORDER BY rowid",
-    )?;
-    let rows = statement.query_map([project.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-        ))
-    })?;
-    let mut missions = Vec::new();
-    for row in rows {
-        let (id, name, goal, done_condition) = row?;
-        missions.push(ProjectMission {
-            id: crate::parse_id(&id)?,
-            name,
-            goal,
-            done_condition,
-            needs_you_count: 0,
-            slices: Vec::new(),
-        });
-    }
-    drop(statement);
-
-    let mut slices_statement = transaction.prepare(
-        "SELECT id,mission_id,name FROM slices WHERE project_id=?1 AND retired=0 ORDER BY rowid",
-    )?;
-    let slices = slices_statement.query_map([project.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let by_id: HashMap<MissionId, usize> = missions
-        .iter()
-        .enumerate()
-        .map(|(index, mission)| (mission.id, index))
-        .collect();
-    for row in slices {
-        let (slice, mission, name) = row?;
-        let mission_id: MissionId = crate::parse_id(&mission)?;
-        let Some(index) = by_id.get(&mission_id).copied() else {
-            return Err(StoreError::Persistence(
-                crate::PersistenceError::MalformedRecord,
-            ));
-        };
-        missions[index].slices.push(ProjectSlice {
-            id: crate::parse_id(&slice)?,
-            name,
-            needs_you_count: 0,
-        });
-    }
-    Ok(missions)
+    crate::team_definition::load_active_missions(transaction, project).map(|missions| {
+        missions
+            .into_iter()
+            .map(|mission| ProjectMission {
+                id: mission.id,
+                name: mission.name,
+                goal: mission.goal,
+                done_condition: mission.done_condition,
+                needs_you_count: 0,
+                slices: mission
+                    .slices
+                    .into_iter()
+                    .map(|slice| ProjectSlice {
+                        id: slice.id,
+                        name: slice.name,
+                        needs_you_count: 0,
+                    })
+                    .collect(),
+            })
+            .collect()
+    })
 }
 
 #[derive(Default)]

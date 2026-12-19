@@ -197,7 +197,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "role_prompt": {"type": "string", "description": "How the seat should work on every task: its role, standards and standing rules. Give one to any seat that will get more than one task. Not for the first request itself. Change it later with project.seat_role_prompt."},
                 "instructions": {"type": "string", "description": "Brief for the first task only, delivered once with it and never again. Put anything that must last in role_prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are the first-task brief. Provide this or instructions, but not both."},
-                "pod": {"type": ["string", "null"], "description": "Optional pod ID, as returned by project.create_pod or listed in the project roster (not the pod name)."},
+                "pod": {"type": ["string", "null"], "description": "Optional exact pod name or ID, as listed in the project roster."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats with include_models: true. Choose from the available models using seat_preference: prefer lighter models for speed, stronger models for deeper reasoning, and balance the role's needs for balanced. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
                 "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats (include_models: true). Use seat_preference and the role's needs to choose; explicit user choices win. Omit to let Hull apply the saved preference."},
@@ -528,7 +528,7 @@ pub(crate) fn project_set_seat_pod_schema() -> hull_core::ToolSchema {
         "project.set_seat_pod",
         serde_json::json!({
             "type": "object",
-            "description": "Move a seat into a pod by ID, or pass null to leave it ungrouped.",
+            "description": "Move a seat into an exact pod name or ID, or pass null to leave it ungrouped.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "seat": {"type": "string"},
