@@ -205,6 +205,7 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
+        let shell_flush = self.flush_shell_completion_persistence().await;
         self.inner.shell_tasks.shutdown().await;
         let store = self
             .inner
@@ -215,6 +216,7 @@ impl Runtime {
         self.inner.store_workers.wait().await;
         self.close_host_mcp_sessions().await?;
         drop(store);
+        shell_flush?;
         Ok(())
     }
 

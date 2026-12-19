@@ -417,6 +417,27 @@ impl Runtime {
         }
     }
 
+    /// Makes one final durable-write attempt for completed shell results before Runtime destroys
+    /// its retained task state. Dispatch remains disabled during shutdown.
+    pub(super) async fn flush_shell_completion_persistence(
+        &self,
+    ) -> Result<(), crate::RuntimeError> {
+        let mut unsaved = false;
+        for (project, owner) in self.inner.shell_tasks.outstanding_seats() {
+            let delivery = self
+                .deliver_shell_completions(project, owner, None, None)
+                .await;
+            unsaved |= !delivery.retry.is_empty();
+        }
+        if unsaved {
+            tracing::error!(
+                "background command results could not be saved before shutdown; keep Hull open and retry shutdown"
+            );
+            return Err(crate::RuntimeError::StoreWorkerFailed);
+        }
+        Ok(())
+    }
+
     /// Retries only the pre-dispatch durable write. Once the wake is stored, the scheduler owns
     /// every delivery retry and busy-seat decision.
     fn retry_shell_completion_persistence(
