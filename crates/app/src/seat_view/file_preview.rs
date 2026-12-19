@@ -166,6 +166,8 @@ struct Closing {
 
 pub(super) struct FileViewer {
     pub(super) path: PathBuf,
+    /// Saved Delivered evidence must not offer destructive file actions.
+    pub(super) saved_evidence: bool,
     /// The lines a link cited, kept so a retry reopens at them.
     pub(super) lines: Option<CitedLines>,
     pub(super) content: FileContent,
@@ -183,6 +185,7 @@ impl FilePreview {
         let placeholder = PathBuf::from(format!("saved-evidence-{}", selection.evidence_index));
         self.file_viewer = Some(FileViewer {
             path: placeholder.clone(),
+            saved_evidence: true,
             lines: None,
             content: FileContent::Loading,
         });
@@ -379,6 +382,7 @@ impl FilePreview {
                         drop(this.file_viewer_task.take());
                         this.file_viewer = Some(FileViewer {
                             path,
+                            saved_evidence: false,
                             lines,
                             content: FileContent::ResolutionError(reason.into()),
                         });
@@ -403,6 +407,7 @@ impl FilePreview {
         self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            saved_evidence: false,
             lines: None,
             content: FileContent::Loading,
         });
@@ -445,6 +450,7 @@ impl FilePreview {
         self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            saved_evidence: false,
             lines: lines.clone(),
             content: FileContent::Loading,
         });
@@ -999,10 +1005,16 @@ impl FilePreview {
         let showing_changes = matches!(viewer.content, FileContent::GitChanges(_, _));
         let open_file_menu =
             (!close_browse && git_status != Some(GitFileStatus::Deleted)).then(|| {
-                let (path, weak) = (path.clone(), cx.weak_entity());
+                let (path, saved_evidence, weak) =
+                    (path.clone(), viewer.saved_evidence, cx.weak_entity());
                 std::rc::Rc::new(
                     move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                        file_menu(menu, &path, MenuTarget::File, &weak, window, cx)
+                        let target = if saved_evidence {
+                            MenuTarget::SavedEvidence
+                        } else {
+                            MenuTarget::File
+                        };
+                        file_menu(menu, &path, target, &weak, window, cx)
                     },
                 )
             });
