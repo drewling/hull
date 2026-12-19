@@ -186,12 +186,20 @@ pub(super) fn framed_pending_text(
     transaction: &rusqlite::Transaction<'_>,
     pending: &PendingMessage,
 ) -> Result<(String, String), StoreError> {
-    let (sender, label) = sender_label(
+    framed_for(
         transaction,
         pending.work.map(|(project, _)| project),
-        pending.from_seat,
-        Some(pending.id),
-    )?;
+        pending,
+    )
+}
+
+/// The text a recipient in `project` reads, naming the sender, and the sender's label.
+fn framed_for(
+    connection: &rusqlite::Connection,
+    project: Option<ProjectId>,
+    pending: &PendingMessage,
+) -> Result<(String, String), StoreError> {
+    let (sender, label) = sender_label(connection, project, pending.from_seat, Some(pending.id))?;
     Ok((format!("Message from {sender}:\n\n{}", pending.text), label))
 }
 
@@ -295,14 +303,14 @@ fn sender_label(
     })
 }
 
-/// Releases progress saved by older versions without attaching it to a later result.
-pub(crate) fn restore_legacy_progress(
+/// Turns progress that older versions held back for a later result into notices for Hull.
+pub(crate) fn release_held_progress(
     transaction: &Transaction<'_>,
     hull: SeatId,
 ) -> Result<(), StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
-            "SELECT id,from_seat,text,display_text FROM pending_messages WHERE seat_id=?1 AND task_id IS NOT NULL AND is_notice=0 ORDER BY created_at,rowid",
+            "SELECT id,from_seat,text,display_text,created_at FROM pending_messages WHERE seat_id=?1 AND task_id IS NOT NULL AND is_notice=0 ORDER BY created_at,rowid",
         )?;
         let rows = statement.query_map([hull.to_string()], |row| {
             Ok((
@@ -310,46 +318,152 @@ pub(crate) fn restore_legacy_progress(
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
-    for (id, sender, text, display) in rows {
-        let id: MessageId = parse_id(&id)?;
-        let sender: SeatId = parse_id(&sender)?;
-        let (sender, label) = sender_label(transaction, None, sender, Some(id))?;
-        let mut framed = Message::new(
-            id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: format!("Message from {sender}:\n\n{text}"),
-            }],
-        )
-        .with_sender_label(label);
-        if let Some(display) = display {
-            framed = framed.with_display_text(display);
-        }
-        let visible: Option<String> = transaction.query_row(
-            "SELECT r.id FROM runs r WHERE r.seat_id=?1 AND r.project_id IS NULL AND NOT r.rewound AND NOT EXISTS(SELECT 1 FROM transcripts t WHERE t.run_id=r.id AND t.id<?2) AND (?2>=0 OR r.rowid>=-?2) ORDER BY r.started_at DESC,r.rowid DESC LIMIT 1",
-            params![hull.to_string(), crate::chat_reset::shown_from(transaction, hull)?], |row| row.get(0),
-        ).optional()?;
-        if let Some(run) = visible {
-            let record = crate::runs::load_run(transaction, parse_id(&run)?)?;
-            crate::transcript::insert_transcript(
-                transaction,
-                &record.context,
-                record.attempt,
-                &framed,
-            )?;
-            transaction.execute("DELETE FROM pending_messages WHERE id=?1", [id.to_string()])?;
-        } else {
-            transaction.execute(
-                "UPDATE pending_messages SET task_id=NULL,is_notice=1,message_json=?2 WHERE id=?1",
-                params![id.to_string(), serde_json::to_string(&framed)?],
-            )?;
-        }
+    for (id, from_seat, text, display_text, created_at) in rows {
+        let progress = PendingMessage {
+            id: parse_id(&id)?,
+            seat: hull,
+            work: None,
+            from_seat: parse_id(&from_seat)?,
+            text,
+            display_text,
+            created_at: parse_timestamp(&created_at)?,
+            user_message: None,
+        };
+        let notice = framed_notice(transaction, None, &progress)?;
+        transaction.execute(
+            "UPDATE pending_messages SET task_id=NULL,is_notice=1,message_json=?2 WHERE id=?1",
+            params![id, serde_json::to_string(&notice)?],
+        )?;
+        show_notice(transaction, hull, None, &notice)?;
     }
     Ok(())
+}
+
+/// A notice as its recipient in `project` reads it, framed with its sender.
+fn framed_notice(
+    transaction: &Transaction<'_>,
+    project: Option<ProjectId>,
+    pending: &PendingMessage,
+) -> Result<Message, StoreError> {
+    let (text, label) = framed_for(transaction, project, pending)?;
+    let notice = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
+        .with_sender_label(label);
+    Ok(match &pending.display_text {
+        Some(display) => notice.with_display_text(display.clone()),
+        None => notice,
+    })
+}
+
+/// Shows a notice in its seat's latest visible conversation and returns that run. A running turn
+/// reads it at its next model call instead, so it never lands between a tool call and its result.
+fn show_notice(
+    transaction: &Transaction<'_>,
+    seat: SeatId,
+    project: Option<ProjectId>,
+    notice: &Message,
+) -> Result<Option<RunId>, StoreError> {
+    let latest: Option<(String, bool)> = transaction
+        .query_row(
+            "SELECT r.id, r.state='running' FROM runs r WHERE r.seat_id=?1 AND r.project_id IS ?2
+             AND NOT r.rewound AND NOT EXISTS(SELECT 1 FROM transcripts t WHERE t.run_id=r.id AND t.id<?3)
+             AND (?3 >= 0 OR r.rowid >= -?3)
+             ORDER BY (r.state='running') DESC, r.started_at DESC, r.rowid DESC LIMIT 1",
+            params![
+                seat.to_string(),
+                project.map(|id| id.to_string()),
+                crate::chat_reset::shown_from(transaction, seat)?
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((run, false)) = latest else {
+        return Ok(None);
+    };
+    let record = crate::runs::load_run(transaction, parse_id(&run)?)?;
+    crate::transcript::insert_transcript(transaction, &record.context, record.attempt, notice)?;
+    Ok(Some(record.context.run))
+}
+
+/// Shows the notices that reached `seat` after its finished turn's last model call.
+pub(crate) fn show_unread_notices(
+    transaction: &Transaction<'_>,
+    seat: SeatId,
+    project: Option<ProjectId>,
+) -> Result<(), StoreError> {
+    let unread = {
+        let mut statement = transaction.prepare(
+            "SELECT message_json FROM pending_messages WHERE seat_id=?1 AND is_notice=1
+             AND task_id IS NULL AND claimed_run IS NULL ORDER BY created_at,rowid",
+        )?;
+        let rows = statement.query_map([seat.to_string()], |row| row.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for notice in unread {
+        show_notice(transaction, seat, project, &serde_json::from_str(&notice)?)?;
+    }
+    Ok(())
+}
+
+/// Settles each of `requests` that is still unanswered with `reply`. Returns false when other
+/// replies already settled all of them, so this one must not be delivered again.
+fn settle_requests(
+    transaction: &Transaction<'_>,
+    reply: MessageId,
+    requests: &[TaskId],
+) -> Result<bool, StoreError> {
+    let mut settled = requests.is_empty();
+    for request in requests {
+        if transaction.execute(
+            "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL AND needs_no_answer=0",
+            params![request.to_string(), reply.to_string()],
+        )? > 0
+        {
+            crate::runs::close_ended_task(transaction, *request)?;
+            settled = true;
+        }
+    }
+    Ok(settled)
+}
+
+/// A message joining a running turn, noted as arriving mid-turn when it carries work.
+fn steered_delivery(
+    transaction: &Transaction<'_>,
+    row: PendingMessage,
+) -> Result<Message, StoreError> {
+    let (mut text, sender) = framed_pending_text(transaction, &row)?;
+    let mut display = row.display_text;
+    let mut path_context = None;
+    if let Some((_, task)) = row.work {
+        // The saved input may also carry a new seat's first brief.
+        let input: Option<String> = transaction.query_row(
+            "SELECT input_json FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| row.get(0),
+        )?;
+        let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
+        if let [saved] = input.as_slice() {
+            path_context = saved.path_context().cloned();
+            if let [ContentBlock::Text { text: saved }] = saved.content() {
+                text.clone_from(saved);
+            }
+        }
+        display.get_or_insert_with(|| text.clone());
+        text.push_str(STEERED_NOTE);
+    }
+    let mut message = Message::new(row.id, Role::User, vec![ContentBlock::Text { text }])
+        .with_sender_label(sender);
+    if let Some(display) = display {
+        message = message.with_display_text(display);
+    }
+    if let Some(path_context) = path_context {
+        message = message.with_path_context(path_context);
+    }
+    Ok(message)
 }
 
 fn waiting_requester(
@@ -472,7 +586,9 @@ impl Store {
         })
     }
 
-    /// Records an informational message without creating work. Returns the visible run, if any.
+    /// Records an informational message without creating work, settling `settles` with it unless
+    /// another reply already did. Returns the finished run that shows it; a running turn reads it
+    /// at its next model call.
     ///
     /// # Errors
     /// Returns an error if the sender is no longer live, the recipient is outside the stated
@@ -497,8 +613,9 @@ impl Store {
         project: ProjectId,
         authority: Option<(RunId, Option<&str>)>,
         active_run: RunId,
-    ) -> Result<Option<RunId>, StoreError> {
+    ) -> Result<(), StoreError> {
         self.insert_notice_inner(message, Some(project), authority, &[], Some(active_run))
+            .map(|_| ())
     }
 
     fn insert_notice_inner(
@@ -510,7 +627,8 @@ impl Store {
         active_run: Option<RunId>,
     ) -> Result<Option<RunId>, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some((run, _)) = authority {
                 crate::runs::validate_live_message_sender(&transaction, run, message.from_seat)?;
             }
@@ -519,7 +637,11 @@ impl Store {
             }
             if let Some(project) = project {
                 crate::work_validation::validate_active_project(&transaction, project)?;
-                crate::work_validation::validate_seat_membership(&transaction, project, message.seat)?;
+                crate::work_validation::validate_seat_membership(
+                    &transaction,
+                    project,
+                    message.seat,
+                )?;
                 if let Some((_, Some(name))) = authority {
                     unique_project_seat(&transaction, project, name, Some(message.seat))?;
                 }
@@ -531,44 +653,33 @@ impl Store {
             }
             let task = if let Some(run) = active_run {
                 let record = crate::runs::load_run(&transaction, run)?;
-                if record.state != RunState::Running || record.context.owner != message.seat || record.context.project() != project {
+                if record.state != RunState::Running
+                    || record.context.owner != message.seat
+                    || record.context.project() != project
+                {
                     return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
                 }
-                Some(record.context.task().ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?)
+                Some(
+                    record
+                        .context
+                        .task()
+                        .ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?,
+                )
             } else {
                 None
             };
-            for request in settles {
-                if transaction.execute(
-                    "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL AND needs_no_answer=0",
-                    params![request.to_string(), message.id.to_string()],
-                )? > 0 {
-                    crate::runs::close_ended_task(&transaction, *request)?;
-                }
+            if !settle_requests(&transaction, message.id, settles)? {
+                return Ok(None);
             }
-            let (sender, label) = sender_label(&transaction, project, message.from_seat, None)?;
-            let mut framed = Message::new(message.id, Role::User, vec![ContentBlock::Text {
-                text: format!("Message from {sender}:\n\n{}", message.text),
-            }]).with_sender_label(label);
-            if let Some(display) = &message.display_text {
-                framed = framed.with_display_text(display.clone());
-            }
-            let visible: Option<String> = transaction.query_row(
-                "SELECT r.id FROM runs r WHERE r.seat_id=?1 AND r.project_id IS ?2 AND NOT r.rewound
-                 AND NOT EXISTS(SELECT 1 FROM transcripts t WHERE t.run_id=r.id AND t.id<?3)
-                 AND (?3 >= 0 OR r.rowid >= -?3)
-                 ORDER BY (r.state='running') DESC, r.started_at DESC, r.rowid DESC LIMIT 1",
-                params![message.seat.to_string(), project.map(|id| id.to_string()), crate::chat_reset::shown_from(&transaction, message.seat)?], |row| row.get(0),
-            ).optional()?;
-            let visible = visible.as_deref().map(parse_id).transpose()?;
-            if let Some(run) = visible {
-                let record = crate::runs::load_run(&transaction, run)?;
-                crate::transcript::insert_transcript(&transaction, &record.context, record.attempt, &framed)?;
-            }
+            let notice = framed_notice(&transaction, project, message)?;
+            let shown = show_notice(&transaction, message.seat, project, &notice)?;
             insert_pending_in_transaction(&transaction, message, task)?;
-            transaction.execute("UPDATE pending_messages SET is_notice=1,message_json=?2 WHERE id=?1", params![message.id.to_string(), serde_json::to_string(&framed)?])?;
+            transaction.execute(
+                "UPDATE pending_messages SET is_notice=1,message_json=?2 WHERE id=?1",
+                params![message.id.to_string(), serde_json::to_string(&notice)?],
+            )?;
             transaction.commit()?;
-            Ok(visible)
+            Ok(shown)
         })
     }
 
@@ -685,61 +796,18 @@ impl Store {
                 false,
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
-            for row in pending {
-                if !joins_running_turn(
-                    &transaction,
-                    &row,
-                    &context,
-                    requester,
-                    include_requester,
-                )? {
+            for mut row in pending {
+                if !joins_running_turn(&transaction, &row, &context, requester, include_requester)?
+                {
                     continue;
                 }
-                if let Some(message) = &row.user_message {
-                    let visible: bool = transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE r.seat_id=?1 AND NOT r.rewound AND NOT t.rewound AND t.message_id=?2)",
-                        params![context.owner.to_string(), row.id.to_string()], |row| row.get(0),
-                    )?;
-                    if !visible {
-                        crate::transcript::insert_transcript(&transaction, &context, attempt, message)?;
-                    }
-                    transaction.execute("UPDATE pending_messages SET claimed_run=?1 WHERE id=?2 AND is_notice=1", params![run.to_string(), row.id.to_string()])?;
-                    claimed.push(message.clone());
-                    continue;
-                }
-                let (mut text, sender) = framed_pending_text(&transaction, &row)?;
-                let mut display = row.display_text;
-                let mut path_context = None;
-                if let Some((_, task)) = row.work {
-                    // The saved input may also carry a new seat's first brief.
-                    let input: Option<String> = transaction.query_row(
-                        "SELECT input_json FROM tasks WHERE id=?1",
-                        [task.to_string()],
-                        |row| row.get(0),
-                    )?;
-                    let input: Vec<Message> =
-                        serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-                    if let [saved] = input.as_slice() {
-                        path_context = saved.path_context().cloned();
-                        if let [ContentBlock::Text { text: saved }] = saved.content() {
-                            text.clone_from(saved);
-                        }
-                    }
-                    display.get_or_insert_with(|| text.clone());
-                    text.push_str(STEERED_NOTE);
-                }
-                let mut message =
-                    Message::new(row.id, Role::User, vec![ContentBlock::Text { text }])
-                        .with_sender_label(sender);
-                if let Some(display) = display {
-                    message = message.with_display_text(display);
-                }
-                if let Some(path_context) = path_context {
-                    message = message.with_path_context(path_context);
-                }
+                let message = match row.user_message.take() {
+                    Some(notice) => notice,
+                    None => steered_delivery(&transaction, row)?,
+                };
                 transaction.execute(
                     "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2",
-                    params![run.to_string(), row.id.to_string()],
+                    params![run.to_string(), message.id().to_string()],
                 )?;
                 crate::transcript::insert_transcript(&transaction, &context, attempt, &message)?;
                 claimed.push(message);
@@ -886,21 +954,8 @@ impl Store {
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }
-            if !settles.is_empty() {
-                let mut settled = Vec::new();
-                for request in settles {
-                    if transaction.execute(
-                        "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL AND needs_no_answer=0",
-                        params![request.to_string(), message.id.to_string()],
-                    )? > 0 {
-                        crate::runs::close_ended_task(&transaction, *request)?;
-                        settled.push(*request);
-                    }
-                }
-                if settled.is_empty() {
-                    transaction.commit()?;
-                    return Ok(false);
-                }
+            if !settle_requests(&transaction, message.id, settles)? {
+                return Ok(false);
             }
             if let Some((work, origin)) = work {
                 if message.work != Some((work.scope.project(), work.task))
@@ -952,16 +1007,14 @@ impl Store {
                     None
                 };
                 persist_create_work(&transaction, &work)?;
-                // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,
-                     revision_root=?6,needs_no_answer=?7 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,
+                     revision_root=?5,needs_no_answer=?6 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        None::<String>,
                         revision_root,
                         needs_no_answer
                     ],
@@ -1588,20 +1641,12 @@ mod tests {
         let mut update = notice.clone();
         update.id = MessageId::new();
         update.from_seat = sender;
+        // A running turn reads it at its next model call, not mid tool call.
         assert_eq!(
             store
                 .insert_notice(&update, Some(project), None, &[])
                 .unwrap(),
-            Some(admitted.id)
-        );
-        assert_eq!(
-            store
-                .transcripts_for_run(admitted.id)
-                .unwrap()
-                .iter()
-                .filter(|entry| entry.message.id() == update.id)
-                .count(),
-            1
+            None
         );
         let claimed = store
             .claim_waiting_messages(admitted.id, crate::AttemptId::FIRST)
@@ -1631,12 +1676,9 @@ mod tests {
                 .insert_interrupt_notice(&urgent, project, None, RunId::new())
                 .is_err()
         );
-        assert_eq!(
-            store
-                .insert_interrupt_notice(&urgent, project, None, admitted.id)
-                .unwrap(),
-            Some(admitted.id)
-        );
+        store
+            .insert_interrupt_notice(&urgent, project, None, admitted.id)
+            .unwrap();
         let queued = store.pending_messages(Some(project)).unwrap();
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].work, Some((project, task)));
@@ -1649,7 +1691,7 @@ mod tests {
         );
         drop(store);
         let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-        assert_eq!(store.transcripts_for_run(admitted.id).unwrap().len(), 4);
+        assert_eq!(store.transcripts_for_run(admitted.id).unwrap().len(), 3);
         assert_eq!(
             store.pending_messages(Some(project)).unwrap()[0].id,
             urgent.id
@@ -1664,13 +1706,14 @@ mod tests {
                 model: "model".into(),
             })
             .unwrap();
+        store
+            .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
+            .unwrap();
         let mut visible = notice.clone();
         visible.id = MessageId::new();
         visible.seat = SeatId::HULL_LEAD;
         assert_eq!(
-            store
-                .insert_notice(&visible, None, Some((run, None)), &[])
-                .unwrap(),
+            store.insert_notice(&visible, None, None, &[]).unwrap(),
             Some(run)
         );
         assert_eq!(
@@ -1946,92 +1989,11 @@ mod tests {
         store.rewind_chat(None, seat, anchor.id()).unwrap();
         let next = RunId::new();
         let initial = Message::from_text(Role::User, "Continue");
-        let (_, notices) = store
-            .admit_generate_with_notices(
+        store
+            .admit_generate(
                 &run(next),
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            notices.iter().map(Message::id).collect::<Vec<_>>(),
-            [notice.id]
-        );
-        assert_eq!(
-            store
-                .transcripts_for_run(next)
-                .unwrap()
-                .iter()
-                .filter(|entry| entry.message.id() == notice.id)
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn rewound_urgent_notice_is_inserted_when_its_continuation_is_admitted() {
-        let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let task = TaskId::new();
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store.create_seat(project, seat, "Worker", "role").unwrap();
-        store
-            .create_task_with_input(crate::CreateTaskWithInput {
-                project,
-                task,
-                title: "Work".into(),
-                owner: seat,
-                input: vec![Message::from_text(Role::User, "start")],
-            })
-            .unwrap();
-        let run = |id| NewRun {
-            id,
-            target: RunTarget::Project { project, task },
-            seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        };
-        let first = RunId::new();
-        store.begin_run(&run(first)).unwrap();
-        let anchor = Message::from_text(Role::Assistant, "Earlier answer");
-        store
-            .append_transcript(first, crate::AttemptId::FIRST, &anchor)
-            .unwrap();
-        let notice = PendingMessage {
-            id: MessageId::new(),
-            seat,
-            work: None,
-            from_seat: SeatId::HULL_LEAD,
-            text: "Stop now".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        store
-            .insert_interrupt_notice(&notice, project, None, first)
-            .unwrap();
-        store
-            .finish_run(first, RunState::Cancelled, seat, None)
-            .unwrap();
-        store.rewind_chat(Some(project), seat, anchor.id()).unwrap();
-        let pending = store
-            .pending_messages(Some(project))
-            .unwrap()
-            .pop()
-            .unwrap();
-        let initial = pending.user_message.as_ref().unwrap();
-        let next = RunId::new();
-        store
-            .admit_generate_with_notices(
-                &run(next),
-                crate::GenerateAdmissionOptions {
-                    initial_user_turn: Some(initial),
-                    pending_message: Some(&pending),
                     ..Default::default()
                 },
             )
@@ -2248,7 +2210,7 @@ mod tests {
             store
                 .finish_run(run, hull_core::RunState::Cancelled, seat, None)
                 .unwrap(),
-            [pending.clone()]
+            std::slice::from_ref(&pending)
         );
         assert_eq!(store.pending_messages(Some(project)).unwrap(), [pending]);
     }

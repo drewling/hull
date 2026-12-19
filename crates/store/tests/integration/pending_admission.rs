@@ -302,8 +302,10 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
     );
 }
 
+/// A notice to a turn waiting on a tool lands after the tool's result, and once shown it is not
+/// sent to the model again.
 #[test]
-fn a_notice_already_visible_in_history_is_not_admitted_as_new_prompt_input() {
+fn notice_to_a_running_turn_never_splits_a_tool_call_from_its_result() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
@@ -325,39 +327,79 @@ fn a_notice_already_visible_in_history_is_not_admitted_as_new_prompt_input() {
         model: "model".into(),
     };
     store.begin_run(&active).unwrap();
+    let call_id = hull_core::ToolCallId::new();
+    let call = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(
+            hull_core::ToolCall::new(call_id, "shell", serde_json::json!({})).unwrap(),
+        )],
+    );
+    store
+        .append_transcript(active.id, hull_core::AttemptId::FIRST, &call)
+        .unwrap();
     let notice = PendingMessage {
         id: MessageId::new(),
         seat: recipient,
         work: None,
         from_seat: sender,
-        text: "This is already in your history.".into(),
+        text: "Progress".into(),
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+    };
+    let late = PendingMessage {
+        id: MessageId::new(),
+        text: "Arrived after the last model call".into(),
+        ..notice.clone()
     };
     assert_eq!(
         store
             .insert_notice(&notice, Some(project), None, &[])
             .unwrap(),
-        Some(active.id)
+        None
     );
-    assert_eq!(store.transcripts_for_run(active.id).unwrap().len(), 1);
+    let result = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
+            call_id,
+            hull_core::ToolOutcome::Success { content: vec![] },
+        ))],
+    );
+    store
+        .append_transcript(active.id, hull_core::AttemptId::FIRST, &result)
+        .unwrap();
+    let claimed = store
+        .claim_waiting_messages(active.id, hull_core::AttemptId::FIRST)
+        .unwrap();
+    assert_eq!(
+        claimed.iter().map(Message::id).collect::<Vec<_>>(),
+        [notice.id]
+    );
+    store
+        .insert_notice(&late, Some(project), None, &[])
+        .unwrap();
     store
         .finish_run(active.id, RunState::Completed, recipient, None)
         .unwrap();
+    assert_eq!(
+        store
+            .transcripts_for_run(active.id)
+            .unwrap()
+            .iter()
+            .map(|entry| entry.message.id())
+            .collect::<Vec<_>>(),
+        [call.id(), result.id(), notice.id, late.id]
+    );
 
     let next = NewRun {
         id: RunId::new(),
         ..active
     };
-    let (_context, notices) = store
-        .admit_generate_with_notices(&next, GenerateAdmissionOptions::default())
+    store
+        .admit_generate(&next, GenerateAdmissionOptions::default())
         .unwrap();
-
-    assert!(
-        notices.is_empty(),
-        "history must not be sent to the model twice"
-    );
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
     assert!(store.transcripts_for_run(next.id).unwrap().is_empty());
 }
@@ -419,11 +461,10 @@ fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
         route_id: "route".into(),
         model: "model".into(),
     };
-    let (_context, notices) = store
-        .admit_generate_with_notices(&second, GenerateAdmissionOptions::default())
+    store
+        .admit_generate(&second, GenerateAdmissionOptions::default())
         .unwrap();
-
-    assert!(notices.is_empty());
+    assert!(store.transcripts_for_run(second.id).unwrap().is_empty());
     let database = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
     let bound_task: String = database
         .query_row(
@@ -504,6 +545,28 @@ fn concurrent_final_replies_settle_a_request_once() {
     let pending = store.pending_messages(None).unwrap();
     assert_eq!(pending.len(), 1);
     assert!(replies.iter().any(|reply| reply.id == pending[0].id));
+    // An answer that arrives as a notice after the request was settled is not delivered again.
+    let late = PendingMessage {
+        id: MessageId::new(),
+        seat: requester,
+        text: "third".into(),
+        ..replies[0].clone()
+    };
+    assert_eq!(
+        store
+            .insert_notice(&late, Some(project), None, &[request])
+            .unwrap(),
+        None
+    );
+    let saved: i64 = rusqlite::Connection::open(directory.path().join("hull.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM pending_messages WHERE id=?1",
+            [late.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, 0);
 }
 
 #[test]

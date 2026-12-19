@@ -242,7 +242,7 @@ async fn prepare_first_admission(
     let changes = runtime.inner.changes.clone();
     let (decision, initial_user_turn) = runtime
         .store_call(move |store| {
-            let (admitted, notices) = store.admit_generate_with_notices(
+            let admitted = store.admit_generate(
                 &run,
                 hull_store::GenerateAdmissionOptions {
                     wake: wake_admission
@@ -260,16 +260,11 @@ async fn prepare_first_admission(
                 run: admitted.run,
                 state: Some(hull_core::RunState::Running),
             })));
-            let mut transcript: Vec<_> = store
+            let transcript = store
                 .transcripts_for_run(admitted.run)?
                 .into_iter()
                 .map(|entry| entry.message)
                 .collect();
-            for notice in notices {
-                if !transcript.iter().any(|message| message.id() == notice.id()) {
-                    transcript.push(notice);
-                }
-            }
             Ok(((admitted, fresh), transcript))
         })
         .await?;

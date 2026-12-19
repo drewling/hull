@@ -172,7 +172,7 @@ impl Store {
             };
             let hull_seat = parse_id(&id)?;
             crate::restart_interrupt::interrupt_unfinished(&transaction)?;
-            crate::pending_messages::restore_legacy_progress(&transaction, hull_seat)?;
+            crate::pending_messages::release_held_progress(&transaction, hull_seat)?;
             transaction.commit()?;
             Ok(hull_seat)
         })();

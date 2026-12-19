@@ -592,36 +592,7 @@ impl Runtime {
             created_at: Timestamp::now(),
             user_message: None,
         };
-        if is_notice && !matches!(settles, Settle::Interrupt(_)) {
-            let changes = self.inner.changes.clone();
-            self.store_change(project, None, move |store| {
-                let settles = match &settles {
-                    Settle::Request { tasks, .. } => tasks.as_slice(),
-                    _ => &[],
-                };
-                let visible = store.insert_notice(
-                    &message,
-                    project,
-                    sender_run
-                        .as_ref()
-                        .map(|(run, name)| (*run, name.as_deref())),
-                    settles,
-                )?;
-                if let Some(run) = visible {
-                    drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                        project,
-                        owner: message.seat,
-                        run,
-                        state: None,
-                    })));
-                }
-                Ok(())
-            })
-            .await?;
-            return Ok(None);
-        }
-        let work = if creates_work {
-            let (project, _) = message.work.expect("new work has a task");
+        let work = if let Some((project, _)) = message.work.filter(|_| creates_work) {
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let mut framed = Message::new(
                 message.id,
@@ -685,10 +656,9 @@ impl Runtime {
         {
             let active_run = *active_run;
             let id = message.id;
-            let changes = self.inner.changes.clone();
             let queued = self
                 .store_change(Some(project), None, move |store| {
-                    let visible = store.insert_interrupt_notice(
+                    store.insert_interrupt_notice(
                         &message,
                         project,
                         sender_run
@@ -696,14 +666,6 @@ impl Runtime {
                             .map(|(run, name)| (*run, name.as_deref())),
                         active_run,
                     )?;
-                    if let Some(run) = visible {
-                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                            project: Some(project),
-                            owner: message.seat,
-                            run,
-                            state: None,
-                        })));
-                    }
                     store
                         .pending_messages(Some(project))?
                         .into_iter()
@@ -735,15 +697,19 @@ impl Runtime {
         if is_notice {
             let changes = self.inner.changes.clone();
             self.store_change(project, None, move |store| {
-                let visible = store.insert_notice(
+                let settles = match &settles {
+                    Settle::Request { tasks, .. } => tasks.as_slice(),
+                    _ => &[],
+                };
+                let shown = store.insert_notice(
                     &message,
                     project,
                     sender_run
                         .as_ref()
                         .map(|(run, name)| (*run, name.as_deref())),
-                    &[],
+                    settles,
                 )?;
-                if let Some(run) = visible {
+                if let Some(run) = shown {
                     drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                         project,
                         owner: message.seat,
@@ -754,11 +720,6 @@ impl Runtime {
                 Ok(())
             })
             .await?;
-            if let (Some((_, active)), Some(gate)) = (&recipient, boundary)
-                && *gate
-            {
-                active.cancellation.cancel();
-            }
             return Ok(None);
         }
         let stored = message;

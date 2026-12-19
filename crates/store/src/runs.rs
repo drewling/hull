@@ -213,15 +213,7 @@ pub(crate) fn end_run(
             error
         ],
     )?;
-    if matches!(state, RunState::Cancelled | RunState::Interrupted)
-        && let Some(task) = context.task()
-    {
-        // Stopped assignments never send an automatic answer to carry their updates.
-        transaction.execute(
-            "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
-            params![SeatId::HULL_LEAD.to_string(), task.to_string()],
-        )?;
-    }
+    crate::pending_messages::show_unread_notices(transaction, context.owner, context.project())?;
     let released = Store::read_pending(
         transaction,
         context.project(),

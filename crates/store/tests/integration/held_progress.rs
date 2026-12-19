@@ -2,7 +2,7 @@ use hull_core::{Message, MessageId, ProjectId, Role, RunId, RunState, RunTarget,
 use hull_store::{CreateTaskWithInput, NewRun, Store};
 
 #[test]
-fn legacy_hull_progress_survives_migration_and_two_reopens_once() {
+fn held_hull_progress_survives_migration_and_two_reopens_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hull.sqlite3");
     let store = Store::open(&path).unwrap();
