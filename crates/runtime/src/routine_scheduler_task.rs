@@ -320,13 +320,7 @@ async fn dispatch_due_wake(
     wake: crate::WakeIntent,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if let Some(project) = project {
-        let static_shell_completion = runtime.inner.data_dir.is_none()
-            && wake
-                .continuation_context
-                .as_deref()
-                .and_then(|context| serde_json::from_str::<serde_json::Value>(context).ok())
-                .is_some_and(|context| context["kind"] == "shell_completion");
-        if !runtime.has_project_context(project) && !static_shell_completion {
+        if !runtime.has_project_context(project) {
             tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending until its host context is registered");
             return Ok(None);
         }

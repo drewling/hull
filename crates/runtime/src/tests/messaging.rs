@@ -2928,6 +2928,11 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .create_project(ids.project, "Queue".into(), root.path().to_path_buf())
             .await
             .unwrap();
+        // The scheduler delivers a project's shell wake once its host context is open.
+        runtime
+            .register_host_project_context(root.path(), ids.project)
+            .await
+            .unwrap();
         for (seat, name) in [(ids.alpha, "Alpha"), (ids.bravo, "Bravo")] {
             runtime
                 .create_seat(ids.project, seat, name.into(), "worker".into())
