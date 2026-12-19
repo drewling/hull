@@ -26,7 +26,7 @@ struct CountingCompactionProvider {
 }
 
 struct CompactionProviderOptions {
-    context_window_call: Option<usize>,
+    context_window_calls: Vec<usize>,
     transient_summary_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     saved_plan: Option<Vec<TodoItem>>,
@@ -71,8 +71,15 @@ impl CountingCompactionProvider {
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
-        if self.options.context_window_call == Some(invocation) {
+        if self.options.context_window_calls.contains(&invocation) {
             return Err(ProviderError::ContextWindowExceeded);
+        }
+        if self.options.context_window_calls.len() > 1 && invocation == 3 {
+            return Ok(Self::tool_call_stream(
+                "second-tool",
+                "echo",
+                serde_json::json!({"text":"again"}),
+            ));
         }
         if invocation == 0
             && let Some(items) = &self.options.saved_plan
@@ -339,7 +346,7 @@ fn compaction_runtime_with_tool(
         calls,
         observed_requests,
         CompactionProviderOptions {
-            context_window_call,
+            context_window_calls: context_window_call.into_iter().collect(),
             transient_summary_call: None,
             fixed_input_tokens,
             saved_plan: None,

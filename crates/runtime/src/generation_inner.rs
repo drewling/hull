@@ -92,13 +92,10 @@ impl Runtime {
             let mut delivered_answer = None;
             let mut claimed_updates = Vec::new();
             let mut provider_error = None;
-            let mut context_window_retry_used = false;
-            let mut context_window_retry_pending = false;
-            let mut context_window_retry_original = None;
+            let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut retry_call_kind = None;
             let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
-            // Context size the provider reported for the latest response, when it reported one.
             let mut last_context_tokens: Option<u64> = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
@@ -268,6 +265,7 @@ impl Runtime {
                     } else {
                         retry_call_kind
                             .take()
+                            .or_else(|| context_recovery.as_ref().filter(|recovery| !recovery.compacted).map(|recovery| recovery.call_kind))
                             .unwrap_or_else(|| turn_loop.next_call())
                     };
                     if call_kind == turn_loop::CallKind::Stop {
@@ -337,17 +335,7 @@ impl Runtime {
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;
-                    let has_existing_summary = prompt_history
-                        .iter()
-                        .any(|message| message.covered_up_to().is_some());
-                    // A recent provider-reported size far below the limit makes the count request
-                    // pure latency; a context-window failure still forces a compaction.
-                    if !context_window_retry_pending
-                        && last_context_tokens
-                            .is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
-                    {
-                        break 'prepare_compaction;
-                    }
+                    let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
                     let size = context_compaction::count_request_input(
                         context_compaction::CountRequest {
                             adapter: provider.adapter.clone(),
@@ -365,15 +353,12 @@ impl Runtime {
                         // Neither the size nor the limit is known: let the request report its outcome.
                         break 'prepare_compaction;
                     }
-                    // What the provider reported for the last response beats an estimate.
-                    let prompt_tokens = last_context_tokens
-                        .filter(|_| !size.counted)
-                        .map_or(size.tokens, |tokens| u32::try_from(tokens).unwrap_or(u32::MAX));
+                    let prompt_tokens = if size.counted {
+                        size.tokens
+                    } else {
+                        size.tokens.max(u32::try_from(last_context_tokens.unwrap_or(0)).unwrap_or(u32::MAX))
+                    };
                     let over_limit = compaction_limits.budget(prompt_tokens).needs_compaction;
-                    // An estimate cannot show that a refused request now fits.
-                    compaction_applied = has_existing_summary
-                        && !over_limit
-                        && (size.counted || !context_window_retry_pending);
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
                             let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
@@ -398,7 +383,7 @@ impl Runtime {
                             )
                             .await?;
                             if source_prefix.is_empty() {
-                                if !size.counted {
+                                if !size.counted || context_window_retry_pending {
                                     break 'prepare_compaction;
                                 }
                                 provider_error = Some(RuntimeError::PromptExceedsBudget {
@@ -494,10 +479,13 @@ impl Runtime {
                             if compacted_size.counted
                                 && compaction_limits.budget(compacted_size.tokens).needs_compaction
                             {
-                                provider_error = Some(RuntimeError::PromptExceedsBudget {
-                                    prompt_tokens: compacted_size.tokens,
-                                    budget_tokens: compaction_limits.input_limit(),
-                                });
+                                provider_error = Some(context_recovery.take().map_or(
+                                    RuntimeError::PromptExceedsBudget {
+                                        prompt_tokens: compacted_size.tokens,
+                                        budget_tokens: compaction_limits.input_limit(),
+                                    },
+                                    |recovery| recovery.error,
+                                ));
                                 break 'generation_turns;
                             }
                             let persist_result = self.persist_transcript(
@@ -522,14 +510,13 @@ impl Runtime {
                             compaction_applied = true;
                     }
                     }
-                    if context_window_retry_pending {
+                    if context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted) {
                         if compaction_applied {
-                            context_window_retry_pending = false;
-                            context_window_retry_original = None;
+                            if let Some(recovery) = &mut context_recovery {
+                                recovery.compacted = true;
+                            }
                         } else {
-                            provider_error = Some(context_window_retry_original.take().unwrap_or(
-                                RuntimeError::ContextWindowExceeded,
-                            ));
+                            provider_error = context_recovery.take().map(|recovery| recovery.error);
                             break 'generation_turns;
                         }
                     }
@@ -552,23 +539,16 @@ impl Runtime {
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
-                            context_window_retry_used: &mut context_window_retry_used,
-                            context_window_retry_pending: &mut context_window_retry_pending,
-                            context_window_retry_original: &mut context_window_retry_original,
-                            retry_call_kind: &mut retry_call_kind,
+                            context_recovery: &mut context_recovery,
                         },
                     )
                     .await
                     {
                         model_call::ProviderCallOutcome::Turn(turn) => {
                             recovery.reset();
+                            context_recovery = None;
                             if let Some(usage) = &turn.tokens {
-                                last_context_tokens = Some(
-                                    usage.input
-                                        + usage.cache_read.unwrap_or(0)
-                                        + usage.cache_write.unwrap_or(0)
-                                        + usage.output,
-                                );
+                                last_context_tokens = Some(usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0) + usage.output);
                             }
                             turn
                         }
@@ -613,9 +593,7 @@ impl Runtime {
                                         max_output_tokens = defaults.max_output_tokens;
                                         // The next provider gets the originals, not copies made for this one.
                                         images.clear();
-                                        context_window_retry_used = false;
-                                        context_window_retry_pending = false;
-                                        context_window_retry_original = None;
+                                        context_recovery = None;
                                         retry_call_kind = Some(call_kind);
                                         last_context_tokens = None;
                                         final_landing = final_landing_turn;

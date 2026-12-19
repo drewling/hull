@@ -97,12 +97,6 @@ impl CompactionLimits {
         }
     }
 
-    /// Whether the last provider-reported context size leaves at least half of the input room
-    /// free, so the next request cannot plausibly overflow and needs no count round trip.
-    pub(super) fn clearly_fits(self, last_context_tokens: u64) -> bool {
-        last_context_tokens <= u64::from(self.input_limit() / 2)
-    }
-
     pub(super) fn input_limit(self) -> u32 {
         self.context_window
             .saturating_sub(headroom(self.context_window))

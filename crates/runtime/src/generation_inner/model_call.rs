@@ -23,10 +23,13 @@ pub(super) struct ProviderCallInput<'a> {
 pub(super) struct ProviderCallState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) context_window_retry_used: &'a mut bool,
-    pub(super) context_window_retry_pending: &'a mut bool,
-    pub(super) context_window_retry_original: &'a mut Option<RuntimeError>,
-    pub(super) retry_call_kind: &'a mut Option<super::turn_loop::CallKind>,
+    pub(super) context_recovery: &'a mut Option<ContextRecovery>,
+}
+
+pub(super) struct ContextRecovery {
+    pub(super) error: RuntimeError,
+    pub(super) call_kind: super::turn_loop::CallKind,
+    pub(super) compacted: bool,
 }
 
 pub(super) enum ProviderCallOutcome {
@@ -79,14 +82,18 @@ pub(super) async fn run(
                     .record_response_usage(input.usage_source, partial.tokens)
                     .await;
             }
-            if retryable_context_error
-                && !*state.context_window_retry_used
-                && !partial.activity_started
-            {
-                *state.context_window_retry_used = true;
-                *state.context_window_retry_pending = true;
-                *state.context_window_retry_original = Some(error);
-                *state.retry_call_kind = Some(input.call_kind);
+            if retryable_context_error && !partial.activity_started {
+                if let Some(recovery) = state.context_recovery.take() {
+                    return ProviderCallOutcome::Failed {
+                        error: recovery.error,
+                        activity_started: false,
+                    };
+                }
+                *state.context_recovery = Some(ContextRecovery {
+                    error,
+                    call_kind: input.call_kind,
+                    compacted: false,
+                });
                 return ProviderCallOutcome::Retry;
             }
             return ProviderCallOutcome::Failed {
