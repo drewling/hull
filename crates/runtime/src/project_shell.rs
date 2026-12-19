@@ -124,33 +124,7 @@ impl Runtime {
                 };
                 let id = handle.id.clone();
                 if wake {
-                    let source_run = context.run;
-                    let wake_task = id.clone();
-                    let wake_owner = context.owner;
-                    let wake_project = context.project();
-                    let reserved = self
-                        .store_call(move |store| {
-                            let record = store.run_record(wake_project, source_run)?.ok_or(
-                                hull_store::StoreError::Run(
-                                    hull_store::RunErrorKind::WakeNotEligible,
-                                ),
-                            )?;
-                            if record.context.owner != wake_owner {
-                                return Err(hull_store::StoreError::Run(
-                                    hull_store::RunErrorKind::WakeNotEligible,
-                                ));
-                            }
-                            let task = record.source_task_id.and_then(|_| record.context.task());
-                            store.reserve_shell_completion_wake(
-                                wake_project,
-                                task,
-                                wake_owner,
-                                source_run,
-                                &wake_task,
-                            )
-                        })
-                        .await;
-                    if let Err(error) = reserved {
+                    if let Err(error) = self.reserve_shell_wake(context, id.clone()).await {
                         manager.discard_unstarted(&id);
                         return tool_error(
                             "shell_wake_unavailable",
@@ -354,6 +328,28 @@ impl Runtime {
 }
 
 impl Runtime {
+    /// Durably reserves the wake that tells the run's seat when `shell_task` exits.
+    async fn reserve_shell_wake(
+        &self,
+        context: &RunContext,
+        shell_task: String,
+    ) -> Result<(), super::RuntimeError> {
+        let (project, owner, source_run) = (context.project(), context.owner, context.run);
+        self.store_call(move |store| {
+            let not_eligible =
+                || hull_store::StoreError::Run(hull_store::RunErrorKind::WakeNotEligible);
+            let record = store
+                .run_record(project, source_run)?
+                .ok_or_else(not_eligible)?;
+            if record.context.owner != owner {
+                return Err(not_eligible());
+            }
+            let task = record.source_task_id.and_then(|_| record.context.task());
+            store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
+        })
+        .await
+    }
+
     /// Waits for a foreground command to finish. `None` means a message arrived for the seat, so
     /// the command moved to the background and wakes the seat when it exits.
     async fn wait_for_foreground(
@@ -377,18 +373,7 @@ impl Runtime {
                 outcome = &mut finished => return outcome.map(Some),
                 () = tokio::time::sleep_until(deadline) => {
                     if self.inner.shell_tasks.move_to_background(&handle.id) {
-                        let source_run = context.run;
-                        let shell_task = handle.id.clone();
-                        let owner = context.owner;
-                        let project = context.project();
-                        let reserved = self.store_call(move |store| {
-                            let record = store.run_record(project, source_run)?.ok_or(
-                                hull_store::StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
-                            )?;
-                            let task = record.source_task_id.and_then(|_| record.context.task());
-                            store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
-                        }).await;
-                        if reserved.is_err() {
+                        if self.reserve_shell_wake(context, handle.id.clone()).await.is_err() {
                             handle.cancellation.cancel();
                             return finished.await.map(Some);
                         }
