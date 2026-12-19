@@ -817,30 +817,39 @@ impl Runtime {
             .await?;
         projects.extend(owed.iter().map(|(_, project, _, _)| *project));
         let projects: std::collections::HashSet<_> = projects.into_iter().collect();
-        for project in projects {
-            if let Err(error) = self.register_host_project_context(data_dir, project).await {
-                tracing::warn!(%project, %error, "project with pending messages could not be opened");
+        let mut answers: std::collections::HashMap<ProjectId, Vec<FinalAnswer>> =
+            std::collections::HashMap::new();
+        for (run, project, task, seat) in owed {
+            let answers = answers.entry(project).or_default();
+            match answers.iter_mut().find(|answer| answer.run == run && answer.seat == seat) {
+                Some(answer) => answer.tasks.push(task),
+                None => answers.push(FinalAnswer {
+                    run,
+                    project,
+                    tasks: vec![task],
+                    seat,
+                }),
             }
+        }
+        let data_dir = data_dir.to_owned();
+        for project in projects {
+            let runtime = self.clone();
+            let project_answers = answers.remove(&project).unwrap_or_default();
+            let data_dir = data_dir.clone();
+            tokio::spawn(async move {
+                if let Err(error) = runtime.register_host_project_context(&data_dir, project).await {
+                    tracing::warn!(%project, %error, "project with pending messages could not be opened");
+                    return;
+                }
+                runtime.deliver_saved_messages(Some(project)).await;
+                for answer in project_answers {
+                    runtime.send_final_answer(answer).await;
+                }
+            });
         }
         let runtime = self.clone();
         tokio::spawn(async move {
             runtime.deliver_saved_messages(None).await;
-            // A run that finished before its answer was saved gets the answer it would have had.
-            let mut answers: Vec<FinalAnswer> = Vec::new();
-            for (run, project, task, seat) in owed {
-                match answers.iter_mut().find(|answer| answer.run == run) {
-                    Some(answer) => answer.tasks.push(task),
-                    None => answers.push(FinalAnswer {
-                        run,
-                        project,
-                        tasks: vec![task],
-                        seat,
-                    }),
-                }
-            }
-            for answer in answers {
-                runtime.send_final_answer(answer).await;
-            }
             crate::ask_user::route_waiting_away_questions(&runtime).await;
         });
         Ok(())
