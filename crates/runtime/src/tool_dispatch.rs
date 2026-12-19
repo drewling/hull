@@ -14,47 +14,46 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
 
-pub(super) async fn prepare_tool_call(
-    runtime: &Runtime,
-    context: &hull_core::RunContext,
-    attempt: hull_core::AttemptId,
-    mut call: ToolCall,
-    schema: &hull_core::ToolSchema,
-    validate_arguments: bool,
-    cancellation: &CancellationToken,
-) -> Result<(ToolCall, Option<ToolOutcome>), RuntimeError> {
-    if validate_arguments
-        && let Some(outcome) = crate::tools::invalid_tool_arguments_for(schema, call.arguments())
-    {
-        return Ok((call, Some(outcome)));
-    }
-    if let Some(paths) = runtime.hook_paths_for_run(context.project()) {
-        match runtime
-            .run_pre_tool_use_hooks(PreToolUseSpec {
-                paths: &paths,
-                context,
-                attempt,
-                schema: &schema.schema,
-                call: call.clone(),
-                cancellation: cancellation.clone(),
-            })
-            .await
-        {
-            Ok(Ok(transformed)) => call = transformed,
-            Ok(Err(outcome)) => return Ok((call, Some(outcome))),
-            Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
-                return Ok((call, Some(ToolOutcome::Cancelled)));
-            }
-            Err(RuntimeError::InvalidToolArguments) => {
-                return Ok((call, Some(invalid_tool_arguments())));
-            }
-            Err(error) => return Err(error),
+impl Runtime {
+    /// Runs the PreToolUse hooks for `call`: the call to dispatch, possibly replaced by a hook,
+    /// or the call with the outcome that ends it.
+    pub(crate) async fn prepare_tool_call(
+        &self,
+        context: &hull_core::RunContext,
+        attempt: hull_core::AttemptId,
+        call: ToolCall,
+        schema: &hull_core::ToolSchema,
+        cancellation: &CancellationToken,
+    ) -> Result<Result<ToolCall, (ToolCall, ToolOutcome)>, RuntimeError> {
+        let call = match self.hook_paths_for_run(context.project()) {
+            Some(paths) => match self
+                .run_pre_tool_use_hooks(PreToolUseSpec {
+                    paths: &paths,
+                    context,
+                    attempt,
+                    schema: &schema.schema,
+                    call: call.clone(),
+                    cancellation: cancellation.clone(),
+                })
+                .await
+            {
+                Ok(Ok(transformed)) => transformed,
+                Ok(Err(outcome)) => return Ok(Err((call, outcome))),
+                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
+                    return Ok(Err((call, ToolOutcome::Cancelled)));
+                }
+                Err(RuntimeError::InvalidToolArguments) => {
+                    return Ok(Err((call, invalid_tool_arguments())));
+                }
+                Err(error) => return Err(error),
+            },
+            None => call,
+        };
+        if cancellation.is_cancelled() {
+            return Ok(Err((call, ToolOutcome::Cancelled)));
         }
+        Ok(Ok(call))
     }
-    let cancelled = cancellation
-        .is_cancelled()
-        .then_some(ToolOutcome::Cancelled);
-    Ok((call, cancelled))
 }
 
 /// How long a tool may run without returning a result. Longer than Hull's five-minute MCP
@@ -583,20 +582,19 @@ impl Runtime {
         if call.provider_call_id().is_none() {
             return finish_tool_call(call, invalid_tool_arguments());
         }
-        let (prepared_call, outcome) = prepare_tool_call(
-            self,
-            context,
-            attempt,
-            call,
-            registration.schema(),
-            !is_mcp,
-            &cancellation,
-        )
-        .await?;
-        call = prepared_call;
-        if let Some(outcome) = outcome {
+        if !is_mcp
+            && let Some(outcome) =
+                crate::tools::invalid_tool_arguments_for(registration.schema(), call.arguments())
+        {
             return finish_tool_call(call, outcome);
         }
+        call = match self
+            .prepare_tool_call(context, attempt, call, registration.schema(), &cancellation)
+            .await?
+        {
+            Ok(call) => call,
+            Err((call, outcome)) => return finish_tool_call(call, outcome),
+        };
         if matches!(
             &registration.backend,
             ToolBackend::Mcp { project: None, .. }
@@ -686,7 +684,7 @@ impl Runtime {
             return finish_tool_call(call, ToolOutcome::Cancelled);
         }
 
-        let activity_guard = if cancellation.is_cancelled() || is_mcp {
+        let activity_guard = if is_mcp {
             None
         } else {
             self.inner.tool_activity.begin(

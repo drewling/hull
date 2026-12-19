@@ -104,20 +104,16 @@ pub(crate) async fn dispatch(
         return Ok((call, super::invalid_tool_arguments()));
     }
     let original = call.clone();
-    let (prepared_call, outcome) = crate::tool_dispatch::prepare_tool_call(
-        runtime,
-        &context.run,
-        context.attempt,
-        call,
-        schema,
-        true,
-        &cancellation,
-    )
-    .await?;
-    call = prepared_call;
-    if let Some(outcome) = outcome {
+    if let Some(outcome) = super::invalid_tool_arguments_for(schema, call.arguments()) {
         return Ok((call, outcome));
     }
+    call = match runtime
+        .prepare_tool_call(&context.run, context.attempt, call, schema, &cancellation)
+        .await?
+    {
+        Ok(call) => call,
+        Err(failed) => return Ok(failed),
+    };
     if let Some(outcome) = validate_hook_input(&original, &call) {
         return Ok((call, outcome));
     }
