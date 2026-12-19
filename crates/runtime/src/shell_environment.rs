@@ -104,6 +104,13 @@ impl ShellEnvironmentState {
         self.0.capture_complete.send_replace(true);
     }
 
+    /// Whether a login-shell capture is currently in progress.
+    #[must_use]
+    pub fn capture_pending(&self) -> bool {
+        let complete = self.0.capture_complete.subscribe();
+        !*complete.borrow()
+    }
+
     /// Waits for an in-progress login-shell capture without creating one.
     ///
     /// Returns false when the caller is cancelled before capture is ready.

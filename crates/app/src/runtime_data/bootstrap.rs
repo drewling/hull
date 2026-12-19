@@ -342,10 +342,14 @@ impl RuntimeHostData {
     pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        if let Ok(environment) = self.captured_terminal_environment() {
+        if !self.shell_capture.state.capture_pending()
+            && let Ok(environment) = self.captured_terminal_environment()
+        {
             return Ok(environment);
         }
-        self.shell_capture.start(&self.executor, &self.runtime);
+        if !self.shell_capture.state.capture_pending() {
+            self.shell_capture.start(&self.executor, &self.runtime);
+        }
         self.shell_capture
             .state
             .wait_for_capture(&tokio_util::sync::CancellationToken::new())
