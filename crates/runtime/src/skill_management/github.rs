@@ -187,8 +187,10 @@ impl Runtime {
                 candidates: Vec::new(),
             });
         }
-        let scan = discovery::github::scan_repository(repository).await;
+        let scan = discovery::github::scan_repository(repository.clone()).await;
         if let Ok(mut discovered) = self.inner.discovered_github_skills.write() {
+            // A scan replaces what the repository offered before, so the map stays bounded.
+            discovered.retain(|identity, _| identity.repository != repository);
             discovered.extend(
                 scan.candidates
                     .iter()
