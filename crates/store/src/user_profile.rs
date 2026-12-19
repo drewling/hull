@@ -20,6 +20,44 @@ impl Store {
         })
     }
 
+    /// Frees automatic evidence space for a rewrite, retaining explicit corrections.
+    ///
+    /// # Errors
+    /// Returns an error if the profile changed or the database cannot be updated.
+    pub fn prepare_profile_rewrite(
+        &self,
+        expected_revision: u64,
+    ) -> Result<Option<UserProfileSnapshot>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let profile = read_profile(&transaction)?;
+            if profile.revision != expected_revision || !profile.learning_enabled {
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
+            }
+            let attempted: Option<i64> = transaction.query_row("SELECT attempted_revision FROM user_profile WHERE singleton=1", [], |row| row.get(0))?;
+            if attempted.and_then(|value| u64::try_from(value).ok()) == Some(profile.revision) {
+                return Ok(None);
+            }
+            let mut changed = false;
+            loop {
+                match check_rewrite_budget(&transaction) {
+                    Ok(()) => break,
+                    Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)) => {},
+                    Err(error) => return Err(error),
+                }
+                if transaction.execute("DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence WHERE json_extract(source_json, '$.kind') = 'answer' ORDER BY rowid LIMIT 1)", [])? == 0 { break; }
+                changed = true;
+            }
+            if changed {
+                transaction.execute("UPDATE user_profile SET revision=revision+1 WHERE singleton=1", [])?;
+            }
+            let profile = read_profile(&transaction)?;
+            transaction.execute("UPDATE user_profile SET attempted_revision=revision WHERE singleton=1", [])?;
+            transaction.commit()?;
+            Ok(Some(profile))
+        })
+    }
+
     /// Installs rewritten text only if the entire profile state remains unchanged and learning is on.
     ///
     /// # Errors
@@ -31,6 +69,9 @@ impl Store {
     ) -> Result<(), StoreError> {
         if text.trim().is_empty() {
             return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+        }
+        if serde_json::to_vec(text)?.len() > 2050 {
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -161,6 +202,7 @@ pub(crate) fn record_decision_evidence(
     transaction.execute(
         "DELETE FROM user_profile_evidence WHERE id IN (
             SELECT id FROM user_profile_evidence
+            WHERE json_extract(source_json, '$.kind') = 'answer'
             ORDER BY rowid
             LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
         )",
@@ -168,15 +210,15 @@ pub(crate) fn record_decision_evidence(
             .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?],
     )?;
     loop {
-        match check_budget(transaction) {
+        match check_rewrite_budget(transaction) {
             Ok(()) => break,
             Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)) => {
                 let deleted = transaction.execute(
-                    "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence ORDER BY rowid LIMIT 1)",
+                    "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence WHERE json_extract(source_json, '$.kind') = 'answer' ORDER BY rowid LIMIT 1)",
                     [],
                 )?;
                 if deleted == 0 {
-                    return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+                    break;
                 }
             }
             Err(error) => return Err(error),
@@ -214,7 +256,7 @@ pub(crate) fn record_explicit_correction(
     if usize::try_from(count).map_or(true, |count| count > USER_PROFILE_MAX_EVIDENCE) {
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
-    check_budget(transaction)?;
+    check_rewrite_budget(transaction)?;
     transaction.execute(
         "UPDATE user_profile SET rewrite_required=1,new_evidence_count=new_evidence_count+1,revision=revision+1 WHERE singleton=1", [],
     )?;
@@ -282,4 +324,106 @@ fn check_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     Ok(())
+}
+
+fn check_rewrite_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let mut profile = read_profile(transaction)?;
+    profile.previous_text = Some(std::mem::replace(&mut profile.text, "x".repeat(2048)));
+    if serde_json::to_vec(&profile)?.len() > USER_PROFILE_MAX_BYTES - 128 {
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn evidence_reserves_serialized_space_for_repeated_rewrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("profile.sqlite")).unwrap();
+        let correction = hull_core::DecisionId::new();
+        store
+            .with_connection(|connection| {
+                let transaction = connection.transaction()?;
+                record_explicit_correction(&transaction, correction, "keep this correction")?;
+                for _ in 0..12 {
+                    record_decision_evidence(
+                        &transaction,
+                        ProfileEvidenceSource::Answer(hull_core::DecisionId::new()),
+                        EventId::new(),
+                        &"é\\\"".repeat(450),
+                    )?;
+                }
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+        let before = store.user_profile().unwrap();
+        assert!(before.evidence.iter().any(
+            |item| matches!(item.source, ProfileEvidenceSource::Override(id) if id == correction)
+        ));
+        let text = "x".repeat(2048);
+        store
+            .commit_profile_rewrite(before.revision, &text)
+            .unwrap();
+        let first = store.user_profile().unwrap();
+        assert!(
+            store
+                .commit_profile_rewrite(first.revision, &char::from(34).to_string().repeat(2048))
+                .is_err()
+        );
+        assert_eq!(store.user_profile().unwrap(), first);
+        store.commit_profile_rewrite(first.revision, &text).unwrap();
+        assert_eq!(
+            store.user_profile().unwrap().previous_text.as_deref(),
+            Some(text.as_str())
+        );
+    }
+    #[test]
+    fn legacy_full_evidence_is_compacted_before_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("profile.sqlite")).unwrap();
+        let correction = hull_core::DecisionId::new();
+        store
+            .with_connection(|connection| {
+                let transaction = connection.transaction()?;
+                record_explicit_correction(&transaction, correction, "Keep")?;
+                for _ in 0..8 {
+                    insert_evidence(
+                        &transaction,
+                        &ProfileEvidence {
+                            id: EventId::new(),
+                            source: ProfileEvidenceSource::Answer(hull_core::DecisionId::new()),
+                            text: "x".repeat(1750),
+                            at: Timestamp::now(),
+                        },
+                    )?;
+                }
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+        let before = store.user_profile().unwrap();
+        let prepared = store
+            .prepare_profile_rewrite(before.revision)
+            .unwrap()
+            .unwrap();
+        assert!(prepared.evidence.len() < before.evidence.len());
+        assert!(prepared.evidence.iter().any(
+            |item| matches!(item.source, ProfileEvidenceSource::Override(id) if id == correction)
+        ));
+        drop(store);
+        let store = Store::open(dir.path().join("profile.sqlite")).unwrap();
+        assert!(
+            store
+                .prepare_profile_rewrite(prepared.revision)
+                .unwrap()
+                .is_none()
+        );
+        store
+            .commit_profile_rewrite(prepared.revision, &"x".repeat(2048))
+            .unwrap();
+    }
 }

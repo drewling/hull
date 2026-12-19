@@ -211,7 +211,7 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
     );
     Ok(())
 }
-async fn create_one_off(
+pub(super) async fn create_one_off(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
