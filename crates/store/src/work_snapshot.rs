@@ -134,7 +134,7 @@ pub(super) fn load_evidence(
     task: TaskId,
 ) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
     let (_, evidence_json) = load_evidence_json(transaction, task)?;
-    parse_evidence(task, &evidence_json)
+    Ok(serde_json::from_str(&evidence_json)?)
 }
 
 pub(super) fn load_evidence_for_project(
@@ -146,7 +146,7 @@ pub(super) fn load_evidence_for_project(
     if stored_project != project {
         return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
-    parse_evidence(task, &evidence_json)
+    Ok(serde_json::from_str(&evidence_json)?)
 }
 
 fn load_evidence_json(
@@ -168,14 +168,6 @@ fn load_evidence_json(
     let evidence_json =
         evidence_json.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     Ok((parse_id(&project)?, evidence_json))
-}
-
-fn parse_evidence(
-    _task: TaskId,
-    evidence_json: &str,
-) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
-    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(evidence_json)?;
-    Ok(evidence)
 }
 
 pub(super) fn evidence_artifacts(

@@ -83,9 +83,7 @@ fn persist_occurrence(
     project: super::ProjectId,
     occurrence: &Occurrence,
     command: &str,
-    created_at: Timestamp,
 ) -> Result<(), StoreError> {
-    ensure_occurrence_identifiers_available(transaction, occurrence)?;
     transaction.execute(
         "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
          VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
@@ -97,7 +95,7 @@ fn persist_occurrence(
             serde_json::to_string(&occurrence.key)?,
             command,
             serde_json::to_string(occurrence)?,
-            timestamp_text(created_at),
+            timestamp_text(occurrence.created_at),
         ],
     )?;
     Ok(())
@@ -136,20 +134,14 @@ impl Store {
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
+            // Identifier reuse is reported first, even while another run is active.
             ensure_occurrence_identifiers_available(&transaction, &occurrence)?;
-
             if record.has_active_manual_run {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
                     "this routine is already queued or running",
                 )));
             }
-            persist_occurrence(
-                &transaction,
-                project,
-                &occurrence,
-                &command.to_string(),
-                occurrence.created_at,
-            )?;
+            persist_occurrence(&transaction, project, &occurrence, &command.to_string())?;
 
             let title = routine_task_title(&definition.work.outcome);
             persist_routine_work(&transaction, project, &definition, &occurrence, &title)?;
@@ -231,12 +223,12 @@ impl Store {
             )?;
 
             if let Some(occurrence) = &occurrence {
+                ensure_occurrence_identifiers_available(&transaction, occurrence)?;
                 persist_occurrence(
                     &transaction,
                     project,
                     occurrence,
                     &format!("scheduled:{}", occurrence.id),
-                    occurrence.created_at,
                 )?;
                 let title = routine_task_title(&advanced.work.outcome);
                 persist_routine_work(&transaction, project, &advanced, occurrence, &title)?;
