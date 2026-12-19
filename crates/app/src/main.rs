@@ -563,6 +563,9 @@ fn begin_graceful_quit(cx: &mut App) {
                 .await
                 .is_err()
             {
+                let _ = cx.update(|cx| {
+                    cx.global::<QuitWarningState>().cancel_shutdown();
+                });
                 return;
             }
         }

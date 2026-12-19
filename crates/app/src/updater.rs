@@ -284,6 +284,7 @@ async fn install_and_restart(
         if let Some(response) = response {
             let _acknowledgement = response.await;
         }
+        return Err(error);
     }
     save_drafts_and_quit(cx).await;
     Ok(())
