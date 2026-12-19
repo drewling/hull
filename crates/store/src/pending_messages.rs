@@ -352,33 +352,16 @@ pub(crate) fn restore_legacy_progress(
     Ok(())
 }
 
-fn waiting_requester(
-    connection: &rusqlite::Connection,
-    context: &crate::RunContext,
-) -> Result<Option<SeatId>, StoreError> {
-    let Some(task) = context.task() else {
-        return Ok(None);
-    };
-    let requester: Option<String> = connection.query_row(
-        "SELECT requester_seat FROM tasks WHERE id=?1",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    requester.as_deref().map(parse_id).transpose()
-}
-
 fn joins_running_turn(
     connection: &rusqlite::Connection,
     row: &PendingMessage,
     context: &crate::RunContext,
-    requester: Option<SeatId>,
 ) -> Result<bool, StoreError> {
     if row.user_message.is_some()
         || row.work.is_none()
         || row
             .work
             .is_some_and(|(_, task)| Some(task) == context.task())
-        || requester == Some(row.from_seat)
     {
         return Ok(true);
     }
@@ -387,7 +370,10 @@ fn joins_running_turn(
     };
     connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND reply_message_id=?2
+            "SELECT EXISTS(SELECT 1 FROM tasks queued JOIN tasks active ON active.id=?5
+                 WHERE queued.id=?4 AND queued.project_id=?1 AND queued.revision_root IS NOT NULL
+                   AND queued.revision_root=COALESCE(active.revision_root,active.id))
+             OR EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND reply_message_id=?2
          AND ((requester_seat=?3 AND EXISTS(SELECT 1 FROM runs source WHERE source.id=tasks.requester_run AND source.task_id=?5 AND source.seat_id=?3)) OR (id=?4 AND json_extract(input_json,'$[0].id')=?2)))",
             params![
                 project.to_string(),
@@ -622,9 +608,8 @@ impl Store {
                 None,
                 false,
             )?;
-            let requester = waiting_requester(connection, &context)?;
             for row in &pending {
-                if joins_running_turn(connection, row, &context, requester)? {
+                if joins_running_turn(connection, row, &context)? {
                     return Ok(true);
                 }
             }
@@ -650,7 +635,6 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let requester = waiting_requester(&transaction, &context)?;
             let pending = Self::read_pending(
                 &transaction,
                 context.project(),
@@ -660,7 +644,7 @@ impl Store {
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
-                if !joins_running_turn(&transaction, &row, &context, requester)? {
+                if !joins_running_turn(&transaction, &row, &context)? {
                     continue;
                 }
                 if let Some(message) = &row.user_message {

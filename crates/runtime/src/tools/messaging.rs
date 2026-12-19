@@ -89,7 +89,7 @@ pub(crate) enum Settle {
     /// A question or other message that needs immediate delivery. The sender's final answer still
     /// goes back automatically.
     No,
-    /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
+    /// A follow-up to an earlier assignment the sender made; it joins that assignment's next call.
     Revision(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
@@ -123,9 +123,9 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission and slice are inherited and any explicit scope must match."},
+                "revises_task_id": {"type": "string", "description": "For a follow-up to an assignment already in progress, pass that task ID. It joins the assignment's next model call; its mission and slice are inherited and any explicit scope must match."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
-                "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
+                "interrupt": {"type": "boolean", "description": "Project seats normally read notices, replies and linked revisions at the next model call; new assignments wait their turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for updates, which are delivered separately."},
