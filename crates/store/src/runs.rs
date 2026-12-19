@@ -204,6 +204,7 @@ pub(crate) fn end_run(
     error: Option<&str>,
 ) -> Result<Vec<crate::PendingMessage>, StoreError> {
     let now = Timestamp::now();
+    persist_requested_routine_terminal_outcome(transaction, context, state)?;
     transaction.execute(
         "UPDATE runs SET state=?2,ended_at=?3,error=?4 WHERE id=?1 AND state='running'",
         params![
@@ -272,6 +273,65 @@ pub(crate) fn end_run(
         )?;
     }
     Ok(released)
+}
+
+/// A requested routine report must say when its run did not complete, too.  The occurrence keeps
+/// its failed or cancelled disposition; this completion is the user-facing delivery record.
+fn persist_requested_routine_terminal_outcome(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+    state: RunState,
+) -> Result<(), StoreError> {
+    let result = match state {
+        RunState::Failed => "The routine failed before it completed.",
+        RunState::Cancelled => "The routine was cancelled before it completed.",
+        RunState::Running | RunState::Interrupted | RunState::Completed => return Ok(()),
+    };
+    let Some(task) = context.task() else {
+        return Ok(());
+    };
+    let is_requested_routine: bool = transaction.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM routine_occurrences occurrence
+             JOIN tasks ON tasks.id=?2
+             WHERE occurrence.project_id=?1
+               AND json_extract(occurrence.occurrence_json,'$.run')=?3
+               AND tasks.delivery_requested=1
+         )",
+        params![
+            context.project().map(|project| project.to_string()),
+            task.to_string(),
+            context.run.to_string(),
+        ],
+        |row| row.get(0),
+    )?;
+    if !is_requested_routine {
+        return Ok(());
+    }
+    let attempt = transaction.query_row(
+        "SELECT attempt FROM runs WHERE id=?1",
+        [context.run.to_string()],
+        |row| row.get::<_, u32>(0),
+    )?;
+    let attempt = AttemptId::from_number(attempt).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))?;
+    let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+        task,
+        run: context.run,
+        attempt,
+        owner: context.owner,
+        result: result.to_owned(),
+        evidence: Vec::new(),
+    };
+    crate::work_outcome::validate_declaration(
+        transaction,
+        &declaration,
+        context
+            .project()
+            .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))?,
+    )?;
+    crate::work_outcome::persist_declaration(transaction, &declaration, None)
 }
 
 impl Store {
