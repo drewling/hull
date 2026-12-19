@@ -1072,7 +1072,6 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::{parse_create_seat_arguments, resolve_seat_instructions};
-    use hull_core::ToolOutcome;
 
     #[test]
     fn a_pod_name_is_accepted_for_seat_creation() {
