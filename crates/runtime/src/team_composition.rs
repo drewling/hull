@@ -967,7 +967,7 @@ async fn resolve_pod(
         .ok_or_else(|| tool_error("pod_not_found", "the pod was not found in this project"))
 }
 
-fn pod_from_roster(pods: &[hull_store::ProjectTeamPod], pod: &str) -> Option<PodId> {
+fn pod_from_roster(pods: &[hull_core::PodRecord], pod: &str) -> Option<PodId> {
     let id = serde_json::from_value::<PodId>(serde_json::Value::String(pod.to_owned())).ok();
     id.and_then(|id| pods.iter().find(|candidate| candidate.id == id))
         .or_else(|| pods.iter().find(|candidate| candidate.name == pod))
@@ -1075,21 +1075,24 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::{parse_create_seat_arguments, pod_from_roster, resolve_seat_instructions};
-    use hull_core::PodId;
-    use hull_store::ProjectTeamPod;
+    use hull_core::{PodId, PodRecord, ProjectId, Timestamp};
 
     #[test]
     fn pod_id_wins_when_another_pod_uses_it_as_its_name() {
         let id = PodId::new();
         let named_after_id = PodId::new();
         let pods = [
-            ProjectTeamPod {
+            PodRecord {
                 id: named_after_id,
+                project: ProjectId::new(),
                 name: id.to_string(),
+                created_at: Timestamp::now(),
             },
-            ProjectTeamPod {
+            PodRecord {
                 id,
+                project: ProjectId::new(),
                 name: "Platform".to_owned(),
+                created_at: Timestamp::now(),
             },
         ];
 
