@@ -16,6 +16,18 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
+#[test]
+fn conversion_failures_explain_the_cause_without_exposing_content() {
+    let url = Url::parse("https://example.test/").unwrap();
+    let deeply_nested = format!("{}secret{}", "<div>".repeat(300), "</div>".repeat(300));
+    let deep = super::render_content("text/html", deeply_nested.as_bytes(), &url).unwrap_err();
+    assert!(deep.message.contains("nesting safety limit"));
+    assert!(!deep.message.contains("secret"));
+    let empty = super::render_content("text/html", b"<html></html>", &url).unwrap_err();
+    assert!(empty.message.contains("readable article"));
+    assert!(FetchFailure::render_worker_failed().message.contains("worker failed"));
+}
+
 struct RecordingResolver {
     answers: Vec<Vec<SocketAddr>>,
     urls: Mutex<Vec<String>>,
