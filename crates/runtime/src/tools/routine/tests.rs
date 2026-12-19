@@ -1,4 +1,4 @@
-use super::{CreateRoutineArguments, format_own_routines, recurrence};
+use super::{CreateRoutineArguments, created_routine, format_own_routines, recurrence};
 use hull_core::{
     MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
@@ -85,6 +85,25 @@ fn routine_schedule_rejects_an_invalid_time() {
         report_requested: false,
     };
     assert!(recurrence(&arguments).is_none());
+}
+
+#[test]
+fn saved_routine_confirmation_uses_the_committed_definition() {
+    let project = ProjectId::new();
+    let target = SeatId::new();
+    let mut definition = routine_definition(project, target);
+    definition.next_due = Some(hull_core::NextDue {
+        nominal: hull_core::NominalScheduledOccurrenceKey::OneOff {
+            routine: definition.id,
+            revision: definition.revision,
+            at: Timestamp::from_utc("2026-12-14T00:00:49Z".parse().unwrap()).unwrap(),
+        },
+        resolved_at: Some(Timestamp::from_utc("2026-12-14T00:00:49Z".parse().unwrap()).unwrap()),
+    });
+
+    let outcome = created_routine(definition);
+
+    assert!(format!("{outcome:?}").contains(&target.to_string()));
 }
 
 fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {

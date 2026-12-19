@@ -118,19 +118,27 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        if item.deleted_at.is_some() || !item.definition.enabled {
-            return Ok(None);
+        Ok(self.prepare_scheduled_occurrence_from_definition(&item.definition, now))
+    }
+
+    /// The Store rechecks the definition's revision and due time when it admits the input.
+    pub(crate) fn prepare_scheduled_occurrence_from_definition(
+        &self,
+        definition: &RoutineDefinition,
+        now: Timestamp,
+    ) -> Option<AdmitScheduledOccurrenceInput> {
+        if !definition.enabled {
+            return None;
         }
-        let definition = item.definition;
         let Some(expected_due) = definition.next_due.clone() else {
-            return Ok(None);
+            return None;
         };
-        Ok(prepare_scheduled_input(
-            &definition,
-            routine,
+        prepare_scheduled_input(
+            definition,
+            definition.id,
             expected_due,
             now,
-        ))
+        )
     }
 
     /// Atomically advances the schedule and starts the frozen run, if any. Returns the started run,
@@ -213,14 +221,16 @@ impl Runtime {
         mut input: CreateRoutineInput,
         run: RunId,
         owner: hull_core::SeatId,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<RoutineDefinition, RuntimeError> {
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         let project = input.definition.scope.project();
+        let definition = input.definition.clone();
         self.store_change(Some(project), None, move |store| {
             store.create_routine_for_seat(input, run, owner)
         })
-        .await
+        .await?;
+        Ok(definition)
     }
 
     /// Persists a new immutable routine revision. Tasks it already created keep their own

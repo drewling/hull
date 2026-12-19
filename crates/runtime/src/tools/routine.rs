@@ -448,47 +448,22 @@ async fn save_routine(
         .create_routine_for_run_owner(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(()) => confirm_created_routine(runtime, project, routine, target).await,
+        Ok(definition) => created_routine(definition),
         Err(error) => tool_error("routine_creation_failed", error.to_string()),
     }
 }
 
-async fn confirm_created_routine(
-    runtime: &Runtime,
-    project: hull_core::ProjectId,
-    routine: RoutineId,
-    expected_target: SeatId,
-) -> ToolOutcome {
-    let Ok(Some(item)) = read_routine(runtime, project, routine).await else {
-        return created_without_readback(routine, project);
-    };
-    if item.deleted_at.is_some()
-        || item.definition.id != routine
-        || item.definition.scope.project() != project
-        || item.definition.target != expected_target
-    {
-        return created_without_readback(routine, project);
-    }
-    let Ok(Some((name, _))) = runtime
-        .store_call(move |store| store.seat_label(expected_target))
-        .await
-    else {
-        return created_without_readback(routine, project);
-    };
-    let definition = item.definition;
+fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
     let schedule = recurrence_label(&definition.recurrence);
-    let Some(due) = definition.next_due.as_ref().filter(|_| definition.enabled) else {
-        return created_without_readback(routine, project);
-    };
-    let next = next_run_label(due);
+    let next = definition.next_due.as_ref().filter(|_| definition.enabled).map_or_else(
+        || "not scheduled".to_owned(),
+        next_run_label,
+    );
     tool_success(format!(
-        "Saved routine {routine} in project {project} for {name} ({expected_target}). Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate."
-    ))
-}
-
-fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -> ToolOutcome {
-    tool_success(format!(
-        "Routine creation succeeded (routine ID {routine}, project {project}), but its saved details could not be reloaded. Do not create another routine. Tell the user the routine was created and ask them to verify its target, schedule, and next run in Routines."
+        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
+        definition.id,
+        definition.scope.project(),
+        definition.target,
     ))
 }
 
