@@ -29,17 +29,6 @@ impl Store {
         })
     }
 
-    /// Stops unfilled shell reservations, which belong to workers that cannot survive restart.
-    pub fn stop_unfinished_shell_completion_wakes(&self) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            stop_shell_completion_wake(&transaction, None)?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
     /// Reserves a shell wake before its command starts, keeping the source task eligible until
     /// the terminal result is recorded. It is deliberately not due while the command runs.
     pub fn reserve_shell_completion_wake(

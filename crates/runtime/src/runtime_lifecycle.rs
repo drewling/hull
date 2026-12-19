@@ -205,8 +205,6 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
-        self.store_call(|store| store.stop_unfinished_shell_completion_wakes())
-            .await?;
         self.inner.shell_tasks.shutdown().await;
         let store = self
             .inner
