@@ -729,7 +729,8 @@ mod tests {
                 "required": ["required"]
             }),
         );
-        let description = schema(&[tool]).schema["description"]
+        let schema = schema(&[tool]);
+        let description = schema.schema["description"]
             .as_str()
             .unwrap_or_default();
         assert!(description.contains("mcp__fixture__nested: Creates a nested fixture"));
@@ -743,7 +744,8 @@ mod tests {
             "mcp__computer-use__read_window",
             serde_json::json!({"type": "object", "description": "Reads a window."}),
         );
-        let description = schema(&[tool]).schema["description"]
+        let schema = schema(&[tool]);
+        let description = schema.schema["description"]
             .as_str()
             .unwrap_or_default();
         assert!(description.contains("refresh window state"));
