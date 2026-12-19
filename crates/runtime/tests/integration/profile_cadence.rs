@@ -262,6 +262,7 @@ async fn stalled_profile_does_not_delay_due_routine() {
         .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
+    let mut changes = fixture.runtime.subscribe_changes();
     let routine = super::routine_work_acceptance::create_one_off(
         &fixture.runtime,
         project,
@@ -282,7 +283,7 @@ async fn stalled_profile_does_not_delay_due_routine() {
             {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            changes.recv().await.unwrap();
         }
     })
     .await
