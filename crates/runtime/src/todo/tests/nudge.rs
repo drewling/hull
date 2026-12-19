@@ -171,9 +171,11 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
 async fn blocked_plan_is_not_described_as_active_work() {
     let (_root, runtime, _project, _seat, _task, provider, _active, _pending) =
         run_plan_fixture(false, Some("Waiting for access".into())).await;
-    let messages = provider.observed_messages.lock().unwrap();
     assert!(
-        messages
+        provider
+            .observed_messages
+            .lock()
+            .unwrap()
             .iter()
             .flatten()
             .flat_map(|(_, blocks)| blocks)

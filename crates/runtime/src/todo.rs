@@ -81,7 +81,7 @@ impl Runtime {
             self.inner
                 .displayed_todo_revisions
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert((run, seat), plan.revision);
         }
         Ok(nudge)
@@ -275,7 +275,7 @@ async fn execute_todo_action(
                             displayed_revisions
                                 .displayed_todo_revisions
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .insert((run, seat), page.revision);
                             TodoToolResult::Page(page)
                         })
@@ -296,7 +296,7 @@ async fn execute_todo_action(
                                 displayed_revisions
                                     .displayed_todo_revisions
                                     .lock()
-                                    .unwrap()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .insert((run, seat), page.revision);
                                 TodoToolResult::Conflict(page)
                             })
@@ -347,7 +347,7 @@ async fn execute_todo_action(
                 .inner
                 .displayed_todo_revisions
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&(run, seat))
                 .copied()
                 .unwrap_or(0);
@@ -375,7 +375,7 @@ async fn execute_todo_action(
                     displayed_revisions
                         .displayed_todo_revisions
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .insert((run, seat), plan.revision);
                     drop(changes.send(crate::RuntimeChange::Todo {
                         project: plan.project,
@@ -406,7 +406,7 @@ async fn execute_todo_action(
                                 displayed_revisions
                                     .displayed_todo_revisions
                                     .lock()
-                                    .unwrap()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .insert((run, seat), page.revision);
                                 TodoToolResult::Conflict(page)
                             })

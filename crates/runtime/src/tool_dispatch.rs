@@ -56,30 +56,6 @@ impl Runtime {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn project_registration_shadows_host_in_listing_and_lookup() {
-        let root = tempfile::tempdir().unwrap();
-        let project = ProjectId::new();
-        let runtime = crate::tests::test_runtime_with_tools(
-            root.path(),
-            std::sync::Arc::new(crate::testing::ScriptedProvider::new(vec![])),
-            vec![
-                ToolRegistration::host_shell(),
-                ToolRegistration::project_shell(project),
-            ],
-        );
-
-        let listed = runtime.scope_tools(Some(project)).unwrap();
-        let looked_up = runtime.scope_tool(Some(project), "shell").unwrap().unwrap();
-        assert_eq!(listed["shell"].project_scope(), Some(project));
-        assert_eq!(looked_up.project_scope(), Some(project));
-    }
-}
-
 /// How long a tool may run without returning a result. Longer than Hull's five-minute MCP
 /// deadline, so that error, which names its cause, reaches the model first.
 pub(crate) const TOOL_RESULT_LIMIT: Duration = Duration::from_secs(330);
@@ -772,5 +748,29 @@ impl Runtime {
             "tool execution finished"
         );
         finish_tool_call(call, outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_registration_shadows_host_in_listing_and_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::tests::test_runtime_with_tools(
+            root.path(),
+            std::sync::Arc::new(crate::testing::ScriptedProvider::new(vec![])),
+            vec![
+                ToolRegistration::host_shell(),
+                ToolRegistration::project_shell(project),
+            ],
+        );
+
+        let listed = runtime.scope_tools(Some(project)).unwrap();
+        let looked_up = runtime.scope_tool(Some(project), "shell").unwrap().unwrap();
+        assert_eq!(listed["shell"].project_scope(), Some(project));
+        assert_eq!(looked_up.project_scope(), Some(project));
     }
 }

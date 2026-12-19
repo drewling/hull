@@ -237,7 +237,7 @@ impl Store {
             let option_label = snapshot.request.response_options.iter()
                 .find(|option| option.id == answer.selected_option)
                 .map(|option| option.label.as_str())
-                .or_else(|| match (&answer.payload, snapshot.request.response_options.is_empty()) {
+                .or(match (&answer.payload, snapshot.request.response_options.is_empty()) {
                     (hull_core::DecisionResponsePayload::Choose { value: hull_core::DecisionValue::Text(text) }, true) => Some(text.as_str()),
                     _ => None,
                 })

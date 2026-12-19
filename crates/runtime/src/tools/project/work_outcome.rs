@@ -53,9 +53,8 @@ pub(crate) fn host_work_outcome_schema() -> hull_core::ToolSchema {
         "type": "string",
         "description": "ID of the project containing the task, from list_projects."
     });
-    value["required"]
-        .as_array_mut()
-        .unwrap()
-        .push("project_id".into());
+    if let Some(required) = value["required"].as_array_mut() {
+        required.push("project_id".into());
+    }
     schema(&base.name, value)
 }

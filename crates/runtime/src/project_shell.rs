@@ -140,10 +140,7 @@ impl Runtime {
                                     hull_store::RunErrorKind::WakeNotEligible,
                                 ));
                             }
-                            let task = record
-                                .source_task_id
-                                .map(|_| record.context.task())
-                                .flatten();
+                            let task = record.source_task_id.and_then(|_| record.context.task());
                             store.reserve_shell_completion_wake(
                                 wake_project,
                                 task,
@@ -157,7 +154,7 @@ impl Runtime {
                         manager.discard_unstarted(&id);
                         return tool_error(
                             "shell_wake_unavailable",
-                            &format!("background command was not started: {error}"),
+                            format!("background command was not started: {error}"),
                         );
                     }
                 }
@@ -388,7 +385,7 @@ impl Runtime {
                             let record = store.run_record(project, source_run)?.ok_or(
                                 hull_store::StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
                             )?;
-                            let task = record.source_task_id.map(|_| record.context.task()).flatten();
+                            let task = record.source_task_id.and_then(|_| record.context.task());
                             store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
                         }).await;
                         if reserved.is_err() {
@@ -564,10 +561,7 @@ impl Runtime {
                     // A task run returns its answer through its task. A source-less project run
                     // is Project Chat and a host run is Hull chat, both of which use their
                     // existing source-run wake route.
-                    let task = record
-                        .source_task_id
-                        .map(|_| record.context.task())
-                        .flatten();
+                    let task = record.source_task_id.and_then(|_| record.context.task());
                     store.create_shell_completion_wake_batch(
                         project,
                         task,
