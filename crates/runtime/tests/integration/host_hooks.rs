@@ -134,7 +134,7 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         let server = fixture(
             root.path(),
             "PreToolUse",
-            "echo 'This path is blocked by policy.' >&2; exit 2",
+            "echo x >> \"$HOME/hook-calls\"; echo 'This path is blocked by policy.' >&2; exit 2",
             2,
             None,
         );
@@ -145,6 +145,10 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
         let (result, messages) = run(root.path(), RunId::new()).await;
         assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("home/hook-calls")).unwrap(),
+            "x\n"
+        );
         assert!(
             messages
                 .iter()
