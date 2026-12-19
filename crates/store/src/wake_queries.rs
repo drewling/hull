@@ -6,17 +6,37 @@ use super::{
 use hull_core::{DecisionId, MAX_DUE_WAKE_PAGE_SIZE, RunId, SeatId, WakeTarget};
 use rusqlite::{Row, params};
 
-const DUE_WAKE_PAGE_SQL: &str = "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
-    FROM wake_intents WHERE project_id IS ?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL)
-    AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state IN ('completed','failed')))
-    AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
-    AND id>COALESCE(?3,'') ORDER BY id LIMIT ?4";
+/// A pending, unstopped wake whose retry time has come. A shell completion waits for its saved
+/// result and for its source run to end without being stopped.
+macro_rules! due_wake {
+    () => {
+        "state='pending' AND stop_reason IS NULL
+    AND (shell_task_id IS NULL OR (continuation_context IS NOT NULL
+        AND EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state IN ('completed','failed'))))"
+    };
+}
 
-const DUE_WAKE_PROJECT_PAGE_SQL: &str = "SELECT project_id FROM wake_intents WHERE project_id IS NOT NULL
-    AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL)
-    AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state IN ('completed','failed')))
-    AND (next_attempt_at IS NULL OR next_attempt_at<=?1) AND project_id>COALESCE(?2,'')
-    GROUP BY project_id ORDER BY project_id LIMIT ?3";
+const DUE_WAKE_PAGE_SQL: &str = concat!(
+    "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
+    FROM wake_intents WHERE project_id IS ?1 AND ",
+    due_wake!(),
+    " AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
+    AND id>COALESCE(?3,'') ORDER BY id LIMIT ?4"
+);
+
+const DUE_WAKE_PROJECT_PAGE_SQL: &str = concat!(
+    "SELECT project_id FROM wake_intents WHERE project_id IS NOT NULL AND ",
+    due_wake!(),
+    " AND (next_attempt_at IS NULL OR next_attempt_at<=?1) AND project_id>COALESCE(?2,'')
+    GROUP BY project_id ORDER BY project_id LIMIT ?3"
+);
+
+const DUE_WAKES_SQL: &str = concat!(
+    "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
+    FROM wake_intents WHERE project_id=?1 AND ",
+    due_wake!(),
+    " AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3"
+);
 
 fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
     let project: Option<String> = row.get(1)?;
@@ -209,11 +229,18 @@ impl Store {
             return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL) AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state IN ('completed','failed'))) AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3")?;
-            let mut rows = statement.query(params![project.to_string(), now.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?])?;
+            let mut statement = connection.prepare(DUE_WAKES_SQL)?;
+            let mut rows = statement.query(params![
+                project.to_string(),
+                now.to_string(),
+                i64::try_from(limit + 1)
+                    .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
+            ])?;
             let mut wakes = Vec::new();
             while let Some(row) = rows.next()? {
-                if wakes.len() == limit { return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)); }
+                if wakes.len() == limit {
+                    return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+                }
                 wakes.push(read_wake(row)?);
             }
             Ok(wakes)
