@@ -6,6 +6,7 @@ use std::collections::HashMap;
 mod continuations;
 pub(super) mod evidence;
 
+#[derive(Clone)]
 pub(super) enum CompletedResultsEvent {
     FollowUp {
         seat: hull_core::SeatId,

@@ -205,8 +205,7 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
-        let shell_flush = self.flush_shell_completion_persistence().await;
-        shell_flush?;
+        self.flush_shell_completion_persistence().await?;
         self.inner.shell_tasks.shutdown().await;
         let store = self
             .inner

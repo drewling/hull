@@ -201,25 +201,21 @@ impl AppShell {
             &results,
             move |_, _, event: &super::completed_results::CompletedResultsEvent, cx| {
                 let shell = cx.entity();
-                let event = match event {
-                    super::completed_results::CompletedResultsEvent::FollowUp {
-                        seat,
-                        follow_up,
-                    } => (Some(*seat), Some(follow_up.clone()), None),
-                    super::completed_results::CompletedResultsEvent::OpenEvidence {
-                        seat,
-                        selection,
-                    } => (Some(*seat), None, Some(*selection)),
-                };
+                let event = event.clone();
                 // Opening a seat needs the window, which a plain subscription does not lend. The
                 // window may have closed by then.
                 cx.defer(move |cx| {
                     window
                         .update(cx, |_, window, cx| {
-                            shell.update(cx, |shell, cx| {
-                                if let (Some(seat), Some(follow_up)) = (event.0, event.1) {
-                                    shell.follow_up_result(seat, follow_up, window, cx);
-                                } else if let (Some(seat), Some(selection)) = (event.0, event.2) {
+                            shell.update(cx, |shell, cx| match event {
+                                super::completed_results::CompletedResultsEvent::FollowUp {
+                                    seat,
+                                    follow_up,
+                                } => shell.follow_up_result(seat, follow_up, window, cx),
+                                super::completed_results::CompletedResultsEvent::OpenEvidence {
+                                    seat,
+                                    selection,
+                                } => {
                                     shell.open_seat(seat, Some(selection.task), window, cx);
                                     if let Some(view) = shell.active_seat_view(cx).cloned() {
                                         view.update(cx, |view, cx| {

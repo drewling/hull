@@ -166,7 +166,7 @@ pub(super) async fn create_seat(
         Err(outcome) => return outcome,
     };
     let pod = match resolve_pod(runtime, project, arguments.pod.as_deref()).await {
-        Ok(pod) => pod,
+        Ok(pod) => pod.map(|pod| pod.id),
         Err(outcome) => return outcome,
     };
     if arguments.name.trim().is_empty()
@@ -660,13 +660,11 @@ pub(super) async fn set_seat_pod(
     else {
         return invalid_arguments();
     };
-    let pod = match resolve_pod(runtime, project, arguments.pod.as_deref()).await {
-        Ok(pod) => pod,
+    let (pod, assignment) = match resolve_pod(runtime, project, arguments.pod.as_deref()).await {
+        Ok(Some(pod)) => (Some(pod.id), format!("pod {} ({})", pod.name, pod.id)),
+        Ok(None) => (None, "Ungrouped".to_owned()),
         Err(outcome) => return outcome,
     };
-    let assignment = arguments
-        .pod
-        .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
     match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.set_seat_pod_for_run_owner(
@@ -949,7 +947,7 @@ async fn resolve_pod(
     runtime: &Runtime,
     project: ProjectId,
     pod: Option<&str>,
-) -> Result<Option<PodId>, ToolOutcome> {
+) -> Result<Option<hull_core::PodRecord>, ToolOutcome> {
     let Some(pod) = pod else {
         return Ok(None);
     };
@@ -962,16 +960,18 @@ async fn resolve_pod(
                 "the current project roster is unavailable",
             )
         })?;
-    pod_from_roster(&roster.pods, pod)
+    pod_from_roster(roster.pods, pod)
         .map(Some)
         .ok_or_else(|| tool_error("pod_not_found", "the pod was not found in this project"))
 }
 
-fn pod_from_roster(pods: &[hull_core::PodRecord], pod: &str) -> Option<PodId> {
-    let id = serde_json::from_value::<PodId>(serde_json::Value::String(pod.to_owned())).ok();
-    id.and_then(|id| pods.iter().find(|candidate| candidate.id == id))
-        .or_else(|| pods.iter().find(|candidate| candidate.name == pod))
-        .map(|candidate| candidate.id)
+/// The pod with this ID, or else with this name.
+fn pod_from_roster(pods: Vec<hull_core::PodRecord>, pod: &str) -> Option<hull_core::PodRecord> {
+    let by_id = pods
+        .iter()
+        .position(|candidate| candidate.id.to_string().eq_ignore_ascii_case(pod));
+    let index = by_id.or_else(|| pods.iter().position(|candidate| candidate.name == pod))?;
+    pods.into_iter().nth(index)
 }
 
 fn parse_create_seat_arguments(
@@ -1081,7 +1081,7 @@ mod tests {
     fn pod_id_wins_when_another_pod_uses_it_as_its_name() {
         let id = PodId::new();
         let named_after_id = PodId::new();
-        let pods = [
+        let pods = vec![
             PodRecord {
                 id: named_after_id,
                 project: ProjectId::new(),
@@ -1096,7 +1096,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(pod_from_roster(&pods, &id.to_string()), Some(id));
+        assert_eq!(
+            pod_from_roster(pods, &id.to_string()).map(|pod| pod.id),
+            Some(id)
+        );
     }
 
     #[test]
