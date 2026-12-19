@@ -89,7 +89,6 @@ impl Runtime {
         seat: SeatId,
         options: PromptContextOptions,
     ) -> Result<PromptContextSnapshot, RuntimeError> {
-        let roster = self.project_roster_internal(project, 1).await?;
         let seat_record = self
             .store_call(move |store| store.project_seat(project, seat))
             .await
@@ -99,29 +98,9 @@ impl Runtime {
                 ))) => RuntimeError::PromptContextSeatUnavailable,
                 error => error,
             })?;
-        let root = project_root(self, &roster.project).await?;
-        let (folders, working_directory) =
-            self.resolved_seat_working_directory(project, seat).await?;
-        let seat_source = self.seat_instruction_source(project, seat).await?;
-        let data_dir = self.global_instructions_dir();
-        let mut instructions = load_prompt_instructions(
-            Some(root.as_path()),
-            Some((
-                folder_root(&folders, &working_directory),
-                &working_directory,
-            )),
-            data_dir.as_deref(),
-            seat_source.as_ref(),
-        )
-        .await?;
         let role_prompt = self
             .store_call(move |store| store.seat_role_prompt(Some(project), seat))
             .await?;
-        if let Some(text) = role_prompt {
-            instructions
-                .layers
-                .insert(0, layer(PromptLayerKind::SeatRole, None, text, false));
-        }
         let base = options
             .system_prompt
             .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
@@ -129,16 +108,10 @@ impl Runtime {
             Some(append) if !append.is_empty() => format!("{base}\n\n{append}"),
             _ => base,
         };
-        let skill_index = self
-            .skill_model_index(Some(project))
-            .await
-            .filter(|value| !value.is_empty());
-        let layers = ordered_layers(
-            layer(PromptLayerKind::Base, None, base, false),
-            instructions.layers,
-            skill_index,
-            Some(environment_layer(&folders, &working_directory, &root).await),
-        );
+        let instructions = self
+            .project_instruction_layers(project, seat, base, role_prompt)
+            .await?;
+        let layers = instructions.layers;
         let combined_prompt = layers
             .iter()
             .filter(|item| !item.content.is_empty())
@@ -164,14 +137,16 @@ impl Runtime {
         &self,
         project: ProjectId,
         seat: SeatId,
-    ) -> Result<Vec<PromptContextLayer>, RuntimeError> {
+        base: String,
+        role_prompt: Option<String>,
+    ) -> Result<LoadedPromptInstructions, RuntimeError> {
         let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(self, &roster.project).await?;
         let (folders, working_directory) =
             self.resolved_seat_working_directory(project, seat).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let data_dir = self.global_instructions_dir();
-        let instructions = load_prompt_instructions(
+        let mut instructions = load_prompt_instructions(
             Some(project_root.as_path()),
             Some((
                 folder_root(&folders, &working_directory),
@@ -181,17 +156,22 @@ impl Runtime {
             seat_source.as_ref(),
         )
         .await?;
+        if let Some(text) = role_prompt {
+            instructions
+                .layers
+                .insert(0, layer(PromptLayerKind::SeatRole, None, text, false));
+        }
         let skill_index = self
             .skill_model_index(Some(project))
             .await
             .filter(|value| !value.is_empty());
-        let layers = ordered_layers(
-            layer(PromptLayerKind::Base, None, String::new(), false),
+        instructions.layers = ordered_layers(
+            layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
             Some(environment_layer(&folders, &working_directory, &project_root).await),
         );
-        Ok(layers)
+        Ok(instructions)
     }
 
     async fn seat_instruction_source(

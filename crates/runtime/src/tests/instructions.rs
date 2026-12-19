@@ -64,6 +64,9 @@ async fn edited_instructions_reach_the_next_run_and_survive_reopen() {
         .await
         .unwrap();
     assert!(preview.combined_prompt.contains("ROLE-ALPHA"));
+    for layer in &preview.layers {
+        assert!(system.contains(&layer.content), "missing {:?}", layer.kind);
+    }
     assert!(preview.layers.iter().any(|layer| {
         layer.kind == crate::PromptLayerKind::GlobalInstructions
             && layer.source.as_deref() == Some(saved.path.as_path())
