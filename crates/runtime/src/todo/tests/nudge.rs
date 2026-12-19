@@ -134,7 +134,24 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
         .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
         .unwrap();
     assert_eq!(plan.revision, 1);
-    assert_eq!(plan.items, vec![active_item.clone(), pending_item.clone()]);
+    assert_eq!(
+        plan.items
+            .iter()
+            .map(|item| (&item.title, item.status, &item.blocked_reason))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                &active_item.title,
+                active_item.status,
+                &active_item.blocked_reason
+            ),
+            (
+                &pending_item.title,
+                pending_item.status,
+                &pending_item.blocked_reason
+            ),
+        ]
+    );
     assert_eq!(receipt["revision"], plan.revision);
     assert_eq!(receipt["total_items"], plan.items.len());
     drop(receipt);
@@ -195,14 +212,15 @@ async fn restarting_a_runtime_with_an_open_todo_plan_does_not_repeat_a_wake() {
     );
     let (restarted, _) = todo_runtime(root.path(), restarted_provider.clone());
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    assert_eq!(
-        restarted
-            .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
-            .await
-            .unwrap()
-            .items,
-        vec![item]
-    );
+    let restored = restarted
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
+        .await
+        .unwrap()
+        .items;
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].title, item.title);
+    assert_eq!(restored[0].status, item.status);
+    assert_eq!(restored[0].blocked_reason, item.blocked_reason);
     restarted
         .shutdown(crate::ShutdownMode::Drain)
         .await

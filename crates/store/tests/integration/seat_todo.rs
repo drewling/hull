@@ -138,6 +138,7 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
                 attempt: hull_core::AttemptId::FIRST,
                 owner,
                 expected_revision: 0,
+                new_item_ids: None,
                 content: TodoPlanContent {
                     items: vec![in_progress_todo(owner.to_string())],
                 },
@@ -187,6 +188,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
             attempt: hull_core::AttemptId::FIRST,
             owner: first,
             expected_revision: 0,
+            new_item_ids: None,
             content: TodoPlanContent {
                 items: vec![in_progress_todo("Keep".into())],
             },
@@ -206,6 +208,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
         attempt: stale,
         owner: first,
         expected_revision: saved.revision,
+        new_item_ids: None,
         content: TodoPlanContent {
             items: saved.items.clone(),
         },
@@ -294,6 +297,7 @@ fn host_plan_write(
         attempt: hull_core::AttemptId::FIRST,
         owner: hull,
         expected_revision: 0,
+        new_item_ids: None,
         content: TodoPlanContent {
             items: vec![TodoItem {
                 id: TodoItemId::new(),

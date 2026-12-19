@@ -125,6 +125,27 @@ impl Store {
                     crate::CommandErrorKind::RevisionConflict,
                 ));
             }
+            if let Some(new_item_ids) = input.new_item_ids {
+                let current_ids = current
+                    .items
+                    .iter()
+                    .map(|item| item.id)
+                    .collect::<std::collections::HashSet<_>>();
+                let new_ids = new_item_ids
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>();
+                if input
+                    .content
+                    .items
+                    .iter()
+                    .any(|item| !current_ids.contains(&item.id) && !new_ids.contains(&item.id))
+                {
+                    return Err(StoreError::caused(
+                        StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
+                        hull_core::TodoPlanError::UnknownItemId,
+                    ));
+                }
+            }
             let revision = current
                 .revision
                 .checked_add(1)

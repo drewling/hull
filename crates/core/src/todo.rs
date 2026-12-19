@@ -63,6 +63,8 @@ pub struct ReplaceSeatTodoPlanInput {
     pub attempt: AttemptId,
     pub owner: SeatId,
     pub expected_revision: u64,
+    /// IDs allocated by the trusted runtime for items created in this replacement.
+    pub new_item_ids: Option<Vec<TodoItemId>>,
     pub content: TodoPlanContent,
 }
 
@@ -76,6 +78,8 @@ pub struct TodoPlanContent {
 pub enum TodoPlanError {
     #[error("todo item IDs must be unique")]
     DuplicateItemId,
+    #[error("todo plan references an item that is not in the saved plan")]
+    UnknownItemId,
     #[error("todo item title must be non-empty and at most 256 characters")]
     InvalidTitle,
     #[error("todo blocker reason must be non-empty and at most 1024 characters")]

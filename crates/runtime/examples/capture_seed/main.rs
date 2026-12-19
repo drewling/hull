@@ -1057,6 +1057,7 @@ fn seed_transcript(
         attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: 0,
+        new_item_ids: None,
         content: TodoPlanContent { items },
     })?;
     if fixture == CaptureFixture::FailedImageEdit {
