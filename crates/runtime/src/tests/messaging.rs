@@ -575,6 +575,35 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         .as_ref()
         .unwrap()
         .clone();
+    let slow_root = root.path().join("slow-project");
+    std::fs::create_dir(&slow_root).unwrap();
+    let slow_project = ProjectId::new();
+    let slow_seat = SeatId::new();
+    runtime
+        .create_project(slow_project, "Slow".into(), slow_root)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(slow_project, slow_seat, "Slow recipient".into(), "worker".into())
+        .await
+        .unwrap();
+    store
+        .insert_pending_message(
+            &hull_store::PendingMessage {
+                id: MessageId::new(),
+                seat: slow_seat,
+                work: None,
+                from_seat: runtime.hull_seat_id(),
+                text: "wait for the project context".into(),
+                display_text: None,
+                created_at: Timestamp::now(),
+                user_message: None,
+            },
+            None,
+        )
+        .unwrap();
+    let slow_gate = runtime.project_context_registration_gate(slow_project).await;
+    let slow_registration = slow_gate.acquire().await.unwrap();
     let message = hull_store::PendingMessage {
         id: MessageId::new(),
         seat,
@@ -636,7 +665,21 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         .await
         .unwrap();
     release.notify_one();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let shutting_down = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.shutdown(ShutdownMode::Drain).await }
+    });
+    tokio::task::yield_now().await;
+    assert!(
+        !shutting_down.is_finished(),
+        "shutdown must supervise the blocked recovery"
+    );
+    drop(slow_registration);
+    tokio::time::timeout(std::time::Duration::from_secs(5), shutting_down)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(provider.request_count(), 1);
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
 }
