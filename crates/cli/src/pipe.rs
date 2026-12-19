@@ -49,7 +49,7 @@ pub async fn run_pipe_prompt(
     runtime: &Runtime,
     project: ProjectId,
     data_dir: &Path,
-    artifact_root: &Path,
+    _artifact_root: &Path,
     prompt: &str,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<Value, CliError> {
@@ -87,7 +87,6 @@ pub async fn run_pipe_prompt(
     let run = Box::pin(send_message(
         runtime,
         project,
-        artifact_root,
         &SeatTurnRequest {
             seat,
             text: prompt,

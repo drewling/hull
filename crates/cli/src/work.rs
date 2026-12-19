@@ -3,9 +3,7 @@ use hull_core::{
     Actor, Message, ProjectId, Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, TaskId,
 };
 use hull_core::{CreateWorkInput, TaskState};
-use hull_runtime::{
-    ProviderEffort, RouteId, Runtime, SeatModelRouteStatus, SeatModelUnavailableReason,
-};
+use hull_runtime::{RouteId, Runtime, SeatModelRouteStatus, SeatModelUnavailableReason};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -306,7 +304,7 @@ async fn start_created_work(
     runtime: &Runtime,
     work: CreatedWorkContext,
     message: Message,
-    route: CliWorkRoute,
+    route: RouteId,
     use_seat_model_selection: bool,
 ) -> Result<(RunId, &'static str, &'static str), CliError> {
     let CreatedWorkContext {
@@ -323,9 +321,9 @@ async fn start_created_work(
             work: (scope, task),
             owner: seat,
             message,
-            route: (!use_seat_model_selection).then_some(route.route),
-            effort: route.effort,
-            max_output_tokens: route.max_output_tokens,
+            route: (!use_seat_model_selection).then_some(route),
+            effort: None,
+            max_output_tokens: None,
         })
         .await;
     progress.abort();
@@ -404,16 +402,10 @@ fn task_state_name(state: TaskState) -> &'static str {
     }
 }
 
-struct CliWorkRoute {
-    route: hull_runtime::RouteId,
-    effort: Option<ProviderEffort>,
-    max_output_tokens: Option<u32>,
-}
-
 async fn configured_work_route(
     data_dir: &Path,
     selected_route: Option<RouteId>,
-) -> Result<Option<CliWorkRoute>, CliError> {
+) -> Result<Option<RouteId>, CliError> {
     let config = super::load_host_routes(data_dir).await?;
     let Some(route) = selected_route.or(config.default_route) else {
         return Ok(None);
@@ -428,17 +420,7 @@ async fn configured_work_route(
     if !summary.has_credential_metadata && !summary.allows_keyless {
         return Ok(None);
     }
-    let defaults = config
-        .request_defaults
-        .iter()
-        .find(|(configured, _)| configured == &route)
-        .map(|(_, defaults)| defaults.clone())
-        .unwrap_or_default();
-    Ok(Some(CliWorkRoute {
-        route,
-        effort: defaults.effort,
-        max_output_tokens: defaults.max_output_tokens,
-    }))
+    Ok(Some(route))
 }
 
 fn run_state_name(state: RunState) -> &'static str {
