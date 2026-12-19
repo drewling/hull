@@ -251,7 +251,6 @@ impl Runtime {
                     } else {
                         retry_call_kind
                             .take()
-                            .or_else(|| context_recovery.as_ref().filter(|recovery| !recovery.compacted).map(|recovery| recovery.call_kind))
                             .unwrap_or_else(|| turn_loop.next_call())
                     };
                     if call_kind == turn_loop::CallKind::Stop {
@@ -287,6 +286,7 @@ impl Runtime {
                         prepared.schemas.clone()
                     };
                     let mut compaction_applied = false;
+                    let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
                     let mut outbound_request;
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
@@ -323,7 +323,6 @@ impl Runtime {
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;
-                    let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
                     let count = context_compaction::CountRequest {
                         adapter: provider.adapter.clone(),
                         route: route.clone(),
@@ -515,7 +514,7 @@ impl Runtime {
                             compaction_applied = true;
                     }
                     }
-                    if context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted) {
+                    if context_window_retry_pending {
                         if compaction_applied {
                             if let Some(recovery) = &mut context_recovery {
                                 recovery.compacted = true;
@@ -533,7 +532,6 @@ impl Runtime {
                             adapter: &provider.adapter,
                             request: outbound_request,
                             cancellation: &cancellation,
-                            call_kind,
                             usage_source,
                         },
                         model_call::ProviderCallState {
@@ -553,6 +551,7 @@ impl Runtime {
                             turn
                         }
                         model_call::ProviderCallOutcome::Retry => {
+                            retry_call_kind = Some(call_kind);
                             final_landing = final_landing_turn;
                             continue 'generation_turns;
                         }
