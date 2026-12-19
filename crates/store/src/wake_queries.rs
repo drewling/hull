@@ -8,13 +8,13 @@ use rusqlite::{Row, params};
 
 const DUE_WAKE_PAGE_SQL: &str = "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
     FROM wake_intents WHERE project_id IS ?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL)
-    AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state!='running'))
+    AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state='completed'))
     AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
     AND id>COALESCE(?3,'') ORDER BY id LIMIT ?4";
 
 const DUE_WAKE_PROJECT_PAGE_SQL: &str = "SELECT project_id FROM wake_intents WHERE project_id IS NOT NULL
     AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL)
-    AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state!='running'))
+    AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state='completed'))
     AND (next_attempt_at IS NULL OR next_attempt_at<=?1) AND project_id>COALESCE(?2,'')
     GROUP BY project_id ORDER BY project_id LIMIT ?3";
 
@@ -209,7 +209,7 @@ impl Store {
             return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL) AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state!='running')) AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3")?;
+            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL) AND (shell_task_id IS NULL OR continuation_context IS NULL OR EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state='completed')) AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3")?;
             let mut rows = statement.query(params![project.to_string(), now.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?])?;
             let mut wakes = Vec::new();
             while let Some(row) = rows.next()? {

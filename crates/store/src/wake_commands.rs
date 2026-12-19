@@ -45,9 +45,9 @@ impl Store {
         source_run: RunId,
         shell_tasks: &[String],
         continuation_context: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Vec<String>, StoreError> {
         if shell_tasks.is_empty() {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -64,7 +64,7 @@ impl Store {
             }
             if active_tasks.is_empty() {
                 transaction.commit()?;
-                return Ok(false);
+                return Ok(Vec::new());
             }
             let mut continuation: serde_json::Value = serde_json::from_str(continuation_context)?;
             if let Some(results) = continuation
@@ -115,7 +115,7 @@ impl Store {
                     )?;
                 }
                 transaction.commit()?;
-                return Ok(true);
+                return Ok(active_tasks.into_iter().cloned().collect());
             }
             let primary = active_tasks[0];
             transaction.execute(
@@ -133,7 +133,7 @@ impl Store {
                 )?;
             }
             transaction.commit()?;
-            Ok(true)
+            Ok(active_tasks.into_iter().cloned().collect())
         })
     }
 
@@ -489,7 +489,7 @@ mod tests {
             )
             .unwrap();
         assert!(
-            !retained,
+            retained.is_empty(),
             "a stopped reservation cannot create a continuation"
         );
         let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite")).unwrap();

@@ -625,10 +625,12 @@ impl Runtime {
                 })
                 .await;
             match saved {
-                Ok(true) => {
+                Ok(retained) if !retained.is_empty() => {
                     saved_any = true;
                     for task_id in &task_ids {
-                        self.inner.shell_tasks.finish_delivery(task_id, true);
+                        self.inner
+                            .shell_tasks
+                            .finish_delivery(task_id, retained.contains(task_id));
                     }
                     drop(self.inner.changes.send(crate::RuntimeChange::Data {
                         project,
@@ -636,7 +638,7 @@ impl Runtime {
                     }));
                     self.inner.routine_scheduler_changed.notify_one();
                 }
-                Ok(false) => {
+                Ok(_) => {
                     // The reservation was stopped before this worker reached the store. It did
                     // not create a continuation, so settle the claim without starting dispatch.
                     for task_id in &task_ids {
