@@ -240,9 +240,22 @@ async fn record_work_outcome(
             evidence,
             audience,
         } => {
+            let path_context = match runtime
+                .resolved_seat_working_directory(project, context.run.owner)
+                .await
+            {
+                Ok((folders, working_directory)) => Some(hull_core::MessagePathContext {
+                    folders,
+                    working_directory,
+                }),
+                Err(_) => {
+                    tracing::warn!(%run, "work outcome path context unavailable");
+                    None
+                }
+            };
             runtime
                 .store_change(Some(project), None, move |store| {
-                    store.declare_work_completed(
+                    store.declare_work_completed_with_context(
                         task,
                         run,
                         attempt,
@@ -250,6 +263,7 @@ async fn record_work_outcome(
                         result,
                         evidence,
                         audience,
+                        path_context,
                     )
                 })
                 .await

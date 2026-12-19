@@ -178,6 +178,7 @@ async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model
             "project_id": project,
             "seat_id": worker,
             "text": "Investigate this",
+            "revises_task_id": sender_task,
             "wait_for_reply": true,
         }),
     )]));

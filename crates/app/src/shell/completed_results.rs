@@ -280,17 +280,24 @@ impl CompletedResults {
     /// a path in its chat, with the same restrictions and failure notice.
     pub(super) fn open_result_file(
         &mut self,
-        seat: Option<hull_core::SeatId>,
-        path: std::path::PathBuf,
+        context: Option<hull_core::MessagePathContext>,
+        mut path: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let data = self.data.clone();
         let project = self.selection.project();
         cx.spawn_in(window, async move |_, cx| {
-            let resolved = match seat {
-                Some(seat) => data.resolve_seat_path(Some((project, seat)), path).await.0,
-                None => data.resolve_user_file_path(Some(project), path).await,
+            let resolved = if path.is_relative() && !path.starts_with("~") {
+                match context {
+                    Some(context) => {
+                        path = context.folders.resolve(&context.working_directory, &path);
+                        data.resolve_user_file_path(Some(project), path).await
+                    }
+                    None => Err("The original file folder is unavailable.".to_owned()),
+                }
+            } else {
+                data.resolve_user_file_path(Some(project), path).await
             };
             cx.update(|window, cx| match resolved {
                 Ok(path) => crate::transcript::links::open_external_file(path, window, cx),

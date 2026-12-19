@@ -250,6 +250,42 @@ impl Runtime {
         attempt: hull_core::AttemptId,
         message: Message,
     ) -> Result<(), RuntimeError> {
+        let message = if message.role() == Role::Assistant {
+            let context = self
+                .store_call(move |store| store.transcript_run_context(run))
+                .await?;
+            if let Some(project) = context.project() {
+                match self
+                    .resolved_seat_working_directory(project, context.owner)
+                    .await
+                {
+                    Ok((folders, working_directory)) => {
+                        message.with_path_context(hull_core::MessagePathContext {
+                            folders,
+                            working_directory,
+                        })
+                    }
+                    Err(_) => {
+                        tracing::warn!(%run, "assistant message path context unavailable");
+                        message
+                    }
+                }
+            } else if let Some(home) = self
+                .inner
+                .shell_environment
+                .as_ref()
+                .and_then(|environment| environment.user_root.clone())
+            {
+                message.with_path_context(hull_core::MessagePathContext {
+                    folders: hull_core::ProjectFolders::new(home.clone(), Vec::new()),
+                    working_directory: home,
+                })
+            } else {
+                message
+            }
+        } else {
+            message
+        };
         let changes = self.inner.changes.clone();
         let active = self
             .inner

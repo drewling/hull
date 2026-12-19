@@ -91,14 +91,16 @@ impl McpServerRegistration {
     }
 }
 
+pub(crate) fn matches_name(pattern: &str, name: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
 /// `name` passes when it matches an include pattern (or there are none) and no `!` pattern.
 /// A trailing `*` matches a prefix.
 fn offers(patterns: &[String], name: &str) -> bool {
-    let matches = |pattern: &str| {
-        pattern
-            .strip_suffix('*')
-            .map_or(pattern == name, |prefix| name.starts_with(prefix))
-    };
+    let matches = |pattern: &str| matches_name(pattern, name);
     let (excluded, included): (Vec<_>, Vec<_>) = patterns
         .iter()
         .partition(|pattern| pattern.starts_with('!'));

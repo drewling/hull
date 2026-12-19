@@ -352,11 +352,18 @@ impl Store {
         })
     }
 
-    /// Returns the task this run was admitted for, if it has one.
+    /// Reads the scope and owner of a run before storing its transcript.
     ///
     /// # Errors
+    /// Returns an error when the run cannot be read.
+    pub fn transcript_run_context(&self, run: RunId) -> Result<RunContext, StoreError> {
+        self.with_connection(|connection| Ok(load_run(connection, run)?.context))
+    }
+
+    /// Returns the task a run originated from.
     ///
-    /// Returns a typed store error if the run, attempt or owner is not current.
+    /// # Errors
+    /// Returns an error when the run cannot be read.
     pub fn run_source_task(
         &self,
         run: RunId,

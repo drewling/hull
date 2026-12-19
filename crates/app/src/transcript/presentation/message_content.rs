@@ -185,11 +185,19 @@ pub(super) fn render_message_content(
                         crate::transcript::links::linkify_paths(&text).into_owned(),
                     )
                 };
-                message_content = message_content.child(div().w_full().child(assistant_text(
-                    rendered,
-                    context.weak,
-                    context.cx,
-                )));
+                message_content = message_content.child(
+                    div().w_full().child(assistant_text(
+                        rendered,
+                        context.weak,
+                        Some(
+                            context.rows[context.row_index]
+                                .message()
+                                .path_context()
+                                .cloned(),
+                        ),
+                        context.cx,
+                    )),
+                );
                 text_index += 1;
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
@@ -219,6 +227,10 @@ pub(super) fn render_message_content(
                 highlights.extend(found);
                 highlights.sort_by_key(|(range, _)| range.start);
                 let weak = context.weak.clone();
+                let path_context = context.rows[context.row_index]
+                    .message()
+                    .path_context()
+                    .cloned();
                 let rendered = gpui::InteractiveText::new(
                     gpui::ElementId::Name(
                         format!("transcript-text-{key_suffix}-{segment_index}").into(),
@@ -226,7 +238,13 @@ pub(super) fn render_message_content(
                     gpui::StyledText::new(text).with_highlights(highlights),
                 )
                 .on_click(links, move |index, window, cx| {
-                    crate::transcript::links::open_link(&weak, &paths[index], None, window, cx);
+                    crate::transcript::links::open_saved_link(
+                        &weak,
+                        &paths[index],
+                        path_context.as_ref(),
+                        window,
+                        cx,
+                    );
                 });
                 message_content = message_content.child(
                     div()
@@ -518,18 +536,29 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
 fn assistant_text(
     view: gpui_kit::base::text::TextView,
     weak: &gpui::WeakEntity<TranscriptView>,
+    path_context: Option<Option<hull_core::MessagePathContext>>,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let weak = weak.clone();
-    view.image_source(crate::transcript::images::markdown_image(weak.clone()))
-        .image_element(crate::transcript::images::markdown_thumbnail(weak.clone()))
-        .on_link_click(move |url, _, window, cx| {
+    view.image_source(crate::transcript::images::markdown_image(
+        weak.clone(),
+        path_context.clone(),
+    ))
+    .image_element(crate::transcript::images::markdown_thumbnail(
+        weak.clone(),
+        path_context.clone(),
+    ))
+    .on_link_click(move |url, _, window, cx| {
+        if let Some(context) = &path_context {
+            crate::transcript::links::open_saved_link(&weak, url, context.as_ref(), window, cx);
+        } else {
             crate::transcript::links::open_link(&weak, url, None, window, cx);
-        })
-        .selectable(true)
-        .text_size(px(crate::theme::BODY_SIZE))
-        .text_color(cx.hull_theme().text)
-        .into_any_element()
+        }
+    })
+    .selectable(true)
+    .text_size(px(crate::theme::BODY_SIZE))
+    .text_color(cx.hull_theme().text)
+    .into_any_element()
 }
 
 pub(super) fn render_provisional(
@@ -562,6 +591,7 @@ pub(super) fn render_provisional(
         .child(div().w_full().child(assistant_text(
             gpui_kit::base::text::TextView::new(text),
             weak,
+            None,
             cx,
         )))
         .test_support()

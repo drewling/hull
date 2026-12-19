@@ -377,6 +377,49 @@ pub(crate) fn open_link(
     }
 }
 
+/// Resolves a saved message against the folder in which it was written.
+pub(crate) fn open_saved_link(
+    weak: &WeakEntity<TranscriptView>,
+    value: &str,
+    context: Option<&hull_core::MessagePathContext>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match resolve_saved_link(value, context) {
+        Some(OpenLink::File(path, lines)) => {
+            let Some(transcript) = weak.upgrade() else {
+                return;
+            };
+            let target = transcript.read(cx).target;
+            transcript.update(cx, |_, cx| {
+                cx.emit(TranscriptEvent::OpenFileRequested {
+                    target,
+                    path,
+                    lines,
+                })
+            });
+        }
+        Some(OpenLink::Web(url)) => open_browser(url, cx),
+        None => notify_file_unavailable(window, cx),
+    }
+}
+
+pub(crate) fn resolve_saved_link(
+    value: &str,
+    context: Option<&hull_core::MessagePathContext>,
+) -> Option<OpenLink> {
+    match resolve_link(value, None)? {
+        OpenLink::File(path, lines) if path.is_relative() && !path.starts_with("~") => {
+            let context = context?;
+            Some(OpenLink::File(
+                context.folders.resolve(&context.working_directory, &path),
+                lines,
+            ))
+        }
+        other => Some(other),
+    }
+}
+
 pub(crate) fn review_web_destination(value: &str) -> Option<String> {
     match link_target(value)? {
         LinkTarget::Web(destination) => Some(destination),
@@ -469,6 +512,23 @@ fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_links_keep_the_original_folder_and_refuse_unknown_context() {
+        use super::{OpenLink, resolve_saved_link};
+        use std::path::PathBuf;
+        let context = hull_core::MessagePathContext {
+            folders: hull_core::ProjectFolders::new(PathBuf::from("/project"), vec![]),
+            working_directory: PathBuf::from("/project/old"),
+        };
+        assert!(
+            matches!(resolve_saved_link("brief.md:12", Some(&context)), Some(OpenLink::File(path, Some(lines))) if path == PathBuf::from("/project/old/brief.md") && lines == (12..=12))
+        );
+        assert!(resolve_saved_link("brief.md", None).is_none());
+        assert!(matches!(
+            resolve_saved_link("/project/new/brief.md", None),
+            Some(OpenLink::File(_, _))
+        ));
+    }
     #[test]
     fn locations_name_the_cited_lines() {
         for (value, path, lines) in [

@@ -20,6 +20,7 @@ type CompletedWorkRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 impl Store {
@@ -54,7 +55,12 @@ fn load_completed_work_page(
 ) -> Result<ProjectCompletedWorkPage, StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
-            "WITH deliveries AS (
+            "WITH RECURSIVE revisions(id, root, depth) AS (
+             SELECT id, id, 0 FROM tasks WHERE project_id=?1 AND revises_task IS NULL
+             UNION ALL
+             SELECT child.id, revisions.root, revisions.depth+1 FROM tasks child JOIN revisions ON child.revises_task=revisions.id
+             WHERE child.project_id=?1
+             ), deliveries AS (
              -- A reply can finish the owner's open request from Hull chat. Keep the result on
              -- the reply, but display it under the request's title and scope. Any task that
              -- continues that request qualifies for delivery too.
@@ -62,8 +68,8 @@ fn load_completed_work_page(
                     label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
                     -- Rank public results before dismissal so clearing a revision never
                     -- revives its predecessor.
-                    ROW_NUMBER() OVER (PARTITION BY label.slice_id, CASE WHEN label.slice_id IS NULL THEN t.id END
-                        ORDER BY t.outcome_declared_at DESC,t.id DESC) AS newest_in_slice,
+                    ROW_NUMBER() OVER (PARTITION BY COALESCE(revisions.root, label.id)
+                        ORDER BY revisions.depth DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision,
                     CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
@@ -72,6 +78,7 @@ fn load_completed_work_page(
                ON request.id=t.origin_task AND request.project_id=?1
               AND request.owner=t.owner AND request.requester_seat=?8 AND request.outcome_revision IS NULL
              JOIN tasks label ON label.rowid=COALESCE(CASE WHEN t.reply THEN request.rowid END,t.rowid)
+             LEFT JOIN revisions ON revisions.id=label.id
              WHERE (t.accepted_at IS NOT NULL OR (
                    t.outcome_audience IS NOT 'team' AND (
                      request.rowid IS NOT NULL
@@ -79,13 +86,13 @@ fn load_completed_work_page(
                        AND NOT t.reply)
                    )
                ))
-               AND (?6 IS NULL OR label.mission_id=?6) AND (?7 IS NULL OR label.slice_id=?7)
              ), visible AS (
              SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
                     ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
                     ROW_NUMBER() OVER (PARTITION BY summary_scope
                         ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
-             FROM deliveries WHERE newest_in_slice=1
+             FROM deliveries WHERE newest_revision=1
+               AND (?6 IS NULL OR mission=?6) AND (?7 IS NULL OR slice=?7)
                AND (?4 IS NULL OR outcome_declared_at > ?4)
                AND id NOT IN (SELECT value FROM json_each(?5))
              )
@@ -93,7 +100,7 @@ fn load_completed_work_page(
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
                     position > ?3 AND position <= ?3 + ?2 AS on_page,
                     ?7 IS NULL AND summary_scope IS NOT NULL AND in_scope=1 AS summary,
-                    title_row, slices.name
+                    title_row, slices.name, tasks.outcome_path_context
              FROM visible JOIN tasks ON tasks.rowid=task_row JOIN tasks label ON label.rowid=title_row
              LEFT JOIN slices ON slices.id=visible.slice
              WHERE on_page OR summary ORDER BY position",
@@ -131,6 +138,7 @@ fn load_completed_work_page(
                             row.get(10)?,
                             row.get(11)?,
                             row.get(15)?,
+                            row.get(16)?,
                         ),
                     ))
                 },
@@ -178,6 +186,7 @@ fn parse_completed_work_row(
         mission,
         slice,
         slice_name,
+        path_context,
     ) = row;
     let scope = Scope::new(
         project,
@@ -260,6 +269,9 @@ fn parse_completed_work_row(
         result_preview,
         result_preview_has_more,
         delivered_by,
+        path_context: path_context
+            .map(|json| serde_json::from_str(&json))
+            .transpose()?,
     })
 }
 
@@ -323,6 +335,17 @@ mod tests {
             .unwrap();
         let scoped = Scope::new(project, Some(mission), None).unwrap();
         let lead_scope = std::cell::Cell::new(scoped);
+        let next_revision = std::cell::Cell::new(None);
+        let hull_run = RunId::new();
+        store
+            .begin_run(&hull_core::NewRun {
+                id: hull_run,
+                target: hull_core::RunTarget::Host,
+                seat: SeatId::HULL_LEAD,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
         let start = |owner, requester, origin, notice: bool| {
             let task = TaskId::new();
             let message = crate::PendingMessage {
@@ -363,6 +386,16 @@ mod tests {
                 // A notice is born settled.
                 store
                     .insert_final_reply_message(&message, Some((&work, origin)), &[])
+                    .unwrap();
+            } else if let Some(revises) = next_revision.take() {
+                store
+                    .insert_pending_message_for_run(
+                        &message,
+                        Some((&work, origin)),
+                        (hull_run, None),
+                        false,
+                        Some(revises),
+                    )
                     .unwrap();
             } else {
                 store
@@ -483,7 +516,18 @@ mod tests {
         lead_scope.set(list);
         let original = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
         store.accept_task(original, Actor::User).unwrap();
+        let independent = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
+        next_revision.set(Some(original));
         let update = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET outcome_declared_at='9999-01-01T00:00:00Z' WHERE id=?1",
+                    params![original.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
         deliver(lead, SeatId::HULL_LEAD, None, false, Some(Team));
         for scope in [home, scoped, list] {
             let page = store.project_completed_work(scope, 0, &cleared).unwrap();
@@ -491,6 +535,7 @@ mod tests {
             let card = cards.next().unwrap();
             assert_eq!(card.task, update);
             assert_eq!(card.title, "Reorder list");
+            assert_eq!(cards.next().unwrap().task, independent);
             assert!(cards.next().is_none());
             if scope != list {
                 assert_eq!(page.summaries, [(list, "Reorder list".into())]);
@@ -505,8 +550,29 @@ mod tests {
                 .project_completed_work(list, 0, &dismissed)
                 .unwrap()
                 .items
-                .is_empty()
+                .iter()
+                .all(|item| item.task == independent)
         );
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET slice_id=NULL WHERE id=?1",
+                    params![update.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let page = store.project_completed_work(list, 0, &cleared).unwrap();
+        assert!(!page.items.iter().any(|item| item.task == original));
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET slice_id=?1 WHERE id=?2",
+                    params![slice.to_string(), update.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
         let through = store
             .project_completed_work(list, 0, &cleared)
             .unwrap()
@@ -523,5 +589,28 @@ mod tests {
                 .items
                 .is_empty()
         );
+        // A delegated final reply is displayed under the request that it revises.
+        let (first_request, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        let first_reply = deliver(lead, worker, Some(first_request), true, Some(User));
+        next_revision.set(Some(first_request));
+        let (second_request, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        let second_reply = deliver(lead, worker, Some(second_request), true, Some(User));
+        let page = store
+            .project_completed_work(list, 0, &Default::default())
+            .unwrap();
+        assert!(page.items.iter().any(|item| item.task == second_reply));
+        assert!(!page.items.iter().any(|item| item.task == first_reply));
+        let dismissed = hull_core::ClearedResults {
+            tasks: vec![second_reply],
+            through: None,
+        };
+        let page = store.project_completed_work(list, 0, &dismissed).unwrap();
+        assert!(!page.items.iter().any(|item| item.task == first_reply));
     }
 }

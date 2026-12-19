@@ -21,7 +21,7 @@ mod chat_history;
 pub use chat_history::{ChatHistoryMatch, ChatHistoryPage};
 pub(crate) mod code_mode;
 pub(crate) mod host;
-mod mcp;
+pub(crate) mod mcp;
 pub(crate) mod mcp_servers;
 pub(crate) mod messaging;
 mod project;

@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.24 (2026-12-18) — Staying Put
+
+### Improved
+
+- Scheduled routines can start while Hull updates its understanding of your preferences. Preference updates keep room for new observations without discarding your corrections.
+- Hooks can match families of events using a trailing wildcard.
+
+### Fixed
+
+- Separate results in the same slice stay visible, while revisions of a result appear together.
+- Old file links and images keep the folder they came from when a seat changes its working directory.
+- Returning from Settings restores the seat you were viewing, even if the team changed while Settings was open.
+- Seats use their own model settings for CLI work and messages. Project instructions and seat briefs resolve from their intended folders without being repeated.
+- Interrupted provider streams report a connection failure, and long server-requested retry waits stop with an explanation.
+
 ## v0.1.1-beta.23 (2026-12-18) — Second Wind
 
 ### Improved

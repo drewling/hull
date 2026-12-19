@@ -224,6 +224,7 @@ CREATE TABLE tasks(
     -- The request this task serves for its requester: an answer coming back to that request's
     -- owner continues it, so a delegated request stays open until its result returns.
     origin_task TEXT,
+    revises_task TEXT REFERENCES tasks(id),
     -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
@@ -239,6 +240,7 @@ CREATE TABLE tasks(
     outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
     outcome_source_task_id TEXT REFERENCES tasks(id),
     outcome_result TEXT,
+    outcome_path_context TEXT,
     outcome_actor_json TEXT,
     outcome_declared_at TEXT,
     outcome_audience TEXT CHECK(outcome_audience IN ('user','team')),
@@ -276,6 +278,7 @@ CREATE TABLE transcripts(
     attempt INTEGER NOT NULL CHECK(attempt > 0),
     message_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    -- Assistant message JSON may include the originating path context.
     message_json TEXT NOT NULL,
     -- Left out of the chat after a rewind; its sequence may be reused by a later message.
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
@@ -307,7 +310,8 @@ CREATE TABLE user_profile(
     rewrite_required INTEGER NOT NULL CHECK(rewrite_required IN (0,1)),
     new_evidence_count INTEGER NOT NULL CHECK(new_evidence_count>=0),
     forget_rebuild_required INTEGER NOT NULL CHECK(forget_rebuild_required IN (0,1)),
-    revision INTEGER NOT NULL CHECK(revision>=0)
+    revision INTEGER NOT NULL CHECK(revision>=0),
+    attempted_revision INTEGER
 );
 INSERT INTO user_profile(singleton,text,previous_text,learning_enabled,rewrite_required,new_evidence_count,forget_rebuild_required,revision) VALUES(1,'',NULL,1,0,0,0,0);
 CREATE TABLE user_profile_evidence(

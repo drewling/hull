@@ -370,7 +370,7 @@ fn render_result(
     };
     let theme = cx.hull_theme();
     let results = shell.clone();
-    let delivered_by = item.delivered_by;
+    let path_context = item.path_context.clone();
     let markdown = gpui_kit::base::text::TextView::markdown(
         format!("completed-result-markdown-{}", item.task),
         // A cut-off preview may end inside a path, so only a complete one is linked.
@@ -393,7 +393,7 @@ fn render_result(
             Some(crate::transcript::links::OpenLink::File(path, _)) => {
                 results
                     .update(cx, |results, cx| {
-                        results.open_result_file(delivered_by, path, window, cx);
+                        results.open_result_file(path_context.clone(), path, window, cx);
                     })
                     .ok();
             }

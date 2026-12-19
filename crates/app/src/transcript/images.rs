@@ -37,14 +37,18 @@ pub(super) enum Thumbnail {
 enum ImageOrigin {
     Sent(MessageId, ArtifactRef),
     /// A local path an assistant wrote, as it appears in the message, under its cache key.
-    Shown(SharedString, String),
+    Shown(
+        SharedString,
+        String,
+        Option<Option<hull_core::MessagePathContext>>,
+    ),
 }
 
 impl ImageOrigin {
     fn key(&self) -> SharedString {
         match self {
             Self::Sent(_, artifact) => artifact.content_hash.to_string().into(),
-            Self::Shown(key, _) => key.clone(),
+            Self::Shown(key, _, _) => key.clone(),
         }
     }
 }
@@ -91,10 +95,13 @@ impl TranscriptView {
             })
             .chain([self.provisional_text.as_str()])
             .collect();
-        let prefix = self.shown_key("");
+        let prefix = format!("{}/", self.target.seat);
         let shown = |key: &SharedString| {
-            key.strip_prefix(prefix.as_ref())
-                .is_some_and(|url| texts.iter().any(|text| text.contains(url)))
+            key.strip_prefix(prefix.as_str()).is_some_and(|url| {
+                texts
+                    .iter()
+                    .any(|text| text.contains(url.split('\0').next().unwrap_or(url)))
+            })
         };
         let stale: Vec<SharedString> = self
             .message_images
@@ -146,8 +153,12 @@ impl TranscriptView {
     }
 
     /// A Markdown image's cache key: the same path means a different file in another seat.
-    fn shown_key(&self, url: &str) -> SharedString {
-        format!("{}/{url}", self.target.seat).into()
+    fn shown_key(
+        &self,
+        url: &str,
+        context: &Option<Option<hull_core::MessagePathContext>>,
+    ) -> SharedString {
+        format!("{}/{url}\0{context:?}", self.target.seat).into()
     }
 
     /// Reads an image's saved bytes, or the local file a Markdown image names.
@@ -163,12 +174,20 @@ impl TranscriptView {
         async move {
             match origin {
                 ImageOrigin::Sent(message, artifact) => data.message_image(message, artifact).await,
-                ImageOrigin::Shown(_, url) => {
-                    let Some(super::links::OpenLink::File(path, _)) =
+                ImageOrigin::Shown(_, url, context) => {
+                    let Some(super::links::OpenLink::File(mut path, _)) =
                         super::links::resolve_link(&url, None)
                     else {
                         return Err("This image is not a local file.".to_owned());
                     };
+                    if path.is_relative() && !path.starts_with("~") {
+                        if let Some(context) = context {
+                            let context = context.ok_or_else(|| {
+                                "The original image folder is unavailable.".to_owned()
+                            })?;
+                            path = context.folders.resolve(&context.working_directory, &path);
+                        }
+                    }
                     // Larger local files show their alt text and are not read.
                     data.seat_image_file(seat, path, hull_runtime::MAX_IMAGE_BYTES as u64)
                         .await
@@ -387,6 +406,7 @@ pub(super) fn render_message_images(
 /// first draw. Remote and unreadable images draw nothing.
 pub(super) fn markdown_image(
     weak: gpui::WeakEntity<TranscriptView>,
+    context: Option<Option<hull_core::MessagePathContext>>,
 ) -> impl Fn(&gpui::SharedUri) -> ImageSource + 'static {
     move |url| {
         let url = url.to_string();
@@ -398,17 +418,18 @@ pub(super) fn markdown_image(
                 .is_some_and(|extension| SHOWN_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
         );
         let weak = weak.clone();
+        let context = context.clone();
         ImageSource::Custom(Arc::new(move |_, cx| {
             if !local {
                 return None;
             }
             let view = weak.upgrade()?;
-            let key = view.read(cx).shown_key(&url);
+            let key = view.read(cx).shown_key(&url, &context);
             match view.read(cx).message_images.get(&key) {
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
                 None => {
-                    let origin = ImageOrigin::Shown(key, url.clone());
+                    let origin = ImageOrigin::Shown(key, url.clone(), context.clone());
                     // Drawing cannot update the view, so the load starts after this frame.
                     cx.defer(move |cx| {
                         view.update(cx, |this, cx| this.load_thumbnail(origin, cx));
@@ -424,11 +445,12 @@ pub(super) fn markdown_image(
 /// Until then, and for remote images, the Markdown view draws it from `markdown_image`.
 pub(super) fn markdown_thumbnail(
     weak: gpui::WeakEntity<TranscriptView>,
+    context: Option<Option<hull_core::MessagePathContext>>,
 ) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
     move |url, alt, cx| {
         let view = weak.upgrade()?;
         let url = url.to_string();
-        let key = view.read(cx).shown_key(&url);
+        let key = view.read(cx).shown_key(&url, &context);
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
         };
@@ -438,7 +460,7 @@ pub(super) fn markdown_thumbnail(
         } else {
             format!("Open image: {}", alt.trim()).into()
         };
-        let origin = ImageOrigin::Shown(key, url);
+        let origin = ImageOrigin::Shown(key, url, context.clone());
         Some(
             thumbnail_button(id, origin, (image, *size), &weak, cx)
                 .accessibility_label(label)

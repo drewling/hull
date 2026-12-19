@@ -95,8 +95,26 @@ pub(in crate::transcript) fn render_thinking_row(
             .child(
                 summary
                     .image_source(crate::transcript::links::suppress_image)
-                    .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::open_link(&link_owner, url, None, window, cx);
+                    .on_link_click(move |url, _, window, cx| match which {
+                        ThinkingRow::Saved(key) => {
+                            let context = link_owner.upgrade().and_then(|view| {
+                                view.read(cx)
+                                    .rows
+                                    .iter()
+                                    .find(|row| row.key() == key)
+                                    .and_then(|row| row.message().path_context().cloned())
+                            });
+                            crate::transcript::links::open_saved_link(
+                                &link_owner,
+                                url,
+                                context.as_ref(),
+                                window,
+                                cx,
+                            );
+                        }
+                        ThinkingRow::Live => {
+                            crate::transcript::links::open_link(&link_owner, url, None, window, cx)
+                        }
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::BODY_SIZE))

@@ -430,7 +430,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, &[], None, false)
+        self.insert_pending_message_inner(message, work, None, &[], None, false, None)
             .map(|_| ())
     }
 
@@ -445,6 +445,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
         needs_no_answer: bool,
+        revises: Option<TaskId>,
     ) -> Result<(), StoreError> {
         self.insert_pending_message_inner(
             message,
@@ -453,6 +454,7 @@ impl Store {
             &[],
             None,
             needs_no_answer,
+            revises,
         )
         .map(|_| ())
     }
@@ -465,7 +467,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, requests, None, true)
+        self.insert_pending_message_inner(message, work, None, requests, None, true, None)
     }
 
     /// Records an explicit final reply while its sender’s run still owns its project.
@@ -477,7 +479,15 @@ impl Store {
         authority: (RunId, Option<&str>),
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), requests, None, true)
+        self.insert_pending_message_inner(
+            message,
+            work,
+            Some(authority),
+            requests,
+            None,
+            true,
+            None,
+        )
     }
 
     /// Retains a status update for Hull until the final reply to the same request arrives.
@@ -490,8 +500,16 @@ impl Store {
         authority: (RunId, Option<&str>),
         request: TaskId,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request), false)
-            .map(|_| ())
+        self.insert_pending_message_inner(
+            message,
+            None,
+            Some(authority),
+            &[],
+            Some(request),
+            false,
+            None,
+        )
+        .map(|_| ())
     }
 
     fn insert_pending_message_inner(
@@ -502,6 +520,7 @@ impl Store {
         settles: &[TaskId],
         deferred_progress_for: Option<TaskId>,
         needs_no_answer: bool,
+        revises: Option<TaskId>,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -606,16 +625,21 @@ impl Store {
                         crate::WorkErrorKind::InvalidExecutionInput,
                     ));
                 }
+                if let Some(revises) = revises {
+                    let valid: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND project_id=?2)", params![revises.to_string(), work.scope.project().to_string()], |row| row.get(0))?;
+                    if !valid { return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput)); }
+                }
                 persist_create_work(&transaction, work)?;
                 // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,revises_task=?6 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        needs_no_answer.then(|| message.id.to_string())
+                        needs_no_answer.then(|| message.id.to_string()),
+                        revises.map(|task| task.to_string())
                     ],
                 )?;
             }
@@ -1198,6 +1222,7 @@ mod tests {
                     settles.as_slice(),
                     None,
                     settles.is_some(),
+                    None,
                 )
                 .unwrap();
             task
