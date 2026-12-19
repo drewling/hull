@@ -342,6 +342,9 @@ impl RuntimeHostData {
     pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
+        if let Ok(environment) = self.captured_terminal_environment() {
+            return Ok(environment);
+        }
         self.shell_capture.start(&self.executor, &self.runtime);
         self.shell_capture
             .state
