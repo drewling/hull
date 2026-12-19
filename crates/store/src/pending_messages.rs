@@ -493,7 +493,6 @@ fn joins_running_turn(
         || row
             .work
             .is_some_and(|(_, task)| Some(task) == context.task())
-        || (include_requester && requester == Some(row.from_seat))
     {
         return Ok(true);
     }
@@ -747,8 +746,8 @@ impl Store {
         })
     }
 
-    /// Attaches notices, final answers for this work, and more requests from its requester to a
-    /// running seat. A fresh request from somebody else remains queued for its own turn.
+    /// Attaches notices and final answers for this work to a running seat. A fresh request stays
+    /// queued for its own turn so its work and outcome keep the request's task.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -1011,6 +1010,9 @@ impl Store {
                 // Other host activity (wakes, notices, and agent messages) has no such turn.
                 let delivery_requested = match authority {
                     Some((run, _)) => run_has_direct_user_turn(&transaction, run)?,
+                    None => false,
+                } || match origin {
+                    Some(task) => task_delivery_requested(&transaction, task)?,
                     None => false,
                 };
                 persist_create_work(&transaction, &work, delivery_requested)?;
@@ -1457,6 +1459,19 @@ impl Store {
         }
         Ok(messages)
     }
+}
+
+fn task_delivery_requested(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT delivery_requested FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 /// Whether a host run was started from a direct user turn, rather than a wake or a teammate
@@ -2307,13 +2322,12 @@ mod tests {
         assert!(!store.has_waiting_messages(run).unwrap());
         let same_requester = pending(requester, Some((project, make_task())));
         store.insert_pending_message(&same_requester, None).unwrap();
-        assert!(store.has_waiting_messages(run).unwrap());
-        assert_eq!(
+        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
-                .unwrap()[0]
-                .id(),
-            same_requester.id
+                .unwrap()
+                .is_empty()
         );
         assert!(!store.has_waiting_messages(run).unwrap());
     }

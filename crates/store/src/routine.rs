@@ -414,16 +414,10 @@ fn run_serves_requested_delivery(
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
-            "WITH RECURSIVE lineage(id, origin_task) AS (
-             SELECT task.id, task.origin_task
-             FROM runs JOIN tasks task ON task.id=runs.source_task_id
-             WHERE runs.id=?1
-             UNION
-             SELECT parent.id, parent.origin_task
-             FROM tasks parent JOIN lineage ON lineage.origin_task=parent.id
-         )
-         SELECT EXISTS(SELECT 1 FROM lineage JOIN tasks ON tasks.id=lineage.id
-                       WHERE tasks.delivery_requested=1)",
+            "SELECT EXISTS(
+             SELECT 1 FROM runs JOIN tasks ON tasks.id=runs.source_task_id
+             WHERE runs.id=?1 AND tasks.delivery_requested=1
+         )",
             [run.to_string()],
             |row| row.get(0),
         )
