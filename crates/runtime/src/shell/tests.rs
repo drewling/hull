@@ -34,36 +34,6 @@ fn start_task(
 }
 
 #[test]
-fn completed_waking_task_is_claimable_before_its_source_run_ends() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let run = RunId::new();
-    let handle = tasks
-        .start(
-            project,
-            (project, owner),
-            (run, hull_core::ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            true,
-            Vec::new(),
-        )
-        .unwrap();
-    tasks.finish(
-        &handle.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-            cleanup_complete: Some(true),
-        },
-    );
-
-    assert_eq!(tasks.take_completions_for(owner, None).len(), 1);
-}
-
-#[test]
 fn source_read_settles_a_completion_already_claimed_for_persistence() {
     let tasks = ShellTasks::default();
     let project = Some(ProjectId::new());
@@ -617,7 +587,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
 }
 
 #[tokio::test]
-async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
+async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
     let tasks = ShellTasks::default();
     let owner = owner();
     for _ in 0..2 {
@@ -660,6 +630,9 @@ async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
     tasks.finish_delivery(&claims[1].id, false);
     assert!(!tasks.waiting_for(claims[0].run));
     assert!(tasks.waiting_for(claims[1].run));
+    let failed = vec![claims[1].id.clone()];
+    assert_eq!(tasks.own_retries(failed.clone()), failed);
+    assert!(tasks.own_retries(failed).is_empty(), "one chain retries it");
     // A failed durable write leaves the completion available for the next store attempt.
     let retry = tasks.take_completions_for(owner, None);
     assert_eq!(retry.len(), 1);
