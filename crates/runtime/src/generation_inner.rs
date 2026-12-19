@@ -125,7 +125,6 @@ impl Runtime {
                     &transcript_history,
                 );
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-                let mut conversation;
                 drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut todo_nudge = None;
                 let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
@@ -311,10 +310,9 @@ impl Runtime {
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                         stop_continuation.as_ref(),
                     );
-                    conversation = full_projection;
-                    last_anchor = conversation.last().map(hull_core::Message::id);
+                    last_anchor = full_projection.last().map(hull_core::Message::id);
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                        self, conversation.clone(), call_kind != turn_loop::CallKind::Landing, true,
+                        self, full_projection, call_kind != turn_loop::CallKind::Landing, true,
                     ).await?;
                     images = self
                         .load_request_attachments(
@@ -455,8 +453,9 @@ impl Runtime {
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                                 stop_continuation.as_ref(),
                             );
+                            let compacted_anchor = compacted.last().map(hull_core::Message::id);
                             let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                                self, compacted.clone(), call_kind != turn_loop::CallKind::Landing, true,
+                                self, compacted, call_kind != turn_loop::CallKind::Landing, true,
                             ).await?;
                             images = self
                                 .load_request_attachments(
@@ -510,8 +509,7 @@ impl Runtime {
                                 return Err(error);
                             }
                             compaction_history.push(summary_message.clone());
-                            conversation = compacted;
-                            last_anchor = conversation.last().map(hull_core::Message::id);
+                            last_anchor = compacted_anchor;
                             outbound_request = request;
                             last_context_tokens = None;
                             compaction_applied = true;
@@ -613,9 +611,8 @@ impl Runtime {
                             {
                                 let note = Message::from_text(Role::System, "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.");
                                 self.persist_transcript(run, attempt, note.clone()).await?;
-                                compaction_history.push(note.clone());
                                 current_transcript_ids.insert(note.id());
-                                conversation.push(note);
+                                compaction_history.push(note);
                                 final_landing = true;
                                 continue 'generation_turns;
                             }
@@ -656,11 +653,11 @@ impl Runtime {
                                 call_kind,
                                 final_landing_turn,
                                 attempt,
+                                last_anchor,
                                 context: &context,
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
-                                conversation: &conversation,
                                 final_text: &mut final_text,
                                 final_reasoning: &mut final_reasoning,
                                 max_turns_stop_requested: &mut max_turns_stop_requested,

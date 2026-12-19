@@ -9,12 +9,13 @@ pub(super) struct ProviderResponseInput<'a> {
     pub(super) call_kind: turn_loop::CallKind,
     pub(super) final_landing_turn: bool,
     pub(super) attempt: AttemptId,
+    /// The last message the model saw, which stop-hook feedback follows.
+    pub(super) last_anchor: Option<MessageId>,
     pub(super) context: &'a RunContext,
     pub(super) cancellation: &'a CancellationToken,
 }
 
 pub(super) struct ProviderResponseState<'a> {
-    pub(super) conversation: &'a [Message],
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
     pub(super) max_turns_stop_requested: &'a mut bool,
@@ -42,11 +43,11 @@ pub(super) async fn run(
         call_kind,
         final_landing_turn,
         attempt,
+        last_anchor,
         context,
         cancellation,
     } = input;
     let ProviderResponseState {
-        conversation,
         final_text,
         final_reasoning,
         max_turns_stop_requested,
@@ -123,10 +124,7 @@ pub(super) async fn run(
             // Providers lift system messages above the conversation. Keep this feedback after the draft.
             let revision =
                 Message::new(id, Role::User, vec![ContentBlock::Text { text: feedback }]);
-            let anchor = conversation
-                .last()
-                .ok_or(RuntimeError::InvalidSeatMessage)?
-                .id();
+            let anchor = last_anchor.ok_or(RuntimeError::InvalidSeatMessage)?;
             *stop_continuation = Some((anchor, draft.into_iter().chain([revision]).collect()));
             turn_loop.record_tool_round();
             return Ok(ProviderResponseAction::Continue);
