@@ -331,10 +331,10 @@ pub(crate) fn stop_shell_completion_wake(
         });
         if let Some((aggregate, context)) = aggregate {
             let mut context: serde_json::Value = serde_json::from_str(&context)?;
-            let results = context
+            let mut results = context
                 .get_mut("results")
                 .and_then(serde_json::Value::as_array_mut);
-            if let Some(results) = results {
+            if let Some(results) = results.as_deref_mut() {
                 results.retain(|result| {
                     result
                         .get("result")
@@ -343,7 +343,8 @@ pub(crate) fn stop_shell_completion_wake(
                         != Some(shell_task)
                 });
             }
-            if results.is_none_or(|results| results.is_empty()) {
+            let empty = results.as_ref().is_none_or(|results| results.is_empty());
+            if empty {
                 transaction.execute(
                     "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1 WHERE id=?1",
                     [&aggregate],
