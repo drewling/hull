@@ -9,6 +9,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{Arc, RwLock},
 };
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +37,41 @@ impl ShellEnvironment {
     #[must_use]
     pub fn values(&self) -> &[(OsString, OsString)] {
         &self.values
+    }
+}
+
+/// The latest successfully captured login-shell environment.
+///
+/// Runtime starts without guessing an environment. A later successful capture replaces the
+/// missing value so every shell-backed feature observes the same environment.
+#[derive(Clone, Default)]
+pub struct ShellEnvironmentState(Arc<RwLock<Option<ShellEnvironment>>>);
+
+impl From<Option<ShellEnvironment>> for ShellEnvironmentState {
+    fn from(environment: Option<ShellEnvironment>) -> Self {
+        Self(Arc::new(RwLock::new(environment)))
+    }
+}
+
+impl From<ShellEnvironment> for ShellEnvironmentState {
+    fn from(environment: ShellEnvironment) -> Self {
+        Some(environment).into()
+    }
+}
+
+impl ShellEnvironmentState {
+    #[must_use]
+    pub fn current(&self) -> Option<ShellEnvironment> {
+        self.0
+            .read()
+            .ok()
+            .and_then(|environment| environment.clone())
+    }
+
+    pub fn replace(&self, environment: ShellEnvironment) {
+        if let Ok(mut current) = self.0.write() {
+            *current = Some(environment);
+        }
     }
 }
 

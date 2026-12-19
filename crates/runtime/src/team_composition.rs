@@ -320,7 +320,7 @@ async fn seat_git<'a>(
     project: ProjectId,
     context: &'a RunContext,
 ) -> Result<(Git<'a>, std::path::PathBuf), ToolOutcome> {
-    let Some(environment) = runtime.inner.shell_environment.as_ref() else {
+    let Some(environment) = runtime.inner.shell_environment.current() else {
         return Err(tool_error(
             "shell_environment_unavailable",
             "Login shell environment is unavailable, so Git cannot run.",

@@ -130,9 +130,10 @@ impl Runtime {
             .filter(|old| !sessions.iter().any(|current| Arc::ptr_eq(old, current)))
             .collect();
         self.retire_host_mcp_sessions(&removed).await?;
+        let environment = self.inner.shell_environment.current();
         let (connected, failed) = crate::tools::connect_mcp_servers(
             to_connect,
-            self.inner.shell_environment.as_ref(),
+            environment.as_ref(),
             Some(&auth_directory),
             tokio_util::sync::CancellationToken::new(),
         )

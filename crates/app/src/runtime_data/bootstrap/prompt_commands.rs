@@ -38,7 +38,7 @@ impl RuntimeHostData {
         project: Option<hull_core::ProjectId>,
     ) -> Result<hull_runtime::commands::CommandRegistry, String> {
         let runtime = self.runtime.clone();
-        let user_root = self.user_root.clone();
+        let user_root = self.user_root();
         self.tracker
             .try_read(&self.executor, async move {
                 match project {

@@ -123,8 +123,11 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
         executor,
         route_settings,
         tracker: Arc::new(ReadTracker::new()),
-        user_root: None,
-        shell_environment: None,
+        shell_capture: super::runtime_host::ShellEnvironmentCapture::new(
+            PathBuf::from("/bin/false"),
+            Vec::new(),
+            tokio_util::sync::CancellationToken::new(),
+        ),
         composer_attachments: ComposerAttachments::default(),
     }
 }
@@ -427,7 +430,9 @@ impl RuntimeProjectData {
     ) -> Self {
         let route_settings = HostProviderRouteSettings::default();
         let mut host = RuntimeHostData::for_test(runtime.clone(), executor, route_settings.clone());
-        host.shell_environment = Some(host.executor.block_on(test_shell_environment(&data_dir)));
+        host.shell_capture
+            .state
+            .replace(host.executor.block_on(test_shell_environment(&data_dir)));
         host.project_contexts = Arc::new(ProjectRuntimeContexts::new(Some(data_dir), runtime));
         Self {
             host,
@@ -450,8 +455,11 @@ impl RuntimeHostData {
             route_settings,
             tracker: Arc::new(ReadTracker::new()),
             composer_attachments: ComposerAttachments::default(),
-            user_root: None,
-            shell_environment: None,
+            shell_capture: super::runtime_host::ShellEnvironmentCapture::new(
+                PathBuf::from("/bin/false"),
+                Vec::new(),
+                tokio_util::sync::CancellationToken::new(),
+            ),
         }
     }
 }

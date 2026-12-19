@@ -176,9 +176,9 @@ impl Runtime {
         let has_attachments = !attachments.is_empty();
         let user_root = self
             .inner
-            .tools
-            .get(&(None, "skill".to_owned()))
-            .and_then(|tool| tool.skill_user_root.clone().flatten());
+            .shell_environment
+            .current()
+            .and_then(|environment| environment.user_root().map(std::path::PathBuf::from));
         let registry = self.host_command_registry(user_root.as_deref()).await?;
         let id = input.message.id();
         let expanded = tokio::task::spawn_blocking(move || {

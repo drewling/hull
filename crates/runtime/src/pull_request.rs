@@ -66,7 +66,7 @@ impl Runtime {
             Ok(folder) => folder,
             Err(error) => return PullRequestLookup::Unavailable(error.to_string()),
         };
-        let Some(environment) = self.inner.shell_environment.as_ref() else {
+        let Some(environment) = self.inner.shell_environment.current() else {
             return PullRequestLookup::Unavailable(
                 "The login shell environment is unavailable.".into(),
             );

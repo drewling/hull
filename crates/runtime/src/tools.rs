@@ -771,7 +771,7 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
-            let Some(environment) = context.runtime.inner.shell_environment.as_ref() else {
+            let Some(environment) = context.runtime.inner.shell_environment.current() else {
                 return Ok(tool_error(
                     "shell_environment_unavailable",
                     "Login shell environment is unavailable; command was not started.",
@@ -1413,7 +1413,6 @@ impl RuntimeTool for RoutineCancelTool {
 
 struct SkillTool {
     project: Option<ProjectId>,
-    user_root: Option<PathBuf>,
     schema: ToolSchema,
 }
 
@@ -1437,8 +1436,13 @@ impl RuntimeTool for SkillTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        let user_root = self.user_root.clone();
         Box::pin(async move {
+            let user_root = context
+                .runtime
+                .inner
+                .shell_environment
+                .current()
+                .and_then(|environment| environment.user_root().map(PathBuf::from));
             let name = call
                 .arguments()
                 .get("name")
@@ -1617,11 +1621,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        let mut registration = Self::new(Arc::new(SkillTool {
-            project,
-            user_root: user_root.clone(),
-            schema,
-        }));
+        let mut registration = Self::new(Arc::new(SkillTool { project, schema }));
         registration.skill_user_root = Some(user_root);
         registration
     }

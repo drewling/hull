@@ -60,6 +60,15 @@ fn hook_failure_detail(
 }
 
 impl Runtime {
+    fn with_current_user_root(&self, mut paths: hooks::HookConfigPaths) -> hooks::HookConfigPaths {
+        paths.user_root = self
+            .inner
+            .shell_environment
+            .current()
+            .and_then(|environment| environment.user_root().map(PathBuf::from));
+        paths
+    }
+
     pub(crate) fn hook_paths_for_project(
         &self,
         project: ProjectId,
@@ -70,8 +79,8 @@ impl Runtime {
             .read()
             .ok()
             .and_then(|contexts| contexts.get(&project).map(|context| context.hooks.clone()));
-        if project_context.is_some() {
-            return project_context;
+        if let Some(paths) = project_context {
+            return Some(self.with_current_user_root(paths));
         }
         let paths = self.inner.hook_config_paths.as_ref()?;
         if !matches!(paths.scope, hooks::HookScope::Project { .. }) {
@@ -85,7 +94,7 @@ impl Runtime {
             .and_then(|project| *project)
         {
             Some(host_project) if host_project != project => None,
-            _ => Some(paths.clone()),
+            _ => Some(self.with_current_user_root(paths.clone())),
         }
     }
 
@@ -100,7 +109,8 @@ impl Runtime {
                 .hook_config_paths
                 .as_ref()
                 .filter(|paths| matches!(paths.scope, hooks::HookScope::Host { .. }))
-                .cloned(),
+                .cloned()
+                .map(|paths| self.with_current_user_root(paths)),
         }
     }
 
@@ -349,7 +359,7 @@ impl Runtime {
         let environment = self
             .inner
             .shell_environment
-            .as_ref()
+            .current()
             .ok_or(RuntimeError::LoginShellEnvironment("not configured"))?
             .values
             .clone();

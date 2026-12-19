@@ -111,7 +111,7 @@ impl Runtime {
                 user_root: self
                     .inner
                     .shell_environment
-                    .as_ref()
+                    .current()
                     .and_then(|env| env.user_root.clone()),
                 scope: crate::hooks::HookScope::Project { root },
             },
@@ -173,7 +173,7 @@ impl Runtime {
         let user_root = self
             .inner
             .shell_environment
-            .as_ref()
+            .current()
             .and_then(|env| env.user_root.clone());
         // Share only trusted built-ins, keeping one set of provider cooldowns across seats.
         let shared_web = ["web_search", "web_fetch"].map(|name| {

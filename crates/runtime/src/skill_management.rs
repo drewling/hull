@@ -130,7 +130,8 @@ impl Runtime {
         let user_root = self
             .inner
             .shell_environment
-            .as_ref()
+            .current()
+            .as_deref()
             .and_then(crate::ShellEnvironment::user_root)
             .map(Path::to_path_buf);
         let config_path = configuration_path(&self.inner.artifact_root);
@@ -417,7 +418,8 @@ impl Runtime {
         let user_root = self
             .inner
             .shell_environment
-            .as_ref()
+            .current()
+            .as_deref()
             .and_then(crate::ShellEnvironment::user_root)
             .map(Path::to_path_buf);
         Ok((project_root, user_root))

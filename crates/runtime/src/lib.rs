@@ -194,7 +194,9 @@ pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, QueuedSeatMessageInfo, RunHandle,
     SeatMessageExecution, SeatTranscriptRun,
 };
-pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
+pub use shell_environment::{
+    ShellEnvironment, ShellEnvironmentState, capture_login_shell_environment,
+};
 pub use team_composition::seat_route::SeatPreference;
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{

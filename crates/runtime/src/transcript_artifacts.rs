@@ -252,7 +252,7 @@ impl Runtime {
         seat: hull_core::SeatId,
     ) -> Option<hull_core::MessagePathContext> {
         let Some(project) = project else {
-            let home = self.inner.shell_environment.as_ref()?.user_root.clone()?;
+            let home = self.inner.shell_environment.current()?.user_root.clone()?;
             return Some(hull_core::MessagePathContext {
                 folders: hull_core::ProjectFolders::new(home.clone(), Vec::new()),
                 working_directory: home,

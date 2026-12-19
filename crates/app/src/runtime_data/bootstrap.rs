@@ -145,8 +145,7 @@ pub struct RuntimeHostData {
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
-    user_root: Option<PathBuf>,
-    shell_environment: Option<hull_runtime::ShellEnvironment>,
+    shell_capture: runtime_host::ShellEnvironmentCapture,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
 }
@@ -322,15 +321,20 @@ impl RuntimeHostData {
     pub(crate) fn terminal_environment(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        let environment = self
-            .shell_environment
-            .as_ref()
-            .ok_or("your login shell could not start. Repair it, then quit and reopen Hull")?;
+        self.shell_capture.start(&self.executor);
+        let environment = self.shell_capture.state.current().ok_or(
+            "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
+        )?;
         Ok(environment
             .values()
             .iter()
             .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
             .collect())
+    }
+
+    /// Retries the login-shell capture after the user repaired the shell configuration.
+    pub(crate) fn retry_shell_environment(&self) {
+        self.shell_capture.start(&self.executor);
     }
 
     pub(crate) async fn seat_working_directory(
@@ -465,8 +469,11 @@ impl RuntimeHostData {
     }
 
     /// The home folder from the login shell, where save and open panels start.
-    pub(crate) fn user_root(&self) -> Option<&std::path::Path> {
-        self.user_root.as_deref()
+    pub(crate) fn user_root(&self) -> Option<PathBuf> {
+        self.shell_capture
+            .state
+            .current()
+            .and_then(|environment| environment.user_root().map(PathBuf::from))
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {

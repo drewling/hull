@@ -766,7 +766,11 @@ impl AppShell {
     }
 
     pub(crate) fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+        if self.runtime_bootstrap_task.is_some() {
+            return;
+        }
+        if let Some(host) = &self.runtime_host {
+            host.data().retry_shell_environment();
             return;
         }
         self.start_runtime_host(cx);

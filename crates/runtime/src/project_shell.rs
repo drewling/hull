@@ -53,7 +53,7 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
-                let Some(environment) = self.inner.shell_environment.as_ref() else {
+                let Some(environment) = self.inner.shell_environment.current() else {
                     return ToolOutcome::Error {
                         code: "shell_environment_unavailable".into(),
                         message: "Login shell environment is unavailable; command was not started."
