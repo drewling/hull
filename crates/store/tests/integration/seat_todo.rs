@@ -498,6 +498,9 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
         .replace_seat_todo_plan(host_plan_write(hull, hull, source_run, "Resume host work"))
         .unwrap();
     store
+        .reserve_shell_completion_wake(None, None, hull, source_run, "build")
+        .unwrap();
+    store
         .finish_run(source_run, RunState::Interrupted, hull, None)
         .unwrap();
     let context = r#"{"kind":"shell_completion","results":[]}"#;

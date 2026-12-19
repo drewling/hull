@@ -1621,6 +1621,9 @@ mod tests {
             )
             .unwrap();
         store
+            .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, user_run, "build")
+            .unwrap();
+        store
             .finish_run(user_run, RunState::Completed, SeatId::HULL_LEAD, None)
             .unwrap();
 
