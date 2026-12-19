@@ -191,7 +191,7 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
 }
 
 #[tokio::test]
-async fn task_result_continuation_rejects_project_archived_between_pages() {
+async fn work_outcome_continuation_reports_archived_project_between_pages() {
     let root = tempfile::tempdir().unwrap();
     let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(115_000));
     let (target, _worker, lead, lead_task) = setup(root.path(), &result).await;
@@ -230,7 +230,7 @@ async fn task_result_continuation_rejects_project_archived_between_pages() {
     ));
     assert!(matches!(
         outcomes.get(1),
-        Some(ToolOutcome::Error { code, .. }) if code == "task_result_unavailable"
+        Some(ToolOutcome::Error { code, .. }) if code == "work_outcome_read_failed"
     ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -330,7 +330,7 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
 }
 
 #[tokio::test]
-async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
+async fn malformed_cursor_key_only_disables_paged_work_outcome_reads() {
     let root = tempfile::tempdir().unwrap();
     let (target, _worker, lead, lead_task) = setup(root.path(), &"x".repeat(20_000)).await;
     let database_path = fs::canonicalize(root.path()).unwrap().join("hull.sqlite");
@@ -357,7 +357,7 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     let [ToolOutcome::Error { code, message }] = outcomes.as_slice() else {
         panic!("expected a sanitized cursor-signing failure");
     };
-    assert_eq!(code, "task_result_unavailable");
+    assert_eq!(code, "work_outcome_read_failed");
     assert!(!message.contains("cursor-key"));
     assert!(!message.contains("not-a-valid-cursor-key"));
     assert_eq!(fs::read(&key_path).unwrap(), b"not-a-valid-cursor-key");

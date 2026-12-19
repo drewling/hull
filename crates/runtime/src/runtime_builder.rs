@@ -80,24 +80,6 @@ pub(super) struct RuntimeInner {
     pub(super) shell_tasks: Arc<shell::ShellTasks>,
 }
 
-fn ensure_project_tool_names_do_not_collide(
-    tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
-) -> Result<(), RuntimeError> {
-    if tool_map.iter().any(|((project, name), host)| {
-        project.is_none()
-            && tool_map.iter().any(|((scope, other), scoped)| {
-                scope.is_some()
-                    && name == other
-                    && !(name == "skill"
-                        && host.skill_user_root.is_some()
-                        && scoped.skill_user_root.is_some())
-            })
-    }) {
-        return Err(RuntimeError::InvalidToolRegistration);
-    }
-    Ok(())
-}
-
 impl Runtime {
     /// Opens local data without initializing providers, MCP servers or tools.
     /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
@@ -446,7 +428,6 @@ impl Runtime {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
         }
-        ensure_project_tool_names_do_not_collide(&tool_map)?;
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 hull_seat,
