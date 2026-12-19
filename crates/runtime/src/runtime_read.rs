@@ -427,15 +427,6 @@ impl Runtime {
             .await
     }
 
-    /// Whether saved seats used limits that this version no longer enforces.
-    ///
-    /// # Errors
-    /// Returns an error if the saved seats cannot be read.
-    pub async fn has_legacy_turn_limits(&self) -> Result<bool, RuntimeError> {
-        self.store_call(|store| store.has_legacy_turn_limits())
-            .await
-    }
-
     /// File name an older database was moved to when Hull started with empty data.
     ///
     /// # Errors

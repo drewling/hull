@@ -51,7 +51,6 @@ pub struct RuntimeHost {
     selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
     data_reset: Option<String>,
-    legacy_turn_limits: bool,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     driver: Option<thread::JoinHandle<()>>,
     shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
@@ -63,7 +62,6 @@ struct InitializedRuntime {
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
     data_reset: Option<String>,
-    legacy_turn_limits: bool,
     user_root: Option<PathBuf>,
     shell_environment: hull_runtime::ShellEnvironment,
 }
@@ -114,7 +112,6 @@ impl RuntimeHost {
                     route_settings,
                     selected_project,
                     data_reset,
-                    legacy_turn_limits,
                     user_root,
                     shell_environment,
                 } = match initialize_runtime(
@@ -161,7 +158,7 @@ impl RuntimeHost {
                 });
                 eprintln!("hull: publishing runtime host");
                 if ready_tx
-                    .send(Ok((data, selected_project, data_reset, legacy_turn_limits)))
+                    .send(Ok((data, selected_project, data_reset)))
                     .is_err()
                 {
                     tokio.block_on(async {
@@ -180,7 +177,7 @@ impl RuntimeHost {
                 });
             })
             .map_err(|_| HostStartupIssue::DriverStart)?;
-        let (data, selected_project, data_reset, legacy_turn_limits) = ready_rx
+        let (data, selected_project, data_reset) = ready_rx
             .recv()
             .map_err(|_| HostStartupIssue::DriverStopped)??;
         Ok(Self {
@@ -188,7 +185,6 @@ impl RuntimeHost {
             selected_project,
             root: host_root,
             data_reset,
-            legacy_turn_limits,
             stop: Mutex::new(Some(stop_tx)),
             driver: Some(driver),
             shutdown_complete: Mutex::new(Some(shutdown_complete_rx)),
@@ -197,10 +193,6 @@ impl RuntimeHost {
 
     pub(crate) fn data_reset(&self) -> Option<&str> {
         self.data_reset.as_deref()
-    }
-
-    pub(crate) fn has_legacy_turn_limits(&self) -> bool {
-        self.legacy_turn_limits
     }
 
     pub fn data(&self) -> RuntimeHostData {
@@ -371,12 +363,6 @@ fn initialize_runtime(
     eprintln!("hull: host runtime opened; restoring project context");
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
-    let legacy_turn_limits = tokio
-        .block_on(runtime.has_legacy_turn_limits())
-        .map_err(|_| HostStartupError {
-            issue: HostStartupIssue::StoreOpen,
-            backup: opened.data_reset.clone(),
-        })?;
     let selected_project = load_saved_project_id(root).and_then(|project| {
         tokio
             .block_on(runtime.project_roster(project, 1))
@@ -408,7 +394,6 @@ fn initialize_runtime(
         route_settings,
         selected_project,
         data_reset: opened.data_reset,
-        legacy_turn_limits,
         user_root,
         shell_environment: terminal_environment,
     })

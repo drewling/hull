@@ -35,16 +35,12 @@ struct Request {
     /// The prompt for `hull -p`, already joined with stdin by the client.
     #[serde(default)]
     prompt: Option<String>,
-    #[serde(default)]
-    early_warning: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Response {
     ok: Option<Value>,
     error: Option<String>,
-    #[serde(default)]
-    warning: Option<String>,
 }
 
 fn socket_path(data_dir: &Path) -> PathBuf {
@@ -102,33 +98,24 @@ async fn request_in_app(
         args: args.to_vec(),
         cwd,
         prompt,
-        early_warning: true,
     })
     .map_err(|error| super::json_error(&error))?;
     request.push(b'\n');
     let (read, mut write) = stream.into_split();
     let io_error = |error: std::io::Error| CliError(format!("talk to the Hull app: {error}"));
     write.write_all(&request).await.map_err(io_error)?;
-    // Keep the write side open until any upgrade warning has been shown.
-    let mut reader = BufReader::new(read);
+    // A prompting client keeps its side open so the app can see it give up (Ctrl-C).
+    // Every other request half-closes, and the app finishes it whether or not the client stays.
+    if !prompts(args) {
+        write.shutdown().await.map_err(io_error)?;
+    }
     let mut line = String::new();
-    reader.read_line(&mut line).await.map_err(io_error)?;
-    let mut response: Response = serde_json::from_str(&line)
+    BufReader::new(read)
+        .read_line(&mut line)
+        .await
+        .map_err(io_error)?;
+    let response: Response = serde_json::from_str(&line)
         .map_err(|_| CliError("the Hull app closed the connection without answering".into()))?;
-    if response.ok.is_none()
-        && response.error.is_none()
-        && let Some(warning) = response.warning.take()
-    {
-        eprintln!("{warning}");
-        write.write_all(b"\n").await.map_err(io_error)?;
-        line.clear();
-        reader.read_line(&mut line).await.map_err(io_error)?;
-        response = serde_json::from_str(&line)
-            .map_err(|_| CliError("the Hull app closed the connection without answering".into()))?;
-    }
-    if let Some(warning) = response.warning {
-        eprintln!("{warning}");
-    }
     match (response.ok, response.error) {
         (Some(value), None) => Ok(Some(value)),
         (_, error) => {
@@ -210,28 +197,6 @@ async fn handle(
             let _ = result?;
         }
     }
-    let warning = runtime
-        .has_legacy_turn_limits()
-        .await
-        .map_err(std::io::Error::other)?
-        .then_some(hull_runtime::LEGACY_TURN_LIMIT_WARNING);
-    let early_warning =
-        serde_json::from_str::<Request>(&line).is_ok_and(|request| request.early_warning);
-    if let Some(warning) = warning.filter(|_| early_warning) {
-        write
-            .write_all(json!({"warning": warning}).to_string().as_bytes())
-            .await?;
-        write.write_all(b"\n").await?;
-        let mut acknowledged = String::new();
-        tokio::select! {
-            () = cancellation.cancelled() => return Err(std::io::Error::new(ErrorKind::ConnectionAborted, "CLI server is shutting down")),
-            result = reader.read_line(&mut acknowledged) => {
-                if result? == 0 {
-                    return Err(std::io::Error::new(ErrorKind::ConnectionAborted, "CLI disconnected before receiving warning"));
-                }
-            }
-        }
-    }
     let read = reader.into_inner().into_inner();
     let response = respond(
         &line,
@@ -244,10 +209,8 @@ async fn handle(
     .await;
 
     let response = match response {
-        Ok(value) => json!({ "ok": value, "warning": warning.filter(|_| !early_warning) }),
-        Err(error) => {
-            json!({ "error": error.to_string(), "warning": warning.filter(|_| !early_warning) })
-        }
+        Ok(value) => json!({ "ok": value }),
+        Err(error) => json!({ "error": error.to_string() }),
     };
     tokio::select! {
         () = cancellation.cancelled() => Err(std::io::Error::new(
@@ -260,6 +223,13 @@ async fn handle(
             write.shutdown().await
         } => result,
     }
+}
+
+fn prompts(args: &[String]) -> bool {
+    matches!(
+        parse_args(args).map(|parsed| parsed.command),
+        Ok(CliCommand::Pipe { .. })
+    )
 }
 
 async fn respond(

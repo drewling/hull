@@ -4,12 +4,14 @@ mod task_result;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, AttemptId, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionState, DecisionUrgency, ProjectId, RunId, RunState, Scope, SeatId, TaskId, Timestamp,
-    WakeId,
+    Actor, AttemptId, BlockedWorkContext, CommandId, DecisionId, DecisionInboxFilter,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency, MissionId, ProjectId,
+    RunId, RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
-use hull_store::{CreateDecisionForRunInput, CreateTaskWithInput, Store, StoreError};
+use hull_store::{
+    CreateDecisionForRunInput, CreateTaskWithInput, StopRunWithDecisionInput, Store, StoreError,
+};
 use tempfile::TempDir;
 
 use super::open_store;
@@ -221,6 +223,122 @@ fn failed_task_input_creation_does_not_replace_existing_task_input() {
             .is_err()
     );
     assert_eq!(store.task_input(project, task).unwrap(), None);
+}
+
+fn max_turns_stop_input(
+    project: ProjectId,
+    owner: SeatId,
+    run: RunId,
+    attempt: AttemptId,
+) -> StopRunWithDecisionInput {
+    let now = Timestamp::now();
+    StopRunWithDecisionInput {
+        run,
+        attempt,
+        owner,
+        decision: DecisionRequest {
+            id: DecisionId::new(),
+            revision: DecisionRevision::FIRST,
+            scope: hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap()),
+            created_at: now,
+            origin: DecisionOrigin {
+                task: None,
+                requester: owner,
+            },
+            state: DecisionState::Open,
+            urgency: DecisionUrgency::Urgent,
+            blocked: BlockedWorkContext {
+                items: Vec::new(),
+                summary: String::new(),
+            },
+            question_kind: DecisionQuestionKind::Choose,
+            question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.".to_owned(),
+            response_options: vec![DecisionOption {
+                id: DecisionOptionId::new(),
+                response: DecisionResponseKind::Choose,
+                label: "I reviewed this stop".to_owned(),
+                constraints: Vec::new(),
+            }],
+            evidence: Vec::new(),
+            proposal: None,
+            review_links: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt) = start_attempt(&store, project, owner);
+    let input = max_turns_stop_input(project, owner, run, attempt);
+
+    let mut mismatched_scope = input.clone();
+    mismatched_scope.decision.scope = hull_core::DecisionScope::Project(
+        Scope::new(project, Some(MissionId::new()), None).unwrap(),
+    );
+    assert!(matches!(
+        store.stop_run_with_decision(mismatched_scope),
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
+    ));
+
+    let connection = reject_decision_activity(&directory);
+    assert!(matches!(
+        store.stop_run_with_decision(input.clone()),
+        Err(StoreError::Persistence(
+            hull_store::PersistenceError::Sqlite(_)
+        ))
+    ));
+    assert_eq!(
+        store.run_record(Some(project), run).unwrap().unwrap().state,
+        RunState::Running
+    );
+    assert!(matches!(
+        store.get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            input.decision.id
+        ),
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
+    ));
+    connection
+        .execute_batch("DROP TRIGGER reject_decision_activity")
+        .unwrap();
+    store.stop_run_with_decision(input.clone()).unwrap();
+
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
+    assert_eq!(record.state, RunState::Interrupted);
+    assert_eq!(record.attempt, attempt);
+    let inbox = store
+        .decision_inbox_page(
+            &[project],
+            false,
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    assert_eq!(inbox.decisions[0].request.id, input.decision.id);
+    assert!(matches!(
+        store.stop_run_with_decision(input),
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::AlreadyExists
+        ))
+    ));
+    assert_eq!(
+        store
+            .run_record(Some(project), run)
+            .unwrap()
+            .unwrap()
+            .attempt,
+        attempt
+    );
 }
 
 fn reject_decision_activity(directory: &TempDir) -> rusqlite::Connection {

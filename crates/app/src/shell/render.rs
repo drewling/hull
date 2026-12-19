@@ -89,7 +89,6 @@ impl Render for AppShell {
                 window.push_toast(
                     Notice::default()
                         .id::<DataResetToast>()
-                        .sticky()
                         .message(message)
                         .action(move |_, cx| {
                             crate::components::action_button(

@@ -1,0 +1,71 @@
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CallKind {
+    ToolEnabled,
+    Landing,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct TurnLoop {
+    limit: Option<usize>,
+    completed_tool_rounds: usize,
+    landing_started: bool,
+}
+
+impl TurnLoop {
+    pub(super) const fn new(limit: Option<usize>) -> Self {
+        Self {
+            limit,
+            completed_tool_rounds: 0,
+            landing_started: false,
+        }
+    }
+
+    pub(super) fn next_call(&mut self) -> CallKind {
+        if self
+            .limit
+            .is_none_or(|limit| self.completed_tool_rounds < limit)
+        {
+            CallKind::ToolEnabled
+        } else if !self.landing_started {
+            self.landing_started = true;
+            CallKind::Landing
+        } else {
+            CallKind::Stop
+        }
+    }
+
+    pub(super) fn record_tool_round(&mut self) {
+        self.completed_tool_rounds = self.completed_tool_rounds.saturating_add(1);
+    }
+
+    pub(super) fn can_reserve_continuation_round(&self) -> bool {
+        self.limit
+            .is_none_or(|limit| self.completed_tool_rounds.saturating_add(1) < limit)
+    }
+
+    pub(super) fn current_tool_round(&self) -> u64 {
+        u64::try_from(self.completed_tool_rounds)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CallKind, TurnLoop};
+
+    #[test]
+    fn explicit_seat_limit_controls_rounds_without_counting_the_landing_call() {
+        let limit = Some(2);
+        let mut loop_state = TurnLoop::new(limit);
+        assert_eq!(loop_state.current_tool_round(), 1);
+        for _ in 0..2 {
+            assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
+            loop_state.record_tool_round();
+        }
+        assert_eq!(loop_state.current_tool_round(), 3);
+        assert_eq!(loop_state.next_call(), CallKind::Landing);
+        assert_eq!(loop_state.next_call(), CallKind::Stop);
+    }
+}

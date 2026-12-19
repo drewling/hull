@@ -1,6 +1,9 @@
-use super::AnswerDecisionInput;
+use super::{AnswerDecisionInput, insert_snapshot};
 use crate::{Store, StoreError};
-use hull_core::{Actor, AnswerOrigin, DecisionScope, DecisionSource, DecisionState};
+use hull_core::{
+    Actor, AnswerOrigin, DecisionQuestionKind, DecisionRevision, DecisionScope, DecisionSnapshot,
+    DecisionSource, DecisionState, RunState, Scope,
+};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
 #[derive(Clone, Copy)]
@@ -10,6 +13,91 @@ enum AutomaticAnswerTarget {
 }
 
 impl Store {
+    /// Atomically interrupts an active generation, records its typed stop reason, and creates the
+    /// corresponding user-routed inbox decision.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale ownership, invalid decision data,
+    /// or persistence failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Stopping a run and recording its user-routed decision form one immediate transaction."
+    )]
+    pub fn stop_run_with_decision(
+        &self,
+        input: super::StopRunWithDecisionInput,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let run = crate::load_run(&transaction, input.run)?;
+            let context = &run.context;
+            let project = context
+                .project()
+                .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))?;
+            let request = &input.decision;
+            if request.state != DecisionState::Open
+                || request.revision != DecisionRevision::FIRST
+                || request.question_kind != DecisionQuestionKind::Choose
+                || request.origin.task.is_some()
+                || request.origin.requester != input.owner
+                || request.scope.project() != Some(project)
+                || !request.blocked.items.is_empty()
+                || request
+                    .response_options
+                    .iter()
+                    .any(|option| option.response != hull_core::DecisionResponseKind::Choose)
+            {
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
+            }
+            let decision_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1)",
+                [request.id.to_string()],
+                |row| row.get(0),
+            )?;
+            if decision_exists {
+                return Err(StoreError::Decision(
+                    crate::DecisionErrorKind::AlreadyExists,
+                ));
+            }
+            request
+                .validate()
+                .map_err(|_| StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
+            crate::validate_seat_membership(&transaction, project, input.owner)?;
+            crate::runs::validate_live_run(&transaction, &run, input.owner)?;
+            if run.attempt != input.attempt {
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
+            }
+
+            if request.scope != DecisionScope::Project(Scope::of_project(project)) {
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
+            }
+            crate::validate_scope_parents(&transaction, &Scope::of_project(project))?;
+
+            crate::runs::end_run(&transaction, context, RunState::Interrupted, None)?;
+            let snapshot = DecisionSnapshot {
+                request: input.decision,
+                blocker_pin: None,
+                source: Some(DecisionSource::Run {
+                    run: input.run,
+                    attempt: input.attempt,
+                }),
+                away_triage: None,
+                ambiguous_triage_messages: Vec::new(),
+            };
+            insert_snapshot(&transaction, &snapshot)?;
+            super::append_decision_activity(
+                &transaction,
+                &snapshot,
+                Actor::Seat(input.owner),
+                super::DecisionActivity::Opened,
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Records a decision answer and, for `ResolveBlock`, atomically unblocks and queues one wake intent.
     ///
     /// # Errors

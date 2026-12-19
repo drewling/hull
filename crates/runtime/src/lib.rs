@@ -26,6 +26,7 @@ pub mod host_config;
 mod hull_instructions;
 pub use hull_instructions::HullInstructions;
 mod file_claims;
+mod loop_stop;
 mod manual_compaction;
 mod message_helpers;
 mod portable_instruction_update;
@@ -121,6 +122,7 @@ mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 pub use transcript_artifacts::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
+mod turn_loop;
 pub mod update;
 mod user_profile;
 mod web_fetch;
@@ -229,8 +231,8 @@ use active_run::{ActiveRun, ActiveRunGuard};
 use hull_core::Scope;
 use hull_core::{
     Actor, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId, ProjectId, Role,
-    RunContext, RunId, RunState, SeatId, TaskId, Timestamp, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, WakeId,
+    RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, WakeId,
 };
 use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
@@ -503,7 +505,3 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests;
-
-/// Warning shown when an older version saved seat limits that are no longer enforced.
-pub const LEGACY_TURN_LIMIT_WARNING: &str =
-    "Saved seat turn limits no longer apply. Review automations that relied on them.";

@@ -331,6 +331,9 @@ fn generation_cli_error(error: hull_runtime::RuntimeError, task: TaskId, seat: S
         ) => CliError(format!(
             "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, then resubmit the message with `seat {seat} send`."
         )),
+        hull_runtime::RuntimeError::ToolRoundLimit => CliError(format!(
+            "task {task} was stopped at the configured unattended turn limit after its tools-off landing call. Review the saved run transcript and the decision in `hull inbox`, then provide guidance in a new turn for seat {seat}; do not resubmit the original request."
+        )),
         error => CliError(format!(
             "task {task} was created with the full request saved, but execution failed: {error}"
         )),

@@ -1,7 +1,8 @@
 use super::{
     ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role, RunState, Runtime,
-    RuntimeError, ToolOutcome, ToolResult, context_compaction, generation_activation,
-    generation_finalization, generation_payload, hook_runtime, hooks, prompt_context,
+    RuntimeError, SeatTurnLimit, ToolOutcome, ToolResult, context_compaction,
+    generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
+    loop_stop, prompt_context, turn_loop,
 };
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
@@ -82,6 +83,7 @@ impl Runtime {
         let run = context.run;
         let owner = context.owner;
         let task = context.task();
+        let mut max_turns_stop_requested = false;
         {
             let project = context.project();
             let mut final_text = String::new();
@@ -91,6 +93,7 @@ impl Runtime {
             let mut claimed_updates = Vec::new();
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
+            let mut retry_call_kind = None;
             let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
             let mut last_context_tokens: Option<u64> = None;
@@ -106,8 +109,11 @@ impl Runtime {
                 }
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
-                let mut completed_tool_rounds = 0_u64;
-                let mut completed_auto_skill = false;
+                let turn_limit = self.store_call(move |store| store.seat_turn_limit(owner)).await?;
+                let mut turn_loop = turn_loop::TurnLoop::new(match turn_limit {
+                    Some(SeatTurnLimit::Limited(limit)) => Some(limit),
+                    Some(SeatTurnLimit::Unlimited) | None => None,
+                });
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
                 let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
@@ -146,8 +152,8 @@ impl Runtime {
                     }
                     _ => None,
                 };
-                if let Some(call) = skill_call {
-                    if tool_turn::run(
+                if let Some(call) = skill_call
+                    && tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
                             text: String::new(),
@@ -175,10 +181,9 @@ impl Runtime {
                             delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
-                    ).await? {
-                        return Ok(());
-                    }
-                    completed_auto_skill = true;
+                    ).await?
+                {
+                    return Ok(());
                 }
                 let mut finishing = false;
                 'generation_turns: loop {
@@ -226,6 +231,7 @@ impl Runtime {
                         current_transcript_ids.insert(draft.id());
                         compaction_history.push(draft);
                         final_reasoning.clear();
+                        turn_loop.record_tool_round();
                         finishing = false;
                     }
                     if !incoming.is_empty() || !steered.is_empty() {
@@ -244,9 +250,21 @@ impl Runtime {
                         model: &route.model,
                     };
                     let final_landing_turn = std::mem::take(&mut final_landing);
+                    let call_kind = if final_landing_turn {
+                        turn_loop::CallKind::Landing
+                    } else {
+                        retry_call_kind
+                            .take()
+                            .or_else(|| context_recovery.as_ref().filter(|recovery| !recovery.compacted).map(|recovery| recovery.call_kind))
+                            .unwrap_or_else(|| turn_loop.next_call())
+                    };
+                    if call_kind == turn_loop::CallKind::Stop {
+                        provider_error = Some(RuntimeError::ToolRoundLimit);
+                        break;
+                    }
                     // The reminder is optional context: read the plan once, then again only after a
                     // save; a failed read drops the reminder rather than ending unrelated work.
-                    if !final_landing_turn
+                    if call_kind == turn_loop::CallKind::ToolEnabled
                         && !cancellation.is_cancelled()
                         && plan_watch.take_stale()
                     {
@@ -269,7 +287,7 @@ impl Runtime {
                         prepared =
                             setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
                     }
-                    let call_tools = if final_landing_turn {
+                    let call_tools = if call_kind == turn_loop::CallKind::Landing {
                         std::sync::Arc::default()
                     } else {
                         prepared.schemas.clone()
@@ -301,7 +319,7 @@ impl Runtime {
                     conversation = full_projection;
                     last_anchor = conversation.last().map(hull_core::Message::id);
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                        self, conversation.clone(), !final_landing_turn, true,
+                        self, conversation.clone(), call_kind != turn_loop::CallKind::Landing, true,
                     ).await?;
                     images = self
                         .load_request_attachments(
@@ -434,7 +452,7 @@ impl Runtime {
                                 stop_continuation.as_ref(),
                             );
                             let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                                self, compacted.clone(), !final_landing_turn, true,
+                                self, compacted.clone(), call_kind != turn_loop::CallKind::Landing, true,
                             ).await?;
                             images = self
                                 .load_request_attachments(
@@ -513,6 +531,7 @@ impl Runtime {
                             adapter: &provider.adapter,
                             request: outbound_request,
                             cancellation: &cancellation,
+                            call_kind,
                             usage_source,
                         },
                         model_call::ProviderCallState {
@@ -550,6 +569,7 @@ impl Runtime {
                                             }
                                             () = tokio::time::sleep(delay) => {
                                                 self.inner.tool_activity.set_retry(run, None);
+                                                retry_call_kind = Some(call_kind);
                                                 final_landing = final_landing_turn;
                                                 continue 'generation_turns;
                                             }
@@ -572,6 +592,7 @@ impl Runtime {
                                         // The next provider gets the originals, not copies made for this one.
                                         images.clear();
                                         context_recovery = None;
+                                        retry_call_kind = Some(call_kind);
                                         last_context_tokens = None;
                                         final_landing = final_landing_turn;
                                         continue 'generation_turns;
@@ -581,8 +602,8 @@ impl Runtime {
                             }
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
-                            if !final_landing_turn
-                                && (completed_auto_skill || completed_tool_rounds > 0)
+                            if call_kind == turn_loop::CallKind::ToolEnabled
+                                && turn_loop.current_tool_round() > 1
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
@@ -605,10 +626,11 @@ impl Runtime {
                         turn.text = answer;
                     }
                     // A blank close that would fail the work gets one chance to answer whoever is waiting.
-                    if !final_landing_turn
+                    if call_kind == turn_loop::CallKind::ToolEnabled
                         && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
                         && !answer_requested
                         && !cancellation.is_cancelled()
+                        && turn_loop.can_reserve_continuation_round()
                         && let (Some(project), Some(task)) = (project, task)
                         && let Some(request) = generation_finalization::missing_answer(
                             self, project, task, run, attempt, owner,
@@ -619,13 +641,15 @@ impl Runtime {
                         self.persist_transcript(run, attempt, note.clone()).await?;
                         current_transcript_ids.insert(note.id());
                         compaction_history.push(note);
+                        turn_loop.record_tool_round();
                         continue 'generation_turns;
                     }
-                    if final_landing_turn || turn.tool_calls.is_empty() {
+                    if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
                         match response::run(
                             self,
                             response::ProviderResponseInput {
                                 turn,
+                                call_kind,
                                 final_landing_turn,
                                 attempt,
                                 context: &context,
@@ -635,8 +659,10 @@ impl Runtime {
                                 conversation: &conversation,
                                 final_text: &mut final_text,
                                 final_reasoning: &mut final_reasoning,
+                                max_turns_stop_requested: &mut max_turns_stop_requested,
                                 provider_error: &mut provider_error,
                                 stop_continuation: &mut stop_continuation,
+                                turn_loop: &mut turn_loop,
                             },
                         )
                         .await?
@@ -645,7 +671,7 @@ impl Runtime {
                                 continue 'generation_turns;
                             }
                             response::ProviderResponseAction::Stop => {
-                                if final_landing_turn {
+                                if call_kind != turn_loop::CallKind::ToolEnabled || !turn_loop.can_reserve_continuation_round() {
                                     break;
                                 }
                                 finishing = true;
@@ -667,7 +693,7 @@ impl Runtime {
                             reasoning,
                             tool_calls,
                             unrequested_tool_calls,
-                            tool_round: completed_tool_rounds.saturating_add(1),
+                            tool_round: turn_loop.current_tool_round(),
                             attempt,
                             context: &context,
                             provider_adapter: &provider.adapter,
@@ -693,7 +719,7 @@ impl Runtime {
                     if should_stop_generation {
                         break 'generation_turns;
                     }
-                    completed_tool_rounds = completed_tool_rounds.saturating_add(1);
+                    turn_loop.record_tool_round();
                 }
                 Ok(())
             }.await;
@@ -745,10 +771,12 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_evidence = None;
-            // Failed runs publish only prompt-blocked notices; blank answers require completion.
+            // A failed run publishes no partial answer, except the notice for a blocked prompt and
+            // the closing summary of a run stopped at its turn limit; a blank answer is saved only for a run that completed.
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
             if (completed && !was_cancelled && !yielding_for_reply)
-                || (!final_text.is_empty() && (was_cancelled || prompt_blocked))
+                || (!final_text.is_empty()
+                    && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
@@ -763,6 +791,7 @@ impl Runtime {
             if completed
                 && finalization_error.is_none()
                 && !was_cancelled
+                && !max_turns_stop_requested
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
@@ -806,9 +835,41 @@ impl Runtime {
 
             // A cancellation may arrive while the last assistant message or evidence is saved.
             let was_cancelled = was_cancelled || cancellation.is_cancelled();
-            let mut terminal_state;
+            let mut terminal_state = None;
             let mut joined_tasks = Vec::new();
+            if max_turns_stop_requested
+                && !awaiting_user_answer
+                && !was_cancelled
+                && let Some(scope) = scope
             {
+                let stop = loop_stop::max_turns(scope, run, attempt, owner);
+                let decision = stop.decision.id;
+                let changes = self.inner.changes.clone();
+                match self
+                    .store_call(move |store| {
+                        store.stop_run_with_decision(stop)?;
+                        drop(changes.send(crate::RuntimeChange::Data {
+                            project,
+                            decision: Some(decision),
+                        }));
+                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                            project,
+                            owner,
+                            run,
+                            state: None,
+                        })));
+                        Ok(())
+                    })
+                    .await
+                {
+                    Ok(()) => {
+                        terminal_state = Some(RunState::Interrupted);
+                    }
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
+                    }
+                }
+            } else {
                 let mut state = if was_cancelled {
                     RunState::Cancelled
                 } else if completed && finalization_error.is_none() {

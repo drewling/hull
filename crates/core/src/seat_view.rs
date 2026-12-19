@@ -1,6 +1,12 @@
 use crate::{Message, MessageId, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals};
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SeatTurnLimit {
+    Limited(usize),
+    Unlimited,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewError {

@@ -6,7 +6,6 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- Seats can continue productive tool work without an artificial turn limit. Hull warns if saved automations used a limit in an older version.
 - Starting a fresh task no longer loads the seat’s old conversation.
 
 ### Fixed

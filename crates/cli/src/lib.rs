@@ -1,9 +1,9 @@
 //! Headless command surface over the public Runtime facade.
 
-use hull_core::ProjectSeatCursor;
 use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId, Timestamp,
 };
+use hull_core::{ProjectSeatCursor, SeatTurnLimit};
 use hull_runtime::ProviderEffort;
 use hull_runtime::{ProviderRequestDefaults, auth::AuthProvider};
 use serde::Deserialize;
@@ -92,6 +92,10 @@ pub enum CliCommand {
         route: Option<String>,
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
+    },
+    SeatTurnLimit {
+        seat: String,
+        limit: Option<SeatTurnLimit>,
     },
     Projects {
         offset: usize,
@@ -231,6 +235,9 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+        CliCommand::SeatTurnLimit { seat, limit } => {
+            set_seat_turn_limit(runtime, project?, seat, *limit).await
+        }
         CliCommand::Projects { offset } => {
             let page = runtime.list_projects(*offset, PROJECT_LIST_LIMIT).await?;
             serde_json::to_value(page).map_err(|error| json_error(&error))
@@ -308,6 +315,43 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "running_seats": running_seats,
         "due_wakes": wakes.len(),
     }))
+}
+
+async fn set_seat_turn_limit(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: &str,
+    limit: Option<SeatTurnLimit>,
+) -> Result<Value, CliError> {
+    let seat = parse_id::<SeatId>(seat, "seat")?;
+    runtime
+        .project_seat(project, seat)
+        .await
+        .map_err(project_seat_cli_error)?;
+    if let Some(limit) = limit {
+        runtime.set_seat_turn_limit(seat, limit).await?;
+    } else {
+        runtime.clear_seat_turn_limit(seat).await?;
+    }
+    let effective = runtime.seat_turn_limit(seat).await?;
+    let setting = match effective {
+        Some(SeatTurnLimit::Limited(rounds)) => json!({ "mode": "limited", "rounds": rounds }),
+        Some(SeatTurnLimit::Unlimited) => json!({ "mode": "unlimited" }),
+        None => json!({ "mode": "default" }),
+    };
+    Ok(json!({ "seat": seat, "turn_limit": setting }))
+}
+
+fn project_seat_cli_error(error: hull_runtime::RuntimeError) -> CliError {
+    match error {
+        error
+            if error.store_error_kind()
+                == Some(hull_runtime::RuntimeStoreErrorKind::SeatNotFound) =>
+        {
+            CliError("seat was not found in this project".into())
+        }
+        error => error.into(),
+    }
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T, CliError> {

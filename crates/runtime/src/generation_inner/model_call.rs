@@ -10,6 +10,7 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) adapter: &'a Arc<dyn Provider>,
     pub(super) request: hull_providers::ProviderRequest,
     pub(super) cancellation: &'a CancellationToken,
+    pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) usage_source: ResponseSource<'a>,
 }
 
@@ -21,6 +22,7 @@ pub(super) struct ProviderCallState<'a> {
 
 pub(super) struct ContextRecovery {
     pub(super) error: RuntimeError,
+    pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) compacted: bool,
 }
 
@@ -76,6 +78,7 @@ pub(super) async fn run(
                 }
                 *state.context_recovery = Some(ContextRecovery {
                     error,
+                    call_kind: input.call_kind,
                     compacted: false,
                 });
                 return ProviderCallOutcome::Retry;
