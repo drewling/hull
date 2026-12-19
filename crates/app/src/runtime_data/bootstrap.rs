@@ -325,7 +325,7 @@ impl RuntimeHostData {
         let environment = self
             .shell_environment
             .as_ref()
-            .ok_or("the login shell environment is unavailable")?;
+            .ok_or("your login shell could not start. Repair it, then quit and reopen Hull")?;
         Ok(environment
             .values()
             .iter()

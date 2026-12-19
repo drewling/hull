@@ -61,7 +61,7 @@ struct InitializedRuntime {
     route_settings: HostProviderRouteSettings,
     data_reset: Option<String>,
     user_root: Option<PathBuf>,
-    shell_environment: hull_runtime::ShellEnvironment,
+    shell_environment: Option<hull_runtime::ShellEnvironment>,
 }
 
 impl RuntimeHost {
@@ -133,7 +133,7 @@ impl RuntimeHost {
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
                     user_root,
-                    shell_environment: Some(shell_environment),
+                    shell_environment,
                     route_settings,
                     composer_attachments: ComposerAttachments::default(),
                 };
@@ -321,16 +321,17 @@ fn initialize_runtime(
             inherited_environment,
             cancellation,
         ))
-        .map_err(|_| {
-            eprintln!("hull: could not load login shell environment");
-            HostStartupIssue::LoginShellFailed
-        })?;
-    let user_root = shell_environment.user_root().map(Path::to_owned);
-    let terminal_environment = shell_environment.clone();
+        .map_err(|error| {
+            tracing::warn!(%error, "login shell environment is unavailable; shell-backed features need repair and retry");
+        })
+        .ok();
+    let user_root = shell_environment
+        .as_ref()
+        .and_then(|environment| environment.user_root().map(Path::to_owned));
     let open_host = || {
         eprintln!("hull: opening host runtime");
         tokio
-            .block_on(open_project_free_host_runtime(root, shell_environment))
+            .block_on(open_project_free_host_runtime(root, shell_environment.clone()))
             .map_err(|error| {
                 let error = host_runtime_startup_error(error);
                 tracing::error!(issue = ?error.issue, "host Runtime startup failed");
@@ -361,25 +362,54 @@ fn initialize_runtime(
             issue: HostStartupIssue::Scheduler,
             backup: opened.data_reset.clone(),
         })?;
-    eprintln!("hull: routine scheduler started; restoring pending projects");
-    tokio
-        .block_on(runtime.open_projects_with_pending_messages(root))
-        .map_err(|_| HostStartupError {
-            issue: HostStartupIssue::PendingMessages,
-            backup: opened.data_reset.clone(),
-        })?;
-    eprintln!("hull: pending projects restored");
+    eprintln!("hull: routine scheduler started; recovering pending projects");
+    let pending_runtime = runtime.clone();
+    let pending_root = root.to_owned();
+    tokio.spawn(async move {
+        if let Err(error) = pending_runtime
+            .open_projects_with_pending_messages(&pending_root)
+            .await
+        {
+            tracing::warn!(%error, "saved project messages could not be recovered");
+        }
+    });
     Ok(InitializedRuntime {
         runtime,
         project_contexts,
         route_settings,
         data_reset: opened.data_reset,
         user_root,
-        shell_environment: terminal_environment,
+        shell_environment,
     })
 }
 
 fn app_data_dir() -> Result<PathBuf, HostStartupError> {
     let home = std::env::var_os("HOME").ok_or(HostStartupIssue::HomeDirectoryUnavailable)?;
     Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_history_host_when_login_shell_is_unavailable() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("data");
+        let shell = directory.path().join("missing-shell");
+        let environment = vec![
+            ("HOME".into(), directory.path().as_os_str().to_owned()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ];
+        let mut host = RuntimeHost::start_at(
+            root,
+            shell,
+            environment,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .unwrap();
+
+        assert!(host.data().terminal_environment().is_err());
+        host.shutdown_and_join();
+    }
 }
