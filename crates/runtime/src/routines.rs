@@ -220,12 +220,10 @@ impl Runtime {
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         let project = input.definition.scope.project();
-        let definition = input.definition.clone();
         self.store_change(Some(project), None, move |store| {
             store.create_routine_for_seat(input, run, owner)
         })
-        .await?;
-        Ok(definition)
+        .await
     }
 
     /// Persists a new immutable routine revision. Tasks it already created keep their own

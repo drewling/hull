@@ -133,13 +133,12 @@ impl Store {
                     "this routine is already queued or running",
                 )));
             }
-            let now = Timestamp::now();
             persist_occurrence(
                 &transaction,
                 project,
                 &occurrence,
                 &command.to_string(),
-                now,
+                occurrence.created_at,
             )?;
 
             let title = routine_task_title(&definition.work.outcome);
