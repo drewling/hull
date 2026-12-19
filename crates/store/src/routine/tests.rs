@@ -37,7 +37,7 @@ fn fixture() -> Fixture {
         target: seat,
         work: hull_core::PinnedRoutineWork {
             outcome: "routine work completed".to_owned(),
-            done_condition: "completion is recorded".to_owned(),
+            done_condition: Some("completion is recorded".to_owned()),
             instruction: "Do the routine work".to_owned(),
         },
         recurrence: Recurrence::OneOff { at },

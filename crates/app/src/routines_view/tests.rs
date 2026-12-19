@@ -107,7 +107,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
                         target: seat,
                         work: PinnedRoutineWork {
                             outcome: "Daily review".into(),
-                            done_condition: "Done".into(),
+                            done_condition: Some("Done".into()),
                             instruction: "Review the work".into(),
                         },
                         recurrence: Recurrence::Daily {
@@ -201,7 +201,7 @@ fn one_off_next_label_distinguishes_a_scheduled_occurrence_from_an_expired_deadl
         target: SeatId::new(),
         work: PinnedRoutineWork {
             outcome: "One-time review".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             instruction: "Review".into(),
         },
         recurrence: hull_core::Recurrence::OneOff {

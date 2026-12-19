@@ -346,7 +346,7 @@ mod tests {
             target: crate::SeatId::new(),
             work: PinnedRoutineWork {
                 outcome: "summary ready".to_owned(),
-                done_condition: "summary exists".to_owned(),
+                done_condition: Some("summary exists".to_owned()),
                 instruction: "Summarize the week".to_owned(),
             },
             recurrence: Recurrence::Weekly {
@@ -398,7 +398,7 @@ mod tests {
             target: crate::SeatId::new(),
             work: PinnedRoutineWork {
                 outcome: "daily summary ready".to_owned(),
-                done_condition: "summary artifact exists".to_owned(),
+                done_condition: Some("summary artifact exists".to_owned()),
                 instruction: "Summarize the day".to_owned(),
             },
             recurrence: Recurrence::OneOff {

@@ -228,7 +228,7 @@ pub(super) async fn create_one_off(
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Release plan reviewed".into(),
-                    done_condition: "The plan has been checked".into(),
+                    done_condition: Some("The plan has been checked".into()),
                     instruction: "Inspect the release plan".into(),
                 },
                 recurrence: Recurrence::OneOff { at },
@@ -324,7 +324,7 @@ async fn admit_routine_task(
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: outcome.into(),
-                    done_condition: "The plan has been checked".into(),
+                    done_condition: Some("The plan has been checked".into()),
                     instruction: ORIGINAL_INSTRUCTION.into(),
                 },
                 recurrence: Recurrence::OneOff { at: now },
@@ -600,7 +600,7 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Daily report".into(),
-                    done_condition: "The report is written".into(),
+                    done_condition: Some("The report is written".into()),
                     instruction: "Write the daily report".into(),
                 },
                 recurrence: Recurrence::Daily {

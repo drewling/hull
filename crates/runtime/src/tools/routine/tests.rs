@@ -94,7 +94,7 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
         target,
         work: PinnedRoutineWork {
             outcome: "Review support tickets".into(),
-            done_condition: "The requested review is complete".into(),
+            done_condition: Some("The requested review is complete".into()),
             instruction: "Review the open support tickets".into(),
         },
         recurrence: Recurrence::Daily {

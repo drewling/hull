@@ -16,7 +16,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
         target: SeatId::new(),
         work: PinnedRoutineWork {
             outcome: "Review".into(),
-            done_condition: "Reviewed".into(),
+            done_condition: Some("Reviewed".into()),
             instruction: "Review the work".into(),
         },
         recurrence: Recurrence::Daily {

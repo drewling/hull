@@ -468,7 +468,7 @@ async fn create_due_routine(
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Local routine verified".into(),
-                    done_condition: "A terminal occurrence is recorded".into(),
+                    done_condition: Some("A terminal occurrence is recorded".into()),
                     instruction: instruction.into(),
                 },
                 recurrence: Recurrence::OneOff { at: scheduled_at },
@@ -725,7 +725,7 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
                 scope: Scope::of_project(project),
                 title: "Earlier work".into(),
                 outcome: "Finish earlier work".into(),
-                done_condition: "Earlier work is finished".into(),
+                done_condition: Some("Earlier work is finished".into()),
                 owner: chat_seat,
                 input: vec![hull_core::Message::from_text(
                     hull_core::Role::User,

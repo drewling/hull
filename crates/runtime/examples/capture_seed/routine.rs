@@ -127,7 +127,7 @@ fn definition(
         target,
         work: PinnedRoutineWork {
             outcome,
-            done_condition: "The checklist is reviewed".into(),
+            done_condition: Some("The checklist is reviewed".into()),
             instruction: "Review the release checklist.".into(),
         },
         recurrence: Recurrence::Daily {
