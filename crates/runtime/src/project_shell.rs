@@ -432,28 +432,25 @@ impl Runtime {
         let shutdown = self.inner.shutdown.clone();
         drop(tokio::spawn(async move {
             let _operation = operation;
+            let mut pending = task_ids;
             let mut delay = std::time::Duration::from_secs(1);
-            for _ in 0..5 {
+            loop {
                 tokio::select! {
                     () = shutdown.cancelled() => return,
                     () = tokio::time::sleep(delay) => {},
                 }
                 let delivery = runtime
-                    .deliver_shell_completions(project, owner, None, Some(&task_ids))
+                    .deliver_shell_completions(project, owner, None, Some(&pending))
                     .await;
                 if delivery.saved {
                     runtime.start_shell_completion_scheduler();
-                    return;
                 }
                 if delivery.retry.is_empty() {
                     return;
                 }
+                pending = delivery.retry;
                 delay = (delay * 2).min(std::time::Duration::from_secs(60));
             }
-            tracing::error!(
-                ?task_ids,
-                "shell completion wake could not be made durable after retries"
-            );
         }));
     }
 
