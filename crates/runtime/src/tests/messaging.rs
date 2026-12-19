@@ -2848,6 +2848,26 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
         })
         .await
         .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let drained = runtime
+                    .store_call(move |store| {
+                        Ok::<_, hull_store::StoreError>(
+                            store.unanswered_requests()?.is_empty()
+                                && store.pending_messages(None)?.is_empty()
+                                && store.pending_messages(Some(ids.project))?.is_empty(),
+                        )
+                    })
+                    .await
+                    .unwrap();
+                if drained {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("both task turns should finish before shutdown");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert_eq!(
             provider.request_count(),
