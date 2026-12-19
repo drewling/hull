@@ -51,6 +51,34 @@ impl Store {
         };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut active_tasks = Vec::new();
+            for shell_task in shell_tasks {
+                let active = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL)",
+                    [shell_task],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if active {
+                    active_tasks.push(shell_task);
+                }
+            }
+            if active_tasks.is_empty() {
+                transaction.commit()?;
+                return Ok(());
+            }
+            let mut continuation: serde_json::Value = serde_json::from_str(continuation_context)?;
+            if let Some(results) = continuation
+                .get_mut("results")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                results.retain(|result| {
+                    result
+                        .get("task_id")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|id| active_tasks.iter().any(|task| *task == id))
+                });
+            }
+            let continuation_context = serde_json::to_string(&continuation)?;
             // Workers persist as they exit, including while their source run is still active.
             // Keep one continuation per source run so those early writes retain the old
             // one-message batching behavior when the run eventually releases its seat.
@@ -67,7 +95,7 @@ impl Store {
                 .optional()?;
             if let Some((wake, previous)) = existing {
                 let mut previous: serde_json::Value = serde_json::from_str(&previous)?;
-                let next: serde_json::Value = serde_json::from_str(continuation_context)?;
+                let next: serde_json::Value = serde_json::from_str(&continuation_context)?;
                 if let (Some(previous), Some(next)) = (
                     previous.get_mut("results").and_then(serde_json::Value::as_array_mut),
                     next.get("results").and_then(serde_json::Value::as_array),
@@ -78,9 +106,16 @@ impl Store {
                     "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL WHERE id=?1",
                     params![wake, serde_json::to_string(&previous)?],
                 )?;
+                transaction.execute(
+                    "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+                     WHERE project_id IS ?1 AND target_seat=?2 AND source_run_id=?3 AND id!=?4
+                       AND state='pending' AND stop_reason IS NULL AND shell_task_id IS NOT NULL",
+                    params![project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), wake],
+                )?;
                 transaction.commit()?;
                 return Ok(());
             }
+            let primary = active_tasks[0];
             transaction.execute(
                 "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
@@ -88,7 +123,7 @@ impl Store {
                  WHERE wake_intents.state='pending' AND wake_intents.stop_reason IS NULL",
                 params![WakeId::new().to_string(), project.map(|id| id.to_string()), task.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), continuation_context, primary],
             )?;
-            for sibling in &shell_tasks[1..] {
+            for sibling in &active_tasks[1..] {
                 transaction.execute(
                     "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
                      WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
@@ -276,6 +311,46 @@ pub(crate) fn stop_shell_completion_wake(
     transaction: &rusqlite::Transaction<'_>,
     shell_task: Option<&str>,
 ) -> Result<(), StoreError> {
+    if let Some(shell_task) = shell_task {
+        let pattern = format!("%{shell_task}%");
+        let aggregate = transaction
+            .query_row(
+                "SELECT id,continuation_context FROM wake_intents
+                 WHERE state='pending' AND stop_reason IS NULL AND continuation_context IS NOT NULL
+                   AND continuation_context LIKE ?1 ORDER BY rowid LIMIT 1",
+                [pattern],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((aggregate, context)) = aggregate {
+            let mut context: serde_json::Value = serde_json::from_str(&context)?;
+            let results = context
+                .get_mut("results")
+                .and_then(serde_json::Value::as_array_mut);
+            if let Some(results) = results {
+                results.retain(|result| {
+                    result.get("task_id").and_then(serde_json::Value::as_str) != Some(shell_task)
+                });
+            }
+            if results.is_none_or(Vec::is_empty) {
+                transaction.execute(
+                    "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1 WHERE id=?1",
+                    [&aggregate],
+                )?;
+            } else {
+                transaction.execute(
+                    "UPDATE wake_intents SET continuation_context=?2 WHERE id=?1",
+                    params![aggregate, serde_json::to_string(&context)?],
+                )?;
+            }
+            transaction.execute(
+                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+                 WHERE shell_task_id=?1 AND id!=?2 AND state='pending' AND stop_reason IS NULL",
+                params![shell_task, aggregate],
+            )?;
+            return Ok(());
+        }
+    }
     let tasks = {
         let mut statement = transaction.prepare(
             "SELECT task_id FROM wake_intents WHERE shell_task_id IS NOT NULL
