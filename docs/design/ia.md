@@ -13,6 +13,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 
 - Open Hull chat with ⌘⇧H. Use ⌘1–9 for active projects in sidebar order and ⌥⌘1–9 for seats in the selected project. ⌘K finds projects and current seats by name and shows their shortcuts. Archived projects have no numbers.
+- Settings Back returns to the same seat chat and draft even if the roster changes. If that seat is gone, show Project Home and focus its content. The [seat chat](previews/transcript-bottom-edge-light.png) and [Settings](previews/settings-appearance-light.png) frames remain unchanged.
 
 ## Shared patterns
 

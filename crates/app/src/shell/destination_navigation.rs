@@ -386,7 +386,12 @@ impl AppShell {
         if opening {
             self.settings_return = Some(super::SettingsReturnState {
                 destination: self.destination,
-                selected_index: self.selected_index,
+                selected_seat: self.selected_index.and_then(|index| {
+                    self.snapshot
+                        .seats
+                        .get(index)
+                        .map(|seat| (seat.project, seat.seat))
+                }),
                 focus: window.focused(cx).map(|focus| focus.downgrade()),
             });
         }
@@ -477,10 +482,29 @@ impl AppShell {
         let Some(return_state) = self.settings_return.take() else {
             return false;
         };
-        self.set_destination(return_state.destination, cx);
-        self.selected_index = return_state.selected_index;
+        self.selected_index = return_state.selected_seat.and_then(|(project, seat)| {
+            self.snapshot
+                .seats
+                .iter()
+                .position(|row| row.project == project && row.seat == seat)
+        });
+        let seat_missing = return_state.destination == AppDestination::Seats
+            && return_state.selected_seat.is_some()
+            && self.selected_index.is_none();
+        self.set_destination(
+            if seat_missing {
+                AppDestination::ProjectHome
+            } else {
+                return_state.destination
+            },
+            cx,
+        );
         self.sync_seat_view(window, cx);
-        if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
+        if let Some(focus) = return_state
+            .focus
+            .filter(|_| !seat_missing)
+            .and_then(|focus| focus.upgrade())
+        {
             focus.focus(window, cx);
         } else {
             self.main_content_focus.focus(window, cx);
