@@ -287,7 +287,7 @@ impl Runtime {
                     };
                 };
                 let result = if action == "cancel" {
-                    let result = self
+                    let mut result = self
                         .inner
                         .shell_tasks
                         .cancel(id, project, context.owner, context.run)
@@ -302,6 +302,7 @@ impl Runtime {
                             .await
                         {
                             tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
+                            result = Err(shell::ShellTaskAccessError::Unavailable);
                         }
                     }
                     result
