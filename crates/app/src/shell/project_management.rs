@@ -303,9 +303,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.pending_inbox_seat = None;
-        drop(self.lead_navigation_task.take());
-        self.retain_pending_palette_draft(cx);
-        self.pending_lead_command = None;
+        self.abandon_lead_navigation(cx);
         let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
         if self
             .runtime_data

@@ -87,15 +87,12 @@ impl AppShell {
                 cx.notify();
             });
         }
-        if self.lead_navigation_task.take().is_some() {
-            self.retain_pending_palette_draft(cx);
-            self.pending_lead_command = None;
+        if self.lead_navigation_task.is_some() || self.destination != destination {
+            self.abandon_lead_navigation(cx);
         }
         if self.destination != destination {
             self.destination_restore_error = None;
             self.pending_inbox_seat = None;
-            self.retain_pending_palette_draft(cx);
-            self.pending_lead_command = None;
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
@@ -275,29 +272,30 @@ impl AppShell {
         };
         let Some(host) = self.host_runtime_data() else {
             self.show_lead_unavailable("Couldn’t load project lead.", window, cx);
-            self.retain_pending_palette_draft(cx);
-            self.pending_lead_command = None;
+            self.abandon_lead_navigation(cx);
             return;
         };
-        drop(self.lead_navigation_task.take());
         self.lead_navigation_task = Some(cx.spawn_in(window, async move |shell, cx| {
             let result = host
                 .submit_project_command(move |runtime| async move {
                     runtime.project_lead_designation(project).await
                 })
                 .await;
-            drop(shell.update_in(cx, |shell, window, cx| {
-                drop(shell.lead_navigation_task.take());
-                match result {
-                    Ok(designation) => shell.open_designated_lead(project, designation, window, cx),
-                    Err(_) => {
-                        shell.show_lead_unavailable("Couldn’t load project lead.", window, cx);
-                        shell.retain_pending_palette_draft(cx);
-                        shell.pending_lead_command = None;
-                    }
+            drop(shell.update_in(cx, |shell, window, cx| match result {
+                Ok(designation) => shell.open_designated_lead(project, designation, window, cx),
+                Err(_) => {
+                    shell.show_lead_unavailable("Couldn’t load project lead.", window, cx);
+                    shell.abandon_lead_navigation(cx);
                 }
             }));
         }));
+    }
+
+    /// Stops opening a project lead: the palette keeps its draft and the waiting command is dropped.
+    pub(super) fn abandon_lead_navigation(&mut self, cx: &mut Context<Self>) {
+        self.lead_navigation_task = None;
+        self.retain_pending_palette_draft(cx);
+        self.pending_lead_command = None;
     }
 
     fn open_designated_lead(
@@ -308,8 +306,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(index) = self.project_lead_index(project, designation, window, cx) else {
-            self.retain_pending_palette_draft(cx);
-            self.pending_lead_command = None;
+            self.abandon_lead_navigation(cx);
             return;
         };
         let command = self.pending_lead_command.take();

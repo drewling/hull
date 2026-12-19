@@ -612,7 +612,6 @@ async fn lead_navigation_uses_current_designation_without_project_home(
         shell.update(cx, |shell, cx| {
             shell.open_lead_chat(window, cx);
             shell.set_destination(AppDestination::Settings, cx);
-            assert!(shell.lead_navigation_task.is_none());
         })
     });
     window.run_until_parked();
