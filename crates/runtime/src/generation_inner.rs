@@ -79,6 +79,8 @@ impl Runtime {
         let run = context.run;
         let owner = context.owner;
         let task = context.task();
+        // Transcript history belongs to this run; seat chat history can belong to an unrelated task.
+        let continues_work = !transcript_history.is_empty();
         {
             let project = context.project();
             let mut final_text = String::new();
@@ -120,7 +122,7 @@ impl Runtime {
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut todo_nudge = None;
-                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
+                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner, continues_work);
 
                 // A `/skill` word loads that skill once before the model's first call. The
                 // user's message stays exactly as typed.

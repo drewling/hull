@@ -31,12 +31,13 @@ impl PlanWatch {
         runtime: &Runtime,
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
+        initially_stale: bool,
     ) -> Self {
         Self {
             changes: runtime.subscribe_changes(),
             project,
             seat,
-            stale: true,
+            stale: initially_stale,
         }
     }
 
@@ -166,7 +167,7 @@ struct TodoTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Read or replace a seat's ordered work plan. On replace, omit id for a new item and keep an id returned by todo for an existing item.",
+        "description": "Read a plan, replace it intentionally, or update known items without resending unchanged items. replace may omit id for a new item; update requires IDs returned by todo.",
         "properties": {
             "action": {"type": "string", "enum": ["read", "replace", "update"]},
             "seat_id": {"type": "string", "description": "Target seat UUID; omit to use your own plan."},
