@@ -269,6 +269,11 @@ async fn install_and_restart(
             cx.global::<crate::quit_warning::QuitWarningState>()
                 .cancel_shutdown()
         });
+        let title = if error.contains("background command results") {
+            "Hull couldn’t save finished background command results."
+        } else {
+            "Hull couldn’t install the update."
+        };
         let response = cx.update(|cx| {
             let window = cx
                 .active_window()
@@ -277,7 +282,7 @@ async fn install_and_restart(
                 .update(cx, |_, window, cx| {
                     window.prompt(
                         gpui::PromptLevel::Warning,
-                        "Hull couldn’t install the update.",
+                        title,
                         Some(&error),
                         &[gpui::PromptButton::new("Restart current version")],
                         cx,
