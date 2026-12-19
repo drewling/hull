@@ -249,7 +249,7 @@ pub(crate) fn stop_shell_completion_wake(
     let tasks = {
         let mut statement = transaction.prepare(
             "SELECT task_id FROM wake_intents WHERE shell_task_id IS NOT NULL
-             AND continuation_context IS NULL AND state='pending'
+             AND state='pending'
              AND (?1 IS NULL OR shell_task_id=?1)",
         )?;
         statement
@@ -258,7 +258,7 @@ pub(crate) fn stop_shell_completion_wake(
     };
     transaction.execute(
         "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
-         WHERE shell_task_id IS NOT NULL AND continuation_context IS NULL
+         WHERE shell_task_id IS NOT NULL
            AND state='pending' AND stop_reason IS NULL
            AND (?1 IS NULL OR shell_task_id=?1)",
         [shell_task],

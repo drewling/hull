@@ -415,7 +415,7 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
         gate_started.clone(),
         release.clone(),
     );
-    let runtime = scripted_runtime(root.path(), project, provider).await;
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     create_project_shell_seat(&runtime, project, owner, owner_task).await;
     create_project_shell_seat(&runtime, project, reader, reader_task).await;
 
@@ -675,6 +675,89 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
         "restart does not redeliver completion"
     );
     restarted.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn held_source_turn_persists_shell_result_but_never_resumes_after_interruption() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let gate = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo retained-result"}),
+                ),
+                _ => text_turn("This turn must not complete before interruption."),
+            })
+            .with_gate_at_call(1, gate.clone(), release.clone()),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
+    crate::eventually(
+        Duration::from_secs(30),
+        "the source turn must be held",
+        || provider.request_count() == 2,
+    )
+    .await;
+    crate::eventually(
+        Duration::from_secs(30),
+        "shell result must be durable before turn ends",
+        || {
+            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            database
+                .query_row(
+                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap_or(None)
+                .is_some_and(|context| context.contains("retained-result"))
+        },
+    )
+    .await;
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    runtime.cancel(run).await.unwrap();
+    release.notify_waiters();
+    handle.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let reopened = scripted_runtime(root.path(), project, resumed_provider.clone()).await;
+    assert!(
+        reopened
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        resumed_provider.request_count(),
+        0,
+        "interrupted source never resumes itself"
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
