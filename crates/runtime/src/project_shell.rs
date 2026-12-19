@@ -10,6 +10,12 @@ use std::ffi::OsString;
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Do not rerun or poll it: you get one message when it exits.";
 
+#[derive(Default)]
+struct ShellCompletionDelivery {
+    retry: Vec<Vec<String>>,
+    saved: bool,
+}
+
 impl Runtime {
     #[expect(
         clippy::too_many_lines,
@@ -420,14 +426,14 @@ impl Runtime {
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
     ) {
-        for failed in self
+        let delivery = self
             .deliver_shell_completions(project, owner, ending_run, None)
-            .await
-        {
+            .await;
+        for failed in delivery.retry {
             self.retry_shell_completions(project, owner, failed);
         }
-        if self.start_routine_scheduler(None).is_ok() {
-            self.inner.routine_scheduler_changed.notify_one();
+        if delivery.saved {
+            self.start_shell_completion_scheduler();
         }
     }
 
@@ -453,11 +459,14 @@ impl Runtime {
                     () = shutdown.cancelled() => return,
                     () = tokio::time::sleep_until(deadline) => {},
                 }
-                if runtime
+                let delivery = runtime
                     .deliver_shell_completions(project, owner, None, Some(&exhausted))
-                    .await
-                    .is_empty()
-                {
+                    .await;
+                if delivery.saved {
+                    runtime.start_shell_completion_scheduler();
+                    return;
+                }
+                if delivery.retry.is_empty() {
                     return;
                 }
             }
@@ -481,24 +490,33 @@ impl Runtime {
         }));
     }
 
-    /// Returns whether an in-memory completion could not yet be made durable. Once its wake is
-    /// stored, the normal wake dispatcher owns busy-seat backoff and delivery.
+    /// Starts wake dispatch only after a shell completion has been stored. Finalizing unrelated
+    /// runs must not claim routine work before the app has supplied its project contexts.
+    fn start_shell_completion_scheduler(&self) {
+        if self.start_routine_scheduler(None).is_ok() {
+            self.inner.routine_scheduler_changed.notify_one();
+        }
+    }
+
+    /// Returns delivery batches that could not yet be made durable and whether a wake was saved.
+    /// Once stored, the normal wake dispatcher owns busy-seat backoff and delivery.
     async fn deliver_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
         only: Option<&[String]>,
-    ) -> Vec<Vec<String>> {
+    ) -> ShellCompletionDelivery {
         let busy = self.inner.active.lock().is_ok_and(|runs| {
             runs.iter()
                 .any(|(run, active)| active.owner == owner && Some(*run) != ending_run)
         });
         if busy {
-            return Vec::new();
+            return ShellCompletionDelivery::default();
         }
         let mut completions = self.inner.shell_tasks.take_completions_for(owner, only);
         let mut retry = Vec::new();
+        let mut saved_any = false;
         while let Some(completion) = completions.pop() {
             let run = completion.run;
             let mut batch = vec![completion];
@@ -562,6 +580,7 @@ impl Runtime {
                 .await;
             match saved {
                 Ok(()) => {
+                    saved_any = true;
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, true);
                     }
@@ -580,7 +599,10 @@ impl Runtime {
                 }
             }
         }
-        retry
+        ShellCompletionDelivery {
+            retry,
+            saved: saved_any,
+        }
     }
 }
 
