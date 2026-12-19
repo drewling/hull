@@ -97,7 +97,11 @@ fn triage_message(
 impl crate::Runtime {
     pub(crate) fn resume_away_triage(&self) {
         let runtime = self.clone();
+        let Ok(operation) = runtime.begin_public_operation() else {
+            return;
+        };
         tokio::spawn(async move {
+            let _operation = operation;
             match runtime
                 .store_call(|store| store.next_pending_away_triage())
                 .await
