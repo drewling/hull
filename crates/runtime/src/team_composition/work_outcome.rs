@@ -165,26 +165,28 @@ fn page_response(
     outcome: Option<&WorkOutcomePage>,
     result: Option<&TaskResultPage>,
 ) -> ToolOutcome {
-    let attempt = result.map(|page| match page {
-        TaskResultPage::Text {
-            run,
-            text,
-            next_cursor,
-            ..
-        } => serde_json::json!({
+    let attempt = result.map(|page| {
+        let (run, result, next_cursor) = match page {
+            TaskResultPage::Text {
+                run,
+                text,
+                next_cursor,
+                ..
+            } => (run, serde_json::Value::String(text.clone()), next_cursor.as_ref()),
+            TaskResultPage::NoResult { run } => (run, serde_json::Value::Null, None),
+        };
+        let mut attempt = serde_json::json!({
             "run": run.context.run,
             "state": run.state,
             "failure_reason": run.error,
-            "result": text,
-            "next_cursor": next_cursor,
-        }),
-        TaskResultPage::NoResult { run } => serde_json::json!({
-            "run": run.context.run,
-            "state": run.state,
-            "failure_reason": run.error,
-            "result": serde_json::Value::Null,
-            "next_cursor": serde_json::Value::Null,
-        }),
+            "result": result,
+        });
+        if let Some(next_cursor) = next_cursor
+            && let Some(object) = attempt.as_object_mut()
+        {
+            object.insert("next_cursor".into(), serde_json::json!(next_cursor));
+        }
+        attempt
     });
     let response = serde_json::json!({
         "task": task,
