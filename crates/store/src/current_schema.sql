@@ -279,7 +279,7 @@ CREATE TABLE transcripts(
     attempt INTEGER NOT NULL CHECK(attempt > 0),
     message_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    -- Assistant message JSON may include the originating path context.
+    -- Message JSON may include the folders its relative links resolve against.
     message_json TEXT NOT NULL,
     -- Left out of the chat after a rewind; its sequence may be reused by a later message.
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
