@@ -193,7 +193,13 @@ impl Runtime {
                         *steering = false;
                         break;
                     }
-                    let incoming = match self.store_call(move |store| store.claim_waiting_messages(run, attempt)).await {
+                    let incoming = match self.store_call(move |store| {
+                        if finishing {
+                            store.claim_finalizing_messages(run, attempt)
+                        } else {
+                            store.claim_waiting_messages(run, attempt)
+                        }
+                    }).await {
                         Ok(incoming) => incoming,
                         Err(error) => {
                             provider_error = Some(error);

@@ -352,16 +352,34 @@ pub(crate) fn restore_legacy_progress(
     Ok(())
 }
 
+fn waiting_requester(
+    connection: &rusqlite::Connection,
+    context: &crate::RunContext,
+) -> Result<Option<SeatId>, StoreError> {
+    let Some(task) = context.task() else {
+        return Ok(None);
+    };
+    let requester: Option<String> = connection.query_row(
+        "SELECT requester_seat FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    requester.as_deref().map(parse_id).transpose()
+}
+
 fn joins_running_turn(
     connection: &rusqlite::Connection,
     row: &PendingMessage,
     context: &crate::RunContext,
+    requester: Option<SeatId>,
+    include_requester: bool,
 ) -> Result<bool, StoreError> {
     if row.user_message.is_some()
         || row.work.is_none()
         || row
             .work
             .is_some_and(|(_, task)| Some(task) == context.task())
+        || (include_requester && requester == Some(row.from_seat))
     {
         return Ok(true);
     }
@@ -608,8 +626,9 @@ impl Store {
                 None,
                 false,
             )?;
+            let requester = waiting_requester(connection, &context)?;
             for row in &pending {
-                if joins_running_turn(connection, row, &context)? {
+                if joins_running_turn(connection, row, &context, requester, true)? {
                     return Ok(true);
                 }
             }
@@ -627,6 +646,28 @@ impl Store {
         run: RunId,
         attempt: crate::AttemptId,
     ) -> Result<Vec<Message>, StoreError> {
+        self.claim_waiting_messages_inner(run, attempt, true)
+    }
+
+    /// Attaches delivery that can supersede a completed draft. New requests from the same
+    /// requester remain queued for their own run, so the completed answer is not discarded.
+    ///
+    /// # Errors
+    /// Rolls back the whole batch if the attempt changed or a transcript write failed.
+    pub fn claim_finalizing_messages(
+        &self,
+        run: RunId,
+        attempt: crate::AttemptId,
+    ) -> Result<Vec<Message>, StoreError> {
+        self.claim_waiting_messages_inner(run, attempt, false)
+    }
+
+    fn claim_waiting_messages_inner(
+        &self,
+        run: RunId,
+        attempt: crate::AttemptId,
+        include_requester: bool,
+    ) -> Result<Vec<Message>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -635,6 +676,7 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
+            let requester = waiting_requester(&transaction, &context)?;
             let pending = Self::read_pending(
                 &transaction,
                 context.project(),
@@ -644,7 +686,13 @@ impl Store {
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
-                if !joins_running_turn(&transaction, &row, &context)? {
+                if !joins_running_turn(
+                    &transaction,
+                    &row,
+                    &context,
+                    requester,
+                    include_requester,
+                )? {
                     continue;
                 }
                 if let Some(message) = &row.user_message {
