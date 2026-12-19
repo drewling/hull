@@ -58,7 +58,6 @@ struct SendMessageArguments {
     project_id: Option<ProjectId>,
     seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
-    slice_id: Option<SliceId>,
     revises_task_id: Option<TaskId>,
     text: String,
     #[serde(default)]
@@ -122,8 +121,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission and slice are inherited and any explicit scope must match."},
+                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission is inherited and any explicit mission must match."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
@@ -284,7 +282,7 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some(context.run.run),
             mission: arguments.mission_id,
-            slice: arguments.slice_id,
+            slice: None,
             settles: if arguments.interrupt {
                 Settle::Interrupt(
                     if arguments.no_reply && arguments.requires_work == Some(true) {
@@ -385,7 +383,7 @@ pub(crate) async fn send_message(
         ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
-            "`mission_id` and `slice_id` must name an existing mission or slice of the recipient's project, and the slice must belong to the mission; revision scope must match the original.",
+            "`mission_id` must name an existing mission of the recipient's project; revision scope must match the original.",
         ),
     }
 }
@@ -1244,7 +1242,7 @@ fn message_work(
         .map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title,
         outcome: message.text.clone(),
-        done_condition: "The message is handled and any reply it needs has been sent.".into(),
+        done_condition: message.text.clone(),
         owner: message.seat,
         input: vec![framed],
     }))

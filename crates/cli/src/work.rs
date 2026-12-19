@@ -80,7 +80,7 @@ pub(super) async fn work_create(
             scope,
             title: title.clone(),
             outcome: prompt.to_owned(),
-            done_condition: "The requested work is complete and verified.".into(),
+            done_condition: prompt.to_owned(),
             owner: seat,
             input: vec![message.clone()],
         })

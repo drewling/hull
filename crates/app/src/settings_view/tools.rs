@@ -278,11 +278,6 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "See the project’s missions.",
             ),
             (
-                "project.create_slice",
-                "Assign slice",
-                "Hand part of a mission to a seat.",
-            ),
-            (
                 "project.create_routine",
                 "Add routine",
                 "Schedule one-off or repeating work for a seat.",

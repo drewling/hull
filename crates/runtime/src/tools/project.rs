@@ -180,30 +180,13 @@ pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
         "project.remove_team_object",
         serde_json::json!({
             "type": "object",
-            "description": "Remove an empty pod, slice or mission by ID. Finished slices and missions retire from active lists and keep their history. Clear active dependencies first, removing slices before their mission.",
+            "description": "Remove an empty pod or mission by ID. Finished missions retire from active lists and keep their history.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
-                "kind": {"type": "string", "enum": ["pod", "mission", "slice"]},
-                "id": {"type": "string", "description": "ID of the pod, mission or slice in that project."}
+                "kind": {"type": "string", "enum": ["pod", "mission"]},
+                "id": {"type": "string", "description": "ID of the pod or mission in that project."}
             },
             "required": ["kind", "id"],
-            "additionalProperties": false
-        }),
-    )
-}
-
-pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.create_slice",
-        serde_json::json!({
-            "type": "object",
-            "description": "Add a named slice of work to an existing mission. Remove it with project.remove_team_object.",
-            "properties": {
-                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
-                "name": {"type": "string", "minLength": 1}
-            },
-            "required": ["mission_id", "name"],
             "additionalProperties": false
         }),
     )

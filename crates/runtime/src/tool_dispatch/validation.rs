@@ -60,11 +60,6 @@ mod validation_tests {
                 "project.read_work_outcome",
                 task.clone(),
             ),
-            (
-                ToolRegistration::project_read_task_result(project),
-                "project.read_task_result",
-                task,
-            ),
         ] {
             let call = ToolCall::new(ToolCallId::new(), name, arguments).unwrap();
             assert!(

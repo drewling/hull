@@ -70,7 +70,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_retained_worktrees(project));
     tools.push(ToolRegistration::project_list_active_work(project));
-    tools.push(ToolRegistration::project_read_task_result(project));
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),

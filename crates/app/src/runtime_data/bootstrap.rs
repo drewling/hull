@@ -740,7 +740,7 @@ impl RuntimeProjectData {
                         .take(96)
                         .collect(),
                     outcome: text,
-                    done_condition: "The requested work is complete and verified.".to_owned(),
+                    done_condition: text.clone(),
                     owner: seat.seat,
                     input: vec![authored_message],
                 },

@@ -434,7 +434,6 @@ impl Runtime {
                         | "project.start_seat_fresh"
                         | "project.remove_seat"
                         | "project.remove_team_object"
-                        | "project.create_slice"
                         | "project.create_mission"
                         | "project.create_seat"
                 )

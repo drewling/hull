@@ -2,12 +2,12 @@ use crate::runtime_error::RuntimeStoreFailure;
 use crate::seat_checkout::{CheckoutKind, Git};
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
-    Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, PodId, ProjectId, RenamePodInput,
-    RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CreateMissionInput, CreatePodInput, PodId, ProjectId, RenamePodInput, RenameSeatInput,
+    RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::RunContext;
 use hull_core::TeamObject;
-use hull_core::{MissionId, ProjectRelativePath, Scope, SliceId};
+use hull_core::{MissionId, ProjectRelativePath, Scope};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -81,13 +81,6 @@ struct CreateMissionArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CreateSliceArguments {
-    mission_id: MissionId,
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CreateSeatArguments {
     name: String,
     icon: Option<String>,
@@ -152,47 +145,6 @@ pub(super) async fn create_mission(
     {
         Ok(_) => success(format!("Created mission {mission}.")),
         Err(error) => mission_command_failure(error),
-    }
-}
-
-pub(super) async fn create_slice(
-    runtime: &Runtime,
-    project: ProjectId,
-    run: RunId,
-    owner: SeatId,
-    call: &ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(arguments) = serde_json::from_value::<CreateSliceArguments>(call.arguments().clone())
-    else {
-        return invalid_slice_arguments();
-    };
-    if arguments.name.trim().is_empty() {
-        return invalid_slice_arguments();
-    }
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(parent) = Scope::new(project, Some(arguments.mission_id), None) else {
-        return invalid_slice_arguments();
-    };
-    let slice = SliceId::from_uuid(call.id().as_uuid());
-    let input = CreateSliceInput {
-        parent,
-        slice,
-        name: arguments.name,
-    };
-    match runtime
-        .store_change_with_team_definition(project, Some(project), None, move |store| {
-            store.create_slice_for_run_owner(input, run, owner)
-        })
-        .await
-    {
-        Ok(_) => success(format!("Created slice {slice}.")),
-        Err(error) => slice_command_failure(error),
     }
 }
 
@@ -1092,31 +1044,6 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
             "missions cannot be created in an archived project",
         ),
         error => tool_error("mission_creation_failed", error.to_string()),
-    }
-}
-
-fn invalid_slice_arguments() -> ToolOutcome {
-    tool_error(
-        "invalid_slice_command",
-        "slice creation requires an existing mission ID and a nonempty name",
-    )
-}
-
-fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
-    match error {
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Work(
-            hull_store::WorkErrorKind::MissionNotFound,
-        ))) => tool_error(
-            "mission_not_found",
-            "the mission was not found in this project; read the project mission list and use one of its IDs",
-        ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Project(
-            hull_store::ProjectErrorKind::Archived,
-        ))) => tool_error(
-            "project_archived",
-            "slices cannot be created in an archived project",
-        ),
-        error => tool_error("slice_creation_failed", error.to_string()),
     }
 }
 

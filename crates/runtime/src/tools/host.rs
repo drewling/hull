@@ -52,7 +52,6 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::host_retained_worktrees_schema(),
         super::project::create_seat_schema(),
         super::project::create_mission_schema(),
-        super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         schema(
             "project.rename",
@@ -130,7 +129,6 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
         "project.create_pod"
             | "project.create_seat"
             | "project.create_mission"
-            | "project.create_slice"
             | "project.rename"
             | "project.rename_seat"
             | "project.seat_role_prompt"
@@ -207,7 +205,6 @@ async fn execute(
         "project.create_pod"
         | "project.create_seat"
         | "project.create_mission"
-        | "project.create_slice"
         | "project.rename"
         | "project.rename_seat"
         | "project.seat_role_prompt"
@@ -303,17 +300,6 @@ async fn execute(
                     )
                     .await
                 }
-                "project.create_slice" => {
-                    crate::team_composition::create_slice(
-                        runtime,
-                        project,
-                        context.run.run,
-                        context.run.owner,
-                        &call,
-                        cancellation,
-                    )
-                    .await
-                }
                 _ => {
                     crate::team_composition::create_pod(
                         runtime,
@@ -351,10 +337,6 @@ async fn execute(
                 cancellation,
             )
             .await
-        }
-        "project.read_task_result" => {
-            crate::team_composition::read_host_task_result(runtime, &context, call, cancellation)
-                .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "mcp_servers" => tokio::select! {

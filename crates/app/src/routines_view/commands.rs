@@ -231,7 +231,7 @@ impl RoutinesView {
                     target,
                     work: PinnedRoutineWork {
                         outcome: title.trim().to_owned(),
-                        done_condition: "The requested work is complete.".to_owned(),
+                        done_condition: instruction.clone(),
                         instruction,
                     },
                     recurrence,

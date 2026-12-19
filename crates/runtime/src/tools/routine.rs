@@ -425,7 +425,7 @@ async fn save_routine(
         target,
         work: PinnedRoutineWork {
             outcome: title,
-            done_condition: "The routine's requested work is complete and verified.".into(),
+            done_condition: instruction.clone(),
             instruction,
         },
         recurrence,
