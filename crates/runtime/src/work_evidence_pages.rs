@@ -4,9 +4,14 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, ContentHash, ProjectId, WorkEvidenceArtifactSelection};
 use std::io::Read;
 
-const MAX_EVIDENCE_TEXT_BYTES: u64 = 16 * 1024 * 1024;
+/// The largest saved evidence file Hull reads, text or not.
+const MAX_EVIDENCE_BYTES: u64 = 16 * 1024 * 1024;
 
 impl Runtime {
+    /// Reads a saved evidence file for the file viewer: its path, record and verified bytes.
+    ///
+    /// # Errors
+    /// Returns an error if access is denied or the evidence is unavailable, too large or changed.
     pub async fn work_evidence_file(
         &self,
         project: ProjectId,
@@ -17,26 +22,34 @@ impl Runtime {
                 store.get_work_evidence_artifact_for_user(&[project], selection)
             })
             .await?;
+        self.read_evidence_artifact(project, artifact).await
+    }
+
+    /// Reads an artifact of `project` whose bytes still match its recorded hash.
+    async fn read_evidence_artifact(
+        &self,
+        project: ProjectId,
+        artifact: ArtifactRef,
+    ) -> Result<(std::path::PathBuf, ArtifactRef, Vec<u8>), RuntimeError> {
         if !crate::workflows::artifact_path_belongs_to_project(project, &artifact.path) {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
         }
         let root = self.inner.artifact_root.clone();
         self.blocking_call(move || {
-            let path = root.join(artifact.path.as_str());
             let mut bytes = Vec::new();
             crate::workflows::open_artifact_file(&root, &artifact)
                 .and_then(|file| {
-                    file.take(MAX_EVIDENCE_TEXT_BYTES + 1)
+                    file.take(MAX_EVIDENCE_BYTES + 1)
                         .read_to_end(&mut bytes)
                         .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)
                 })
                 .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
-            if bytes.len() as u64 > MAX_EVIDENCE_TEXT_BYTES
+            if bytes.len() as u64 > MAX_EVIDENCE_BYTES
                 || ContentHash::sha256(&bytes) != artifact.content_hash
             {
                 return Err(RuntimeError::WorkEvidenceArtifactRead);
             }
-            Ok((path, artifact, bytes))
+            Ok((root.join(artifact.path.as_str()), artifact, bytes))
         })
         .await
     }
@@ -66,28 +79,7 @@ impl Runtime {
         project: ProjectId,
         artifact: ArtifactRef,
     ) -> Result<(Option<String>, String), RuntimeError> {
-        if !crate::workflows::artifact_path_belongs_to_project(project, &artifact.path) {
-            return Err(RuntimeError::WorkEvidenceArtifactRead);
-        }
-        let artifact_root = self.inner.artifact_root.clone();
-        let (artifact, bytes) = self
-            .blocking_call(move || {
-                let mut bytes = Vec::new();
-                crate::workflows::open_artifact_file(&artifact_root, &artifact)
-                    .and_then(|file| {
-                        file.take(MAX_EVIDENCE_TEXT_BYTES + 1)
-                            .read_to_end(&mut bytes)
-                            .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)
-                    })
-                    .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
-                if bytes.len() as u64 > MAX_EVIDENCE_TEXT_BYTES
-                    || ContentHash::sha256(&bytes) != artifact.content_hash
-                {
-                    return Err(RuntimeError::WorkEvidenceArtifactRead);
-                }
-                Ok((artifact, bytes))
-            })
-            .await?;
+        let (_, artifact, bytes) = self.read_evidence_artifact(project, artifact).await?;
         if artifact
             .media_type
             .as_deref()
