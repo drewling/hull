@@ -145,6 +145,7 @@ CREATE TABLE routines(
     routine_id TEXT NOT NULL UNIQUE,
     revision INTEGER NOT NULL CHECK(revision > 0),
     definition_json TEXT NOT NULL,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
     deleted_at TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY(project_id,routine_id)

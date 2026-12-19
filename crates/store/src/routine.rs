@@ -197,13 +197,14 @@ impl Store {
             let encoded = serde_json::to_string(&input.definition)?;
             let now = Timestamp::now();
             transaction.execute(
-                "INSERT INTO routines(project_id,routine_id,revision,definition_json,deleted_at,updated_at)
-                 VALUES(?1,?2,?3,?4,NULL,?5)",
+                "INSERT INTO routines(project_id,routine_id,revision,definition_json,delivery_requested,deleted_at,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,NULL,?6)",
                 params![
                     project.to_string(),
                     input.definition.id.to_string(),
                     i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
                     encoded,
+                    matches!(authority, RoutineCreationAuthority::User),
                     timestamp_text(now),
                 ],
             )?;
