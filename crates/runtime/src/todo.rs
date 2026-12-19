@@ -1,6 +1,6 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Actor, ContentHash, Message, TodoItem, TodoItemId, TodoPlanContent, TodoPlanCursor,
+    Actor, AttemptId, ContentHash, Message, TodoItem, TodoItemId, TodoPlanContent, TodoPlanCursor,
     TodoPlanPage, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, StoreError};
@@ -31,13 +31,12 @@ impl PlanWatch {
         runtime: &Runtime,
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
-        initially_stale: bool,
     ) -> Self {
         Self {
             changes: runtime.subscribe_changes(),
             project,
             seat,
-            stale: initially_stale,
+            stale: true,
         }
     }
 
@@ -68,14 +67,15 @@ impl Runtime {
     pub(super) async fn unfinished_todo_nudge(
         &self,
         run: hull_core::RunId,
-        project: Option<hull_core::ProjectId>,
+        attempt: AttemptId,
         seat: hull_core::SeatId,
     ) -> Result<Option<Message>, RuntimeError> {
         let plan = self
-            .store_call(move |store| {
-                store.get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
-            })
+            .store_call(move |store| store.continuing_owner_todo_plan(run, attempt, seat))
             .await?;
+        let Some(plan) = plan else {
+            return Ok(None);
+        };
         let nudge = crate::todo_nudge::unfinished_plan_nudge(&plan);
         if nudge.is_some() {
             self.inner

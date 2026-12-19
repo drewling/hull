@@ -1,5 +1,6 @@
 use hull_core::{
-    Actor, ProjectId, RunId, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    Actor, ProjectId, RunId, RunState, RunTarget, SeatId, TaskId, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
@@ -349,4 +350,142 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
     assert_eq!(page.revision, saved.revision);
     assert_eq!(page.items, saved.items);
     assert_eq!(page.total_items, u64::try_from(saved.items.len()).unwrap());
+}
+
+#[test]
+fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids() {
+    let (directory, store, seat, run) = host_plan_fixture();
+    let items = (0..9)
+        .map(|index| in_progress_todo(format!("Step {index}")))
+        .collect::<Vec<_>>();
+    let saved = store
+        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            seat,
+            run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: seat,
+            expected_revision: 0,
+            new_item_ids: None,
+            content: TodoPlanContent { items },
+        })
+        .unwrap();
+    let mut ninth = saved.items[8].clone();
+    ninth.status = TodoStatus::Completed;
+    let update = ReplaceSeatTodoPlanInput {
+        seat,
+        run,
+        attempt: hull_core::AttemptId::FIRST,
+        owner: seat,
+        expected_revision: saved.revision,
+        new_item_ids: Some(Vec::new()),
+        content: TodoPlanContent { items: vec![ninth] },
+    };
+    let updated = store.update_seat_todo_plan(update.clone()).unwrap();
+    assert_eq!(updated.items.len(), 9);
+    assert_eq!(updated.items[8].status, TodoStatus::Completed);
+    assert_eq!(updated.items[0], saved.items[0]);
+    assert!(matches!(
+        store.update_seat_todo_plan(update),
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
+    ));
+    let mut unknown = updated.items[0].clone();
+    unknown.id = TodoItemId::new();
+    let unknown = store.update_seat_todo_plan(ReplaceSeatTodoPlanInput {
+        seat,
+        run,
+        attempt: hull_core::AttemptId::FIRST,
+        owner: seat,
+        expected_revision: updated.revision,
+        new_item_ids: Some(Vec::new()),
+        content: TodoPlanContent {
+            items: vec![unknown],
+        },
+    });
+    assert!(
+        matches!(
+            unknown.as_ref(),
+            Err(StoreError::Caused { context, .. })
+                if matches!(context.as_ref(), StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan))
+        ),
+        "unexpected unknown-item result: {unknown:?}"
+    );
+    drop(directory);
+}
+
+#[test]
+fn todo_provenance_keeps_only_the_same_project_task() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(project, "Plans", directory.path())
+        .unwrap();
+    store.create_seat(project, seat, "Seat", "worker").unwrap();
+
+    let task = TaskId::new();
+    store.create_task(project, task, "Original", seat).unwrap();
+    let original_run = RunId::new();
+    crate::begin_run(
+        &store,
+        original_run,
+        RunTarget::Project { project, task },
+        seat,
+    );
+    store
+        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            seat,
+            run: original_run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: seat,
+            expected_revision: 0,
+            new_item_ids: None,
+            content: TodoPlanContent {
+                items: vec![in_progress_todo("Continue original work".into())],
+            },
+        })
+        .unwrap();
+    store
+        .finish_run(original_run, RunState::Completed, seat, None)
+        .unwrap();
+
+    let continuation = RunId::new();
+    crate::begin_run(
+        &store,
+        continuation,
+        RunTarget::Project { project, task },
+        seat,
+    );
+    assert!(
+        store
+            .continuing_owner_todo_plan(continuation, hull_core::AttemptId::FIRST, seat)
+            .unwrap()
+            .is_some()
+    );
+    store
+        .finish_run(continuation, RunState::Completed, seat, None)
+        .unwrap();
+
+    let fresh_task = TaskId::new();
+    store
+        .create_task(project, fresh_task, "Unrelated", seat)
+        .unwrap();
+    let fresh_run = RunId::new();
+    crate::begin_run(
+        &store,
+        fresh_run,
+        RunTarget::Project {
+            project,
+            task: fresh_task,
+        },
+        seat,
+    );
+    assert!(
+        store
+            .continuing_owner_todo_plan(fresh_run, hull_core::AttemptId::FIRST, seat)
+            .unwrap()
+            .is_none()
+    );
 }

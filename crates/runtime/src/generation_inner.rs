@@ -71,7 +71,6 @@ impl Runtime {
             mut fallbacks,
             context,
             transcript_history,
-            continues_work,
             mut prior_chat_history,
             default_system_message,
             cancellation,
@@ -121,7 +120,7 @@ impl Runtime {
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut todo_nudge = None;
-                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner, continues_work);
+                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
 
                 // A `/skill` word loads that skill once before the model's first call. The
                 // user's message stays exactly as typed.
@@ -248,7 +247,7 @@ impl Runtime {
                         && !cancellation.is_cancelled()
                         && plan_watch.take_stale()
                     {
-                        match self.unfinished_todo_nudge(run, project, owner).await {
+                        match self.unfinished_todo_nudge(run, attempt, owner).await {
                             Ok(nudge) if !cancellation.is_cancelled() => {
                                 let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or(last_anchor);
                                 todo_nudge = nudge.zip(anchor);

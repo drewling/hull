@@ -188,7 +188,9 @@ CREATE TABLE seats(
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
-    todo_items_json TEXT NOT NULL DEFAULT '[]'
+    todo_items_json TEXT NOT NULL DEFAULT '[]',
+    todo_source_task_id TEXT REFERENCES tasks(id),
+    todo_source_run_id TEXT REFERENCES runs(id)
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE chat_resets(

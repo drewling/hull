@@ -437,6 +437,8 @@ DROP TABLE wake_intents_before_shell_wakes;
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
     "ALTER TABLE tasks ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1));
 ALTER TABLE routines ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1))",
+    "ALTER TABLE seats ADD COLUMN todo_source_task_id TEXT REFERENCES tasks(id);
+ALTER TABLE seats ADD COLUMN todo_source_run_id TEXT REFERENCES runs(id);",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

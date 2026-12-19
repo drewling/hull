@@ -15,7 +15,6 @@ pub(super) struct GenerationActivation {
         std::vec::IntoIter<(Route, ProviderRegistration, ProviderRequestDefaults)>,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
-    pub(super) continues_work: bool,
     pub(super) prior_chat_history: Vec<Message>,
     pub(super) default_system_message: Message,
     pub(super) cancellation: CancellationToken,
