@@ -118,6 +118,19 @@ fn todo_items(count: usize) -> Vec<TodoItem> {
         .collect()
 }
 
+fn new_todo_item_arguments(items: &[TodoItem]) -> Vec<serde_json::Value> {
+    items
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "title": item.title,
+                "status": item.status,
+                "blocked_reason": item.blocked_reason,
+            })
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor_errors() {
     let root = tempfile::tempdir().unwrap();
@@ -128,7 +141,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
             tool_turn(
                 "replace",
                 "todo",
-                serde_json::json!({"action":"replace","items":items.clone()}),
+                serde_json::json!({"action":"replace","items":new_todo_item_arguments(&items)}),
             ),
             text_turn("saved"),
         ])
@@ -219,7 +232,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
             tool_turn(
                 "revise",
                 "todo",
-                serde_json::json!({"action":"replace","items":revised_items}),
+                serde_json::json!({"action":"replace","items":new_todo_item_arguments(&revised_items)}),
             ),
             text_turn("revised"),
         ])
