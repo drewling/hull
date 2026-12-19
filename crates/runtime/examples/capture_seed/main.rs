@@ -566,7 +566,7 @@ async fn seed(
             scope,
             title: "Resolve the failed review check".to_owned(),
             outcome: "Confirm the review checklist is complete".to_owned(),
-            done_condition: "The checklist has a passing review result".to_owned(),
+            done_condition: Some("The checklist has a passing review result".to_owned()),
             owner: designer,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -607,7 +607,7 @@ async fn seed_completed_result(
             scope: Scope::new(project, None, None)?,
             title: "Review release evidence".into(),
             outcome: "Record notes and archive".into(),
-            done_condition: "Both evidence references are present".into(),
+            done_condition: Some("Both evidence references are present".into()),
             owner: seat,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,

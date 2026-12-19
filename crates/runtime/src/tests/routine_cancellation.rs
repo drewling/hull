@@ -229,7 +229,7 @@ fn routine_definition(
         target,
         work: PinnedRoutineWork {
             outcome: outcome.to_owned(),
-            done_condition: "The routine is complete".into(),
+            done_condition: Some("The routine is complete".into()),
             instruction: "Review the work".into(),
         },
         recurrence: Recurrence::OneOff { at },

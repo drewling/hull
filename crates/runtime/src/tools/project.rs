@@ -1,14 +1,5 @@
 use super::{ProjectId, ToolRegistration, schema};
 
-/// The signed token from the previous page, passed back unchanged.
-fn task_result_cursor_schema() -> serde_json::Value {
-    serde_json::json!({
-        "type": "string",
-        "minLength": 1,
-        "description": "The next_cursor from the preceding task result page, unchanged."
-    })
-}
-
 pub(super) mod work_outcome;
 
 pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {

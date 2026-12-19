@@ -304,7 +304,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             scope: Scope::of_project(project),
             title: "Recorded result".into(),
             outcome: "Persist the result".into(),
-            done_condition: "Record a completion".into(),
+            done_condition: Some("Record a completion".into()),
             owner: worker,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,

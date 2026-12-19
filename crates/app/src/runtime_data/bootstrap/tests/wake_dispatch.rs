@@ -54,7 +54,7 @@ async fn seed_project_wake(
             scope: Scope::of_project(project),
             title: "Work".into(),
             outcome: "Done".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: seat,
             input: vec![Message::from_text(Role::User, "project work")],
         })

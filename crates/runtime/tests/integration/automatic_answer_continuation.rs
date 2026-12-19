@@ -81,7 +81,7 @@ async fn seed_project_work(
             scope: Scope::new(project, None, None).unwrap(),
             title: "Continue a blocked task".into(),
             outcome: "Resume after a routine choice".into(),
-            done_condition: "The continuation run is recorded".into(),
+            done_condition: Some("The continuation run is recorded".into()),
             owner: seat,
             input: vec![
                 work_input.clone(),

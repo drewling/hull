@@ -315,7 +315,7 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
                 scope,
                 title: "Choose a route".into(),
                 outcome: "Continue work".into(),
-                done_condition: "Answer received".into(),
+                done_condition: Some("Answer received".into()),
                 owner: seat,
                 input: messages.clone(),
             })
@@ -563,7 +563,7 @@ impl ContinuationConflictFixture {
                 scope,
                 title: "Current title".into(),
                 outcome: "Initial work".into(),
-                done_condition: "Record the result".into(),
+                done_condition: Some("Record the result".into()),
                 owner: seat,
                 input: vec![message.clone()],
             })
