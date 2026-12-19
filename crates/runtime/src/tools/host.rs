@@ -496,45 +496,4 @@ impl Runtime {
         })
         .await
     }
-
-    /// The lead seat of the one active project that `to` (`<project name> lead` or
-    /// `<project id> lead`) names.
-    pub(crate) async fn project_lead_named(
-        &self,
-        to: &str,
-        caller: Option<(RunId, SeatId)>,
-    ) -> Result<Option<(ProjectId, SeatId)>, RuntimeError> {
-        let to = to.trim();
-        let Some(project_ref) = to
-            .len()
-            .checked_sub(" lead".len())
-            .and_then(|end| to.get(..end).zip(to.get(end..)))
-            .filter(|(_, suffix)| suffix.eq_ignore_ascii_case(" lead"))
-            .map(|(project_ref, _)| project_ref.trim().to_owned())
-        else {
-            return Ok(None);
-        };
-        let mut leads = self
-            .project_entries(caller)
-            .await?
-            .into_iter()
-            .filter(|entry| {
-                entry.name.eq_ignore_ascii_case(&project_ref) || entry.id.to_string() == project_ref
-            });
-        let (Some(entry), None) = (leads.next(), leads.next()) else {
-            return Ok(None);
-        };
-        if let Some(lead) = entry.lead {
-            return Ok(Some((entry.id, lead)));
-        }
-        let designation = self.project_lead_designation(entry.id).await?;
-        let designation = if designation.state == hull_core::ProjectLeadState::Uninitialized {
-            self.provision_project_lead(entry.id, caller)
-                .await?
-                .designation
-        } else {
-            designation
-        };
-        Ok(designation.seat.map(|lead| (entry.id, lead)))
-    }
 }

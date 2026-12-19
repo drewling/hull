@@ -301,7 +301,7 @@ pub(super) async fn create_seat(
                     actor: Actor::Seat(creator.1),
                     initial_model,
                     checkout: worktree,
-                    first_brief: Some(instructions),
+                    first_brief: instructions,
                 },
                 arguments.pod,
                 (run, owner),
@@ -464,7 +464,7 @@ async fn resolve_seat_instructions(
     instructions: Option<String>,
     instructions_path: Option<String>,
     project_root: Option<(hull_core::ProjectFolders, std::path::PathBuf)>,
-) -> Result<String, ToolOutcome> {
+) -> Result<Option<String>, ToolOutcome> {
     let instructions = match (instructions, instructions_path) {
         (Some(instructions), None) => instructions,
         (None, Some(path)) => {
@@ -505,12 +505,7 @@ async fn resolve_seat_instructions(
                 }
             }
         }
-        (None, None) => {
-            return Err(tool_error(
-                "invalid_seat_command",
-                "provide exactly one nonempty `instructions` or `instructions_path`",
-            ));
-        }
+        (None, None) => return Ok(None),
         (Some(_), Some(_)) => {
             return Err(tool_error(
                 "invalid_seat_command",
@@ -524,7 +519,7 @@ async fn resolve_seat_instructions(
             "`instructions` must be nonempty and fit within the project file limit",
         ));
     }
-    Ok(instructions)
+    Ok(Some(instructions))
 }
 
 #[derive(Deserialize)]
@@ -1020,7 +1015,7 @@ fn parse_create_seat_arguments(
 fn invalid_seat_arguments() -> ToolOutcome {
     tool_error(
         "invalid_seat_command",
-        "seat creation requires a nonempty name, a supported icon and nonempty role prompt when provided, and exactly one nonempty instruction source within the project file limit",
+        "seat creation requires a nonempty name, a supported icon and nonempty role prompt when provided; instructions and instructions_path are optional but cannot both be set",
     )
 }
 
@@ -1127,7 +1122,7 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_create_seat_arguments;
+    use super::{parse_create_seat_arguments, resolve_seat_instructions};
     use hull_core::ToolOutcome;
 
     #[test]
@@ -1139,5 +1134,13 @@ mod tests {
             panic!("a pod name is not a pod ID");
         };
         assert!(message.contains("`pod`") && message.contains("project.create_pod"));
+    }
+
+    #[tokio::test]
+    async fn accepts_a_standing_seat_without_a_first_brief() {
+        assert_eq!(
+            resolve_seat_instructions(None, None, None).await.unwrap(),
+            None
+        );
     }
 }
