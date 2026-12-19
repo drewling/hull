@@ -3,6 +3,7 @@ use super::{
     Arc, ComposerAttachments, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime,
     RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
+use hull_runtime::ShutdownMode;
 use std::{
     fs,
     path::Path,
@@ -51,7 +52,7 @@ pub struct RuntimeHost {
     selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
     data_reset: Option<String>,
-    stop: Mutex<Option<oneshot::Sender<()>>>,
+    stop: Mutex<Option<oneshot::Sender<ShutdownMode>>>,
     driver: Option<thread::JoinHandle<()>>,
     shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
 }
@@ -164,13 +165,13 @@ impl RuntimeHost {
                     tokio.block_on(async {
                         stop_cli_server(&cli_stop, cli_server).await;
                         tracker.close_and_drain().await;
-                        project_contexts.shutdown().await;
+                        project_contexts.shutdown(ShutdownMode::Drain).await;
                     });
                     return;
                 }
                 tokio.block_on(async move {
-                    stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
-                    project_contexts.shutdown().await;
+                    let mode = stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
+                    project_contexts.shutdown(mode).await;
                     if shutdown_complete_tx.send(()).is_err() {
                         tracing::debug!("Runtime shutdown completion receiver was dropped");
                     }
@@ -205,13 +206,13 @@ impl RuntimeHost {
             .map(|(project, name)| self.data.for_project(*project, name.clone()))
     }
 
-    fn request_stop(&self) {
+    fn request_stop(&self, mode: ShutdownMode) {
         if let Some(stop) = self
             .stop
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
-            && stop.send(()).is_err()
+            && stop.send(mode).is_err()
         {
             tracing::debug!("Runtime driver already stopped");
         }
@@ -221,8 +222,8 @@ impl RuntimeHost {
     ///
     /// This is intentionally separate from GPUI's app-quit hook: native app-quit hooks have a
     /// short platform timeout and cannot safely wait for a provider response.
-    pub(crate) async fn shutdown_and_drain(&self) {
-        self.request_stop();
+    pub(crate) async fn shutdown(&self, mode: ShutdownMode) {
+        self.request_stop(mode);
         let complete = self
             .shutdown_complete
             .lock()
@@ -237,7 +238,7 @@ impl RuntimeHost {
 
     #[cfg(test)]
     pub(super) fn shutdown_and_join(&mut self) {
-        self.request_stop();
+        self.request_stop(ShutdownMode::Drain);
         if let Some(driver) = self.driver.take() {
             let _test_result = driver.join();
         }
@@ -246,17 +247,16 @@ impl RuntimeHost {
 
 pub(super) async fn stop_host_and_drain(
     tracker: &ReadTracker,
-    stop: oneshot::Receiver<()>,
+    stop: oneshot::Receiver<ShutdownMode>,
     (cli_stop, cli_server): (
         &tokio_util::sync::CancellationToken,
         tokio::task::JoinHandle<()>,
     ),
-) {
-    if stop.await.is_err() {
-        tracing::debug!("Runtime shutdown sender was dropped");
-    }
+) -> ShutdownMode {
+    let mode = stop.await.unwrap_or(ShutdownMode::Drain);
     stop_cli_server(cli_stop, cli_server).await;
     tracker.close_and_drain().await;
+    mode
 }
 
 async fn stop_cli_server(
@@ -271,7 +271,7 @@ async fn stop_cli_server(
 
 impl Drop for RuntimeHost {
     fn drop(&mut self) {
-        self.request_stop();
+        self.request_stop(ShutdownMode::Drain);
         if let Some(driver) = self.driver.take()
             && thread::Builder::new()
                 .name("hull-runtime-reaper".to_owned())

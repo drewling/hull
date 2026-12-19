@@ -14,7 +14,6 @@ const SECOND_PRESS_WINDOW: Duration = Duration::from_secs(8);
 #[derive(Clone, Default)]
 pub(crate) struct QuitWarningState {
     first_press: Arc<Mutex<Option<Instant>>>,
-    active_response: Arc<AtomicBool>,
     prompt_open: Arc<AtomicBool>,
     shutdown_started: Arc<AtomicBool>,
 }
@@ -22,14 +21,6 @@ pub(crate) struct QuitWarningState {
 impl Global for QuitWarningState {}
 
 impl QuitWarningState {
-    pub(crate) fn response_active(&self) -> bool {
-        self.active_response.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn set_response_active(&self, active: bool) {
-        self.active_response.store(active, Ordering::Release);
-    }
-
     /// Returns true when this press follows another within the window; otherwise arms it.
     pub(crate) fn is_second_press(&self) -> bool {
         let mut first = self
@@ -42,11 +33,9 @@ impl QuitWarningState {
     }
 
     pub(crate) fn begin_prompt(&self) -> bool {
-        self.response_active()
-            && self
-                .prompt_open
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
+        self.prompt_open
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     pub(crate) fn end_prompt(&self) {
@@ -58,6 +47,10 @@ impl QuitWarningState {
         self.shutdown_started
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    pub(crate) fn cancel_shutdown(&self) {
+        self.shutdown_started.store(false, Ordering::Release);
     }
 }
 

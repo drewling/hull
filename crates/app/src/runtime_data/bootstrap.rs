@@ -932,7 +932,6 @@ impl RuntimeProjectData {
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
         self.executor.spawn(async move {
-            let _guard = guard;
             let (admitted, run_completion, handle) =
                 match prepare_start_work_run(&runtime, plan).await {
                     Ok(delivery) => delivery,
@@ -952,6 +951,7 @@ impl RuntimeProjectData {
                 completion,
             };
             drop(started_sender.send(Ok(started)));
+            drop(guard);
             let result = match run_completion.await {
                 Ok(result) => result.map(|()| RunState::Completed),
                 Err(_) => Err(RuntimeError::StoreWorkerFailed),

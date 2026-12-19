@@ -1049,11 +1049,6 @@ impl SeatView {
                             this.stop_error = None;
                         }
                     }
-                    if target.project.is_none()
-                        && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-                    {
-                        quit.set_response_active(matches!(state, Ok(Some(_))));
-                    }
                     this.current_run = state;
                     cx.notify();
                 }
@@ -1418,11 +1413,6 @@ impl SeatView {
         let target = self.target;
         self.current_run = Ok(Some(run));
         self.stream_run = Some(run);
-        if target.project.is_none()
-            && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-        {
-            quit.set_response_active(true);
-        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let completion = std::mem::replace(&mut started.completion, receiver);
         cx.spawn(async move |this, cx| {
