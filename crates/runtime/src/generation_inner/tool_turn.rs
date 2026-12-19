@@ -16,8 +16,8 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) context: &'a RunContext,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
-    pub(super) request_tool_names: &'a [String],
-    pub(super) code_tools: &'a [String],
+    pub(super) request_tools: &'a [hull_core::ToolSchema],
+    pub(super) available_tool_names: &'a [String],
     pub(super) cancellation: &'a CancellationToken,
 }
 
@@ -53,8 +53,8 @@ pub(super) async fn run(
         context,
         provider_adapter,
         route,
-        request_tool_names,
-        code_tools,
+        request_tools,
+        available_tool_names,
         cancellation,
     } = input;
     let ToolTurnState {
@@ -98,7 +98,7 @@ pub(super) async fn run(
             (
                 Some(std::sync::Arc::new(
                     crate::tools::code_mode::CodeModeContext {
-                        available_tools: [request_tool_names, code_tools].concat(),
+                        available_tools: available_tool_names.to_vec(),
                         feedback: sender,
                     },
                 )),
@@ -130,13 +130,17 @@ pub(super) async fn run(
                 ),
             )
         } else if unrequested_tool_calls.contains(&call_id) {
-            let message = if request_tool_names.is_empty() {
+            let message = if request_tools.is_empty() {
                 "This tool name is unavailable for the current request. No tools were available."
                     .to_owned()
             } else {
                 format!(
                     "This tool name is unavailable for the current request. Available tools: {}.",
-                    request_tool_names.join(", ")
+                    request_tools
+                        .iter()
+                        .map(|tool| tool.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )
             };
             (

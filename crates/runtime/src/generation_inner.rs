@@ -169,8 +169,8 @@ impl Runtime {
                             context: &context,
                             provider_adapter: &provider.adapter,
                             route: &route,
-                            request_tool_names: &[],
-                            code_tools: &prepared.code_tools,
+                            request_tools: &[],
+                            available_tool_names: &prepared.available_tool_names,
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
@@ -524,10 +524,6 @@ impl Runtime {
                             break 'generation_turns;
                         }
                     }
-                    let request_tool_names = call_tools
-                        .iter()
-                        .map(|tool| tool.name.clone())
-                        .collect::<Vec<_>>();
                     let mut turn = match model_call::run(
                         self,
                         model_call::ProviderCallInput {
@@ -717,8 +713,8 @@ impl Runtime {
                             context: &context,
                             provider_adapter: &provider.adapter,
                             route: &route,
-                            request_tool_names: &request_tool_names,
-                            code_tools: &prepared.code_tools,
+                            request_tools: &call_tools,
+                            available_tool_names: &prepared.available_tool_names,
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
