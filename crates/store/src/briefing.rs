@@ -2,7 +2,7 @@ use hull_core::{
     ArtifactRef, AwayBriefing, AwayBriefingInput, AwayBriefingPageInput, BriefingItem,
     BriefingKind, BriefingSeat, DecisionId, DecisionSnapshot, ProjectId, TaskId,
 };
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 
 mod paging;
 mod projection;
