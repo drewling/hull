@@ -54,7 +54,8 @@ impl Runtime {
                 Some(scope) => (Some(scope.project()), activation.context.owner),
                 None => (None, hull_core::SeatId::HULL_LEAD),
             };
-            activation.prior_chat_history = self.load_generation_chat_history(project, seat).await?;
+            activation.prior_chat_history =
+                self.load_generation_chat_history(project, seat).await?;
             prompt_layers =
                 prompt_context::prepare_generation_instructions(self, &mut activation).await?;
             setup::prepare(self, &mut activation).await

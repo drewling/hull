@@ -190,15 +190,22 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
     assert!(result.is_ok(), "{result:?}");
     let texts = messages
         .iter()
-        .flat_map(|message| message.content().iter().map(move |block| (message.role(), block)))
+        .flat_map(|message| {
+            message
+                .content()
+                .iter()
+                .map(move |block| (message.role(), block))
+        })
         .filter_map(|(role, block)| match block {
             ContentBlock::Text { text } => Some((role, text.as_str())),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert!(
-        texts.iter().any(|(role, text)| *role == Role::Assistant
-            && text.ends_with("Prompts wait for review.")),
+        texts
+            .iter()
+            .any(|(role, text)| *role == Role::Assistant
+                && text.ends_with("Prompts wait for review.")),
         "{texts:?}"
     );
     assert!(
