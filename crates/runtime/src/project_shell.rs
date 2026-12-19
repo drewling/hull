@@ -117,6 +117,44 @@ impl Runtime {
                     };
                 };
                 let id = handle.id.clone();
+                if wake {
+                    let source_run = context.run;
+                    let wake_task = id.clone();
+                    let wake_owner = context.owner;
+                    let wake_project = context.project();
+                    let reserved = self
+                        .store_call(move |store| {
+                            let record = store.run_record(wake_project, source_run)?.ok_or(
+                                hull_store::StoreError::Run(
+                                    hull_store::RunErrorKind::WakeNotEligible,
+                                ),
+                            )?;
+                            if record.context.owner != wake_owner {
+                                return Err(hull_store::StoreError::Run(
+                                    hull_store::RunErrorKind::WakeNotEligible,
+                                ));
+                            }
+                            let task = record
+                                .source_task_id
+                                .map(|_| record.context.task())
+                                .flatten();
+                            store.reserve_shell_completion_wake(
+                                wake_project,
+                                task,
+                                wake_owner,
+                                source_run,
+                                &wake_task,
+                            )
+                        })
+                        .await;
+                    if let Err(error) = reserved {
+                        handle.cancellation.cancel();
+                        return tool_error(
+                            "shell_wake_unavailable",
+                            &format!("background command was not started: {error}"),
+                        );
+                    }
+                }
                 let foreground = action == "run";
                 let (finished, finished_receiver) = tokio::sync::oneshot::channel();
                 let worker_output = handle.output.clone();
@@ -187,6 +225,18 @@ impl Runtime {
                 });
                 if manager.attach(&id, join).await.is_err() {
                     handle.cancellation.cancel();
+                    if wake {
+                        let shell_task = id.clone();
+                        let cleanup_task = shell_task.clone();
+                        if let Err(error) = self
+                            .store_call(move |store| {
+                                store.stop_shell_completion_wake(&cleanup_task)
+                            })
+                            .await
+                        {
+                            tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
+                        }
+                    }
                     return tool_error("shell_task_unavailable", "worker attach failed");
                 }
                 let outcome = if foreground {
@@ -247,10 +297,24 @@ impl Runtime {
                     };
                 };
                 let result = if action == "cancel" {
-                    self.inner
+                    let result = self
+                        .inner
                         .shell_tasks
                         .cancel(id, project, context.owner, context.run)
-                        .await
+                        .await;
+                    if result.is_ok() {
+                        let shell_task = id.to_owned();
+                        let cleanup_task = shell_task.clone();
+                        if let Err(error) = self
+                            .store_call(move |store| {
+                                store.stop_shell_completion_wake(&cleanup_task)
+                            })
+                            .await
+                        {
+                            tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
+                        }
+                    }
+                    result
                 } else {
                     let manager = self.inner.shell_tasks.clone();
                     let id = id.to_owned();
@@ -310,6 +374,21 @@ impl Runtime {
                 outcome = &mut finished => return outcome.map(Some),
                 () = tokio::time::sleep_until(deadline) => {
                     if self.inner.shell_tasks.move_to_background(&handle.id) {
+                        let source_run = context.run;
+                        let shell_task = handle.id.clone();
+                        let owner = context.owner;
+                        let project = context.project();
+                        let reserved = self.store_call(move |store| {
+                            let record = store.run_record(project, source_run)?.ok_or(
+                                hull_store::StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
+                            )?;
+                            let task = record.source_task_id.map(|_| record.context.task()).flatten();
+                            store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
+                        }).await;
+                        if reserved.is_err() {
+                            handle.cancellation.cancel();
+                            return finished.await.map(Some);
+                        }
                         return Ok(None);
                     }
                 }
@@ -347,6 +426,9 @@ impl Runtime {
         {
             self.retry_shell_completions(project, owner);
         }
+        if self.start_routine_scheduler(None).is_ok() {
+            self.inner.routine_scheduler_changed.notify_one();
+        }
     }
 
     /// Retries a failed completion write after the ending turn has released its active slot.
@@ -377,8 +459,15 @@ impl Runtime {
                     return;
                 }
             }
-            runtime.inner.shell_tasks.give_up_delivery(owner);
-            tracing::error!(%owner, "Background command result could not be delivered. The seat's next turn retries it.");
+            for shell_task in runtime.inner.shell_tasks.give_up_delivery(owner) {
+                if let Err(error) = runtime
+                    .store_call(move |store| store.stop_shell_completion_wake(&shell_task))
+                    .await
+                {
+                    tracing::error!(%error, "Background command wake cleanup could not be recorded");
+                }
+            }
+            tracing::error!(%owner, "Background command result could not be delivered.");
             drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
                 project,
                 decision: None,
@@ -401,27 +490,39 @@ impl Runtime {
         if busy {
             return false;
         }
-        let completions = self.inner.shell_tasks.take_completions(owner);
+        let mut completions = self.inner.shell_tasks.take_completions(owner);
         let mut retry = false;
-        for completion in completions {
+        while let Some(completion) = completions.pop() {
             let run = completion.run;
+            let mut batch = vec![completion];
+            let mut other = Vec::new();
+            for completion in completions.drain(..) {
+                if completion.run == run {
+                    batch.push(completion);
+                } else {
+                    other.push(completion);
+                }
+            }
+            completions = other;
             let context = serde_json::json!({
                 "kind": "shell_completion",
-                "call_id": completion.call.to_string(),
-                "result": {
-                    "task_id": completion.id,
-                    "status": completion.status,
-                    "exit_code": completion.exit_code,
-                    "command": completion.command,
-                    "output_bytes": completion.output_bytes,
-                    "detail": completion.detail,
-                    "output": completion.output,
-                    "truncated": completion.output_truncated,
-                    "output_unavailable": completion.output_unavailable,
-                }
+                "results": batch.iter().map(|completion| serde_json::json!({
+                    "call_id": completion.call.to_string(),
+                    "result": {
+                        "task_id": completion.id, "status": completion.status,
+                        "exit_code": completion.exit_code, "command": completion.command,
+                        "output_bytes": completion.output_bytes, "detail": completion.detail,
+                        "output": completion.output, "truncated": completion.output_truncated,
+                        "output_unavailable": completion.output_unavailable,
+                    }
+                })).collect::<Vec<_>>(),
             })
             .to_string();
-            let task_id = completion.id.clone();
+            let task_ids = batch
+                .iter()
+                .map(|completion| completion.id.clone())
+                .collect::<Vec<_>>();
+            let persisted_task_ids = task_ids.clone();
             let saved = self
                 .store_call(move |store| {
                     let record =
@@ -442,17 +543,20 @@ impl Runtime {
                         .source_task_id
                         .map(|_| record.context.task())
                         .flatten();
-                    store
-                        .create_shell_completion_wake(project, task, owner, run, &task_id, &context)
+                    store.create_shell_completion_wake_batch(
+                        project,
+                        task,
+                        owner,
+                        run,
+                        &persisted_task_ids,
+                        &context,
+                    )
                 })
                 .await;
             match saved {
                 Ok(()) => {
-                    self.inner.shell_tasks.finish_delivery(&completion.id, true);
-                    // Standalone Runtime users (including the integration harness) may not have
-                    // started the routine loop yet; the durable wake owns delivery from here.
-                    if let Err(error) = self.start_routine_scheduler(None) {
-                        tracing::warn!(%error, "shell completion scheduler could not start");
+                    for task_id in &task_ids {
+                        self.inner.shell_tasks.finish_delivery(task_id, true);
                     }
                     drop(self.inner.changes.send(crate::RuntimeChange::Data {
                         project,
@@ -461,10 +565,10 @@ impl Runtime {
                     self.inner.routine_scheduler_changed.notify_one();
                 }
                 Err(error) => {
-                    tracing::warn!(%error, task_id=%completion.id, "shell completion wake could not be stored");
-                    self.inner
-                        .shell_tasks
-                        .finish_delivery(&completion.id, false);
+                    tracing::warn!(%error, ?task_ids, "shell completion wake could not be stored");
+                    for task_id in &task_ids {
+                        self.inner.shell_tasks.finish_delivery(task_id, false);
+                    }
                     retry = true;
                 }
             }

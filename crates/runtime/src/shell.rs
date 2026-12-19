@@ -573,27 +573,40 @@ impl ShellTasks {
     }
 
     /// Stops retrying the seat's failed claims; its next turn claims them again.
-    pub(super) fn give_up_delivery(&self, owner: SeatId) {
+    pub(super) fn give_up_delivery(&self, owner: SeatId) -> Vec<String> {
         let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        for task in tasks.values().filter(|task| task.owner == owner) {
+        let mut abandoned = Vec::new();
+        for (id, task) in tasks.iter().filter(|(_, task)| task.owner == owner) {
             let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.undelivered = state.wake
                 && state.run_over
                 && state.retained_since.is_some()
                 && !state.announced
                 && state.saving.is_none();
+            if state.undelivered {
+                state.announced = true;
+                abandoned.push(id.clone());
+            }
         }
+        abandoned
     }
 
     /// Records that a run ended. A stopped run's waking commands never announce themselves.
-    pub(super) fn run_ended(&self, run: RunId, stopped: bool) {
-        let Ok(tasks) = self.tasks.lock() else { return };
-        for task in tasks.values().filter(|task| task.run == run) {
+    pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> Vec<String> {
+        let Ok(tasks) = self.tasks.lock() else {
+            return Vec::new();
+        };
+        let mut stopped_wakes = Vec::new();
+        for (id, task) in tasks.iter().filter(|(_, task)| task.run == run) {
             if let Ok(mut state) = task.state.lock() {
                 state.run_over = true;
                 state.announced |= stopped;
+                if stopped && state.wake {
+                    stopped_wakes.push(id.clone());
+                }
             }
         }
+        stopped_wakes
     }
 
     /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears

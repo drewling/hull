@@ -20,5 +20,6 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
             [&run_text],
         )?;
     }
+    crate::wake_commands::stop_shell_completion_wake(transaction, None)?;
     Ok(())
 }

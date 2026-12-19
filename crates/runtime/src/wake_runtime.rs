@@ -6,7 +6,7 @@ use super::{
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
-use hull_core::{ContentBlock, Message, MessageId, Role, ToolCallId, ToolOutcome, ToolResult};
+use hull_core::{ContentBlock, Message, MessageId, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 fn answer_context_message(context: &str, away: bool) -> Message {
@@ -44,30 +44,31 @@ fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
         .as_ref()
         .is_some_and(|value| value["kind"] == "shell_completion")
     {
-        let Some(call) = data
+        let results = data
             .as_ref()
-            .and_then(|value| value["call_id"].as_str())
-            .and_then(|id| serde_json::from_value::<ToolCallId>(id.into()).ok())
-        else {
-            // A malformed durable record is presented as data rather than inventing a tool call.
-            messages.push(answer_context_message(context, false));
-            return;
-        };
-        let result = data
-            .as_ref()
-            .and_then(|value| value.get("result"))
+            .and_then(|value| value.get("results"))
+            .and_then(serde_json::Value::as_array)
             .cloned()
-            .unwrap_or(serde_json::Value::Null)
-            .to_string();
-        messages.push(Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                call,
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text { text: result }],
-                },
-            ))],
+            .unwrap_or_else(|| {
+                vec![
+                    data.as_ref()
+                        .and_then(|value| value.get("result"))
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null),
+                ]
+            });
+        // This turn did not contain the original assistant tool call, so a Tool result would be
+        // rejected by providers that enforce tool-call pairing. Preserve the completion as a
+        // normal continuation message instead; it must never cause the command to run again.
+        messages.push(Message::from_text(
+            Role::User,
+            results.iter().map(|entry| {
+                let result = entry.get("result").unwrap_or(entry);
+                format!("Background command finished. status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
+                    result["status"].as_str().unwrap_or("unknown"),
+                    result["exit_code"].as_i64().map_or("none".to_owned(), |code| code.to_string()),
+                    result["output_bytes"].as_u64().unwrap_or(0), result)
+            }).collect::<Vec<_>>().join("\n\n"),
         ));
     } else if data
         .as_ref()
@@ -111,11 +112,9 @@ mod handoff_message_tests {
     }
 
     #[test]
-    fn shell_completion_is_attached_to_its_original_tool_call() {
-        let call = ToolCallId::new();
+    fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
         let context = serde_json::json!({
             "kind": "shell_completion",
-            "call_id": call.to_string(),
             "result": {"status": "completed", "output": "done"},
         })
         .to_string();
@@ -125,11 +124,11 @@ mod handoff_message_tests {
         let [message] = messages.as_slice() else {
             panic!("expected one tool result");
         };
-        assert_eq!(message.role(), Role::Tool);
-        let [ContentBlock::ToolResult(result)] = message.content() else {
-            panic!("expected a tool result");
-        };
-        assert_eq!(result.call_id(), call);
+        assert_eq!(message.role(), Role::User);
+        assert!(message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("status completed") && text.contains("done"))
+        }));
     }
 }
 
