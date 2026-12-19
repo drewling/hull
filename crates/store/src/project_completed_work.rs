@@ -56,21 +56,19 @@ fn load_completed_work_page(
     let rows = {
         let mut statement = transaction.prepare(
             "WITH deliveries AS (
-             -- A reply can finish the owner's open request from Hull chat. Keep the result on
-             -- the reply, but display it under the request's title and scope. Any task that
-             -- continues that request qualifies for delivery too.
+             -- Accepted results show, as do results of work the user requested and work that
+             -- continues it. A reply goes back to its requester, so it shows once accepted.
              SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
-                    label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
+                    t.rowid AS title_row, t.mission_id AS mission, t.slice_id AS slice,
                     -- Rank public results before dismissal so clearing a revision never
                     -- revives its predecessor.
                     -- The latest revision of an assignment replaces the earlier ones.
-                    ROW_NUMBER() OVER (PARTITION BY COALESCE(label.revision_root,label.id)
-                        ORDER BY label.rowid DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision,
-                    CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
+                    ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
+                        ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision,
+                    CASE WHEN ?6 IS NULL THEN t.mission_id ELSE t.slice_id END AS summary_scope
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
                    FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
-             JOIN tasks label ON label.rowid=t.rowid
              WHERE (t.accepted_at IS NOT NULL OR (
                    (t.delivery_requested=1 OR EXISTS(
                        WITH RECURSIVE lineage(id, origin_task) AS (
@@ -618,7 +616,6 @@ mod tests {
                 .items
                 .is_empty()
         );
-        // A delegated final reply is displayed under the request that it revises.
         let (first_request, run) = start(lead, SeatId::HULL_LEAD, None, false);
         store
             .finish_run(run, hull_core::RunState::Completed, lead, None)
@@ -630,20 +627,22 @@ mod tests {
             .finish_run(run, hull_core::RunState::Completed, lead, None)
             .unwrap();
         let second_reply = deliver(lead, worker, Some(second_request), true, false);
+        // Only results newer than `through` are listed, so older ones cannot push these off.
+        let replies_shown = |dismissed: Vec<TaskId>| {
+            let cleared = hull_core::ClearedResults {
+                tasks: dismissed,
+                through: through.through,
+            };
+            let page = store.project_completed_work(home, 0, &cleared).unwrap();
+            [first_reply, second_reply]
+                .map(|reply| page.items.iter().any(|item| item.task == reply))
+        };
+        // A reply reaches Delivered only once the user accepts it, and dismissing it revives
+        // no earlier reply.
+        assert_eq!(replies_shown(vec![]), [false, false]);
         store.accept_task(second_reply, Actor::User).unwrap();
-        let accepted: bool = store
-            .with_connection(|connection| {
-                connection
-                    .query_row(
-                        "SELECT accepted_at IS NOT NULL FROM tasks WHERE id=?1",
-                        [second_reply.to_string()],
-                        |row| row.get(0),
-                    )
-                    .map_err(StoreError::from)
-            })
-            .unwrap();
-        assert!(accepted);
-        assert_ne!(first_reply, second_reply);
+        assert_eq!(replies_shown(vec![]), [false, true]);
+        assert_eq!(replies_shown(vec![second_reply]), [false, false]);
     }
 
     #[test]
