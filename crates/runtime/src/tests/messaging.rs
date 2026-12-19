@@ -2787,8 +2787,10 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
                     "project.read_file",
                     serde_json::json!({"path":"missing.txt"}),
                 ),
-                text_turn("both are done"),
-                text_turn("thanks"),
+                text_turn("first request done"),
+                text_turn("first answer received"),
+                text_turn("second request done"),
+                text_turn("second answer received"),
             ])
             .with_gate_at_call(0, started.clone(), release.clone()),
         );
@@ -2891,10 +2893,24 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert_eq!(
             provider.request_count(),
-            4,
-            "each request starts its own turn"
+            5,
+            "the two task turns each send one answer back to their requester"
         );
         provider.requests(|requests| {
+            let bravo = ids.bravo.to_string();
+            let bravo_turns = requests
+                .iter()
+                .filter(|request| request.cache_key.as_deref() == Some(bravo.as_str()))
+                .count();
+            assert_eq!(
+                bravo_turns, 3,
+                "the first task needs a tool follow-up and the second has its own turn"
+            );
+            assert_eq!(
+                requests.len() - bravo_turns,
+                2,
+                "each independent task reports its result to the requester once"
+            );
             let first_user_message = |text: &str| {
                 requests
                     .iter()
