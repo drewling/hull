@@ -474,27 +474,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opens_history_host_when_login_shell_is_unavailable() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("data");
-        let shell = directory.path().join("missing-shell");
-        let environment = vec![
-            ("HOME".into(), directory.path().as_os_str().to_owned()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
-        ];
-        let mut host = RuntimeHost::start_at(
-            root,
-            shell,
-            environment,
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .unwrap();
-
-        assert!(host.data().terminal_environment().is_err());
-        host.shutdown_and_join();
-    }
-
-    #[test]
     fn opens_host_while_login_shell_capture_waits() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -520,7 +499,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.data().terminal_environment().is_err());
+        assert!(host.data().shell_capture.state.capture_pending());
         host.shutdown_and_join();
     }
 
@@ -543,15 +522,14 @@ mod tests {
         )
         .unwrap();
         let data = host.data();
-        let initial = data
-            .shell_capture
-            .task
-            .lock()
-            .unwrap()
-            .take()
-            .expect("startup capture task");
-        data.executor.block_on(initial).unwrap();
-        assert!(data.shell_capture.state.current().is_none());
+        let captured = || {
+            data.executor.block_on(
+                data.shell_capture
+                    .state
+                    .wait_for_capture(&tokio_util::sync::CancellationToken::new()),
+            )
+        };
+        assert!(captured().is_none(), "the missing shell leaves the host open without one");
 
         std::fs::write(
             &shell,
@@ -560,16 +538,8 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
         data.retry_shell_environment();
-        let repaired = data
-            .shell_capture
-            .task
-            .lock()
-            .unwrap()
-            .take()
-            .expect("repaired capture task");
-        data.executor.block_on(repaired).unwrap();
 
-        assert!(data.terminal_environment().is_ok());
+        assert!(captured().is_some());
         host.shutdown_and_join();
     }
 }

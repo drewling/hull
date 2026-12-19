@@ -123,11 +123,7 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
         executor,
         route_settings,
         tracker: Arc::new(ReadTracker::new()),
-        shell_capture: super::runtime_host::ShellEnvironmentCapture::new(
-            PathBuf::from("/bin/false"),
-            Vec::new(),
-            tokio_util::sync::CancellationToken::new(),
-        ),
+        shell_capture: finished_shell_capture(),
         composer_attachments: ComposerAttachments::default(),
     }
 }
@@ -461,11 +457,7 @@ impl RuntimeHostData {
             route_settings,
             tracker: Arc::new(ReadTracker::new()),
             composer_attachments: ComposerAttachments::default(),
-            shell_capture: super::runtime_host::ShellEnvironmentCapture::new(
-                PathBuf::from("/bin/false"),
-                Vec::new(),
-                tokio_util::sync::CancellationToken::new(),
-            ),
+            shell_capture: finished_shell_capture(),
         }
     }
 }
@@ -666,4 +658,15 @@ pub(crate) fn stale_outcome_conflict() -> super::ProjectLoadError {
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
     outcome_error
+}
+
+/// A capture that already finished without an environment, as after a failed login shell.
+fn finished_shell_capture() -> super::runtime_host::ShellEnvironmentCapture {
+    let capture = super::runtime_host::ShellEnvironmentCapture::new(
+        PathBuf::from("/bin/false"),
+        Vec::new(),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    capture.state.capture_finished();
+    capture
 }
