@@ -88,20 +88,21 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
         2,
         "neither tool is replayed"
     );
-    let counted = counted_requests.lock().unwrap();
-    for sent in observed_requests.lock().unwrap().iter() {
-        assert!(
-            counted.contains(sent),
-            "every sent request was counted in the same form"
-        );
-        let text = format!("{sent:?}");
-        if text.contains("Summarize the supplied conversation") {
-            assert!(!text.contains("Prefers concise reports"));
-        } else {
-            assert!(text.contains("Prefers concise reports"));
+    {
+        let counted = counted_requests.lock().unwrap();
+        for sent in observed_requests.lock().unwrap().iter() {
+            assert!(
+                counted.contains(sent),
+                "every sent request was counted in the same form"
+            );
+            let text = format!("{sent:?}");
+            if text.contains("Summarize the supplied conversation") {
+                assert!(!text.contains("Prefers concise reports"));
+            } else {
+                assert!(text.contains("Prefers concise reports"));
+            }
         }
     }
-    drop(counted);
     assert!(observed_requests.lock().unwrap().iter().any(|request| {
         request.iter().any(|message| {
             message.content().iter().any(|block| {

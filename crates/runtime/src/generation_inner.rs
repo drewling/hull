@@ -270,9 +270,7 @@ impl Runtime {
                     {
                         match self.unfinished_todo_nudge(project, owner).await {
                             Ok(nudge) if !cancellation.is_cancelled() => {
-                                let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or_else(|| {
-                                    last_anchor
-                                });
+                                let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or(last_anchor);
                                 todo_nudge = nudge.zip(anchor);
                             }
                             Ok(_) => {}
