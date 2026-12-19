@@ -142,6 +142,7 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
         runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
+                    steer_busy: false,
                     seat,
                     message,
                     execution: SeatMessageExecution {

@@ -164,7 +164,7 @@ impl SeatView {
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
                 (Ok(blocks), false, project_seat, _) => {
-                    data.send_seat_message_with_busy_delivery(
+                    data.send_seat_message(
                         target,
                         project_seat,
                         message,

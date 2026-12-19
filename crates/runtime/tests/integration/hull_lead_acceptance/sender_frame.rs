@@ -10,6 +10,7 @@ async fn start_worker(runtime: &Runtime, project: ProjectId, sender: SeatId) -> 
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: sender,
                 message: Message::from_text(Role::User, "Report to Hull"),
                 execution: SeatMessageExecution {

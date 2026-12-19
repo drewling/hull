@@ -519,7 +519,7 @@ impl RuntimeHostData {
 }
 
 impl RuntimeProjectData {
-    pub(crate) async fn send_seat_message_with_busy_delivery(
+    pub(crate) async fn send_seat_message(
         &self,
         seat: RuntimeSeatView,
         text: String,
@@ -564,29 +564,8 @@ impl RuntimeProjectData {
             .await
     }
 
-    pub(crate) async fn send_seat_message(
-        &self,
-        seat: RuntimeSeatView,
-        text: String,
-        run: RunId,
-        attachments: Vec<hull_core::ContentBlock>,
-    ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_busy_delivery(seat, text, run, attachments, false)
-            .await
-    }
-
     /// Sends a message to the project's lead, preparing a lead for a project that has none.
     pub(crate) async fn send_to_lead(
-        &self,
-        text: String,
-        run: RunId,
-        attachments: Vec<hull_core::ContentBlock>,
-    ) -> Result<SeatMessageResult, String> {
-        let (lead, _) = self.current_lead(None, None).await?;
-        self.send_seat_message(lead, text, run, attachments).await
-    }
-
-    pub(crate) async fn send_to_lead_with_busy_delivery(
         &self,
         text: String,
         run: RunId,
@@ -594,7 +573,7 @@ impl RuntimeProjectData {
         steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let (lead, _) = self.current_lead(None, None).await?;
-        self.send_seat_message_with_busy_delivery(lead, text, run, attachments, steer_busy)
+        self.send_seat_message(lead, text, run, attachments, steer_busy)
             .await
     }
 

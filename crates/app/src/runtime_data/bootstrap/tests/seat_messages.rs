@@ -35,6 +35,7 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
                 "  /review 'unclosed".into(),
                 hull_core::RunId::new(),
                 Vec::new(),
+                false,
             )
             .await
     });
@@ -62,6 +63,7 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
                 "/review file".into(),
                 hull_core::RunId::new(),
                 Vec::new(),
+                false,
             )
             .await
     });
@@ -104,8 +106,14 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
         let run = RunId::new();
         let data = fixture.data.clone();
         let send = tokio::spawn(async move {
-            data.send_seat_message(seat, "Continue the same task".into(), run, Vec::new())
-                .await
+            data.send_seat_message(
+                seat,
+                "Continue the same task".into(),
+                run,
+                Vec::new(),
+                false,
+            )
+            .await
         });
         let tracker = fixture.data.host_data().tracker;
         tokio::time::timeout(Duration::from_secs(5), async {

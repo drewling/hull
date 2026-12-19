@@ -56,6 +56,7 @@ async fn send(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId,
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat,
                 execution: SeatMessageExecution {
                     run: RunId::new(),

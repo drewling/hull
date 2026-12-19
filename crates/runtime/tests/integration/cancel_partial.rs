@@ -49,6 +49,7 @@ fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
 
 fn message_text(seat: SeatId, run: RunId, text: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: Message::from_text(Role::User, text),
         execution: SeatMessageExecution {

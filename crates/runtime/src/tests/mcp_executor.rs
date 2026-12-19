@@ -159,6 +159,7 @@ impl Case {
                     .runtime
                     .send_to_seat_with_cancellation(
                         crate::DeliverSeatMessageInput {
+                            steer_busy: false,
                             seat: self.runtime.hull_seat_id(),
                             message: Message::from_text(Role::User, "call the tool"),
                             execution: crate::SeatMessageExecution {
@@ -262,6 +263,7 @@ async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
         Duration::from_secs(1),
         runtime.send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, "run the local tool"),
                 execution: crate::SeatMessageExecution {

@@ -89,7 +89,7 @@ fn opening_a_seat_shows_its_last_reading_until_the_model_changes(cx: &mut gpui::
     executor.block_on(async {
         let crate::runtime_data::SeatMessageResult::Started(started) = data
             .host_data()
-            .send_seat_message(target, None, "Hello".into(), run, Vec::new())
+            .send_seat_message(target, None, "Hello".into(), run, Vec::new(), false)
             .await
             .unwrap()
         else {

@@ -70,6 +70,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
     let hull = runtime
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, MESSAGE),
                 execution: crate::SeatMessageExecution {
@@ -194,6 +195,7 @@ async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
     let hull = runtime
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, "Please run /private"),
                 execution: crate::SeatMessageExecution {
@@ -264,6 +266,7 @@ async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
     let hull = runtime
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, MESSAGE),
                 execution: crate::SeatMessageExecution {

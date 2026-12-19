@@ -302,7 +302,7 @@ fn quick_entry_request_reaches_the_project_lead() {
             .send_to_lead(
                 "Selected text from Mail:\n\n> Invoice 0423 is overdue.\n\nDraft a reply".into(),
                 run,
-                Vec::new(),
+                Vec::new(), false,
             )
             .await
             .expect("quick entry reaches the project lead");

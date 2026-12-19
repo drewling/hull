@@ -444,7 +444,7 @@ async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
         SeatView::new(host.clone(), target, None, window, cx).unwrap()
     });
     let _busy = executor
-        .block_on(host.send_seat_message(target, None, "first".into(), RunId::new(), vec![]))
+        .block_on(host.send_seat_message(target, None, "first".into(), RunId::new(), vec![], false))
         .unwrap();
     for return_early in [true, false] {
         let run = RunId::new();
@@ -463,7 +463,7 @@ async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
         });
         // Hold the receipt until after navigation, while Runtime already owns the row.
         let receipt = executor
-            .block_on(host.send_seat_message(target, None, "queued".into(), run, vec![]))
+            .block_on(host.send_seat_message(target, None, "queued".into(), run, vec![], false))
             .unwrap();
         assert!(matches!(
             receipt,

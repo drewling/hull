@@ -52,6 +52,7 @@ async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId
     let result = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat,
                 message: Message::from_text(Role::User, text),
                 execution: SeatMessageExecution {

@@ -194,7 +194,8 @@ impl FilePreview {
             let result = match data.work_evidence_file(selection).await {
                 Ok((path, artifact, bytes)) => {
                     let display_path = evidence_display_path(&path, artifact.media_type.as_deref());
-                    let file = ReadFile::parse(&display_path, bytes, cx.background_executor()).await;
+                    let file =
+                        ReadFile::parse(&display_path, bytes, cx.background_executor()).await;
                     Some((path, display_path, file))
                 }
                 Err(_) => None,

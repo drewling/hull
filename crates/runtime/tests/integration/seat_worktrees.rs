@@ -123,6 +123,7 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: lead,
                 execution: SeatMessageExecution {
                     run: RunId::new(),

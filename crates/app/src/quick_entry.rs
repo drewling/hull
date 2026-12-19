@@ -488,14 +488,12 @@ impl QuickEntry {
                             project: None,
                             seat: data.hull_seat_id(),
                         };
-                        data.send_seat_message_with_busy_delivery(
-                            target, None, text, run, blocks, steer_busy,
-                        )
-                        .await
+                        data.send_seat_message(target, None, text, run, blocks, steer_busy)
+                            .await
                     }
                     Some(project) => {
                         data.for_project(project, destination.name.to_string())
-                            .send_to_lead_with_busy_delivery(text, run, blocks, steer_busy)
+                            .send_to_lead(text, run, blocks, steer_busy)
                             .await
                     }
                 },

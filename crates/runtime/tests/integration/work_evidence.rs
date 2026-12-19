@@ -273,6 +273,7 @@ async fn run_task(
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat,
                 message: Message::from_text(Role::User, "Write the report"),
                 execution: SeatMessageExecution {

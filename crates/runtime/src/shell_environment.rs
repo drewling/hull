@@ -87,13 +87,7 @@ impl ShellEnvironmentState {
     /// The user's home folder from the captured login shell, if one is available yet.
     #[must_use]
     pub fn user_root(&self) -> Option<PathBuf> {
-        self.0
-            .current
-            .read()
-            .ok()?
-            .as_ref()?
-            .user_root
-            .clone()
+        self.0.current.read().ok()?.as_ref()?.user_root.clone()
     }
 
     /// Returns whether this makes a previously unavailable environment available.

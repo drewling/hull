@@ -944,6 +944,7 @@ async fn begin_requester(runtime: &Runtime, project: ProjectId, seat: SeatId) ->
 
 fn user_input(ids: BusySeat, blocks: Vec<ContentBlock>) -> crate::DeliverSeatMessageInput {
     crate::DeliverSeatMessageInput {
+        steer_busy: false,
         seat: ids.bravo,
         message: Message::new(MessageId::new(), Role::User, blocks),
         execution: crate::SeatMessageExecution {
@@ -1161,15 +1162,17 @@ async fn busy_delivery_preference_is_saved_when_the_message_is_queued() {
         .unwrap();
 
     let queued = runtime
-        .send_to_seat_with_cancellation_and_busy_delivery(
-            user_input(
-                ids,
-                vec![ContentBlock::Text {
-                    text: "correct the count".into(),
-                }],
-            ),
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                steer_busy: true,
+                ..user_input(
+                    ids,
+                    vec![ContentBlock::Text {
+                        text: "correct the count".into(),
+                    }],
+                )
+            },
             CancellationToken::new(),
-            true,
         )
         .await
         .unwrap();
@@ -1322,6 +1325,7 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
     let runtime = test_runtime_with(root.path(), provider.clone());
     let hull = runtime.hull_seat_id();
     let input = |message| crate::DeliverSeatMessageInput {
+        steer_busy: false,
         seat: hull,
         message,
         execution: crate::SeatMessageExecution {

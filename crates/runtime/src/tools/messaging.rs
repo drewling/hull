@@ -1012,6 +1012,7 @@ impl Runtime {
             let handle = self
                 .send_to_seat(
                     DeliverSeatMessageInput {
+                        steer_busy: false,
                         seat,
                         message: initial_message,
                         execution,

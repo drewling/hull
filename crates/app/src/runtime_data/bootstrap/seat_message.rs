@@ -82,10 +82,9 @@ impl RuntimeProjectData {
                 route: route.route,
                 max_output_tokens: None,
             },
+            steer_busy,
         };
-        self.host_data()
-            .dispatch_seat_message_with_busy_delivery(input, steer_busy)
-            .await
+        self.host_data().dispatch_seat_message(input).await
     }
 }
 
@@ -178,25 +177,6 @@ impl super::RuntimeHostData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
-    ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_busy_delivery(
-            target,
-            project_seat,
-            text,
-            run,
-            attachments,
-            false,
-        )
-        .await
-    }
-
-    pub(crate) async fn send_seat_message_with_busy_delivery(
-        &self,
-        target: crate::seat_view::SeatViewTarget,
-        project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
-        text: String,
-        run: RunId,
-        attachments: Vec<hull_core::ContentBlock>,
         steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
@@ -206,7 +186,7 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message_with_busy_delivery(seat, text, run, attachments, steer_busy)
+                data.send_seat_message(seat, text, run, attachments, steer_busy)
                     .await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
@@ -230,19 +210,17 @@ impl super::RuntimeHostData {
                     message_blocks(None, text)
                 };
                 blocks.extend(attachments);
-                self.dispatch_seat_message_with_busy_delivery(
-                    DeliverSeatMessageInput {
-                        seat: target.seat,
-                        message: Message::new(MessageId::new(), Role::User, blocks),
-                        execution: SeatMessageExecution {
-                            run,
-                            work: None,
-                            route: route.route,
-                            max_output_tokens: None,
-                        },
+                self.dispatch_seat_message(DeliverSeatMessageInput {
+                    seat: target.seat,
+                    message: Message::new(MessageId::new(), Role::User, blocks),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: route.route,
+                        max_output_tokens: None,
                     },
                     steer_busy,
-                )
+                })
                 .await
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
@@ -352,7 +330,6 @@ impl super::RuntimeHostData {
             oneshot::Sender<StartedSeatMessage>,
             oneshot::Sender<SeatMessageCompletion>,
         ),
-        steer_busy: bool,
     ) {
         let (queued_tx, started_tx, completion_tx) = channels;
         let runtime = self.runtime.clone();
@@ -360,11 +337,7 @@ impl super::RuntimeHostData {
             let _guard = guard;
             let delivery = async {
                 let handle = runtime
-                    .send_to_seat_with_cancellation_and_busy_delivery(
-                        input,
-                        cancellation,
-                        steer_busy,
-                    )
+                    .send_to_seat_with_cancellation(input, cancellation)
                     .await;
                 let (started_receipt, run_completion, provisional) = match handle {
                     Ok(handle) => {
@@ -405,10 +378,9 @@ impl super::RuntimeHostData {
         });
     }
 
-    async fn dispatch_seat_message_with_busy_delivery(
+    async fn dispatch_seat_message(
         &self,
         input: DeliverSeatMessageInput,
-        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let cancellation = tokio_util::sync::CancellationToken::new();
         let guard = self
@@ -432,7 +404,6 @@ impl super::RuntimeHostData {
             cancellation,
             guard,
             (queued_tx, started_tx, completion_tx),
-            steer_busy,
         );
         receive_seat_message(
             (project, task, owner, run),

@@ -168,6 +168,7 @@ fn project_shell_message(
     run: RunId,
 ) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: Message::from_text(Role::User, "Check shell output access"),
         execution: SeatMessageExecution {
@@ -521,6 +522,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat: runtime.hull_seat_id(),
         message: Message::from_text(Role::User, "Run shell"),
         execution: SeatMessageExecution {

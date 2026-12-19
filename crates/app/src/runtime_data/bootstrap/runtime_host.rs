@@ -51,8 +51,9 @@ pub struct RuntimeHost {
     stop: Mutex<Option<oneshot::Sender<ShutdownMode>>>,
     driver: Option<thread::JoinHandle<()>>,
     shutdown_retry: tokio::sync::mpsc::UnboundedSender<ShutdownMode>,
-    shutdown_complete:
-        tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<(), hull_runtime::RuntimeError>>>,
+    shutdown_complete: tokio::sync::Mutex<
+        tokio::sync::mpsc::UnboundedReceiver<Result<(), hull_runtime::RuntimeError>>,
+    >,
 }
 
 #[derive(Clone)]
@@ -529,7 +530,10 @@ mod tests {
                     .wait_for_capture(&tokio_util::sync::CancellationToken::new()),
             )
         };
-        assert!(captured().is_none(), "the missing shell leaves the host open without one");
+        assert!(
+            captured().is_none(),
+            "the missing shell leaves the host open without one"
+        );
 
         std::fs::write(
             &shell,

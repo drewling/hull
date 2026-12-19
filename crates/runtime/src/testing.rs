@@ -56,6 +56,7 @@ pub async fn answered_host_wake(
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: SeatId::HULL_LEAD,
                 message: Message::from_text(Role::User, "Ask me"),
                 execution: SeatMessageExecution {

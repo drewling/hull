@@ -84,6 +84,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
     let delivery = executor
         .block_on(runtime.send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: target.seat,
                 message: original,
                 execution,

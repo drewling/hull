@@ -53,6 +53,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: message(),
                 execution: SeatMessageExecution {
@@ -103,6 +104,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: message(),
                 execution: SeatMessageExecution {
@@ -127,6 +129,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: message(),
                 execution: SeatMessageExecution {

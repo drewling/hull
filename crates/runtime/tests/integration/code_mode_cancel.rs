@@ -298,6 +298,7 @@ async fn seat_with_waiting_messages(
     let send = async |text: &str| {
         let run = RunId::new();
         let input = DeliverSeatMessageInput {
+            steer_busy: false,
             seat,
             message: Message::from_text(Role::User, text),
             execution: SeatMessageExecution {

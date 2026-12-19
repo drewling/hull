@@ -68,6 +68,7 @@ pub(crate) fn chat_input(
     text: &str,
 ) -> hull_runtime::DeliverSeatMessageInput {
     hull_runtime::DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: hull_core::Message::from_text(hull_core::Role::User, text.to_owned()),
         execution: hull_runtime::SeatMessageExecution {

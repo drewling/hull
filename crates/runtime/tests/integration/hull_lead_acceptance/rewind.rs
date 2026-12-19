@@ -23,6 +23,7 @@ async fn send(
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat,
                 message: message.clone(),
                 execution: SeatMessageExecution {

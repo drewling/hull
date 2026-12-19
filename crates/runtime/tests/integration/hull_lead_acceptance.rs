@@ -296,6 +296,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: project_seat,
                 message: Message::new(
                     MessageId::new(),
@@ -1766,6 +1767,7 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: first.owner,
                 message: Message::from_text(Role::User, "Retry the count"),
                 execution: SeatMessageExecution {
@@ -2201,6 +2203,7 @@ async fn urgent_notice_continues_existing_work_once_without_a_delivery_task() {
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: garden.lead,
                 message: Message::from_text(Role::User, "Edit the beds"),
                 execution: SeatMessageExecution {

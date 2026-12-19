@@ -53,6 +53,7 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: lead,
                 message: Message::new(
                     caller_message,

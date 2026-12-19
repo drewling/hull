@@ -26,6 +26,7 @@ async fn send(
     let handle = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat,
                 message: Message::from_text(Role::User, text),
                 execution: SeatMessageExecution {

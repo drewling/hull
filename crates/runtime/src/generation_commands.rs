@@ -306,10 +306,7 @@ impl Runtime {
             // guard before announcing them makes the existing scheduler notification deterministic.
             drop(active_guard);
             runtime
-                .announce_shell_completions(
-                    notification.change.project,
-                    notification.change.owner,
-                )
+                .announce_shell_completions(notification.change.project, notification.change.owner)
                 .await;
             // A result saved while this turn was active was not due then, so its end must wake
             // the scheduler even with nothing left to save here.

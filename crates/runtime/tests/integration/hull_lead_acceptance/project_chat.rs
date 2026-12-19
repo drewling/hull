@@ -49,6 +49,7 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: garden.lead,
                 message: Message::from_text(Role::User, "Please choose a direction"),
                 execution: SeatMessageExecution {
