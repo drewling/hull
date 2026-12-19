@@ -1447,14 +1447,10 @@ impl RuntimeTool for SkillTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let user_root = self.user_root.clone().or_else(|| {
-                context
-                    .runtime
-                    .inner
-                    .shell_environment
-                    .current()
-                    .and_then(|environment| environment.user_root().map(PathBuf::from))
-            });
+            let user_root = self
+                .user_root
+                .clone()
+                .or_else(|| context.runtime.inner.shell_environment.user_root());
             let name = call
                 .arguments()
                 .get("name")

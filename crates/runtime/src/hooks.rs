@@ -199,6 +199,7 @@ pub struct ProjectHooks {
 #[derive(Clone, Debug)]
 pub(crate) struct HookConfigPaths {
     pub(crate) user_data_dir: PathBuf,
+    /// Filled from the current login shell each time Runtime looks up hook paths.
     pub(crate) user_root: Option<PathBuf>,
     pub(crate) scope: HookScope,
 }

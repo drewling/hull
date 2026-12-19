@@ -108,11 +108,7 @@ impl Runtime {
             tools,
             hooks: crate::hooks::HookConfigPaths {
                 user_data_dir: data_dir.to_path_buf(),
-                user_root: self
-                    .inner
-                    .shell_environment
-                    .current()
-                    .and_then(|env| env.user_root.clone()),
+                user_root: None,
                 scope: crate::hooks::HookScope::Project { root },
             },
         };

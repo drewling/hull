@@ -61,11 +61,7 @@ fn hook_failure_detail(
 
 impl Runtime {
     fn with_current_user_root(&self, mut paths: hooks::HookConfigPaths) -> hooks::HookConfigPaths {
-        paths.user_root = self
-            .inner
-            .shell_environment
-            .current()
-            .and_then(|environment| environment.user_root().map(PathBuf::from));
+        paths.user_root = self.inner.shell_environment.user_root();
         paths
     }
 

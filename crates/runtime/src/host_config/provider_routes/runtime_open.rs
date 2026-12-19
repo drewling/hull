@@ -81,9 +81,7 @@ pub async fn open_project_free_host_runtime(
             mcp.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: host_cwd.clone(),
-                user_root: initial_environment
-                    .as_ref()
-                    .and_then(|environment| environment.user_root.clone()),
+                user_root: None,
                 scope: crate::hooks::HookScope::Host { cwd: host_cwd },
             }),
             shell_environment,
@@ -191,7 +189,7 @@ pub async fn open_host_runtime(
             loaded.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: runtime_data_dir,
-                user_root: shell_environment.user_root.clone(),
+                user_root: None,
                 scope: crate::hooks::HookScope::Project { root: project_root },
             }),
             Some(shell_environment),

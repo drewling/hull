@@ -495,10 +495,7 @@ impl RuntimeHostData {
 
     /// The home folder from the login shell, where save and open panels start.
     pub(crate) fn user_root(&self) -> Option<PathBuf> {
-        self.shell_capture
-            .state
-            .current()
-            .and_then(|environment| environment.user_root().map(PathBuf::from))
+        self.shell_capture.state.user_root()
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {

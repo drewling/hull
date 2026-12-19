@@ -84,6 +84,18 @@ impl ShellEnvironmentState {
             .and_then(|environment| environment.clone())
     }
 
+    /// The user's home folder from the captured login shell, if one is available yet.
+    #[must_use]
+    pub fn user_root(&self) -> Option<PathBuf> {
+        self.0
+            .current
+            .read()
+            .ok()?
+            .as_ref()?
+            .user_root
+            .clone()
+    }
+
     /// Returns whether this makes a previously unavailable environment available.
     pub fn replace(&self, environment: ShellEnvironment) -> bool {
         if let Ok(mut current) = self.0.current.write() {

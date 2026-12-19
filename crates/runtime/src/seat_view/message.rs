@@ -179,12 +179,7 @@ impl Runtime {
             .tools
             .get(&(None, "skill".to_owned()))
             .and_then(|registration| registration.skill_user_root.clone().flatten())
-            .or_else(|| {
-                self.inner
-                    .shell_environment
-                    .current()
-                    .and_then(|environment| environment.user_root().map(std::path::PathBuf::from))
-            });
+            .or_else(|| self.inner.shell_environment.user_root());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
         let id = input.message.id();
         let expanded = tokio::task::spawn_blocking(move || {
