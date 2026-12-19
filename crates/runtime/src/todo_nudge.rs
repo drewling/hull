@@ -1,6 +1,6 @@
 //! Bounded, labelled projection of the authoritative saved todo plan into provider context.
 
-use hull_core::{ContentBlock, Message, Role, TodoPlan, TodoStatus};
+use hull_core::{Message, Role, TodoPlan, TodoStatus};
 use std::fmt::Write as _;
 
 pub(super) const SAVED_PLAN_ITEM_WINDOW: usize = 12;
@@ -60,13 +60,4 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
     }
 
     Some(Message::from_text(Role::System, text))
-}
-
-pub(super) fn is_saved_plan_nudge(message: &Message) -> bool {
-    message.role() == Role::System
-        && matches!(
-            message.content(),
-            [ContentBlock::Text { text }]
-                if text.starts_with("The saved work plan is at Store revision ")
-        )
 }

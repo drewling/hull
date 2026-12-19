@@ -4,14 +4,9 @@ use hull_core::{Message, PresenceMode, Role};
 pub(super) async fn prepare_dispatch(
     runtime: &Runtime,
     messages: Vec<Message>,
-    include_plan: bool,
     include_profile: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
     let mut messages = messages;
-    if !include_plan {
-        messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
-    }
-
     if include_profile
         && let Ok((policy, profile)) = runtime
             .store_call(|store| Ok((store.away_policy()?, store.user_profile()?)))

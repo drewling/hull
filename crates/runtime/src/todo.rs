@@ -168,7 +168,7 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
         "type": "object",
         "description": "Read or replace a seat's ordered work plan. On replace, omit id for a new item and keep an id returned by todo for an existing item.",
         "properties": {
-            "action": {"type": "string", "enum": ["read", "replace"]},
+            "action": {"type": "string", "enum": ["read", "replace", "update"]},
             "seat_id": {"type": "string", "description": "Target seat UUID; omit to use your own plan."},
             "cursor": {
                 "type": ["object", "null"],
@@ -305,7 +305,7 @@ async fn execute_todo_action(
                 saved
             }
         }
-        "replace" => {
+        "replace" | "update" => {
             if arguments.cursor.is_some() {
                 return Ok(tool_error(
                     "invalid_arguments",
@@ -318,6 +318,7 @@ async fn execute_todo_action(
                     "Replacing a todo plan requires items.",
                 ));
             };
+            let update = arguments.action == "update";
             let mut new_item_ids = Vec::new();
             let items = items
                 .into_iter()
@@ -335,6 +336,12 @@ async fn execute_todo_action(
                     }
                 })
                 .collect::<Vec<_>>();
+            if update && !new_item_ids.is_empty() {
+                return Ok(tool_error(
+                    "invalid_arguments",
+                    "Updating todo items requires their returned IDs.",
+                ));
+            }
             let expected_revision = runtime
                 .inner
                 .displayed_todo_revisions
@@ -359,7 +366,11 @@ async fn execute_todo_action(
             let displayed_revisions = runtime.inner.clone();
             let saved = runtime
                 .cancellable_store_call(&cancellation, move |store| {
-                    let plan = store.replace_seat_todo_plan(input)?;
+                    let plan = if update {
+                        store.update_seat_todo_plan(input)?
+                    } else {
+                        store.replace_seat_todo_plan(input)?
+                    };
                     displayed_revisions
                         .displayed_todo_revisions
                         .lock()

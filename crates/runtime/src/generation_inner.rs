@@ -291,12 +291,14 @@ impl Runtime {
                         &prompt_history,
                         &messages,
                         &current_transcript_ids,
-                        todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                        (!final_landing_turn)
+                            .then(|| todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)))
+                            .flatten(),
                         stop_continuation.as_ref(),
                     );
                     last_anchor = full_projection.last().map(hull_core::Message::id);
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                        self, full_projection, !final_landing_turn, true,
+                        self, full_projection, true,
                     ).await?;
                     images = self
                         .load_request_attachments(
@@ -433,12 +435,14 @@ impl Runtime {
                                 &compacted_history,
                                 &messages,
                                 &current_transcript_ids,
-                                todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                                (!final_landing_turn)
+                                    .then(|| todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)))
+                                    .flatten(),
                                 stop_continuation.as_ref(),
                             );
                             let compacted_anchor = compacted.last().map(hull_core::Message::id);
                             let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                                self, compacted, !final_landing_turn, true,
+                                self, compacted, true,
                             ).await?;
                             images = self
                                 .load_request_attachments(

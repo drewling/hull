@@ -173,6 +173,66 @@ impl Store {
             Ok(plan)
         })
     }
+
+    /// Atomically changes existing items without making the caller resend the rest of the plan.
+    pub fn update_seat_todo_plan(
+        &self,
+        input: ReplaceSeatTodoPlanInput,
+    ) -> Result<TodoPlan, StoreError> {
+        input.content.validate().map_err(|source| {
+            StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
+        })?;
+        self.with_connection(move |connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let current = load_run_target_plan(
+                &transaction,
+                (input.run, input.attempt, input.owner),
+                input.seat,
+                None,
+            )?;
+            if current.revision != input.expected_revision {
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
+            }
+            let mut items = current.items;
+            for update in input.content.items {
+                let Some(item) = items.iter_mut().find(|item| item.id == update.id) else {
+                    return Err(StoreError::caused(
+                        StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
+                        hull_core::TodoPlanError::UnknownItemId,
+                    ));
+                };
+                *item = update;
+            }
+            let revision = current
+                .revision
+                .checked_add(1)
+                .ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
+            let plan = TodoPlan {
+                project: current.project,
+                seat: input.seat,
+                revision,
+                items,
+            };
+            transaction.execute(
+                "UPDATE seats SET todo_revision=?2,todo_items_json=?3 WHERE id=?1",
+                params![
+                    input.seat.to_string(),
+                    i64::try_from(revision).map_err(|source| StoreError::caused(
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                        source
+                    ))?,
+                    serde_json::to_string(&plan.items)?,
+                ],
+            )?;
+            transaction.commit()?;
+            Ok(plan)
+        })
+    }
 }
 
 fn load_run_target_plan(
