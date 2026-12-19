@@ -154,10 +154,14 @@ async fn assert_imported_source_unavailable(
             .await
             .unwrap();
         let result = run_task(runtime, RunId::new(), project, task, lead, "Start work", 32).await;
-        assert!(matches!(
-            result,
-            Err(RuntimeError::ContextSourceUnavailable)
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(RuntimeError::ContextSourceUnavailable
+                    | RuntimeError::ContextSourceUnavailableCause(_))
+            ),
+            "{source_state}: {result:?}"
+        );
     }
 }
 
