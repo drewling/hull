@@ -102,12 +102,27 @@ type RuntimeResult = Result<(), String>;
 
 #[tokio::test]
 async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let server = fixture(root.path(), "PreToolUse", "exit 2", 2);
-    let (result, messages) = run(root.path(), RunId::new()).await;
-    assert!(result.is_ok(), "{result:?}");
-    assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. }))));
-    server.join().unwrap();
+    for matcher in ["list_projects", "list_*", "*"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = fixture(root.path(), "PreToolUse", "exit 2", 2);
+        let path = root.path().join("hooks.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        config["hooks"]["PreToolUse"][0]["matcher"] = matcher.into();
+        std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let (result, messages) = run(root.path(), RunId::new()).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert!(
+            messages
+                .iter()
+                .filter(|message| message.role() == Role::Assistant)
+                .all(|message| message
+                    .path_context()
+                    .is_some_and(|context| context.working_directory == root.path().join("home")))
+        );
+        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. }))), "{matcher}");
+        server.join().unwrap();
+    }
 }
 
 #[tokio::test]

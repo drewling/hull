@@ -83,6 +83,20 @@ pub struct HookHandler {
     pub skipped_duplicates: Vec<HookSource>,
 }
 
+impl HookHandler {
+    pub(crate) fn matches(&self, event: HookEvent, value: Option<&str>) -> bool {
+        self.event == event
+            && self.matcher.as_deref().is_none_or(|matcher| {
+                value.is_some_and(|value| match event {
+                    HookEvent::PreToolUse | HookEvent::PostToolUse => {
+                        crate::tools::mcp::matches_name(matcher, value)
+                    }
+                    _ => matcher == value,
+                })
+            })
+    }
+}
+
 /// Why a hook file, or an entry in it, was not loaded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HookIssue {
@@ -272,11 +286,18 @@ fn append_event_groups(
             MatcherParse::Valid(matcher) => matcher,
             MatcherParse::Invalid => continue,
         };
-        if event == HookEvent::SessionStart
-            && matcher
-                .as_deref()
-                .is_some_and(|value| !matches!(value, "startup" | "resume"))
-        {
+        let supported = matcher.as_deref().is_none_or(|value| match event {
+            HookEvent::PreToolUse | HookEvent::PostToolUse => true,
+            HookEvent::SessionStart => matches!(value, "startup" | "resume"),
+            HookEvent::PreCompact => value == "auto",
+            HookEvent::UserPromptSubmit | HookEvent::Stop => false,
+        });
+        if !supported {
+            push_diagnostic(
+                config,
+                source,
+                HookIssue::Entry("unsupported matcher for hook event"),
+            );
             continue;
         }
         let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {

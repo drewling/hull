@@ -133,3 +133,50 @@ fn post_tool_use_accepts_bounded_feedback_and_rejects_other_event_output() {
     };
     assert!(post_tool_use_feedback(&wrong_event).is_err());
 }
+
+#[test]
+fn matcher_selection_and_diagnostics_share_event_rules() {
+    use super::{HookEvent, HookIssue, HookSource, load_hook_files};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hooks.json");
+    let group = |matcher: &str| serde_json::json!({"matcher": matcher, "hooks": [{"type":"command", "command":"true"}]});
+    let config = serde_json::json!({"hooks": {
+        "PreToolUse": [group("list_*"), group("*"), group("project.read"), group("list_*")],
+        "PostToolUse": [group("project.*")],
+        "SessionStart": [group("resume"), group("other")],
+        "PreCompact": [group("auto"), group("manual")],
+        "Stop": [group("other")],
+        "UserPromptSubmit": [group("other"), {"hooks": [{"type":"command", "command":"true"}]}]
+    }});
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let loaded = load_hook_files(vec![(HookSource::UserHooks, path)]);
+    assert_eq!(
+        loaded
+            .diagnostics
+            .iter()
+            .filter(|d| d.issue == HookIssue::Entry("unsupported matcher for hook event"))
+            .count(),
+        4
+    );
+    assert_eq!(loaded.handlers.len(), 7);
+    assert_eq!(loaded.handlers[0].skipped_duplicates.len(), 1);
+    let matches = |event, value| {
+        loaded
+            .handlers
+            .iter()
+            .filter(|h| h.matches(event, Some(value)))
+            .count()
+    };
+    assert_eq!(matches(HookEvent::PreToolUse, "list_projects"), 2);
+    assert_eq!(matches(HookEvent::PreToolUse, "project.read"), 2);
+    assert_eq!(matches(HookEvent::PostToolUse, "project.ask_user"), 1);
+    assert_eq!(matches(HookEvent::SessionStart, "startup"), 0);
+    assert_eq!(matches(HookEvent::SessionStart, "resume"), 1);
+    assert_eq!(matches(HookEvent::PreCompact, "auto"), 1);
+    assert!(
+        loaded
+            .handlers
+            .iter()
+            .any(|h| h.matches(HookEvent::UserPromptSubmit, None))
+    );
+}

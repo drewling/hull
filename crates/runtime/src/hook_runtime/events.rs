@@ -20,9 +20,7 @@ impl Runtime {
         let handlers = config
             .handlers
             .into_iter()
-            .filter(|handler| {
-                handler.event == hooks::HookEvent::UserPromptSubmit && handler.matcher.is_none()
-            })
+            .filter(|handler| handler.matches(hooks::HookEvent::UserPromptSubmit, None))
             .collect::<Vec<_>>();
         let mut contexts = Vec::new();
         let mut veto = None;
@@ -114,13 +112,10 @@ impl Runtime {
         let mut visible_messages = self
             .persist_hook_config_diagnostics(context, attempt, config.diagnostics, false)
             .await?;
-        let handlers = config.handlers.into_iter().filter(|handler| {
-            handler.event == hooks::HookEvent::PostToolUse
-                && handler
-                    .matcher
-                    .as_deref()
-                    .is_none_or(|matcher| matcher == call.name())
-        });
+        let handlers = config
+            .handlers
+            .into_iter()
+            .filter(|handler| handler.matches(hooks::HookEvent::PostToolUse, Some(call.name())));
         let mut handlers = handlers.peekable();
         let mut succeeded = true;
         if handlers.peek().is_none() {
@@ -196,7 +191,7 @@ impl Runtime {
         for handler in config
             .handlers
             .into_iter()
-            .filter(|handler| handler.event == hooks::HookEvent::Stop)
+            .filter(|handler| handler.matches(hooks::HookEvent::Stop, None))
         {
             let (_, outcome) = self
                 .execute_hook_handler(
@@ -272,9 +267,7 @@ impl Runtime {
 
         let mut handler_count = 0;
         for handler in config.handlers {
-            if handler.event != hooks::HookEvent::SessionStart
-                || handler.matcher.as_deref().unwrap_or(matcher) != matcher
-            {
+            if !handler.matches(hooks::HookEvent::SessionStart, Some(matcher)) {
                 continue;
             }
             handler_count += 1;

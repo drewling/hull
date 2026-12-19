@@ -224,13 +224,7 @@ impl Runtime {
         let handlers = config
             .handlers
             .into_iter()
-            .filter(|handler| {
-                handler.event == hooks::HookEvent::PreToolUse
-                    && handler
-                        .matcher
-                        .as_deref()
-                        .is_none_or(|matcher| matcher == call.name())
-            })
+            .filter(|handler| handler.matches(hooks::HookEvent::PreToolUse, Some(call.name())))
             .collect::<Vec<_>>();
         for handler in &handlers {
             let input = serde_json::json!({

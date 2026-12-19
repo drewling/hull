@@ -44,13 +44,11 @@ impl AutomaticCompactionHooks {
             .await?;
         let mut guidance = String::new();
         let mut invoked = false;
-        for handler in config.handlers.into_iter().filter(|handler| {
-            handler.event == hooks::HookEvent::PreCompact
-                && handler
-                    .matcher
-                    .as_deref()
-                    .is_none_or(|matcher| matcher == "auto")
-        }) {
+        for handler in config
+            .handlers
+            .into_iter()
+            .filter(|handler| handler.matches(hooks::HookEvent::PreCompact, Some("auto")))
+        {
             invoked = true;
             let (_, outcome) = runtime
                 .execute_hook_handler(

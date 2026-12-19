@@ -7,6 +7,8 @@ Place `hooks.json` in the data directory or the project root, or use `hooks` in 
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`.
 
+Tool event matchers accept an exact tool name or a trailing `*` prefix, such as `project.*` or `*`. Omit a matcher to match every event. `SessionStart` accepts `startup` or `resume`, and `PreCompact` accepts `auto`. `UserPromptSubmit` and `Stop` do not accept matchers.
+
 A command's timeout defaults to 60 seconds and can be set from 1 second to 24 hours. Unsupported entries produce a diagnostic.
 
 ```json
