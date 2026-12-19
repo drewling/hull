@@ -1,4 +1,4 @@
-use super::{CreateRoutineArguments, created_routine, format_own_routines, recurrence};
+use super::{CreateRoutineArguments, format_own_routines, recurrence};
 use hull_core::{
     MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
