@@ -251,6 +251,19 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn open_work_evidence(
+        &mut self,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((data, _)) = &self.project_seat else {
+            return;
+        };
+        self.file_preview.update(cx, |preview, cx| {
+            preview.request_work_evidence(data.clone(), selection, window, cx);
+        });
+    }
     pub(crate) fn showing_open_folder(&self, cx: &gpui::App) -> bool {
         self.show_open_folder && self.transcript.read(cx).is_empty_hull_chat()
     }

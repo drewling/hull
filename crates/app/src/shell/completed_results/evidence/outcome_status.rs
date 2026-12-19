@@ -1,5 +1,6 @@
+use super::super::ContinuationError;
 use super::super::OutcomeContinuation;
-use super::{CompletedResults, ContinuationError};
+use super::CompletedResults;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 use gpui::{
     FontWeight, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement,
@@ -11,7 +12,6 @@ pub(in crate::shell) fn render_outcome_status(
     item: &ProjectCompletedWorkItem,
     detail: &OutcomeContinuation,
     model: &CompletedResults,
-    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -52,7 +52,7 @@ pub(in crate::shell) fn render_outcome_status(
         let Ok(index) = u64::try_from(index) else {
             continue;
         };
-        status = status.child(model.render_evidence_reference(item, (index, artifact), window, cx));
+        status = status.child(model.render_evidence_reference(item, (index, artifact), cx));
     }
     status.into_any_element()
 }

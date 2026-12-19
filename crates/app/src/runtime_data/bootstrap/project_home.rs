@@ -97,22 +97,6 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    /// Reads authenticated text for a specific completed-work evidence artifact.
-    pub async fn work_evidence_text(
-        &self,
-        selection: WorkEvidenceArtifactSelection,
-    ) -> Result<(Option<String>, String), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.tracker
-            .drain_operation(&self.executor, async move {
-                runtime.work_evidence_text(project, selection).await
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)
-    }
-
     pub async fn work_evidence_file(
         &self,
         selection: WorkEvidenceArtifactSelection,

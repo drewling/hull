@@ -172,6 +172,85 @@ pub(super) struct FileViewer {
 }
 
 impl FilePreview {
+    pub(crate) fn request_work_evidence(
+        &mut self,
+        data: crate::runtime_data::RuntimeProjectData,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_open_file_state();
+        let placeholder = PathBuf::from(format!("saved-evidence-{}", selection.evidence_index));
+        self.file_viewer = Some(FileViewer {
+            path: placeholder.clone(),
+            lines: None,
+            content: FileContent::Loading,
+        });
+        self.focus_file_preview(window, cx);
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.work_evidence_file(selection).await;
+            let result = match result {
+                Ok((path, artifact, bytes)) => {
+                    let display_path = evidence_display_path(&path, artifact.media_type.as_deref());
+                    let (bytes, pdf) = if is_pdf(&display_path) {
+                        let pdf = cx.background_spawn(async move {
+                            let document = pdf::PdfDocument::open(&bytes)?;
+                            let image = document.render(1);
+                            Some(PdfPages {
+                                document: Arc::new(document),
+                                page: 1,
+                                image,
+                            })
+                        });
+                        (None, Some(pdf.await))
+                    } else {
+                        (Some(bytes), None)
+                    };
+                    Ok((path, display_path, bytes, pdf))
+                }
+                Err(error) => Err(error),
+            };
+            this.update_in(cx, |this, window, cx| {
+                if !this
+                    .file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| viewer.path == placeholder)
+                {
+                    return;
+                }
+                match result {
+                    Ok((path, display_path, bytes, pdf)) => {
+                        if let Some(viewer) = &mut this.file_viewer {
+                            viewer.path = path.clone();
+                            viewer.content = match pdf {
+                                Some(Some(pages)) => FileContent::Pdf(pages),
+                                Some(None) => FileContent::Error(
+                                    "The saved PDF could not be rendered.".into(),
+                                ),
+                                None => match bytes {
+                                    Some(bytes) => {
+                                        file_content(&display_path, bytes, None, window, cx)
+                                    }
+                                    None => FileContent::Error(
+                                        "The saved evidence is unavailable.".into(),
+                                    ),
+                                },
+                            };
+                        }
+                    }
+                    Err(_) => {
+                        if let Some(viewer) = &mut this.file_viewer {
+                            viewer.content =
+                                FileContent::Error("The saved evidence is unavailable.".into());
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
     pub(crate) fn new(
         data: RuntimeHostData,
         origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
@@ -1653,6 +1732,27 @@ fn file_viewer_error(
 fn is_pdf(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> PathBuf {
+    if path.extension().is_some() {
+        return path.to_path_buf();
+    }
+    let extension = match media_type {
+        Some("application/pdf") => Some("pdf"),
+        Some("image/png") => Some("png"),
+        Some("image/jpeg") => Some("jpg"),
+        Some("image/gif") => Some("gif"),
+        Some("image/webp") => Some("webp"),
+        Some("image/bmp") => Some("bmp"),
+        Some("image/tiff") => Some("tiff"),
+        Some("image/svg+xml") => Some("svg"),
+        _ => None,
+    };
+    extension.map_or_else(
+        || path.to_path_buf(),
+        |extension| path.with_extension(extension),
+    )
 }
 
 fn file_content(

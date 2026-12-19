@@ -136,17 +136,12 @@ fn render_rows(
         .flex()
         .flex_col()
         .gap(px(spacing::XXS))
-        .children(
-            items
-                .iter()
-                .map(|item| render_result_row(model, item, window, cx)),
-        )
+        .children(items.iter().map(|item| render_result_row(model, item, cx)))
 }
 
 fn render_result_row(
     model: &CompletedResults,
     item: &hull_core::ProjectCompletedWorkItem,
-    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
     let shell = cx.weak_entity();
@@ -162,7 +157,6 @@ fn render_result_row(
         item,
         detail.and_then(|detail| detail.outcome.as_ref()),
         model,
-        window,
         cx,
     );
     let long = crate::components::needs_message_preview;
@@ -363,7 +357,6 @@ fn render_result(
     item: &hull_core::ProjectCompletedWorkItem,
     detail: Option<&OutcomeContinuation>,
     model: &CompletedResults,
-    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
     let shell = &cx.weak_entity();
@@ -469,7 +462,7 @@ fn render_result(
     if let Some(detail) = detail
         .filter(|detail| detail.error.is_some() || detail.content == OutcomeContentState::Loaded)
     {
-        content = content.child(render_outcome_status(item, detail, model, window, cx));
+        content = content.child(render_outcome_status(item, detail, model, cx));
     }
     if item.outcome_revision.is_some() {
         content = content.child(render_outcome_action(item, detail, model, shell));

@@ -199,17 +199,34 @@ impl AppShell {
         let window = self.window_handle;
         self.completed_results_subscription = Some(cx.subscribe(
             &results,
-            move |_, _, event: &super::completed_results::FollowUpResult, cx| {
+            move |_, _, event: &super::completed_results::CompletedResultsEvent, cx| {
                 let shell = cx.entity();
-                let seat = event.seat;
-                let follow_up = event.follow_up.clone();
+                let event = match event {
+                    super::completed_results::CompletedResultsEvent::FollowUp {
+                        seat,
+                        follow_up,
+                    } => (Some(*seat), Some(follow_up.clone()), None),
+                    super::completed_results::CompletedResultsEvent::OpenEvidence {
+                        seat,
+                        selection,
+                    } => (Some(*seat), None, Some(*selection)),
+                };
                 // Opening a seat needs the window, which a plain subscription does not lend. The
                 // window may have closed by then.
                 cx.defer(move |cx| {
                     window
                         .update(cx, |_, window, cx| {
                             shell.update(cx, |shell, cx| {
-                                shell.follow_up_result(seat, follow_up, window, cx);
+                                if let (Some(seat), Some(follow_up)) = (event.0, event.1) {
+                                    shell.follow_up_result(seat, follow_up, window, cx);
+                                } else if let (Some(seat), Some(selection)) = (event.0, event.2) {
+                                    shell.open_seat(seat, Some(selection.task), window, cx);
+                                    if let Some(view) = shell.active_seat_view(cx).cloned() {
+                                        view.update(cx, |view, cx| {
+                                            view.open_work_evidence(selection, window, cx)
+                                        });
+                                    }
+                                }
                             });
                         })
                         .ok();
