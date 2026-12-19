@@ -143,9 +143,9 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
     let config = serde_json::json!({"hooks": {
         "PreToolUse": [group("list_*"), group("*"), group("project.read"), group("list_*")],
         "PostToolUse": [group("project.*")],
-        "SessionStart": [group("resume"), group("other")],
+        "SessionStart": [group("resume"), group("other"), group("*"), group("startup|resume")],
         "PreCompact": [group("auto"), group("manual")],
-        "Stop": [group("other")],
+        "Stop": [group("other"), group("*")],
         "UserPromptSubmit": [group("other"), {"hooks": [{"type":"command", "command":"true"}]}]
     }});
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
@@ -154,11 +154,11 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
         loaded
             .diagnostics
             .iter()
-            .filter(|d| d.issue == HookIssue::Entry("unsupported matcher for hook event"))
+            .filter(|d| d.issue == HookIssue::UnsupportedMatcher)
             .count(),
-        4
+        5
     );
-    assert_eq!(loaded.handlers.len(), 7);
+    assert_eq!(loaded.handlers.len(), 9);
     assert_eq!(loaded.handlers[0].skipped_duplicates.len(), 1);
     let matches = |event, value| {
         loaded
@@ -170,13 +170,17 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
     assert_eq!(matches(HookEvent::PreToolUse, "list_projects"), 2);
     assert_eq!(matches(HookEvent::PreToolUse, "project.read"), 2);
     assert_eq!(matches(HookEvent::PostToolUse, "project.ask_user"), 1);
-    assert_eq!(matches(HookEvent::SessionStart, "startup"), 0);
-    assert_eq!(matches(HookEvent::SessionStart, "resume"), 1);
+    assert_eq!(matches(HookEvent::SessionStart, "startup"), 1);
+    assert_eq!(matches(HookEvent::SessionStart, "resume"), 2);
     assert_eq!(matches(HookEvent::PreCompact, "auto"), 1);
-    assert!(
-        loaded
-            .handlers
-            .iter()
-            .any(|h| h.matches(HookEvent::UserPromptSubmit, None))
-    );
+    for event in [HookEvent::UserPromptSubmit, HookEvent::Stop] {
+        assert_eq!(
+            loaded
+                .handlers
+                .iter()
+                .filter(|h| h.matches(event, None))
+                .count(),
+            1
+        );
+    }
 }
