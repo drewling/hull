@@ -22,6 +22,14 @@ impl Runtime {
             .into_iter()
             .filter(|handler| handler.matches(hooks::HookEvent::UserPromptSubmit, None))
             .collect::<Vec<_>>();
+        if handlers.is_empty() {
+            return Ok((
+                transcript,
+                hooks::BeforeDispatchDecision::Continue {
+                    additional_context: None,
+                },
+            ));
+        }
         let mut contexts = Vec::new();
         let mut veto = None;
         for handler in handlers {
@@ -310,12 +318,14 @@ impl Runtime {
                 }
             }
         }
-        self.persist_hook_completion(
-            context,
-            attempt,
-            format!("SessionStart: completed ({handler_count} handler(s))"),
-        )
-        .await?;
+        if handler_count > 0 {
+            self.persist_hook_completion(
+                context,
+                attempt,
+                format!("SessionStart: completed ({handler_count} handler(s))"),
+            )
+            .await?;
+        }
         Ok(transcript)
     }
 }
