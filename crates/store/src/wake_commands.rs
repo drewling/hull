@@ -166,10 +166,7 @@ impl Store {
         expected_revision: u64,
         reason: WakeStopReason,
     ) -> Result<(), StoreError> {
-        if matches!(
-            reason,
-            WakeStopReason::SourceInterrupted | WakeStopReason::Cancelled
-        ) {
+        if reason == WakeStopReason::SourceInterrupted {
             return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
         }
         self.with_connection(|connection| {
