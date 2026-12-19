@@ -251,6 +251,7 @@ mod tests {
                 connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')", rusqlite::params![WakeId::new().to_string(), project.to_string(), task.to_string(), target.to_string()])?;
             }
             connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')", rusqlite::params![foreign_cursor.to_string(), cursor_project.to_string(), cursor_task.to_string(), target.to_string()])?;
+            connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state, last_failure, stop_reason) VALUES (?1, ?2, ?3, ?4, 'pending', 'cancelled', 'cancelled')", rusqlite::params![WakeId::new().to_string(), project.to_string(), task.to_string(), target.to_string()])?;
             Ok(())
         }).unwrap();
         let now = Timestamp::now();
