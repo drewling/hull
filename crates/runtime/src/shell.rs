@@ -483,6 +483,9 @@ impl ShellTasks {
             && let Ok(mut state) = task.state.lock()
         {
             state.announced = true;
+            if let Some(claim) = state.saving.take() {
+                claim.cancel();
+            }
         }
     }
 
