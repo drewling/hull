@@ -89,7 +89,7 @@ impl Runtime {
     ///
     /// Host MCP startup may already have observed that local servers could not start without an
     /// environment. Make its existing deferred-start path try again on the next run.
-    pub(crate) fn replace_shell_environment(&self, environment: crate::ShellEnvironment) {
+    pub fn replace_shell_environment(&self, environment: crate::ShellEnvironment) {
         // Keep this lock order aligned with the final refresh check, so a refresh that began
         // without an environment cannot clear the pending bit after a successful capture.
         let mut host_mcp = self
