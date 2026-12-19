@@ -647,7 +647,9 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
         })
         .unwrap();
     assert_eq!(
-        f.store.remove_team_object(f.target, pod, f.run, f.owner).unwrap(),
+        f.store
+            .remove_team_object(f.target, pod, f.run, f.owner)
+            .unwrap(),
         crate::TeamObjectRemoval::Deleted
     );
     assert_eq!(

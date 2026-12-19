@@ -593,7 +593,12 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         .await
         .unwrap();
     runtime
-        .create_seat(slow_project, slow_seat, "Slow recipient".into(), "worker".into())
+        .create_seat(
+            slow_project,
+            slow_seat,
+            "Slow recipient".into(),
+            "worker".into(),
+        )
         .await
         .unwrap();
     store
@@ -611,7 +616,9 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
             None,
         )
         .unwrap();
-    let slow_gate = runtime.project_context_registration_gate(slow_project).await;
+    let slow_gate = runtime
+        .project_context_registration_gate(slow_project)
+        .await;
     let slow_registration = slow_gate.acquire().await.unwrap();
     let message = hull_store::PendingMessage {
         id: MessageId::new(),
