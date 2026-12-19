@@ -105,18 +105,9 @@ pub(super) async fn prepare(
         },
     )?;
 
-    let (history_project, history_seat) = match input.work {
-        Some((scope, _)) => (Some(scope.project()), input.owner),
-        None => (None, hull_core::SeatId::HULL_LEAD),
-    };
-    let mut prior_chat_history = runtime
-        .load_generation_chat_history(history_project, history_seat)
-        .await?;
-
     let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
     if fresh {
-        prior_chat_history.clear();
         input.messages.insert(
             0,
             Message::new(
@@ -185,7 +176,8 @@ pub(super) async fn prepare(
         fallbacks,
         context,
         transcript_history,
-        prior_chat_history,
+        prior_chat_history: Vec::new(),
+        starts_fresh: fresh,
         default_system_message,
         cancellation: active_run.cancellation.clone(),
     }))

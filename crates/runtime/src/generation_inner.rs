@@ -50,6 +50,14 @@ impl Runtime {
             if activation.cancellation.is_cancelled() {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
+            if !activation.starts_fresh {
+                let (project, seat) = match activation.scope {
+                    Some(scope) => (Some(scope.project()), activation.context.owner),
+                    None => (None, hull_core::SeatId::HULL_LEAD),
+                };
+                activation.prior_chat_history =
+                    self.load_generation_chat_history(project, seat).await?;
+            }
             prompt_layers =
                 prompt_context::prepare_generation_instructions(self, &mut activation).await?;
             setup::prepare(self, &mut activation).await
@@ -67,6 +75,7 @@ impl Runtime {
             context,
             transcript_history,
             mut prior_chat_history,
+            starts_fresh: _,
             default_system_message,
             cancellation,
         } = activation;
