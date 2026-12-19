@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::params;
 use hull_core::{
     Actor, AwayIntervalId, AwayPolicyRevision, ContentHash, PresenceMode, ProjectId,
     ProjectRelativePath, Scope, SeatId, TaskId,
