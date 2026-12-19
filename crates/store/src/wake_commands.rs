@@ -429,6 +429,15 @@ mod tests {
         let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
         assert!(!context.contains("\"a\""));
         assert!(context.contains("\"b\""));
+        store.stop_shell_completion_wake("b").unwrap();
+        let live: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL",
+                [run.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(live, 0, "the retired sibling remains consumable by task id");
     }
 
     #[test]
@@ -467,6 +476,41 @@ mod tests {
         let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
         assert!(context.contains("\"a\""));
         assert!(!context.contains("\"b\""));
+    }
+
+    #[test]
+    fn a_late_completion_appends_without_retiring_a_still_running_sibling() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let run = RunId::new();
+        for task in ["a", "b", "c"] {
+            store
+                .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, task)
+                .unwrap();
+        }
+        for task in ["a", "c", "b"] {
+            store
+                .create_shell_completion_wake_batch(
+                    None,
+                    None,
+                    SeatId::HULL_LEAD,
+                    run,
+                    &[task.into()],
+                    &shell_context(task),
+                )
+                .unwrap();
+        }
+        let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite")).unwrap();
+        let context: String = connection
+            .query_row(
+                "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL AND continuation_context IS NOT NULL",
+                [run.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for task in ["a", "b", "c"] {
+            assert!(context.contains(&format!("\"{task}\"")), "missing {task}");
+        }
     }
 }
 
