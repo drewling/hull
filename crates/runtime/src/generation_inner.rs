@@ -152,6 +152,7 @@ impl Runtime {
                     }
                     _ => None,
                 };
+                let completed_auto_skill = skill_call.is_some();
                 if let Some(call) = skill_call
                     && tool_turn::run(
                         self,
@@ -601,7 +602,7 @@ impl Runtime {
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
                             if call_kind == turn_loop::CallKind::ToolEnabled
-                                && turn_loop.current_tool_round() > 1
+                                && (completed_auto_skill || turn_loop.current_tool_round() > 1)
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
