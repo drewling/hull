@@ -133,7 +133,7 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
         "UserPromptSubmit": [group("other"), {"hooks": [{"type":"command", "command":"true"}]}]
     }});
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    let loaded = load_hook_files(vec![(HookSource::UserHooks, path)]);
+    let loaded = load_hook_files(&[(HookSource::UserHooks, path)]);
     assert_eq!(
         loaded
             .diagnostics

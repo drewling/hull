@@ -511,7 +511,7 @@ fn exported_route_fields(route: &Value) -> Value {
 }
 
 fn exported_hooks(data_dir: &Path, summary: &mut SetupExportSummary) -> Vec<SetupHook> {
-    let config = load_hook_files(vec![(HookSource::UserHooks, data_dir.join(HOOKS_FILE))]);
+    let config = load_hook_files(&[(HookSource::UserHooks, data_dir.join(HOOKS_FILE))]);
     let mut hooks = Vec::new();
     for handler in config.handlers {
         let hook = SetupHook {
@@ -709,7 +709,7 @@ fn plan(
             exists: path.is_dir(),
         })
         .collect();
-    let current_hooks = load_hook_files(vec![(HookSource::UserHooks, data_dir.join(HOOKS_FILE))]);
+    let current_hooks = load_hook_files(&[(HookSource::UserHooks, data_dir.join(HOOKS_FILE))]);
     let hooks = file
         .hooks
         .iter()

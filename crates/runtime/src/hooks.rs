@@ -6,6 +6,15 @@ pub(crate) struct HookResult {
     pub(crate) output: Option<ProcessOutput>,
 }
 
+impl HookResult {
+    /// The hook's output when it exited with status 2, the Claude Code blocking status.
+    fn blocked(&self) -> Option<&ProcessOutput> {
+        self.output
+            .as_ref()
+            .filter(|output| output.exit_code == Some(2))
+    }
+}
+
 use serde_json::Value;
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -220,7 +229,12 @@ fn hook_files(paths: &HookConfigPaths) -> Vec<(HookSource, PathBuf)> {
 
 #[derive(Default)]
 pub(crate) struct HookConfigCache {
-    entries: HashMap<Vec<(HookSource, PathBuf)>, (Vec<Option<FileStamp>>, HookConfig)>,
+    entries: HashMap<Vec<(HookSource, PathBuf)>, CachedHookConfig>,
+}
+
+struct CachedHookConfig {
+    stamps: Vec<Option<FileStamp>>,
+    config: HookConfig,
 }
 
 #[derive(PartialEq, Eq)]
@@ -252,23 +266,28 @@ impl HookConfigCache {
                 Err(_) => None,
             })
             .collect();
-        let key = files.clone();
         if let Some(stamps) = &stamps
-            && let Some((previous, config)) = self.entries.get(&key)
-            && previous == stamps
+            && let Some(cached) = self.entries.get(&files)
+            && &cached.stamps == stamps
         {
-            return config.clone();
+            return cached.config.clone();
         }
-        let config = load_hook_files(files);
+        let config = load_hook_files(&files);
         if let Some(stamps) = stamps
             && !config
                 .diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.issue == HookIssue::Unreadable)
         {
-            self.entries.insert(key, (stamps, config.clone()));
+            self.entries.insert(
+                files,
+                CachedHookConfig {
+                    stamps,
+                    config: config.clone(),
+                },
+            );
         } else {
-            self.entries.remove(&key);
+            self.entries.remove(&files);
         }
         config
     }
@@ -299,11 +318,11 @@ pub(crate) fn project_hooks(paths: &HookConfigPaths, mut config: HookConfig) -> 
     }
 }
 
-pub(crate) fn load_hook_files(files: Vec<(HookSource, PathBuf)>) -> HookConfig {
+pub(crate) fn load_hook_files(files: &[(HookSource, PathBuf)]) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashMap::new();
-    for (source, path) in files {
-        let contents = match fs::read(&path) {
+    for &(source, ref path) in files {
+        let contents = match fs::read(path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
@@ -508,11 +527,7 @@ impl BeforeDispatchDecision {
 pub(crate) fn user_prompt_submit_decision(
     result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if result
-        .output
-        .as_ref()
-        .is_some_and(|output| output.exit_code == Some(2))
-    {
+    if result.blocked().is_some() {
         return Ok(BeforeDispatchDecision::Veto {
             reason: "prompt was blocked by a configured hook".to_owned(),
         });
@@ -550,11 +565,7 @@ pub(crate) fn user_prompt_submit_decision(
 pub(crate) fn pre_tool_use_decision(
     result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if result
-        .output
-        .as_ref()
-        .is_some_and(|output| output.exit_code == Some(2))
-    {
+    if result.blocked().is_some() {
         return Ok(BeforeDispatchDecision::Veto {
             reason: "tool use was blocked by a configured hook".to_owned(),
         });
@@ -612,15 +623,7 @@ pub(crate) enum StopDecision {
 }
 
 pub(crate) fn stop_decision(result: &HookResult) -> Result<StopDecision, &'static str> {
-    let output = if result
-        .output
-        .as_ref()
-        .is_some_and(|output| output.exit_code == Some(2))
-    {
-        let output = result
-            .output
-            .as_ref()
-            .ok_or("Stop hook output was unavailable")?;
+    let output = if let Some(output) = result.blocked() {
         let value: Value = serde_json::from_str(output.stdout.trim())
             .map_err(|_| "Stop hook output was not valid JSON")?;
         Some(
