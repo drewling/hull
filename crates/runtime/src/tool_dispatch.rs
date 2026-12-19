@@ -264,36 +264,27 @@ impl Runtime {
         project: Option<ProjectId>,
     ) -> Result<BTreeMap<String, ToolRegistration>, RuntimeError> {
         let (everywhere, chat_only) = builtin_tools();
-        let mut tools: BTreeMap<String, ToolRegistration> = everywhere
-            .iter()
-            .filter(|(name, _)| project.is_none() || *name != "send_message")
-            .map(|(name, tool)| (name.clone(), tool.clone()))
-            .collect();
+        let mut names: std::collections::BTreeSet<String> = everywhere.keys().cloned().collect();
         if project.is_none() {
-            tools.extend(
-                chat_only
-                    .iter()
-                    .map(|(name, tool)| (name.clone(), tool.clone())),
-            );
+            names.extend(chat_only.keys().cloned());
         }
-        let mut add = |registration: ToolRegistration| {
-            tools.insert(registration.schema().name.clone(), registration);
-        };
-        self.inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .tools
-            .values()
-            .cloned()
-            .for_each(&mut add);
-        // Host registrations first, so a project's own registration replaces one of the same name.
-        for scope in std::iter::once(None).chain(project.map(Some)) {
+        names.extend(
             self.inner
+                .host_mcp
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
                 .tools
-                .iter()
-                .filter(|((tool_project, _), _)| *tool_project == scope)
-                .for_each(|(_, registration)| add(registration.clone()));
+                .keys()
+                .cloned(),
+        );
+        for scope in std::iter::once(None).chain(project.map(Some)) {
+            names.extend(
+                self.inner
+                    .tools
+                    .keys()
+                    .filter(|(tool_project, _)| *tool_project == scope)
+                    .map(|(_, name)| name.clone()),
+            );
         }
         if let Some(project) = project
             && let Some(context) = self
@@ -303,9 +294,16 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?
                 .get(&project)
         {
-            context.tools.values().cloned().for_each(&mut add);
+            names.extend(context.tools.keys().cloned());
         }
-        Ok(tools)
+        names
+            .into_iter()
+            .try_fold(BTreeMap::new(), |mut tools, name| {
+                if let Some(registration) = self.scope_tool(project, &name)? {
+                    tools.insert(name, registration);
+                }
+                Ok(tools)
+            })
     }
 
     pub(crate) async fn prepare_seat_project(

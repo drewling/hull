@@ -29,7 +29,7 @@ struct SignalTool {
 impl SignalTool {
     fn new(project: ProjectId, name: &str, takes: Duration) -> Self {
         let folder = std::path::Path::new("/");
-        let mut schema = host_tool_registrations(project, folder, folder)
+        let mut schema = host_tool_registrations(project, folder)
             .into_iter()
             .find(|tool| tool.schema().name == "project.list_seats")
             .unwrap()

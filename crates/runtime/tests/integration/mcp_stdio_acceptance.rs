@@ -675,7 +675,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         scratch.path(),
         vec![route],
         vec![provider_registration],
-        hull_runtime::host_tool_registrations(project, &root, scratch.path()),
+        hull_runtime::host_tool_registrations(project, scratch.path()),
         vec![stdio_registration(project, &root, &calls, &exit, None)],
         Some(shell_environment(scratch.path()).await),
     )

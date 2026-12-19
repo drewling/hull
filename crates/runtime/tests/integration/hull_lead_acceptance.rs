@@ -421,7 +421,7 @@ async fn garden_with_extra_route(
         providers,
         vec![
             ToolRegistration::project_send_message(project),
-            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
         ],
         None,
     )
