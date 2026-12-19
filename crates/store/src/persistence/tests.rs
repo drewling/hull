@@ -404,7 +404,11 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .unwrap();
 
     connection
-        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1)
+        .pragma_update(
+            None,
+            "user_version",
+            BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+        )
         .unwrap();
     migrate(
         &mut connection,
@@ -423,7 +427,14 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .unwrap();
     assert_eq!(
         values,
-        (true, "owner".into(), true, "path context".into(), "user".into(), "done".into())
+        (
+            true,
+            "owner".into(),
+            true,
+            "path context".into(),
+            "user".into(),
+            "done".into()
+        )
     );
     for (table, column, value) in [
         ("runs", "task_id", "task"),
@@ -440,7 +451,9 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         assert_eq!(count, 1, "{table} retains its task reference");
     }
     let foreign_key_violations: i64 = connection
-        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(foreign_key_violations, 0);
 }

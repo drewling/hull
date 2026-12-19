@@ -542,7 +542,8 @@ fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<
             connection.pragma_update(None, "foreign_keys", false)?;
         }
         let result = (|| -> Result<(), StoreError> {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
             transaction.execute_batch(sql)?;
             if rebuilds_task_table {
                 let has_violation: bool = transaction.query_row(
