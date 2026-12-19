@@ -60,6 +60,7 @@ pub(super) struct ShellEnvironmentCapture {
     inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     cancellation: tokio_util::sync::CancellationToken,
     task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    completed: tokio::sync::watch::Sender<bool>,
 }
 
 impl ShellEnvironmentCapture {
@@ -68,12 +69,14 @@ impl ShellEnvironmentCapture {
         inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         cancellation: tokio_util::sync::CancellationToken,
     ) -> Self {
+        let (completed, _) = tokio::sync::watch::channel(false);
         Self {
             state: hull_runtime::ShellEnvironmentState::default(),
             shell_path,
             inherited_environment,
             cancellation,
             task: Arc::new(Mutex::new(None)),
+            completed,
         }
     }
 
@@ -87,6 +90,8 @@ impl ShellEnvironmentCapture {
         let inherited_environment = self.inherited_environment.clone();
         let cancellation = self.cancellation.clone();
         let runtime = runtime.clone();
+        let completed = self.completed.clone();
+        completed.send_replace(false);
         *task = Some(executor.spawn(async move {
             match hull_runtime::capture_login_shell_environment(
                 &shell_path,
@@ -98,7 +103,23 @@ impl ShellEnvironmentCapture {
                 Ok(environment) => runtime.replace_shell_environment(environment),
                 Err(error) => tracing::warn!(%error, "login shell environment is unavailable; repair it, then retry the action"),
             }
+            completed.send_replace(true);
         }));
+    }
+
+    /// Waits only for an already-started login-shell capture. Starting Hull never waits for it,
+    /// but a user action that must run configured hooks cannot safely use a guessed environment.
+    pub(super) async fn wait_for_current_capture(&self) {
+        let mut completed = self.completed.subscribe();
+        let running = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|task| !task.is_finished());
+        if running && !*completed.borrow_and_update() {
+            let _ = completed.changed().await;
+        }
     }
 
     async fn shutdown(&self) {
