@@ -74,8 +74,6 @@ pub(super) async fn list_retained_worktrees(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateMissionArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     name: String,
     goal: Option<String>,
     done_condition: Option<String>,
@@ -84,8 +82,6 @@ struct CreateMissionArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateSliceArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     mission_id: MissionId,
     name: String,
 }
@@ -93,8 +89,6 @@ struct CreateSliceArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateSeatArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     name: String,
     icon: Option<String>,
     role_prompt: Option<String>,
@@ -536,8 +530,6 @@ async fn resolve_seat_instructions(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetSeatPodArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
     pod: Option<PodId>,
 }
@@ -545,8 +537,6 @@ struct SetSeatPodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenamePodArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     pod: PodId,
     name: String,
 }
@@ -554,16 +544,12 @@ struct RenamePodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemoveSeatArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameSeatArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
     name: String,
 }
@@ -571,8 +557,6 @@ struct RenameSeatArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeatRolePromptArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
     role_prompt: Option<String>,
 }
@@ -926,8 +910,6 @@ pub(super) async fn remove_team_object(
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Arguments {
-        #[serde(rename = "project_id")]
-        _project_id: Option<ProjectId>,
         kind: String,
         id: String,
     }

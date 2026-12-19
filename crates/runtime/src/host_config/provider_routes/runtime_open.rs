@@ -158,7 +158,6 @@ pub async fn open_host_runtime(
         route_settings.provider_config_unavailable = provider_config_unavailable;
         let tools = crate::tools::host_tool_registrations_with_user_root(
             project,
-            &project_root,
             &runtime_data_dir,
             shell_environment.user_root.clone(),
             [None, None],

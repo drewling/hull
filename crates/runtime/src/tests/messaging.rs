@@ -2709,10 +2709,7 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
             root.path(),
             provider.clone(),
             ids,
-            vec![ToolRegistration::project_file_read(
-                ids.project,
-                root.path().to_path_buf(),
-            )],
+            vec![ToolRegistration::project_file_read(ids.project)],
         )
         .await;
         let sender = if from_hull {
@@ -2807,10 +2804,7 @@ async fn withdrawn_question_is_answered_after_restart() {
             root.path(),
             provider.clone(),
             ids,
-            vec![ToolRegistration::project_file_read(
-                ids.project,
-                root.path().to_path_buf(),
-            )],
+            vec![ToolRegistration::project_file_read(ids.project)],
         )
         .await;
         let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;

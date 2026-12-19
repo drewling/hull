@@ -1,4 +1,4 @@
-use super::{PathBuf, ProjectId, ToolRegistration, schema};
+use super::{ProjectId, ToolRegistration, schema};
 
 /// The signed token from the previous page, passed back unchanged.
 fn task_result_cursor_schema() -> serde_json::Value {
@@ -263,16 +263,16 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
 }
 
 impl ToolRegistration {
-    /// Registers a read-only file tool bound to one project root.
+    /// Registers a read-only file tool for one project.
     #[must_use]
-    pub fn project_file_read(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
+    pub fn project_file_read(project: ProjectId) -> Self {
         let schema = project_file_read_schema();
         Self::new(std::sync::Arc::new(super::FileReadTool { project, schema }))
     }
 
-    /// Registers an atomic project-file write tool bound to one project root.
+    /// Registers an atomic project-file write tool for one project.
     #[must_use]
-    pub fn project_file_write(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
+    pub fn project_file_write(project: ProjectId) -> Self {
         let schema = project_file_write_schema();
         Self::new(std::sync::Arc::new(super::FileWriteTool {
             project,
@@ -280,9 +280,9 @@ impl ToolRegistration {
         }))
     }
 
-    /// Registers a read-before-edit project tool bound to one root.
+    /// Registers a read-before-edit project tool.
     #[must_use]
-    pub fn project_edit(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
+    pub fn project_edit(project: ProjectId) -> Self {
         let schema = project_edit_schema();
         Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
     }
@@ -299,21 +299,21 @@ impl ToolRegistration {
 
     /// Registers ripgrep-backed project content search.
     #[must_use]
-    pub fn project_grep(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
+    pub fn project_grep(project: ProjectId) -> Self {
         let schema = project_grep_schema();
         Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
     }
 
     /// Registers newest-first project path globbing.
     #[must_use]
-    pub fn project_glob(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
+    pub fn project_glob(project: ProjectId) -> Self {
         let schema = project_glob_schema();
         Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
     }
 
-    /// Registers a patch-application tool bound to one project root.
+    /// Registers a patch-application tool for one project.
     #[must_use]
-    pub fn project_apply_patch(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
+    pub fn project_apply_patch(project: ProjectId) -> Self {
         let schema = project_apply_patch_schema();
         Self::new(std::sync::Arc::new(super::PatchTool { project, schema }))
     }

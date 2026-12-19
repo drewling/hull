@@ -218,25 +218,14 @@ impl Runtime {
         project: Option<ProjectId>,
         name: &str,
     ) -> Result<Option<ToolRegistration>, RuntimeError> {
-        if let Some(project) = project
-            && let Some(registration) = self
-                .inner
-                .project_host_contexts
-                .read()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .get(&project)
-                .and_then(|context| context.tools.get(name))
-        {
-            return Ok(Some(registration.clone()));
-        }
         let key = |scope| (scope, name.to_owned());
-        if let Some(registration) = project
-            .and_then(|project| self.inner.tools.get(&key(Some(project))))
-            .or_else(|| self.inner.tools.get(&key(None)))
-        {
-            return Ok(Some(registration.clone()));
-        }
-        if let Some(registration) = self
+        let (everywhere, chat_only) = builtin_tools();
+        let mut registration = if project.is_none() {
+            chat_only.get(name).or_else(|| everywhere.get(name))
+        } else {
+            everywhere.get(name).filter(|_| name != "send_message")
+        };
+        if let Some(host_mcp) = self
             .inner
             .host_mcp
             .read()
@@ -244,15 +233,27 @@ impl Runtime {
             .tools
             .get(name)
         {
-            return Ok(Some(registration.clone()));
+            registration = Some(host_mcp);
         }
-        let (everywhere, chat_only) = builtin_tools();
-        let builtin = if project.is_none() {
-            chat_only.get(name).or_else(|| everywhere.get(name))
-        } else {
-            everywhere.get(name).filter(|_| name != "send_message")
-        };
-        Ok(builtin.cloned())
+        if let Some(host) = self.inner.tools.get(&key(None)) {
+            registration = Some(host);
+        }
+        if let Some(project) = project {
+            if let Some(project_tool) = self.inner.tools.get(&key(Some(project))) {
+                registration = Some(project_tool);
+            }
+            if let Some(project_host) = self
+                .inner
+                .project_host_contexts
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .get(&project)
+                .and_then(|context| context.tools.get(name))
+            {
+                registration = Some(project_host);
+            }
+        }
+        Ok(registration.cloned())
     }
 
     /// Every tool a run in this scope can execute, by name. A run's tool list reads this and
@@ -344,9 +345,10 @@ impl Runtime {
         call: ToolCall,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         if scope.is_none()
-            && crate::tools::project_run_tool_schemas()
-                .iter()
-                .any(|schema| schema.name == call.name())
+            && matches!(
+                builtin_tools().1.get(call.name()).map(|tool| &tool.backend),
+                Some(ToolBackend::ProjectRequired)
+            )
         {
             let name = call.name().to_owned();
             return finish_tool_call(

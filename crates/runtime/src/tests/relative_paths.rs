@@ -45,9 +45,9 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
         provider,
         vec![
             ToolRegistration::project_set_working_directory(project),
-            ToolRegistration::project_file_write(project, &root),
-            ToolRegistration::project_file_read(project, &root),
-            ToolRegistration::project_edit(project, &root),
+            ToolRegistration::project_file_write(project),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
             ToolRegistration::project_shell(project),
         ],
     )
@@ -120,7 +120,7 @@ async fn absolute_paths_work_after_the_working_folder_is_deleted() {
         provider,
         vec![
             ToolRegistration::project_set_working_directory(project),
-            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_file_write(project),
             ToolRegistration::project_shell(project),
         ],
     )

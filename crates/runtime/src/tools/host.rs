@@ -230,9 +230,10 @@ async fn execute(
                     "The registered project root has changed or is unavailable; no tool was run.",
                 );
             }
+            let call = without_project_id(call);
             match call.name() {
                 "project.rename" => {
-                    crate::team_composition::rename_project(runtime, project, &context.run, call)
+                    crate::team_composition::rename_project(runtime, project, &context.run, &call)
                         .await
                 }
                 "project.rename_seat" => {
@@ -242,7 +243,7 @@ async fn execute(
                         context.run.owner,
                         context.run.run,
                         context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -252,7 +253,7 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -262,13 +263,13 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
                 }
                 "project.start_seat_fresh" => {
-                    crate::team_composition::start_seat_fresh(runtime, project, &context.run, call)
+                    crate::team_composition::start_seat_fresh(runtime, project, &context.run, &call)
                         .await
                 }
                 "project.remove_seat" => {
@@ -276,7 +277,7 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -286,7 +287,7 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -297,7 +298,7 @@ async fn execute(
                         project,
                         context.run.run,
                         context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -308,7 +309,7 @@ async fn execute(
                         project,
                         context.run.run,
                         context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -320,7 +321,7 @@ async fn execute(
                         context.run.owner,
                         context.run.run,
                         context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -372,6 +373,22 @@ async fn execute(
         }
         name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
     }
+}
+
+/// Routing selects the authorized project before strict operation decoding. It remains in the
+/// recorded call, but is not an operation argument.
+fn without_project_id(call: &ToolCall) -> ToolCall {
+    let mut arguments = call.arguments().clone();
+    if let Some(object) = arguments.as_object_mut() {
+        object.remove("project_id");
+    }
+    let Ok(mut stripped) = ToolCall::new(call.id(), call.name(), arguments) else {
+        return call.clone();
+    };
+    if let Some(provider_call_id) = call.provider_call_id() {
+        stripped = stripped.with_provider_call_id(provider_call_id.clone());
+    }
+    stripped
 }
 
 async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcome {
