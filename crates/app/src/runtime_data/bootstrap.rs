@@ -322,6 +322,12 @@ impl RuntimeHostData {
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
         self.shell_capture.start(&self.executor, &self.runtime);
+        self.captured_terminal_environment()
+    }
+
+    fn captured_terminal_environment(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
         let environment = self.shell_capture.state.current().ok_or(
             "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
         )?;
@@ -330,6 +336,18 @@ impl RuntimeHostData {
             .iter()
             .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
             .collect())
+    }
+
+    /// Waits for the bounded login-shell capture before a user-requested Terminal launch.
+    pub(crate) async fn terminal_environment_after_capture(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        self.shell_capture.start(&self.executor, &self.runtime);
+        self.shell_capture
+            .state
+            .wait_for_capture(&tokio_util::sync::CancellationToken::new())
+            .await;
+        self.captured_terminal_environment()
     }
 
     /// Retries the login-shell capture after the user repaired the shell configuration.
