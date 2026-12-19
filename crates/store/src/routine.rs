@@ -204,7 +204,7 @@ impl Store {
                     input.definition.id.to_string(),
                     i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
                     encoded,
-                    matches!(authority, RoutineCreationAuthority::User),
+                    false,
                     timestamp_text(now),
                 ],
             )?;
