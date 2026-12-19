@@ -4,7 +4,7 @@ pub(crate) fn install(runtime: hull_runtime::Runtime, cx: &mut gpui::App) {
     let mut presentations = runtime.register_skill_install_surface();
     cx.spawn(async move |cx| {
         while let Some(presentation) = presentations.recv().await {
-            let shown = cx.update(|cx| {
+            let _shown = cx.update(|cx| {
                 let Some(window) = cx.active_window().filter(|window| window.is_visible()) else {
                     return false;
                 };
@@ -24,9 +24,6 @@ pub(crate) fn install(runtime: hull_runtime::Runtime, cx: &mut gpui::App) {
                     })
                     .is_ok()
             });
-            if shown != Ok(true) {
-                break;
-            }
         }
     })
     .detach();

@@ -236,7 +236,7 @@ impl ToolActivityRegistry {
     pub(crate) fn register_skill_install_surface(
         &self,
     ) -> mpsc::Receiver<SkillInstallPresentation> {
-        let (sender, receiver) = mpsc::channel(1);
+        let (sender, receiver) = mpsc::channel(8);
         *self
             .skill_install_surface
             .lock()
@@ -270,6 +270,7 @@ impl ToolActivityRegistry {
         tokio::select! {
             _ = cancellation.cancelled() => false,
             result = result => result.is_ok() && !cancellation.is_cancelled(),
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => false,
         }
     }
     fn session(&self, run: RunId) -> Option<Arc<ActivitySession>> {
