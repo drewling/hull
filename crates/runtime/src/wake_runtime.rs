@@ -46,24 +46,15 @@ fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     {
         let results = data
             .as_ref()
-            .and_then(|value| value.get("results"))
-            .and_then(serde_json::Value::as_array)
-            .cloned()
-            .unwrap_or_else(|| {
-                vec![
-                    data.as_ref()
-                        .and_then(|value| value.get("result"))
-                        .cloned()
-                        .unwrap_or(serde_json::Value::Null),
-                ]
-            });
+            .and_then(|value| value["results"].as_array())
+            .map_or(&[][..], Vec::as_slice);
         // This turn did not contain the original assistant tool call, so a Tool result would be
         // rejected by providers that enforce tool-call pairing. Preserve the completion as a
         // normal continuation message instead; it must never cause the command to run again.
         messages.push(Message::from_text(
             Role::User,
             results.iter().map(|entry| {
-                let result = entry.get("result").unwrap_or(entry);
+                let result = &entry["result"];
                 format!("Background command finished. status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
                     result["status"].as_str().unwrap_or("unknown"),
                     result["exit_code"].as_i64().map_or("none".to_owned(), |code| code.to_string()),
@@ -115,7 +106,7 @@ mod handoff_message_tests {
     fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
         let context = serde_json::json!({
             "kind": "shell_completion",
-            "result": {"status": "completed", "output": "done"},
+            "results": [{"call_id": "call", "result": {"status": "completed", "output": "done"}}],
         })
         .to_string();
         let mut messages = Vec::new();
