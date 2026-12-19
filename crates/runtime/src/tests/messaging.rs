@@ -2826,11 +2826,13 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
                     Settle::No,
                 )
                 .await
-                .unwrap();
+                .unwrap()
+                .expect("project requests create work")
+                .1
         };
-        ask("check the logs").await;
+        let first_task = ask("check the logs").await;
         started.notified().await;
-        ask("update the notes").await;
+        let second_task = ask("update the notes").await;
         until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
         if let Some(run) = requester_run {
             runtime
@@ -2850,6 +2852,24 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
         .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
+                let runs = runtime
+                    .latest_runs_for_tasks(ids.project, vec![first_task, second_task])
+                    .await
+                    .unwrap();
+                if runs.len() == 2
+                    && runs
+                        .iter()
+                        .all(|(_, _, state)| *state == hull_core::RunState::Completed)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("both task turns should complete before shutdown");
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
                 let drained = runtime
                     .store_call(move |store| {
                         Ok::<_, hull_store::StoreError>(
@@ -2867,7 +2887,7 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
             }
         })
         .await
-        .expect("both task turns should finish before shutdown");
+        .expect("completed task turns should settle their queues");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         assert_eq!(
             provider.request_count(),
