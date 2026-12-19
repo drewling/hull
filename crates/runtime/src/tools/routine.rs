@@ -15,7 +15,8 @@ use tokio_util::sync::CancellationToken;
 struct CreateRoutineArguments {
     title: String,
     instruction: String,
-    target: String,
+    #[serde(default)]
+    target: Option<String>,
     schedule_kind: String,
     at: Option<Timestamp>,
     delay_seconds: Option<i64>,
@@ -25,15 +26,6 @@ struct CreateRoutineArguments {
     day_of_month: Option<u8>,
     #[serde(default)]
     report_requested: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreateOwnRoutineArguments {
-    title: String,
-    instruction: String,
-    at: Option<Timestamp>,
-    delay_seconds: Option<i64>,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -323,15 +315,34 @@ pub(crate) async fn create_routine(
     let Some(project) = context.run.project() else {
         return super::no_project();
     };
-    let target = match resolve_routine_target(runtime, project, &arguments.target).await {
-        Ok(Some(target)) => target,
-        Ok(None) => {
-            return tool_error(
-                "routine_target_not_found",
-                "No seat in this project matches that routine target. Use project.list_seats to get a target seat name or ID.",
-            );
-        }
+    let is_lead = match runtime.project_lead_designation(project).await {
+        Ok(designation) => designation.seat == Some(context.run.owner),
         Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
+    };
+    if arguments.target.is_some() && !is_lead {
+        return tool_error(
+            "routine_target_not_authorized",
+            "Only the project lead can target another seat. Omit target to schedule yourself.",
+        );
+    }
+    if arguments.schedule_kind != "one_off" && !is_lead {
+        return tool_error(
+            "routine_schedule_not_authorized",
+            "Only the project lead can create repeating routines.",
+        );
+    }
+    let target = match arguments.target.as_deref() {
+        None => context.run.owner,
+        Some(target) => match resolve_routine_target(runtime, project, target).await {
+            Ok(Some(target)) => target,
+            Ok(None) => {
+                return tool_error(
+                    "routine_target_not_found",
+                    "No seat in this project matches that routine target. Use project.list_seats to get a target seat name or ID.",
+                );
+            }
+            Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
+        },
     };
     let Some(recurrence) = recurrence(&arguments) else {
         return tool_error(
@@ -370,37 +381,6 @@ pub(crate) async fn resolve_routine_target(
     runtime
         .store_call(move |store| store.unique_project_seat(project, &target))
         .await
-}
-
-pub(crate) async fn create_own_routine(
-    context: ToolExecutionContext,
-    call: &hull_core::ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(arguments) =
-        serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
-    else {
-        return invalid_arguments();
-    };
-    let Some(recurrence) = one_off(arguments.at, arguments.delay_seconds, Timestamp::now()) else {
-        return tool_error(
-            "invalid_routine",
-            "Provide either a positive delay_seconds or an RFC 3339 at timestamp.",
-        );
-    };
-    save_routine(
-        &context,
-        call,
-        arguments.title,
-        arguments.instruction,
-        context.run.owner,
-        recurrence,
-        false,
-    )
-    .await
 }
 
 async fn save_routine(
@@ -448,47 +428,23 @@ async fn save_routine(
         .create_routine_for_run_owner(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(()) => confirm_created_routine(runtime, project, routine, target).await,
+        Ok(definition) => created_routine(definition),
         Err(error) => tool_error("routine_creation_failed", error.to_string()),
     }
 }
 
-async fn confirm_created_routine(
-    runtime: &Runtime,
-    project: hull_core::ProjectId,
-    routine: RoutineId,
-    expected_target: SeatId,
-) -> ToolOutcome {
-    let Ok(Some(item)) = read_routine(runtime, project, routine).await else {
-        return created_without_readback(routine, project);
-    };
-    if item.deleted_at.is_some()
-        || item.definition.id != routine
-        || item.definition.scope.project() != project
-        || item.definition.target != expected_target
-    {
-        return created_without_readback(routine, project);
-    }
-    let Ok(Some((name, _))) = runtime
-        .store_call(move |store| store.seat_label(expected_target))
-        .await
-    else {
-        return created_without_readback(routine, project);
-    };
-    let definition = item.definition;
+fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
     let schedule = recurrence_label(&definition.recurrence);
-    let Some(due) = definition.next_due.as_ref().filter(|_| definition.enabled) else {
-        return created_without_readback(routine, project);
-    };
-    let next = next_run_label(due);
+    let next = definition
+        .next_due
+        .as_ref()
+        .filter(|_| definition.enabled)
+        .map_or_else(|| "not scheduled".to_owned(), next_run_label);
     tool_success(format!(
-        "Saved routine {routine} in project {project} for {name} ({expected_target}). Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate."
-    ))
-}
-
-fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -> ToolOutcome {
-    tool_success(format!(
-        "Routine creation succeeded (routine ID {routine}, project {project}), but its saved details could not be reloaded. Do not create another routine. Tell the user the routine was created and ask them to verify its target, schedule, and next run in Routines."
+        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
+        definition.id,
+        definition.scope.project(),
+        definition.target,
     ))
 }
 

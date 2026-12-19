@@ -24,6 +24,7 @@ fn spawn_busy_hull(
         runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
+                    steer_busy: false,
                     seat: runtime.hull_seat_id(),
                     message: Message::from_text(Role::User, "Keep Hull busy"),
                     execution: SeatMessageExecution {
@@ -420,6 +421,7 @@ async fn send_colliding_user_message(
     let collision = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     pending.id,

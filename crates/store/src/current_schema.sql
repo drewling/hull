@@ -241,7 +241,6 @@ CREATE TABLE tasks(
     slice_id TEXT,
     outcome TEXT,
     done_condition TEXT,
-    source_revision_json TEXT,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
     input_json TEXT,
     evidence_json TEXT NOT NULL DEFAULT '[]',
@@ -251,7 +250,6 @@ CREATE TABLE tasks(
     outcome_path_context TEXT,
     outcome_actor_json TEXT,
     outcome_declared_at TEXT,
-    outcome_audience TEXT CHECK(outcome_audience IN ('user','team')),
     cancellation_source_task_id TEXT REFERENCES tasks(id),
     cancellation_source_run_id TEXT REFERENCES runs(id),
     cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
@@ -339,7 +337,7 @@ CREATE TABLE wake_intents(
     next_attempt_at TEXT,
     last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
-    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
     continuation_context TEXT,
     -- A shell completion is tied to its source command rather than a decision. The unique
     -- command id makes persisting a completion idempotent after a transient store failure.

@@ -9,6 +9,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{Arc, RwLock},
 };
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +37,111 @@ impl ShellEnvironment {
     #[must_use]
     pub fn values(&self) -> &[(OsString, OsString)] {
         &self.values
+    }
+}
+
+/// The latest successfully captured login-shell environment.
+///
+/// Runtime starts without guessing an environment. A later successful capture replaces the
+/// missing value so every shell-backed feature observes the same environment.
+#[derive(Clone)]
+pub struct ShellEnvironmentState(Arc<ShellEnvironmentStateInner>);
+
+struct ShellEnvironmentStateInner {
+    current: RwLock<Option<ShellEnvironment>>,
+    capture_complete: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for ShellEnvironmentState {
+    fn default() -> Self {
+        Self::from(None)
+    }
+}
+
+impl From<Option<ShellEnvironment>> for ShellEnvironmentState {
+    fn from(environment: Option<ShellEnvironment>) -> Self {
+        let (capture_complete, _) = tokio::sync::watch::channel(true);
+        Self(Arc::new(ShellEnvironmentStateInner {
+            current: RwLock::new(environment),
+            capture_complete,
+        }))
+    }
+}
+
+impl From<ShellEnvironment> for ShellEnvironmentState {
+    fn from(environment: ShellEnvironment) -> Self {
+        Some(environment).into()
+    }
+}
+
+impl ShellEnvironmentState {
+    #[must_use]
+    pub fn current(&self) -> Option<ShellEnvironment> {
+        self.0
+            .current
+            .read()
+            .ok()
+            .and_then(|environment| environment.clone())
+    }
+
+    /// The user's home folder from the captured login shell, if one is available yet.
+    #[must_use]
+    pub fn user_root(&self) -> Option<PathBuf> {
+        self.0.current.read().ok()?.as_ref()?.user_root.clone()
+    }
+
+    /// Returns whether this makes a previously unavailable environment available.
+    pub fn replace(&self, environment: ShellEnvironment) -> bool {
+        if let Ok(mut current) = self.0.current.write() {
+            let was_unavailable = current.is_none();
+            *current = Some(environment);
+            return was_unavailable;
+        }
+        false
+    }
+
+    /// Marks a bounded login-shell capture as in progress.
+    pub fn capture_started(&self) {
+        self.0.capture_complete.send_replace(false);
+    }
+
+    /// Marks the current login-shell capture as finished, whether it succeeded or failed.
+    pub fn capture_finished(&self) {
+        self.0.capture_complete.send_replace(true);
+    }
+
+    /// Whether a login-shell capture is currently in progress.
+    #[must_use]
+    pub fn capture_pending(&self) -> bool {
+        !*self.0.capture_complete.borrow()
+    }
+
+    /// Waits for an in-progress login-shell capture without creating one, then returns the
+    /// captured environment.
+    ///
+    /// Returns `None` when no environment is available or the caller is cancelled first.
+    pub async fn wait_for_capture(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Option<ShellEnvironment> {
+        let mut complete = self.0.capture_complete.subscribe();
+        loop {
+            if cancellation.is_cancelled() {
+                return None;
+            }
+            if *complete.borrow_and_update() {
+                return self.current();
+            }
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return None,
+                changed = complete.changed() => {
+                    if changed.is_err() {
+                        return self.current();
+                    }
+                }
+            }
+        }
     }
 }
 

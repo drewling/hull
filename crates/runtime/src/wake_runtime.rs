@@ -1,5 +1,5 @@
 use super::{
-    DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
+    DueWakePage, DueWakeProjectPage, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
     RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeState,
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
@@ -124,13 +124,10 @@ mod handoff_message_tests {
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
-/// `route` is a compatibility snapshot used only when the Runtime has no
-/// host route settings. Normal route selection comes from the target seat's persisted selection.
 #[derive(Clone, Debug)]
 pub struct WakeDispatchInput {
     pub project: Option<ProjectId>,
     pub wake: WakeIntent,
-    pub route: Option<RouteId>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
 }
@@ -271,6 +268,20 @@ impl Runtime {
             .await
     }
 
+    /// Reads one bounded page of projects with eligible due wakes.
+    ///
+    /// # Errors
+    /// Returns a Store or blocking-worker error when the page cannot be loaded.
+    pub async fn pending_wake_projects_due_page(
+        &self,
+        now: Timestamp,
+        after: Option<ProjectId>,
+        limit: usize,
+    ) -> Result<DueWakeProjectPage, RuntimeError> {
+        self.store_call(move |store| store.pending_wake_projects_due_page(now, after, limit))
+            .await
+    }
+
     /// Returns due, still-owed wake intents in deterministic Store order.
     ///
     /// # Errors
@@ -387,20 +398,18 @@ impl Runtime {
             ));
         }
 
-        let (route_registry, selected_route_id) = match self
-            .seat_wake_route(Some(project), seat, input.route.clone())
-            .await?
-        {
-            Ok(route) => route,
-            Err(reason) => {
-                return Ok(WakeDispatchExecution::Finished(
-                    WakeDispatchOutcome::Unavailable {
-                        wake: wake_id,
-                        reason,
-                    },
-                ));
-            }
-        };
+        let (route_registry, selected_route_id) =
+            match self.seat_wake_route(Some(project), seat).await? {
+                Ok(route) => route,
+                Err(reason) => {
+                    return Ok(WakeDispatchExecution::Finished(
+                        WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason,
+                        },
+                    ));
+                }
+            };
 
         let work_snapshot = self
             .store_call(move |store| {
@@ -544,18 +553,8 @@ impl Runtime {
         &self,
         project: Option<ProjectId>,
         seat: hull_core::SeatId,
-        fallback: Option<RouteId>,
     ) -> Result<Result<ProjectWakeRoute, WakeUnavailableReason>, RuntimeError> {
-        let mut registry = self.route_registry_snapshot()?;
-        if registry.host_settings.is_none()
-            && let Some(route) = fallback
-        {
-            registry.host_settings = Some(HostProviderRouteSettings {
-                default_route: Some(route.clone()),
-                configured_routes: registry.routes.keys().cloned().collect(),
-                ..HostProviderRouteSettings::default()
-            });
-        }
+        let registry = self.route_registry_snapshot()?;
         if registry
             .host_settings
             .as_ref()
@@ -699,10 +698,7 @@ impl Runtime {
         {
             return Ok(WakeDispatchExecution::Finished(outcome));
         }
-        let (registry, route) = match self
-            .seat_wake_route(Some(project), seat, input.route.clone())
-            .await?
-        {
+        let (registry, route) = match self.seat_wake_route(Some(project), seat).await? {
             Ok(route) => route,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
@@ -747,10 +743,7 @@ impl Runtime {
         {
             return Ok(WakeDispatchExecution::Finished(outcome));
         }
-        let (registry, route) = match self
-            .seat_wake_route(None, seat, input.route.clone())
-            .await?
-        {
+        let (registry, route) = match self.seat_wake_route(None, seat).await? {
             Ok(route) => route,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
@@ -809,7 +802,12 @@ impl Runtime {
                         wake.id,
                         seat,
                         wake.revision,
-                        WakeStopReason::AttemptsExhausted,
+                        if failure == WakeFailure::Cancelled {
+                            WakeStopReason::Cancelled
+                        } else {
+                            WakeStopReason::AttemptsExhausted
+                        },
+                        failure,
                     )
                 })
                 .await

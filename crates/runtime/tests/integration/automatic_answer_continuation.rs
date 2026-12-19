@@ -238,6 +238,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     let (decision, option, decision_source_run) = create_block(&store, project, seat, task);
     drop(store);
     let runtime = build_runtime(root.path(), &route, &provider).await;
+    set_default_provider_route(&runtime, &route);
     runtime.pin_project_roots().await.unwrap();
     crate::set_away(&runtime, Actor::System).await;
     Harness {
@@ -365,7 +366,6 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .dispatch_wake(WakeDispatchInput {
             project: Some(h.project),
             wake: pending[0].clone(),
-            route: Some(h.route.clone()),
             effort: Some("low".into()),
             max_output_tokens: Some(32),
         })
@@ -461,7 +461,6 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
         h.runtime.dispatch_wake_until_admitted(WakeDispatchInput {
             project: Some(h.project),
             wake: wake.clone(),
-            route: Some(h.route.clone()),
             effort: None,
             max_output_tokens: None,
         }),
@@ -485,7 +484,6 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
             .dispatch_wake(WakeDispatchInput {
                 project: Some(h.project),
                 wake,
-                route: Some(h.route.clone()),
                 effort: None,
                 max_output_tokens: None,
             })

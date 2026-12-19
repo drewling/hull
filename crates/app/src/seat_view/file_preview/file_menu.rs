@@ -16,6 +16,8 @@ use crate::{format::without_control_and_bidi, transcript::links};
 #[derive(Clone)]
 pub(super) enum MenuTarget {
     File,
+    /// An immutable artifact retained as Delivered evidence.
+    SavedEvidence,
     Folder,
     /// A project folder's root, named when it can be removed from the project.
     Root(Option<String>),
@@ -41,25 +43,29 @@ pub(super) fn file_menu(
             })
         };
     let root = matches!(target, MenuTarget::Root(_));
+    let saved_evidence = matches!(target, MenuTarget::SavedEvidence);
     let menu = menu
-        .when(matches!(target, MenuTarget::File), |menu| {
-            let openable = links::safe_external_file(path);
-            let open = item("Open", |_, path, window, cx| {
-                links::open_external_file(path, window, cx);
-            });
-            let menu = menu.item(open.disabled(openable.is_none()));
-            match openable {
-                Some(file) => {
-                    let weak = weak.clone();
-                    menu.submenu("Open With…", window, cx, move |menu, _, _| {
-                        open_with_menu(menu, &file, &weak)
-                    })
+        .when(
+            matches!(target, MenuTarget::File | MenuTarget::SavedEvidence),
+            |menu| {
+                let openable = links::safe_external_file(path);
+                let open = item("Open", |_, path, window, cx| {
+                    links::open_external_file(path, window, cx);
+                });
+                let menu = menu.item(open.disabled(openable.is_none()));
+                match openable {
+                    Some(file) => {
+                        let weak = weak.clone();
+                        menu.submenu("Open With…", window, cx, move |menu, _, _| {
+                            open_with_menu(menu, &file, &weak)
+                        })
+                    }
+                    None => menu.item(PopupMenuItem::new("Open With…").disabled(true)),
                 }
-                None => menu.item(PopupMenuItem::new("Open With…").disabled(true)),
-            }
-            .separator()
-        })
-        .when(!root, |menu| {
+                .separator()
+            },
+        )
+        .when(!root && !saved_evidence, |menu| {
             menu.item(item("Duplicate", |this, path, window, cx| {
                 this.run_file_action(path, duplicate, window, cx);
             }))

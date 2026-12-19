@@ -145,8 +145,7 @@ pub struct RuntimeHostData {
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
-    user_root: Option<PathBuf>,
-    shell_environment: Option<hull_runtime::ShellEnvironment>,
+    shell_capture: runtime_host::ShellEnvironmentCapture,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
 }
@@ -318,19 +317,31 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    /// The login shell's variables, which a Terminal starts with like an agent's shell does.
-    pub(crate) fn terminal_environment(
+    /// Waits for the bounded login-shell capture before a user-requested Terminal launch, and
+    /// returns the login shell's variables, which a Terminal starts with like an agent's shell does.
+    pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        let environment = self
-            .shell_environment
-            .as_ref()
-            .ok_or("the login shell environment is unavailable")?;
+        let state = &self.shell_capture.state;
+        if !state.capture_pending() && state.current().is_none() {
+            self.shell_capture.start(&self.executor, &self.runtime);
+        }
+        let environment = state
+            .wait_for_capture(&tokio_util::sync::CancellationToken::new())
+            .await
+            .ok_or(
+                "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
+            )?;
         Ok(environment
             .values()
             .iter()
             .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
             .collect())
+    }
+
+    /// Retries the login-shell capture after the user repaired the shell configuration.
+    pub(crate) fn retry_shell_environment(&self) {
+        self.shell_capture.start(&self.executor, &self.runtime);
     }
 
     pub(crate) async fn seat_working_directory(
@@ -465,8 +476,8 @@ impl RuntimeHostData {
     }
 
     /// The home folder from the login shell, where save and open panels start.
-    pub(crate) fn user_root(&self) -> Option<&std::path::Path> {
-        self.user_root.as_deref()
+    pub(crate) fn user_root(&self) -> Option<PathBuf> {
+        self.shell_capture.state.user_root()
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
@@ -514,6 +525,7 @@ impl RuntimeProjectData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let has_attachments = !attachments.is_empty();
         let expanded = if text.trim_start().starts_with('/') {
@@ -548,7 +560,7 @@ impl RuntimeProjectData {
             blocks.extend(attachments);
             Message::new(MessageId::new(), Role::User, blocks)
         };
-        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await
     }
 
@@ -558,32 +570,25 @@ impl RuntimeProjectData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let (lead, _) = self.current_lead(None, None).await?;
-        self.send_seat_message(lead, text, run, attachments).await
+        self.send_seat_message(lead, text, run, attachments, steer_busy)
+            .await
     }
 
-    pub(crate) async fn send_routine_intent_to_lead(
+    pub(crate) async fn send_routine_intent_to_lead_with_busy_delivery(
         &self,
         text: String,
         requested_seat: Option<SeatId>,
         expected_lead: Option<SeatId>,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let (seat, requested_seat) = self.current_lead(requested_seat, expected_lead).await?;
         let lead = seat.seat;
-        let target_guidance = routine_target_guidance(requested_seat);
-        let instruction = format!(
-            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
-             Ask a concise follow-up if the requested instruction is unclear. Never guess missing or ambiguous schedule details. \
-             Ask for the exact local time and IANA time zone for daily or weekly schedules, and the weekdays for weekly schedules. \
-             For a relative one-off, pass the requested duration as delay_seconds. For an absolute one-off, use at with the exact date, time and UTC offset. \
-             The creation tool supports one-off, daily, weekly and monthly schedules; explain and clarify rather than approximating any other cadence. \
-             Once the schedule and instruction are clear, use the creation tool. Do not say a routine exists until that tool confirms creation. \
-             After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
-             If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
-        );
+        let instruction = routine_target_guidance(requested_seat);
         let display_text = format!("Schedule request: {}", text.trim());
         let message = user_message(
             Some(instruction),
@@ -592,19 +597,20 @@ impl RuntimeProjectData {
             attachments,
         );
         let result = self
-            .send_seat_message_with_instruction_inner(seat, text, message, run)
+            .send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await?;
         Ok((lead, result))
     }
 
     /// Sends `text` to the seat that delivered `follow_up`, with that result as context.
-    pub(crate) async fn send_follow_up(
+    pub(crate) async fn send_follow_up_with_busy_delivery(
         &self,
         seat: RuntimeSeatView,
         text: String,
         follow_up: &crate::seat_view::ResultFollowUp,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
         let message = user_message(
@@ -613,7 +619,7 @@ impl RuntimeProjectData {
             Some(display_text),
             attachments,
         );
-        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await
     }
 
@@ -932,7 +938,6 @@ impl RuntimeProjectData {
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
         self.executor.spawn(async move {
-            let _guard = guard;
             let (admitted, run_completion, handle) =
                 match prepare_start_work_run(&runtime, plan).await {
                     Ok(delivery) => delivery,
@@ -952,6 +957,7 @@ impl RuntimeProjectData {
                 completion,
             };
             drop(started_sender.send(Ok(started)));
+            drop(guard);
             let result = match run_completion.await {
                 Ok(result) => result.map(|()| RunState::Completed),
                 Err(_) => Err(RuntimeError::StoreWorkerFailed),
@@ -1040,8 +1046,10 @@ fn validate_viewer_path(path: &std::path::Path) -> Result<(), String> {
 
 fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
     requested_seat.map_or_else(
-        || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
-        |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
+        || "The user selected Routine intent without a target seat.".to_owned(),
+        |(seat_id, name)| {
+            format!("The user selected Routine intent and target seat {name} (ID: {seat_id}).")
+        },
     )
 }
 

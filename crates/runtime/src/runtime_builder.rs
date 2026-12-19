@@ -3,7 +3,7 @@ use super::{
     ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
     ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
     QueuedSeatMessages, Route, RouteId, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
-    SeatId, SeatKey, ShellEnvironment, Store, ToolBackend, ToolRegistration, ask_user, hooks,
+    SeatId, SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
     project_edit, project_root, shell, todo, tool_activity,
 };
 use hull_providers::ProviderRateLimitWindow;
@@ -20,7 +20,7 @@ pub(super) struct RuntimeInner {
     pub(super) store: Arc<Mutex<Option<Store>>>,
     pub(super) artifact_root: PathBuf,
     pub(super) data_dir: Option<PathBuf>,
-    pub(super) shell_environment: Option<ShellEnvironment>,
+    pub(super) shell_environment: ShellEnvironmentState,
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
     pub(super) hook_config_cache: Arc<Mutex<hooks::HookConfigCache>>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
@@ -85,6 +85,23 @@ pub(super) struct RuntimeInner {
 }
 
 impl Runtime {
+    /// Publishes a captured login-shell environment without guessing process settings.
+    ///
+    /// Host MCP startup may already have observed that local servers could not start without an
+    /// environment. Make its existing deferred-start path try again on the next run.
+    pub fn replace_shell_environment(&self, environment: crate::ShellEnvironment) {
+        // Keep this lock order aligned with the final refresh check, so a refresh that began
+        // without an environment cannot clear the pending bit after a successful capture.
+        let mut host_mcp = self
+            .inner
+            .host_mcp
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.inner.shell_environment.replace(environment) {
+            host_mcp.start_pending = true;
+        }
+    }
+
     /// Opens local data without initializing providers, MCP servers or tools.
     /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
     ///
@@ -195,7 +212,7 @@ impl Runtime {
             tools,
             Vec::new(),
             None,
-            shell_environment,
+            shell_environment.into(),
         )
     }
 
@@ -243,8 +260,9 @@ impl Runtime {
         mut tools: Vec<ToolRegistration>,
         servers: Vec<McpServerRegistration>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
-        shell_environment: Option<crate::ShellEnvironment>,
+        shell_environment: impl Into<ShellEnvironmentState>,
     ) -> Result<Self, RuntimeError> {
+        let shell_environment = shell_environment.into();
         // A host Runtime launches no local process until a run lists tools or a server is
         // tested; `start_host_mcp` connects the registry then.
         // `start_host_mcp` rereads the host registry, so only a Runtime with a data folder defers.
@@ -263,9 +281,10 @@ impl Runtime {
                 && matches!(server.transport, crate::McpTransportConfig::Stdio(_))
         });
         let start_pending = !local.is_empty();
+        let initial_shell_environment = shell_environment.current();
         let (connected, failures) = connect_mcp_servers(
             servers,
-            shell_environment.as_ref(),
+            initial_shell_environment.as_ref(),
             hook_config_paths
                 .as_ref()
                 .map(|paths| crate::host_mcp_lifecycle::auth_directory(&paths.user_data_dir))
@@ -367,7 +386,7 @@ impl Runtime {
         tools: Vec<ToolRegistration>,
         mcp_sessions: Vec<Arc<McpSession>>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
-        shell_environment: Option<crate::ShellEnvironment>,
+        shell_environment: ShellEnvironmentState,
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
         let mut tools = tools;

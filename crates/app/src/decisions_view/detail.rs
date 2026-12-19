@@ -20,6 +20,30 @@ const INBOX_CHOICE_HEIGHT: f32 = 48.0;
 const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
+fn continuation_stop_message(
+    stop: hull_core::WakeStopReason,
+    failure: Option<hull_core::WakeFailure>,
+) -> &'static str {
+    use hull_core::{WakeFailure, WakeStopReason};
+    match stop {
+        WakeStopReason::SourceInterrupted => {
+            "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
+        }
+        WakeStopReason::Cancelled => "This question’s continuation was cancelled.",
+        WakeStopReason::AttemptsExhausted => match failure {
+            Some(WakeFailure::TargetUnavailable) => {
+                "This question’s continuation could not reach its seat after every retry."
+            }
+            Some(WakeFailure::StaleOwner) => {
+                "This question’s continuation no longer has its original owner."
+            }
+            Some(WakeFailure::Transient | WakeFailure::Cancelled) | None => {
+                "This question’s continuation failed after every retry."
+            }
+        },
+    }
+}
+
 mod list;
 mod review_links;
 
@@ -246,10 +270,19 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
-        if self.interrupted_decisions.contains(&request.id) {
-            content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
-                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
-            ));
+        if let Some(&(stop, failure)) = self.continuation_stops.get(&request.id) {
+            let selector = if stop == hull_core::WakeStopReason::SourceInterrupted {
+                "question-source-interrupted"
+            } else {
+                "question-continuation-failed"
+            };
+            content = content.child(
+                div()
+                    .id(selector)
+                    .debug_selector(|| selector.to_owned())
+                    .text_color(theme.text_muted)
+                    .child(continuation_stop_message(stop, failure)),
+            );
         }
         let requester = seat_name(
             request.scope.project(),

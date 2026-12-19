@@ -12,8 +12,8 @@ const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to
 
 #[derive(Default)]
 struct ShellCompletionDelivery {
-    retry: Vec<Vec<String>>,
     saved: bool,
+    retry: Vec<String>,
 }
 
 impl Runtime {
@@ -53,14 +53,22 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
-                let Some(environment) = self.inner.shell_environment.as_ref() else {
+                let Some(environment) = self
+                    .inner
+                    .shell_environment
+                    .wait_for_capture(&cancellation)
+                    .await
+                else {
+                    if cancellation.is_cancelled() {
+                        return ToolOutcome::Cancelled;
+                    }
                     return ToolOutcome::Error {
                         code: "shell_environment_unavailable".into(),
                         message: "Login shell environment is unavailable; command was not started."
                             .into(),
                     };
                 };
-                let mut environment = environment.values.clone();
+                let mut environment = environment.values;
                 let secrets = match project.filter(|project| context.project() == Some(*project)) {
                     Some(project) => {
                         match self
@@ -193,7 +201,6 @@ impl Runtime {
                             .announce_shell_completions(
                                 worker_context.project(),
                                 worker_context.owner,
-                                None,
                             )
                             .await;
                     }
@@ -201,16 +208,9 @@ impl Runtime {
                 if manager.attach(&id, join).await.is_err() {
                     handle.cancellation.cancel();
                     if wake {
-                        let shell_task = id.clone();
-                        let cleanup_task = shell_task.clone();
-                        if let Err(error) = self
-                            .store_call(move |store| {
-                                store.stop_shell_completion_wake(&cleanup_task)
-                            })
-                            .await
-                        {
-                            tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
-                        }
+                        // The helper logs a failed cleanup; the attach failure is what this
+                        // call reports.
+                        let _cleanup = self.stop_shell_wake(&id).await;
                     }
                     return tool_error("shell_task_unavailable", "worker attach failed");
                 }
@@ -254,15 +254,20 @@ impl Runtime {
                     }
                     return shell_task_outcome(result);
                 }
-                shell_task_outcome(result.map(|mut view| {
-                    if foreground && view.status == "running" {
-                        view.detail = Some(MOVED_NOTE.to_owned());
-                    } else if foreground && view.read_to_end() {
-                        // It finished after moving, and this call returns its result.
-                        manager.result_read(&id, run);
+                let mut view = match result {
+                    Ok(view) => view,
+                    Err(error) => return shell_task_outcome(Err(error)),
+                };
+                if foreground && view.status == "running" {
+                    view.detail = Some(MOVED_NOTE.to_owned());
+                } else if foreground && view.read_to_end() {
+                    // It finished after moving, and this call returns its result.
+                    manager.result_read(&id, run);
+                    if let Err(outcome) = self.stop_shell_wake(&id).await {
+                        return outcome;
                     }
-                    view
-                }))
+                }
+                shell_task_outcome(Ok(view))
             }
             "read" | "cancel" => {
                 let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
@@ -277,22 +282,15 @@ impl Runtime {
                         .shell_tasks
                         .cancel(id, project, context.owner, context.run)
                         .await;
-                    if result.is_ok() {
-                        let shell_task = id.to_owned();
-                        let cleanup_task = shell_task.clone();
-                        if let Err(error) = self
-                            .store_call(move |store| {
-                                store.stop_shell_completion_wake(&cleanup_task)
-                            })
-                            .await
-                        {
-                            tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
-                        }
+                    if result.is_ok()
+                        && let Err(outcome) = self.stop_shell_wake(id).await
+                    {
+                        return outcome;
                     }
                     result
                 } else {
                     let manager = self.inner.shell_tasks.clone();
-                    let id = id.to_owned();
+                    let read_id = id.to_owned();
                     let owner = context.owner;
                     let run = context.run;
                     let after = arguments
@@ -305,15 +303,21 @@ impl Runtime {
                         .map_or(shell::MAX_READ_BYTES, |bytes| {
                             usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
                         });
-                    tokio::task::spawn_blocking(move || {
-                        let view = manager.read(&id, project, owner, run, after, max_bytes)?;
+                    let result = tokio::task::spawn_blocking(move || {
+                        let view = manager.read(&read_id, project, owner, run, after, max_bytes)?;
                         if view.read_to_end() {
-                            manager.result_read(&id, run);
+                            manager.result_read(&read_id, run);
                         }
                         Ok(view)
                     })
                     .await
-                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable))
+                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
+                    if result.as_ref().is_ok_and(shell::ShellTaskView::read_to_end)
+                        && let Err(outcome) = self.stop_shell_wake(id).await
+                    {
+                        return outcome;
+                    }
+                    result
                 };
                 shell_task_outcome(result)
             }
@@ -346,6 +350,20 @@ impl Runtime {
             store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
         })
         .await
+    }
+
+    /// Stops the wake of a command whose result was read or that was cancelled.
+    async fn stop_shell_wake(&self, shell_task: &str) -> Result<(), ToolOutcome> {
+        let id = shell_task.to_owned();
+        self.store_call(move |store| store.stop_shell_completion_wake(&id))
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
+                tool_error(
+                    "shell_wake_cleanup_failed",
+                    "the command's completion wake could not be cleared",
+                )
+            })
     }
 
     /// Waits for a foreground command to finish. `None` means a message arrived for the seat, so
@@ -398,105 +416,118 @@ impl Runtime {
         self.inner.shell_tasks.live_output(run, call)
     }
 
-    /// Tells a seat about its finished waking commands, one message per request they serve. A seat
-    /// that is busy hears when its run ends, so a burst of exits is one turn, not one per command.
+    /// Saves a seat's finished waking commands as one completion wake per request they serve and
+    /// starts wake dispatch. The wake is due once its source run ends, so a burst of exits during
+    /// a busy turn is one later turn, not one per command.
     pub(super) async fn announce_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
-        ending_run: Option<hull_core::RunId>,
     ) {
-        let delivery = self
-            .deliver_shell_completions(project, owner, ending_run, None)
-            .await;
-        for failed in delivery.retry {
-            self.retry_shell_completions(project, owner, failed);
+        let delivery = self.deliver_shell_completions(project, owner, None).await;
+        if !delivery.retry.is_empty() {
+            self.retry_shell_completion_persistence(project, owner, delivery.retry);
         }
         if delivery.saved {
             self.start_shell_completion_scheduler();
         }
     }
 
-    /// Retries a failed completion write after the ending turn has released its active slot.
-    /// When the retries run out the seat shows as failed, and its next turn tries again.
-    fn retry_shell_completions(
+    /// Makes one final durable-write attempt for completed shell results before Runtime destroys
+    /// its retained task state. Dispatch remains disabled during shutdown.
+    pub(super) async fn flush_shell_completion_persistence(
+        &self,
+    ) -> Result<(), crate::RuntimeError> {
+        // A claim can be backed by a store write that is still in flight. Do not reclaim it here:
+        // the original writer could commit after the replacement, creating two durable wakes.
+        // Returning an error preserves both the runtime and the retained output for a retry.
+        if self.inner.shell_tasks.has_delivery_claims() {
+            tracing::error!("finished background command results are still being saved");
+            return Err(crate::RuntimeError::ShellCompletionPersistenceLost);
+        }
+        let mut unsaved = false;
+        for (project, owner) in self.inner.shell_tasks.outstanding_seats() {
+            let delivery = self.deliver_shell_completions(project, owner, None).await;
+            unsaved |= !delivery.retry.is_empty();
+        }
+        if unsaved {
+            tracing::error!(
+                "finished background command results could not be saved; retry saving results before shutdown"
+            );
+            return Err(crate::RuntimeError::ShellCompletionPersistenceLost);
+        }
+        Ok(())
+    }
+
+    /// Retries only the pre-dispatch durable write, with one retry chain per command. Once the
+    /// wake is stored, the scheduler owns every delivery retry and busy-seat decision. Shutdown
+    /// makes the final attempt and reports results that still could not be saved.
+    fn retry_shell_completion_persistence(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
-        exhausted: Vec<String>,
+        task_ids: Vec<String>,
     ) {
+        let task_ids = self.inner.shell_tasks.own_retries(task_ids);
+        if task_ids.is_empty() {
+            return;
+        }
         let Ok(operation) = self.begin_public_operation() else {
+            self.inner.shell_tasks.release_retries(&task_ids);
             return;
         };
         let runtime = self.clone();
         let shutdown = self.inner.shutdown.clone();
         drop(tokio::spawn(async move {
             let _operation = operation;
-            for seconds in [1, 3, 10, 30, 60] {
-                let deadline =
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+            let mut pending = task_ids;
+            let mut delay = std::time::Duration::from_secs(1);
+            loop {
                 tokio::select! {
-                    () = shutdown.cancelled() => return,
-                    () = tokio::time::sleep_until(deadline) => {},
+                    () = shutdown.cancelled() => break,
+                    () = tokio::time::sleep(delay) => {},
                 }
                 let delivery = runtime
-                    .deliver_shell_completions(project, owner, None, Some(&exhausted))
+                    .deliver_shell_completions(project, owner, Some(&pending))
                     .await;
                 if delivery.saved {
                     runtime.start_shell_completion_scheduler();
+                }
+                let (failed, settled) = pending
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|id| delivery.retry.contains(id));
+                runtime.inner.shell_tasks.release_retries(&settled);
+                if failed.is_empty() {
                     return;
                 }
-                if delivery.retry.is_empty() {
-                    return;
-                }
+                pending = failed;
+                delay = (delay * 2).min(std::time::Duration::from_secs(60));
             }
-            for shell_task in runtime
-                .inner
-                .shell_tasks
-                .give_up_delivery(owner, &exhausted)
-            {
-                if let Err(error) = runtime
-                    .store_call(move |store| store.abandon_shell_completion_wake(&shell_task))
-                    .await
-                {
-                    tracing::error!(%error, "Background command wake cleanup could not be recorded");
-                }
-            }
-            tracing::error!(%owner, "Background command result could not be delivered.");
-            drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
-                project,
-                decision: None,
-            }));
+            runtime.inner.shell_tasks.release_retries(&pending);
         }));
     }
 
     /// Starts wake dispatch only after a shell completion has been stored. Finalizing unrelated
     /// runs must not claim routine work before the app has supplied its project contexts.
-    fn start_shell_completion_scheduler(&self) {
+    pub(super) fn start_shell_completion_scheduler(&self) {
         if self.start_routine_scheduler(None).is_ok() {
             self.inner.routine_scheduler_changed.notify_one();
         }
     }
 
-    /// Returns delivery batches that could not yet be made durable and whether a wake was saved.
+    /// Returns whether a completion wake was made durable and the task IDs whose durable write
+    /// should be retried. The worker always persists a completed result; scheduler dispatch is
+    /// deliberately separate so busy seats do not lose output on process exit.
     /// Once stored, the normal wake dispatcher owns busy-seat backoff and delivery.
     async fn deliver_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
-        ending_run: Option<hull_core::RunId>,
         only: Option<&[String]>,
     ) -> ShellCompletionDelivery {
-        let busy = self.inner.active.lock().is_ok_and(|runs| {
-            runs.iter()
-                .any(|(run, active)| active.owner == owner && Some(*run) != ending_run)
-        });
-        if busy {
-            return ShellCompletionDelivery::default();
-        }
         let mut completions = self.inner.shell_tasks.take_completions_for(owner, only);
-        let mut retry = Vec::new();
         let mut saved_any = false;
+        let mut retry = Vec::new();
         while let Some(completion) = completions.pop() {
             let run = completion.run;
             let mut batch = vec![completion];
@@ -541,13 +572,8 @@ impl Runtime {
                             hull_store::RunErrorKind::WakeNotEligible,
                         ));
                     }
-                    // A task run returns its answer through its task. A source-less project run
-                    // is Project Chat and a host run is Hull chat, both of which use their
-                    // existing source-run wake route.
-                    let task = record.source_task_id.and_then(|_| record.context.task());
                     store.create_shell_completion_wake_batch(
                         project,
-                        task,
                         owner,
                         run,
                         &persisted_task_ids,
@@ -556,10 +582,12 @@ impl Runtime {
                 })
                 .await;
             match saved {
-                Ok(()) => {
+                Ok(retained) if !retained.is_empty() => {
                     saved_any = true;
                     for task_id in &task_ids {
-                        self.inner.shell_tasks.finish_delivery(task_id, true);
+                        self.inner
+                            .shell_tasks
+                            .finish_delivery(task_id, retained.contains(task_id));
                     }
                     drop(self.inner.changes.send(crate::RuntimeChange::Data {
                         project,
@@ -567,18 +595,25 @@ impl Runtime {
                     }));
                     self.inner.routine_scheduler_changed.notify_one();
                 }
+                Ok(_) => {
+                    // The reservation was stopped before this worker reached the store. It did
+                    // not create a continuation, so settle the claim without starting dispatch.
+                    for task_id in &task_ids {
+                        self.inner.shell_tasks.finish_delivery(task_id, false);
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(%error, ?task_ids, "shell completion wake could not be stored");
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
-                    retry.push(task_ids);
+                    retry.extend(task_ids);
                 }
             }
         }
         ShellCompletionDelivery {
-            retry,
             saved: saved_any,
+            retry,
         }
     }
 }

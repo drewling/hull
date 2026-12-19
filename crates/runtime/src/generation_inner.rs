@@ -187,13 +187,7 @@ impl Runtime {
                     let answers_requests = finishing
                         && task.is_some()
                         && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty();
-                    let incoming = match self.store_call(move |store| {
-                        if finishing {
-                            store.claim_finalizing_messages(run, attempt)
-                        } else {
-                            store.claim_waiting_messages(run, attempt)
-                        }
-                    }).await {
+                    let incoming = match self.store_call(move |store| store.claim_waiting_messages(run, attempt)).await {
                         Ok(incoming) => incoming,
                         Err(error) => {
                             provider_error = Some(error);

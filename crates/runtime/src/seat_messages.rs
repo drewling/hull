@@ -10,8 +10,6 @@ pub(super) struct QueuedSeatMessage {
     pub(super) completion: oneshot::Sender<Result<(), RuntimeError>>,
     pub(super) cancellation_finished: Option<DropGuard>,
     pub(super) provisional_events: mpsc::Sender<crate::ProvisionalOutput>,
-    /// Whether this user message joins a running turn at its next model call.
-    pub(super) steer: bool,
 }
 
 pub(super) struct QueuedSeatMessages {

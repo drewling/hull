@@ -753,6 +753,7 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: chat_seat,
                 message: Message::from_text(Role::User, "Choose a direction"),
                 execution: SeatMessageExecution {

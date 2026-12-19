@@ -135,7 +135,17 @@ impl AppShell {
             let outcome = match read {
                 Some(read) => match read.await {
                     Ok(Ok((Some(saved), notice))) => {
-                        let result = validate_destination(&host, saved).await;
+                        // Project reads eventually admit tracked Store work, which must run on
+                        // the host's Tokio executor rather than GPUI's task executor.
+                        let validation_host = host.clone();
+                        let result = host
+                            .executor()
+                            .spawn(
+                                async move { validate_destination(&validation_host, saved).await },
+                            )
+                            .await
+                            .map_err(|_| "The last screen could not be restored.".to_owned())
+                            .and_then(std::convert::identity);
                         validation_failed = result.is_err();
                         result.map(|saved| (Some(saved), notice))
                     }

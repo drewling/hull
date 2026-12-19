@@ -111,7 +111,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`, `no_reply: true`, and `requires_work: false`. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -817,30 +817,49 @@ impl Runtime {
             .await?;
         projects.extend(owed.iter().map(|(_, project, _, _)| *project));
         let projects: std::collections::HashSet<_> = projects.into_iter().collect();
-        for project in projects {
-            if let Err(error) = self.register_host_project_context(data_dir, project).await {
-                tracing::warn!(%project, %error, "project with pending messages could not be opened");
+        let mut answers: std::collections::HashMap<ProjectId, Vec<FinalAnswer>> =
+            std::collections::HashMap::new();
+        for (run, project, task, seat) in owed {
+            let answers = answers.entry(project).or_default();
+            match answers
+                .iter_mut()
+                .find(|answer| answer.run == run && answer.seat == seat)
+            {
+                Some(answer) => answer.tasks.push(task),
+                None => answers.push(FinalAnswer {
+                    run,
+                    project,
+                    tasks: vec![task],
+                    seat,
+                }),
             }
         }
+        let data_dir = data_dir.to_owned();
+        for project in projects {
+            let operation = self.begin_public_operation()?;
+            let runtime = self.clone();
+            let project_answers = answers.remove(&project).unwrap_or_default();
+            let data_dir = data_dir.clone();
+            tokio::spawn(async move {
+                let _operation = operation;
+                if let Err(error) = runtime
+                    .register_host_project_context(&data_dir, project)
+                    .await
+                {
+                    tracing::warn!(%project, %error, "project with pending messages could not be opened");
+                    return;
+                }
+                runtime.deliver_saved_messages(Some(project)).await;
+                for answer in project_answers {
+                    runtime.send_final_answer(answer).await;
+                }
+            });
+        }
+        let operation = self.begin_public_operation()?;
         let runtime = self.clone();
         tokio::spawn(async move {
+            let _operation = operation;
             runtime.deliver_saved_messages(None).await;
-            // A run that finished before its answer was saved gets the answer it would have had.
-            let mut answers: Vec<FinalAnswer> = Vec::new();
-            for (run, project, task, seat) in owed {
-                match answers.iter_mut().find(|answer| answer.run == run) {
-                    Some(answer) => answer.tasks.push(task),
-                    None => answers.push(FinalAnswer {
-                        run,
-                        project,
-                        tasks: vec![task],
-                        seat,
-                    }),
-                }
-            }
-            for answer in answers {
-                runtime.send_final_answer(answer).await;
-            }
             crate::ask_user::route_waiting_away_questions(&runtime).await;
         });
         Ok(())
@@ -993,6 +1012,7 @@ impl Runtime {
             let handle = self
                 .send_to_seat(
                     DeliverSeatMessageInput {
+                        steer_busy: false,
                         seat,
                         message: initial_message,
                         execution,

@@ -296,6 +296,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: project_seat,
                 message: Message::new(
                     MessageId::new(),
@@ -668,7 +669,6 @@ async fn lead_question_answered(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("lead-route")),
             effort: None,
             max_output_tokens: None,
         })
@@ -888,7 +888,6 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("extra-route")),
             effort: None,
             max_output_tokens: None,
         })
@@ -1481,11 +1480,10 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the turn already working on the first, which passes that work on and
-/// asks to wait. The
-/// second is answered when the turn ends and the first when its result returns, each once.
+/// A second request waits for its own lead turn while the first delegates work. Both results still
+/// reach Hull once.
 #[tokio::test]
-async fn requests_that_share_a_turn_are_each_answered_once() {
+async fn requests_that_wait_for_their_own_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
@@ -1533,8 +1531,28 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
     .expect("Hull should hear both answers");
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
-        let heard = user_texts(&requests[1].messages).join("\n");
-        assert!(heard.contains("Pull the weeds"), "{heard}");
+        let first_user_message = |text: &str| {
+            requests
+                .iter()
+                .enumerate()
+                .find_map(|(index, request)| {
+                    request.messages.iter().find_map(|message| {
+                        (message.role() == Role::User
+                            && user_texts(std::slice::from_ref(message))
+                                .join("\n")
+                                .contains(text))
+                        .then(|| (index, message.id()))
+                    })
+                })
+                .expect("the lead should receive the request")
+        };
+        let (count_turn, count_message) = first_user_message("Count the beds");
+        let (weeds_turn, weeds_message) = first_user_message("Pull the weeds");
+        assert_ne!(count_message, weeds_message, "each task has its own input");
+        assert_ne!(
+            count_turn, weeds_turn,
+            "the second task should start its own lead turn"
+        );
     });
     hull_provider.requests(|requests| {
         let heard = user_texts(&requests.last().unwrap().messages).join("\n");
@@ -1749,6 +1767,7 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: first.owner,
                 message: Message::from_text(Role::User, "Retry the count"),
                 execution: SeatMessageExecution {
@@ -2184,6 +2203,7 @@ async fn urgent_notice_continues_existing_work_once_without_a_delivery_task() {
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: garden.lead,
                 message: Message::from_text(Role::User, "Edit the beds"),
                 execution: SeatMessageExecution {

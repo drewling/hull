@@ -100,6 +100,12 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let runtime = executor
         .block_on(Runtime::open_with_providers(root.path(), routes, providers))
         .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
@@ -196,7 +202,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             test_cx,
             (&runtime, &executor, &data),
             (root.path(), project, seat, run, decision),
-            route,
         )
         .await;
         return;
@@ -290,7 +295,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .block_on(runtime.dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake: wakes[0].clone(),
-                route: Some(route.clone()),
                 effort: None,
                 max_output_tokens: None,
             }))
@@ -398,7 +402,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .block_on(runtime.dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake: wakes[0].clone(),
-                route: Some(route),
                 effort: None,
                 max_output_tokens: Some(32),
             }))
@@ -445,7 +448,6 @@ async fn interrupted_inbox(
         RunId,
         hull_core::DecisionId,
     ),
-    route: RouteId,
 ) {
     use futures_util::{
         StreamExt,
@@ -545,7 +547,6 @@ async fn interrupted_inbox(
         .block_on(runtime.dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            route: Some(route),
             effort: None,
             max_output_tokens: None,
         }))

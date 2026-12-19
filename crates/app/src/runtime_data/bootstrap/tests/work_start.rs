@@ -103,6 +103,32 @@ async fn generate_prepared_work(
 }
 
 #[test]
+fn shutdown_can_cancel_an_admitted_work_turn() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let started = fixture
+            .data
+            .start_work_with_progress(fixture.plan("Keep working"), None)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fixture.data.tracker.close_and_drain().await;
+            fixture
+                .runtime
+                .shutdown(ShutdownMode::CancelActive)
+                .await
+                .unwrap();
+        })
+        .await
+        .expect("shutdown must not wait for the active answer before cancelling it");
+        assert!(started.completion.await.unwrap().is_err());
+    });
+}
+
+#[test]
 fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {

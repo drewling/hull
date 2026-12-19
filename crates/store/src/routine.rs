@@ -142,9 +142,10 @@ impl Store {
     /// Returns an error if validation or persistence fails.
     pub fn create_routine(&self, input: CreateRoutineInput) -> Result<(), StoreError> {
         self.create_routine_inner(input, RoutineCreationAuthority::User)
+            .map(|_| ())
     }
 
-    /// Persists a routine created by a project member's live run.
+    /// Persists a routine created by a project member's live run and returns its committed definition.
     ///
     /// # Errors
     /// Returns an error when the run owner or target membership is invalid, or persistence fails.
@@ -153,7 +154,7 @@ impl Store {
         input: CreateRoutineInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RoutineDefinition, StoreError> {
         self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
     }
 
@@ -161,7 +162,7 @@ impl Store {
         &self,
         mut input: CreateRoutineInput,
         authority: RoutineCreationAuthority,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RoutineDefinition, StoreError> {
         if !input.definition.enabled {
             if !matches!(authority, RoutineCreationAuthority::User)
                 || !input.definition.paused_ranges.is_empty()
@@ -213,7 +214,7 @@ impl Store {
                 ],
             )?;
             transaction.commit()?;
-            Ok(())
+            Ok(input.definition)
         })
     }
 
@@ -414,16 +415,10 @@ fn run_serves_requested_delivery(
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
-            "WITH RECURSIVE lineage(id, origin_task) AS (
-             SELECT task.id, task.origin_task
-             FROM runs JOIN tasks task ON task.id=runs.source_task_id
-             WHERE runs.id=?1
-             UNION
-             SELECT parent.id, parent.origin_task
-             FROM tasks parent JOIN lineage ON lineage.origin_task=parent.id
-         )
-         SELECT EXISTS(SELECT 1 FROM lineage JOIN tasks ON tasks.id=lineage.id
-                       WHERE tasks.delivery_requested=1)",
+            "SELECT EXISTS(
+             SELECT 1 FROM runs JOIN tasks ON tasks.id=runs.source_task_id
+             WHERE runs.id=?1 AND tasks.delivery_requested=1
+         )",
             [run.to_string()],
             |row| row.get(0),
         )

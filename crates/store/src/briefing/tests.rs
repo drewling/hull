@@ -3,6 +3,7 @@ use hull_core::{
     Actor, AwayIntervalId, AwayPolicyRevision, ContentHash, PresenceMode, ProjectId,
     ProjectRelativePath, Scope, SeatId, TaskId,
 };
+use rusqlite::params;
 
 #[test]
 fn large_unrelated_task_does_not_truncate_later_briefing_activity() {

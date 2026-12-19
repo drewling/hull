@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -75,7 +75,7 @@ async fn scripted_runtime(
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
     let project_root = root.join("project");
-    std::fs::create_dir(&project_root).unwrap();
+    std::fs::create_dir_all(&project_root).unwrap();
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -168,6 +168,7 @@ fn project_shell_message(
     run: RunId,
 ) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: Message::from_text(Role::User, "Check shell output access"),
         execution: SeatMessageExecution {
@@ -415,7 +416,7 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
         gate_started.clone(),
         release.clone(),
     );
-    let runtime = scripted_runtime(root.path(), project, provider).await;
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     create_project_shell_seat(&runtime, project, owner, owner_task).await;
     create_project_shell_seat(&runtime, project, reader, reader_task).await;
 
@@ -521,6 +522,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat: runtime.hull_seat_id(),
         message: Message::from_text(Role::User, "Run shell"),
         execution: SeatMessageExecution {
@@ -655,9 +657,294 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let seen = seen.lock().unwrap();
-    assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
+    }
     assert_eq!(provider.request_count(), 3, "the wake arrives once");
+
+    let restarted = scripted_runtime(root.path(), project, provider.clone()).await;
+    assert!(
+        restarted
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a delivered shell completion must not wake again after restart"
+    );
+    assert_eq!(
+        provider.request_count(),
+        3,
+        "restart does not redeliver completion"
+    );
+    restarted.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn held_source_turn_persists_shell_result_but_never_resumes_after_interruption() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let gate = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo retained-result"}),
+                ),
+                _ => text_turn("This turn must not complete before interruption."),
+            })
+            .with_gate_at_call(1, gate.clone(), release.clone()),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
+    crate::eventually(
+        Duration::from_secs(30),
+        "the source turn must be held",
+        || provider.request_count() == 2,
+    )
+    .await;
+    crate::eventually(
+        Duration::from_secs(30),
+        "shell result must be durable before turn ends",
+        || {
+            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            database
+                .query_row(
+                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap_or(None)
+                .is_some_and(|context| context.contains("retained-result"))
+        },
+    )
+    .await;
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    runtime.cancel(run).await.unwrap();
+    release.notify_waiters();
+    assert!(
+        handle.wait_for_completion().await.is_err(),
+        "the deliberately interrupted source turn must not report success"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let reopened = scripted_runtime(root.path(), project, resumed_provider.clone()).await;
+    assert!(
+        reopened
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        resumed_provider.request_count(),
+        0,
+        "interrupted source never resumes itself"
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A final shutdown must not tear down retained output when the durable completion write is still
+/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
+#[tokio::test]
+async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "shell",
+                "shell",
+                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result; touch shell-exited"}),
+            ),
+            text_turn("source finished"),
+        ])
+        .with_input_tokens(1),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+
+    submit_project_shell_run(&runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    crate::eventually(Duration::from_secs(10), "source turn must finish", || {
+        provider.request_count() == 2
+    })
+    .await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::write(root.path().join("project/go"), "").unwrap();
+    crate::eventually(Duration::from_secs(10), "shell worker must exit", || {
+        root.path().join("project/shell-exited").exists()
+    })
+    .await;
+    // Whether the worker has already claimed the write or final shutdown performs the first
+    // durable attempt, the lock must make shutdown fail without destroying retained output.
+    // This waits for SQLite's bounded busy failure instead of guessing when Tokio schedules the
+    // worker after process exit.
+    let first = tokio::time::timeout(
+        Duration::from_secs(10),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .expect("the locked durable write must reach SQLite's bounded failure");
+    assert!(matches!(
+        first,
+        Err(hull_runtime::RuntimeError::ShellCompletionPersistenceLost)
+    ));
+    assert!(
+        connection
+            .query_row(
+                "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                [run.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap_or(None)
+            .is_none(),
+        "the locked write must not be mistaken for a durable wake"
+    );
+
+    let mut changes = runtime.subscribe_changes();
+    connection.execute_batch("COMMIT").unwrap();
+    // The writer reports the saved wake only after releasing its claim, so shutdown can finish.
+    let saved = async {
+        loop {
+            if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changes.recv().await {
+                return;
+            }
+            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            if database
+                .query_row(
+                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap_or(None)
+                .is_some_and(|context| context.contains("final-flush-result"))
+            {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(15), saved)
+        .await
+        .expect("the in-flight write must finish");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let wakes: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(wakes, 1, "retry must retain one durable completion wake");
+    drop(database);
+    drop(runtime);
+
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("result read")]));
+    let reopened = scripted_runtime(root.path(), project, resumed_provider).await;
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let stopped: Option<String> = database
+        .query_row(
+            "SELECT stop_reason FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stopped, None, "restart must keep a saved shell result");
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn source_read_retires_a_durable_shell_wake_before_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
+            0 => tool_turn("start", "shell", json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
+            1 => tool_turn("wait", "shell", json!({"project_id":project,"action":"run","command":"sleep 1"})),
+            2 => {
+                let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
+                tool_turn("read", "shell", json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
+            }
+            _ => text_turn("consumed"),
+        }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    submit_project_shell_run(&runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 4);
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let (context, stopped): (Option<String>, Option<String>) = database
+        .query_row(
+            "SELECT continuation_context,stop_reason FROM wake_intents WHERE source_run_id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
+    assert!(
+        stopped.is_some(),
+        "source read must durably retire its wake"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
+    let reopened = scripted_runtime(root.path(), project, reopened_provider.clone()).await;
+    assert!(
+        reopened
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(reopened_provider.request_count(), 0);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

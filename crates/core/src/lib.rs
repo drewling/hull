@@ -90,7 +90,7 @@ pub use user_profile::{
     USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 pub use work::{
-    ClearedResults, CreateWorkInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE,
+    ClearedResults, CreateWorkInput, DueWakePage, DueWakeProjectPage, MAX_DUE_WAKE_PAGE_SIZE,
     PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkListItem,
     ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,

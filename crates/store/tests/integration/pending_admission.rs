@@ -888,7 +888,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     }
     connection
         .execute_batch(&format!(
-            "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks DROP COLUMN outcome_audience;
+            "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;
              ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context;
              ALTER TABLE tasks DROP COLUMN needs_no_answer;
              ALTER TABLE tasks DROP COLUMN delivery_requested;

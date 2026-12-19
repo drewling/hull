@@ -331,6 +331,30 @@ fn schema_shape(connection: &Connection) -> Vec<String> {
 }
 
 #[test]
+fn migration_rolls_back_foreign_key_violations() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(parent_id INTEGER REFERENCES parent(id));").unwrap();
+    let error = migrate(
+        &mut connection,
+        &["INSERT INTO child VALUES (1)"],
+        BASELINE_SCHEMA_VERSION,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        StoreError::Persistence(PersistenceError::MigrationForeignKeyViolation)
+    ));
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    let enabled: bool = connection
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    assert!(enabled);
+}
+
+#[test]
 fn current_version_is_the_baseline_plus_one_per_migration() {
     assert_eq!(
         CURRENT_SCHEMA_VERSION,
@@ -355,13 +379,62 @@ fn baseline_plus_migrations_equals_the_fresh_install_schema() {
 }
 
 #[test]
+fn delivery_inheritance_backfill_marks_existing_descendants() {
+    let connection = Connection::open_in_memory().unwrap();
+    let backfill = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("WITH RECURSIVE descendants(id)"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    for step in &MIGRATIONS[..backfill] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute_batch(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('project','Project','now','/project');
+             INSERT INTO tasks(id,project_id,title,delivery_requested) VALUES('root','project','Root',1);
+             INSERT INTO tasks(id,project_id,title,delivery_requested,origin_task) VALUES
+                ('child','project','Child',0,'root'),
+                ('grandchild','project','Grandchild',0,'child');",
+        )
+        .unwrap();
+
+    connection.execute_batch(MIGRATIONS[backfill]).unwrap();
+
+    let flags: Vec<(String, bool)> = connection
+        .prepare("SELECT id,delivery_requested FROM tasks ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("child".to_owned(), true),
+            ("grandchild".to_owned(), true),
+            ("root".to_owned(), true),
+        ]
+    );
+}
+
+#[test]
 fn task_rebuild_migration_preserves_preexisting_task_fields() {
     let mut connection = Connection::open_in_memory().unwrap();
     connection
         .execute_batch(include_str!("../baseline_schema.sql"))
         .unwrap();
     // Start before `delivery_requested` exists, so the upgrade must backfill it.
-    let delivery_step = MIGRATIONS.len() - 3;
+    let delivery_step = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("delivery_requested INTEGER"))
+        .unwrap();
+    let column_drop = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("DROP COLUMN source_revision_json"))
+        .unwrap();
     for step in &MIGRATIONS[..delivery_step] {
         connection.execute_batch(step).unwrap();
     }
@@ -386,7 +459,7 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             )
             .unwrap();
     }
-    for step in &MIGRATIONS[delivery_step..MIGRATIONS.len() - 1] {
+    for step in &MIGRATIONS[delivery_step..column_drop] {
         connection.execute_batch(step).unwrap();
     }
     connection
@@ -415,22 +488,30 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .pragma_update(
             None,
             "user_version",
-            BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+            BASELINE_SCHEMA_VERSION + column_drop as i64,
         )
         .unwrap();
     migrate(
         &mut connection,
         MIGRATIONS,
-        BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+        BASELINE_SCHEMA_VERSION + column_drop as i64,
     )
     .unwrap();
 
-    let values: (bool, String, bool, String, String, String) = connection
+    let values: (bool, String, bool, String, String) = connection
         .query_row(
-            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,outcome_audience,done_condition
+            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,done_condition
              FROM tasks WHERE id='task'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .unwrap();
     assert_eq!(
@@ -440,7 +521,6 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             "owner".into(),
             true,
             "path context".into(),
-            "user".into(),
             "done".into()
         )
     );

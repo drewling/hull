@@ -45,7 +45,10 @@ impl Runtime {
         {
             return Some(registration);
         }
-        let user_root = registration.skill_user_root?;
+        let user_root = registration
+            .skill_user_root
+            .clone()?
+            .or_else(|| self.inner.shell_environment.user_root());
         let root = self
             .project_roster_internal(project, 1)
             .await
@@ -125,7 +128,10 @@ impl Runtime {
                 None,
             ),
         };
-        let user_root = registration.skill_user_root?;
+        let user_root = registration
+            .skill_user_root
+            .clone()?
+            .or_else(|| self.inner.shell_environment.user_root());
         let config_path = crate::skill_management::configuration_path(&self.inner.artifact_root);
         let config_lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {

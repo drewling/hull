@@ -55,12 +55,11 @@ struct ShellTaskState {
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
     announced: bool,
+    /// A retry chain owns saving this completion after a failed write.
+    retrying: bool,
     /// Its message is being saved, so the request it serves is still owed an answer. Cancelled
     /// once that save settles, saved or not.
     saving: Option<CancellationToken>,
-    /// Retries to tell the seat ran out. Nothing retries it until the seat's next turn ends, and
-    /// the seat shows as failed until then.
-    undelivered: bool,
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
@@ -83,10 +82,7 @@ struct ShellTaskState {
 
 impl ShellTaskState {
     fn outstanding(&self) -> bool {
-        self.wake
-            && (self.retained_since.is_none()
-                || (!self.announced && !self.undelivered)
-                || self.saving.is_some())
+        self.wake && (self.retained_since.is_none() || !self.announced || self.saving.is_some())
     }
 }
 
@@ -236,8 +232,8 @@ impl ShellTasks {
                 moved: false,
                 run_over: false,
                 announced: false,
+                retrying: false,
                 saving: None,
-                undelivered: false,
                 status: "queued",
                 exit_code: None,
                 detail: None,
@@ -490,6 +486,9 @@ impl ShellTasks {
             && let Ok(mut state) = task.state.lock()
         {
             state.announced = true;
+            if let Some(claim) = state.saving.take() {
+                claim.cancel();
+            }
         }
     }
 
@@ -539,19 +538,6 @@ impl ShellTasks {
         self.outstanding_tasks(matches).first().map(|task| task.run)
     }
 
-    /// Whether a finished command of this seat could not be told to it after every retry.
-    pub(super) fn undelivered(&self, project: Option<ProjectId>, owner: SeatId) -> bool {
-        self.tasks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .filter(|task| task.owner_project == project && task.owner == owner)
-            .any(|task| {
-                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.undelivered
-            })
-    }
-
     /// Release a failed claim for retry. Only a committed message settles the wake.
     pub(super) fn finish_delivery(&self, id: &str, saved: bool) {
         let Ok(tasks) = self.tasks.lock() else { return };
@@ -569,61 +555,66 @@ impl ShellTasks {
         }
     }
 
-    /// Stops automatic retries; a later user action may claim the retained completion again.
-    pub(super) fn give_up_delivery(&self, owner: SeatId, exhausted: &[String]) -> Vec<String> {
-        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut abandoned = Vec::new();
-        for (id, task) in tasks
-            .iter()
-            .filter(|(id, task)| task.owner == owner && exhausted.contains(id))
-        {
-            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.undelivered = state.wake
-                && state.run_over
-                && state.retained_since.is_some()
-                && !state.announced
-                && state.saving.is_none();
-            if state.undelivered {
-                // Automatic schedulers must not reclaim this after retries are exhausted.
-                state.announced = true;
-                abandoned.push(id.clone());
-            }
-        }
-        abandoned
+    /// A store write owns a completion claim until it reports success or failure. Shutdown must
+    /// not mistake such a write for an already durable wake: stealing it can race the writer and
+    /// produce a duplicate wake, while dropping it loses the retained result.
+    pub(super) fn has_delivery_claims(&self) -> bool {
+        self.tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|task| {
+                task.state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .saving
+                    .is_some()
+            })
     }
 
-    /// A real user submission may retry a retained completion once; scheduler turns may not.
-    pub(super) fn reclaim_undelivered(&self, owner: SeatId) {
+    /// Takes retry ownership of these failed saves and returns the ones no retry chain owns yet.
+    pub(super) fn own_retries(&self, ids: Vec<String>) -> Vec<String> {
         let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        for task in tasks.values().filter(|task| task.owner == owner) {
-            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.undelivered {
-                state.announced = false;
-                state.undelivered = false;
-            }
+        ids.into_iter()
+            .filter(|id| {
+                tasks.get(id).is_some_and(|task| {
+                    let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    !std::mem::replace(&mut state.retrying, true)
+                })
+            })
+            .collect()
+    }
+
+    /// Ends a retry chain's ownership of these completions.
+    pub(super) fn release_retries(&self, ids: &[String]) {
+        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        for task in ids.iter().filter_map(|id| tasks.get(id)) {
+            task.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retrying = false;
         }
     }
 
-    /// Records that a run ended. A stopped run's waking commands never announce themselves.
-    pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> Vec<String> {
+    /// Records that a run ended and returns whether it left waking commands that may still have
+    /// a saved result to deliver. A stopped run's waking commands never announce themselves.
+    pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> bool {
         let Ok(tasks) = self.tasks.lock() else {
-            return Vec::new();
+            return false;
         };
-        let mut stopped_wakes = Vec::new();
-        for (id, task) in tasks.iter().filter(|(_, task)| task.run == run) {
+        let mut wakes = false;
+        for task in tasks.values().filter(|task| task.run == run) {
             if let Ok(mut state) = task.state.lock() {
                 state.run_over = true;
                 state.announced |= stopped;
-                if stopped && state.wake {
-                    stopped_wakes.push(id.clone());
-                }
+                wakes |= state.wake && !stopped;
             }
         }
-        stopped_wakes
+        wakes
     }
 
-    /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears
-    /// about several of them in one message.
+    /// Finished waking commands, one claim at a time. Persistence happens when the worker exits;
+    /// the store separately defers dispatch until its source run has ended.
     /// Claims only the retained completions owned by one retry chain when IDs are supplied.
     pub(super) fn take_completions_for(
         &self,
@@ -640,7 +631,6 @@ impl ShellTasks {
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
                 if !state.wake
-                    || !state.run_over
                     || state.announced
                     || state.saving.is_some()
                     || state.retained_since.is_none()
@@ -648,7 +638,6 @@ impl ShellTasks {
                     return None;
                 }
                 state.saving = Some(CancellationToken::new());
-                state.undelivered = false;
                 let (output, output_truncated, output_unavailable) = completion_output(&state);
                 Some((
                     state.retained_since,

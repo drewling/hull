@@ -17,6 +17,7 @@ impl RuntimeProjectData {
         text: String,
         message: Message,
         run: RunId,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
         let has_attachment = message.content().iter().any(|block| {
@@ -45,7 +46,8 @@ impl RuntimeProjectData {
             return self.start_seat_work(seat, text, message, run).await;
         }
 
-        self.send_active_task_message(seat, message, run).await
+        self.send_active_task_message(seat, message, run, steer_busy)
+            .await
     }
 
     async fn send_active_task_message(
@@ -53,6 +55,7 @@ impl RuntimeProjectData {
         seat: hull_core::SeatView,
         message: Message,
         run: RunId,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let Ok(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
@@ -79,6 +82,7 @@ impl RuntimeProjectData {
                 route: route.route,
                 max_output_tokens: None,
             },
+            steer_busy,
         };
         self.host_data().dispatch_seat_message(input).await
     }
@@ -173,6 +177,7 @@ impl super::RuntimeHostData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
@@ -181,7 +186,8 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message(seat, text, run, attachments).await
+                data.send_seat_message(seat, text, run, attachments, steer_busy)
+                    .await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
@@ -213,19 +219,11 @@ impl super::RuntimeHostData {
                         route: route.route,
                         max_output_tokens: None,
                     },
+                    steer_busy,
                 })
                 .await
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
-        }
-    }
-
-    pub(crate) fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
-        if let Ok(SeatMessageResult::Queued(queued)) = result
-            && let Err(error) = self.steer_queued_seat_message(queued.run)
-        {
-            // The message is already saved. Reporting a failed send would invite a duplicate.
-            tracing::warn!(%error, "Message queued but steering failed");
         }
     }
 

@@ -37,6 +37,7 @@ pub enum WakeFailure {
 #[serde(rename_all = "snake_case")]
 pub enum WakeStopReason {
     AttemptsExhausted,
+    Cancelled,
     SourceInterrupted,
 }
 
@@ -70,6 +71,14 @@ pub struct DueWakePage {
     pub wakes: Vec<WakeIntent>,
     /// Resume after this wake to read the next page, or `None` when the scan is complete.
     pub next_cursor: Option<WakeId>,
+}
+
+/// One stable-key page of projects with due continuation wakes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DueWakeProjectPage {
+    pub projects: Vec<ProjectId>,
+    /// Resume after this project to read the next page, or `None` when the scan is complete.
+    pub next_cursor: Option<ProjectId>,
 }
 
 /// Explicit scope and seat for a durable continuation wake.

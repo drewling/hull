@@ -69,19 +69,7 @@ fn load_completed_work_page(
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
                    FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
-             WHERE (t.accepted_at IS NOT NULL OR (
-                   (t.delivery_requested=1 OR EXISTS(
-                       WITH RECURSIVE lineage(id, origin_task) AS (
-                           SELECT parent.id, parent.origin_task FROM tasks parent
-                            WHERE parent.id=t.origin_task
-                           UNION
-                           SELECT parent.id, parent.origin_task FROM tasks parent
-                            JOIN lineage ON lineage.origin_task=parent.id
-                       )
-                       SELECT 1 FROM lineage JOIN tasks request ON request.id=lineage.id
-                        WHERE request.delivery_requested=1
-                   )) AND NOT t.reply
-               ))
+             WHERE (t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))
              ), visible AS (
              SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
                     ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
@@ -716,6 +704,10 @@ mod tests {
                 )?;
                 connection.execute(
                     "UPDATE tasks SET origin_task=?1 WHERE id=?2",
+                    params![lead_delegation.to_string(), delegated.to_string()],
+                )?;
+                connection.execute(
+                    "UPDATE tasks SET delivery_requested=1 WHERE id IN (?1,?2)",
                     params![lead_delegation.to_string(), delegated.to_string()],
                 )?;
                 Ok(())

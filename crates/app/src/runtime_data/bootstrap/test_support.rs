@@ -123,8 +123,7 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
         executor,
         route_settings,
         tracker: Arc::new(ReadTracker::new()),
-        user_root: None,
-        shell_environment: None,
+        shell_capture: finished_shell_capture(),
         composer_attachments: ComposerAttachments::default(),
     }
 }
@@ -180,16 +179,22 @@ async fn occupy_tracker_slots(
 }
 
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let directory = tempfile::tempdir()?;
+    let shell = controlled_shell_at(directory.path())?;
+    Ok((directory, shell))
+}
+
+fn controlled_shell_at(directory: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    let directory = tempfile::tempdir()?;
-    let shell = directory.path().join("login-shell");
+    std::fs::create_dir_all(directory)?;
+    let shell = directory.join(".hull-test-login-shell");
     std::fs::write(
         &shell,
         b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\nexec /bin/sh -c \"$3\"\n",
     )?;
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700))?;
-    Ok((directory, shell))
+    Ok(shell)
 }
 
 fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
@@ -204,8 +209,8 @@ fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi
 pub(crate) fn start_test_host(
     root: std::path::PathBuf,
 ) -> Result<super::RuntimeHost, super::HostStartupError> {
-    let (_directory, shell) =
-        controlled_shell().map_err(|_| super::HostStartupIssue::LoginShellUnknown)?;
+    let shell =
+        controlled_shell_at(&root).map_err(|_| super::HostStartupIssue::LoginShellUnknown)?;
     let environment = test_environment(&root);
     super::RuntimeHost::start_at(
         root,
@@ -427,7 +432,9 @@ impl RuntimeProjectData {
     ) -> Self {
         let route_settings = HostProviderRouteSettings::default();
         let mut host = RuntimeHostData::for_test(runtime.clone(), executor, route_settings.clone());
-        host.shell_environment = Some(host.executor.block_on(test_shell_environment(&data_dir)));
+        host.shell_capture
+            .state
+            .replace(host.executor.block_on(test_shell_environment(&data_dir)));
         host.project_contexts = Arc::new(ProjectRuntimeContexts::new(Some(data_dir), runtime));
         Self {
             host,
@@ -450,8 +457,7 @@ impl RuntimeHostData {
             route_settings,
             tracker: Arc::new(ReadTracker::new()),
             composer_attachments: ComposerAttachments::default(),
-            user_root: None,
-            shell_environment: None,
+            shell_capture: finished_shell_capture(),
         }
     }
 }
@@ -652,4 +658,15 @@ pub(crate) fn stale_outcome_conflict() -> super::ProjectLoadError {
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
     outcome_error
+}
+
+/// A capture that already finished without an environment, as after a failed login shell.
+fn finished_shell_capture() -> super::runtime_host::ShellEnvironmentCapture {
+    let capture = super::runtime_host::ShellEnvironmentCapture::new(
+        PathBuf::from("/bin/false"),
+        Vec::new(),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    capture.state.capture_finished();
+    capture
 }

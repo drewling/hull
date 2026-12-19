@@ -233,6 +233,7 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, "Inspect work"),
                 execution: SeatMessageExecution {

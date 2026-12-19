@@ -199,17 +199,30 @@ impl AppShell {
         let window = self.window_handle;
         self.completed_results_subscription = Some(cx.subscribe(
             &results,
-            move |_, _, event: &super::completed_results::FollowUpResult, cx| {
+            move |_, _, event: &super::completed_results::CompletedResultsEvent, cx| {
                 let shell = cx.entity();
-                let seat = event.seat;
-                let follow_up = event.follow_up.clone();
+                let event = event.clone();
                 // Opening a seat needs the window, which a plain subscription does not lend. The
                 // window may have closed by then.
                 cx.defer(move |cx| {
                     window
                         .update(cx, |_, window, cx| {
-                            shell.update(cx, |shell, cx| {
-                                shell.follow_up_result(seat, follow_up, window, cx);
+                            shell.update(cx, |shell, cx| match event {
+                                super::completed_results::CompletedResultsEvent::FollowUp {
+                                    seat,
+                                    follow_up,
+                                } => shell.follow_up_result(seat, follow_up, window, cx),
+                                super::completed_results::CompletedResultsEvent::OpenEvidence {
+                                    seat,
+                                    selection,
+                                } => {
+                                    shell.open_seat(seat, Some(selection.task), window, cx);
+                                    if let Some(view) = shell.active_seat_view(cx).cloned() {
+                                        view.update(cx, |view, cx| {
+                                            view.open_work_evidence(selection, window, cx)
+                                        });
+                                    }
+                                }
                             });
                         })
                         .ok();

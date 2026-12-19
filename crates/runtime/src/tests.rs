@@ -255,6 +255,29 @@ fn tool_then_done(name: &str, arguments: serde_json::Value) -> Arc<ScriptedProvi
     ]))
 }
 
+/// Checks `condition` every 10 ms until it holds; the deadline names a missing signal instead of
+/// hanging the test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Settled store state has no in-process signal; this is the single bounded polling helper."
+)]
+pub(crate) async fn eventually<F: std::future::Future<Output = bool>>(
+    what: &str,
+    mut condition: impl FnMut() -> F,
+) {
+    let wait = async {
+        while !condition().await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+            .await
+            .is_ok(),
+        "{what}"
+    );
+}
+
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(
         root,

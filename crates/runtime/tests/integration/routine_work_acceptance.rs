@@ -315,6 +315,12 @@ async fn admit_routine_task(
 ) -> Result<(TaskId, WakeId), Box<dyn std::error::Error>> {
     let routine = RoutineId::new();
     let now = Timestamp::now();
+    let scheduled_at = Timestamp::from_utc(
+        now.as_utc()
+            .checked_add(jiff::SignedDuration::from_hours(24))
+            .expect("the future routine time fits Jiff's range"),
+    )
+    .expect("the future routine time fits persisted timestamp range");
     runtime
         .create_routine(CreateRoutineInput {
             scheduled_at: now,
@@ -328,7 +334,9 @@ async fn admit_routine_task(
                     done_condition: Some("The plan has been checked".into()),
                     instruction: ORIGINAL_INSTRUCTION.into(),
                 },
-                recurrence: Recurrence::OneOff { at: now },
+                // This helper explicitly starts its occurrence below. Keeping its saved schedule
+                // in the future prevents the scheduler from starting an unrelated second run.
+                recurrence: Recurrence::OneOff { at: scheduled_at },
                 enabled: true,
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),

@@ -43,6 +43,7 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
                     path: path.clone(),
                     lines: None,
                     content: FileContent::Unsupported,
+                    saved_evidence: false,
                 });
                 cx.notify();
             });
@@ -70,6 +71,7 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
                         path: replacement.clone(),
                         lines: None,
                         content: FileContent::Unsupported,
+                        saved_evidence: false,
                     });
                     cx.notify();
                 });
@@ -249,6 +251,7 @@ async fn reopening_a_file_invalidates_the_previous_refresh_identity(cx: &mut gpu
                 path: file.clone(),
                 lines: None,
                 content: FileContent::Markdown("old".into()),
+                saved_evidence: false,
             });
             preview.open_confirmed_file(file.clone(), None, window, cx);
             assert!(preview.loaded.is_none());

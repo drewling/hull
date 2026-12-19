@@ -49,6 +49,8 @@ Mission and slice rows summarize active work or a visible delivery. Clear shown 
 
 Lead with one sentence about the outcome. Keep coordination in the seat chat. If the same reply completes both the request and its return message with the same result, show the request once. Keep distinct reports. In Project home > Delivered and both scoped views, show independent public results under the slice name, and show only the latest version of each explicitly revised result, even when an earlier version was accepted. Clearing it also hides superseded versions. Use the same chevron as long teammate messages for a long title or report. Expand in place to read the original and open links. Keep evidence available. Clear (×) hides one result. Clear all hides deliveries through the displayed snapshot, across pages in this project. In a mission or slice, Clear shown hides only the displayed scoped outcomes. Offer Undo and keep Restore cleared available after reopening. These actions only change the view. They never accept work, notify a seat or erase history.
 
+Open delivered files and saved evidence in the delivering seat’s existing File viewer, retaining the saved revision. See File viewer → Circular header controls.
+
 ### Project secrets
 
 Open Secrets from the project menu. Show saved names above a variable name and a masked value. Select a name to replace or remove it without revealing the value. Save clears the fields for the next entry. Done closes the dialog. Store values in the local Keychain and make them available to every new shell command in this project. Explain the scope before saving. A beta.8 Exa key can be removed but never becomes a shell variable automatically.

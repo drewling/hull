@@ -1,4 +1,4 @@
-use crate::{DecisionAnswer, DecisionId, DecisionSnapshot, Timestamp, WakeStopReason};
+use crate::{DecisionAnswer, DecisionId, DecisionSnapshot, Timestamp, WakeFailure, WakeStopReason};
 use serde::{Deserialize, Serialize};
 
 /// A compact decision-history kind, not a copy of decision state.
@@ -26,6 +26,8 @@ pub struct DecisionRecord {
     pub snapshot: DecisionSnapshot,
     pub answer: Option<DecisionAnswer>,
     pub continuation_stop: Option<WakeStopReason>,
+    /// The final dispatch failure when the continuation could not be delivered.
+    pub continuation_failure: Option<WakeFailure>,
 }
 
 /// Which decisions are shown in the user's inbox.

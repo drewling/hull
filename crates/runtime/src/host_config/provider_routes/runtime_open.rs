@@ -1,7 +1,7 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
 use super::{HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes};
-use crate::{Runtime, RuntimeError, ToolRegistration};
+use crate::{Runtime, RuntimeError, ShellEnvironmentState, ToolRegistration};
 use hull_core::ProjectId;
 use hull_store::Store;
 use std::path::Path;
@@ -18,8 +18,10 @@ use std::path::Path;
 /// Returns an error if the Store cannot be opened or Runtime initialization fails.
 pub async fn open_project_free_host_runtime(
     data_dir: &Path,
-    shell_environment: crate::ShellEnvironment,
+    shell_environment: impl Into<ShellEnvironmentState>,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    let shell_environment = shell_environment.into();
+    let initial_environment = shell_environment.current();
     let host_cwd = tokio::fs::canonicalize(data_dir).await.map_err(|_| {
         OpenHostRuntimeError::Runtime(RuntimeError::LoginShellEnvironment(
             "data directory unavailable",
@@ -67,17 +69,22 @@ pub async fn open_project_free_host_runtime(
             host_routes.routes,
             host_routes.providers,
             vec![
-                ToolRegistration::skill_with_scope(None, shell_environment.user_root.clone()),
+                ToolRegistration::skill_with_scope(
+                    None,
+                    initial_environment
+                        .as_ref()
+                        .and_then(|environment| environment.user_root.clone()),
+                ),
                 crate::web_search::registration(data_dir),
                 crate::web_fetch::registration(),
             ],
             mcp.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: host_cwd.clone(),
-                user_root: shell_environment.user_root.clone(),
+                user_root: None,
                 scope: crate::hooks::HookScope::Host { cwd: host_cwd },
             }),
-            Some(shell_environment),
+            shell_environment,
         )
         .await
         .map_err(OpenHostRuntimeError::Runtime)?;
@@ -182,7 +189,7 @@ pub async fn open_host_runtime(
             loaded.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: runtime_data_dir,
-                user_root: shell_environment.user_root.clone(),
+                user_root: None,
                 scope: crate::hooks::HookScope::Project { root: project_root },
             }),
             Some(shell_environment),

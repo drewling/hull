@@ -130,9 +130,10 @@ impl Runtime {
             .filter(|old| !sessions.iter().any(|current| Arc::ptr_eq(old, current)))
             .collect();
         self.retire_host_mcp_sessions(&removed).await?;
+        let environment = self.inner.shell_environment.current();
         let (connected, failed) = crate::tools::connect_mcp_servers(
             to_connect,
-            self.inner.shell_environment.as_ref(),
+            environment.as_ref(),
             Some(&auth_directory),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -162,7 +163,11 @@ impl Runtime {
                 .filter(|session| idle_server_keys.contains(session.key()))
                 .cloned()
                 .collect();
-            context.start_pending = false;
+            // Keep a retry pending if a login-shell capture completed while this deferred
+            // refresh was trying without an environment. This lock deliberately precedes the
+            // shell-state read, matching `Runtime::replace_shell_environment`.
+            context.start_pending =
+                environment.is_none() && self.inner.shell_environment.current().is_some();
         }
         drop(
             self.inner

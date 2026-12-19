@@ -466,34 +466,16 @@ fn steered_delivery(
     Ok(message)
 }
 
-fn waiting_requester(
-    connection: &rusqlite::Connection,
-    context: &crate::RunContext,
-) -> Result<Option<SeatId>, StoreError> {
-    let Some(task) = context.task() else {
-        return Ok(None);
-    };
-    let requester: Option<String> = connection.query_row(
-        "SELECT requester_seat FROM tasks WHERE id=?1",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    requester.as_deref().map(parse_id).transpose()
-}
-
 fn joins_running_turn(
     connection: &rusqlite::Connection,
     row: &PendingMessage,
     context: &crate::RunContext,
-    requester: Option<SeatId>,
-    include_requester: bool,
 ) -> Result<bool, StoreError> {
     if row.user_message.is_some()
         || row.work.is_none()
         || row
             .work
             .is_some_and(|(_, task)| Some(task) == context.task())
-        || (include_requester && requester == Some(row.from_seat))
     {
         return Ok(true);
     }
@@ -737,9 +719,8 @@ impl Store {
                 None,
                 false,
             )?;
-            let requester = waiting_requester(connection, &context)?;
             for row in &pending {
-                if joins_running_turn(connection, row, &context, requester, true)? {
+                if joins_running_turn(connection, row, &context)? {
                     return Ok(true);
                 }
             }
@@ -747,8 +728,9 @@ impl Store {
         })
     }
 
-    /// Attaches notices, final answers for this work, and more requests from its requester to a
-    /// running seat. A fresh request from somebody else remains queued for its own turn.
+    /// Attaches notices and final answers for this work to a running seat, including delivery that
+    /// supersedes a finished draft. A fresh request stays queued for its own turn so its work and
+    /// outcome keep the request's task, and a finished answer is not discarded for it.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -756,28 +738,6 @@ impl Store {
         &self,
         run: RunId,
         attempt: crate::AttemptId,
-    ) -> Result<Vec<Message>, StoreError> {
-        self.claim_waiting_messages_inner(run, attempt, true)
-    }
-
-    /// Attaches delivery that can supersede a completed draft. New requests from the same
-    /// requester remain queued for their own run, so the completed answer is not discarded.
-    ///
-    /// # Errors
-    /// Rolls back the whole batch if the attempt changed or a transcript write failed.
-    pub fn claim_finalizing_messages(
-        &self,
-        run: RunId,
-        attempt: crate::AttemptId,
-    ) -> Result<Vec<Message>, StoreError> {
-        self.claim_waiting_messages_inner(run, attempt, false)
-    }
-
-    fn claim_waiting_messages_inner(
-        &self,
-        run: RunId,
-        attempt: crate::AttemptId,
-        include_requester: bool,
     ) -> Result<Vec<Message>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -787,7 +747,6 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let requester = waiting_requester(&transaction, &context)?;
             let pending = Self::read_pending(
                 &transaction,
                 context.project(),
@@ -797,8 +756,7 @@ impl Store {
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for mut row in pending {
-                if !joins_running_turn(&transaction, &row, &context, requester, include_requester)?
-                {
+                if !joins_running_turn(&transaction, &row, &context)? {
                     continue;
                 }
                 let message = match row.user_message.take() {
@@ -1012,6 +970,9 @@ impl Store {
                 let delivery_requested = match authority {
                     Some((run, _)) => run_has_direct_user_turn(&transaction, run)?,
                     None => false,
+                } || match origin {
+                    Some(task) => task_delivery_requested(&transaction, task)?,
+                    None => false,
                 };
                 persist_create_work(&transaction, &work, delivery_requested)?;
                 transaction.execute(
@@ -1105,7 +1066,7 @@ impl Store {
                 arguments,
             )?;
             let wakes = transaction.execute(
-                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='attempts_exhausted', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
+                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
                 arguments,
             )?;
             transaction.commit()?;
@@ -1459,6 +1420,19 @@ impl Store {
     }
 }
 
+fn task_delivery_requested(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT delivery_requested FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
 /// Whether a host run was started from a direct user turn, rather than a wake or a teammate
 /// message. Wakes can persist synthetic user context, so they are excluded by durable wake
 /// admission; a direct initial turn is persisted at sequence one.
@@ -1627,6 +1601,9 @@ mod tests {
             )
             .unwrap();
         store
+            .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, user_run, "build")
+            .unwrap();
+        store
             .finish_run(user_run, RunState::Completed, SeatId::HULL_LEAD, None)
             .unwrap();
 
@@ -1634,7 +1611,6 @@ mod tests {
         let context = r#"{"kind":"shell_completion","results":[]}"#;
         store
             .create_shell_completion_wake_batch(
-                None,
                 None,
                 SeatId::HULL_LEAD,
                 user_run,
@@ -2009,23 +1985,20 @@ mod tests {
         assert_eq!(store.pending_messages(None).unwrap(), replies);
     }
 
-    /// Two requests from the same teammate join one turn, which passes work on for the first. The result
-    /// comes back during a later chat with the user and still answers it.
+    /// Fresh requests from the same teammate wait for their own task turns, even while a chat for
+    /// that teammate is running.
     #[test]
-    fn requests_that_join_a_turn_are_owed_by_it_and_a_returning_result_by_the_turn_that_reads_it() {
+    fn fresh_requests_from_the_same_teammate_keep_their_own_turns() {
         let (_directory, store) = open_store();
         let project = ProjectId::new();
-        let [lead, teammate, worker] = [SeatId::new(), SeatId::new(), SeatId::new()];
+        let [lead, teammate] = [SeatId::new(), SeatId::new()];
         store
             .create_project(project, "Project", std::path::Path::new("/project"))
             .unwrap();
-        for (seat, name) in [(lead, "Lead"), (teammate, "Teammate"), (worker, "Worker")] {
+        for (seat, name) in [(lead, "Lead"), (teammate, "Teammate")] {
             store.create_seat(project, seat, name, "role").unwrap();
         }
-        let ask = |from: SeatId,
-                   to: SeatId,
-                   sender: Option<RunId>,
-                   (origin, settles): (Option<TaskId>, Option<TaskId>)| {
+        let ask = |from: SeatId, to: SeatId| {
             let task = TaskId::new();
             let pending = PendingMessage {
                 id: MessageId::new(),
@@ -2054,16 +2027,8 @@ mod tests {
                         .with_sender_label(label),
                 ],
             };
-            let authority = sender.map(|run| (run, None));
             store
-                .insert_pending_message_inner(
-                    &pending,
-                    Some((&work, origin)),
-                    authority,
-                    settles.as_slice(),
-                    settles.is_some(),
-                    None,
-                )
+                .insert_pending_message_inner(&pending, Some((&work, None)), None, &[], false, None)
                 .unwrap();
             task
         };
@@ -2085,14 +2050,6 @@ mod tests {
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
                 .unwrap()
         };
-        let owed = |run| {
-            store
-                .open_requests(run, lead)
-                .unwrap()
-                .into_iter()
-                .map(|(task, _, _)| task)
-                .collect::<Vec<_>>()
-        };
         let finish = |run, state| store.finish_run(run, state, lead, None).unwrap();
         let chat = || {
             let task = TaskId::new();
@@ -2113,39 +2070,17 @@ mod tests {
             connection.execute("UPDATE tasks SET requester_seat=?2 WHERE id=(SELECT task_id FROM runs WHERE id=?1)", params![first.to_string(), teammate.to_string()])?;
             Ok(())
         }).unwrap();
-        let from_teammate = ask(teammate, lead, None, (None, None));
-        let second_request = ask(teammate, lead, None, (None, None));
-        assert_eq!(claim(first).len(), 2);
-        assert_eq!(owed(first), [from_teammate, second_request]);
-        let passed_on = ask(lead, worker, Some(first), (Some(from_teammate), None));
+        let from_teammate = ask(teammate, lead);
+        let second_request = ask(teammate, lead);
+        assert!(claim(first).is_empty());
+        assert!(store.joined_tasks(first).unwrap().is_empty());
         finish(first, RunState::Completed);
-        let outcome = |run, request| store.run_outcome(run, request, request).unwrap();
-        assert!(outcome(first, from_teammate).handed_off);
-        assert!(!outcome(first, second_request).handed_off);
-        // A restart before the answers were saved still finds both.
-        let unanswered = store.unanswered_requests().unwrap();
-        for request in [from_teammate, second_request] {
-            assert!(unanswered.contains(&(first, project, request, lead)));
+        for task in [from_teammate, second_request] {
+            let run = start(task);
+            assert_eq!(claim(run).len(), 1);
+            assert_eq!(store.joined_tasks(run).unwrap(), [task]);
+            finish(run, RunState::Completed);
         }
-
-        let first_task = store
-            .run_record(Some(project), first)
-            .unwrap()
-            .unwrap()
-            .context
-            .task()
-            .unwrap();
-        let second = start(first_task);
-        let result = ask(worker, lead, None, (Some(from_teammate), Some(passed_on)));
-        assert_eq!(claim(second).len(), 1);
-        assert_eq!(owed(second), [from_teammate]);
-        finish(second, RunState::Completed);
-        assert!(!outcome(second, from_teammate).handed_off);
-        let unanswered = store.unanswered_requests().unwrap();
-        assert!(unanswered.contains(&(second, project, result, lead)));
-        assert!(!unanswered.contains(&(first, project, second_request, lead)));
-        // The turn that passed the work on must not answer once a later one has the result.
-        assert!(outcome(first, from_teammate).handed_off);
     }
 
     #[test]
@@ -2307,13 +2242,12 @@ mod tests {
         assert!(!store.has_waiting_messages(run).unwrap());
         let same_requester = pending(requester, Some((project, make_task())));
         store.insert_pending_message(&same_requester, None).unwrap();
-        assert!(store.has_waiting_messages(run).unwrap());
-        assert_eq!(
+        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
-                .unwrap()[0]
-                .id(),
-            same_requester.id
+                .unwrap()
+                .is_empty()
         );
         assert!(!store.has_waiting_messages(run).unwrap());
     }

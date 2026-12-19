@@ -60,8 +60,8 @@ fn assert_provider_received_full_routine_prompt(provider: &ScriptedProvider) {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(text.contains("The user selected Routine intent."));
-        assert!(text.contains("Never guess missing or ambiguous schedule details."));
+        assert!(text.contains("The user selected Routine intent"));
+        assert!(!text.contains("Never guess missing or ambiguous schedule details."));
         assert!(text.contains("Review support tickets monthly"));
         assert!(!text.contains("Schedule request:"));
     });
@@ -221,7 +221,7 @@ async fn assert_transcript_prompt(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(content.contains("The user selected Routine intent."));
+    assert!(content.contains("The user selected Routine intent"));
     let labels = visible_transcript_labels(window);
     assert!(
         labels

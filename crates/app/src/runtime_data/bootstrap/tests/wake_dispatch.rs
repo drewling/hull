@@ -115,7 +115,10 @@ async fn due_wake_in_an_unopened_project_starts_once() {
 
     assert!(contexts.is_open(project));
     wait_until_no_pending(&runtime, project).await;
-    contexts.shutdown().await;
+    contexts
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
     assert_eq!(provider.request_count(), 1, "the wake starts only once");
 }
 
@@ -146,7 +149,10 @@ async fn contextful_start_upgrades_an_existing_contextless_scheduler() {
 
     assert!(contexts.is_open(project));
     wait_until_no_pending(&runtime, project).await;
-    contexts.shutdown().await;
+    contexts
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
     assert_eq!(provider.request_count(), 1, "the wake starts only once");
 }
 
@@ -195,7 +201,10 @@ async fn project_with_a_moved_folder_stays_paused_until_recovered() {
     ));
     wait_until(|| provider.request_count() == 1).await;
     wait_until_no_pending(&runtime, project).await;
-    contexts.shutdown().await;
+    contexts
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
     assert_eq!(provider.request_count(), 1);
 }
 
@@ -245,7 +254,7 @@ async fn held_runs_do_not_block_other_wakes_and_quitting_drains_them() {
 
     let quitting = {
         let contexts = contexts.clone();
-        tokio::spawn(async move { contexts.shutdown().await })
+        tokio::spawn(async move { contexts.shutdown(hull_runtime::ShutdownMode::Drain).await })
     };
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!quitting.is_finished(), "quitting must drain the held runs");
@@ -253,6 +262,7 @@ async fn held_runs_do_not_block_other_wakes_and_quitting_drains_them() {
     tokio::time::timeout(Duration::from_secs(5), quitting)
         .await
         .expect("quitting drains both runs")
+        .unwrap()
         .unwrap();
     let mut completed = false;
     while let Ok(change) = changes.try_recv() {

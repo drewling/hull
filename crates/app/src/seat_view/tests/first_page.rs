@@ -29,6 +29,7 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
                 "Prior question".into(),
                 RunId::new(),
                 Vec::new(),
+                false,
             )
             .await
             .unwrap()

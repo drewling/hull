@@ -24,6 +24,7 @@ pub enum PersistenceError {
     Serialization(serde_json::Error),
     Poisoned,
     MalformedRecord,
+    MigrationForeignKeyViolation,
 }
 
 impl std::fmt::Display for PersistenceError {
@@ -39,6 +40,9 @@ impl std::fmt::Display for PersistenceError {
             Self::MalformedRecord => {
                 "Hull could not read some saved project data. Check that the data folder is available, then try again."
             }
+            Self::MigrationForeignKeyViolation => {
+                "Hull could not upgrade its local data because it contains invalid references."
+            }
         })
     }
 }
@@ -49,7 +53,7 @@ impl std::error::Error for PersistenceError {
             Self::Sqlite(source) => Some(source),
             Self::Io(source) => Some(source),
             Self::Serialization(source) => Some(source),
-            Self::Poisoned | Self::MalformedRecord => None,
+            Self::Poisoned | Self::MalformedRecord | Self::MigrationForeignKeyViolation => None,
         }
     }
 }
@@ -519,11 +523,38 @@ ALTER TABLE tasks_rebuilt RENAME TO tasks;
 CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);",
+    // The task table already changed in this release, so remove these unused columns while
+    // preserving every remaining task field in SQLite's native column-drop migration.
+    "ALTER TABLE tasks DROP COLUMN source_revision_json;
+ALTER TABLE tasks DROP COLUMN outcome_audience;",
+    // Readers now use the stored delivery flag, so preserve visibility for descendants that
+    // were created before task creation inherited it.
+    "WITH RECURSIVE descendants(id) AS (
+         SELECT child.id FROM tasks child JOIN tasks parent ON parent.id=child.origin_task
+          WHERE parent.delivery_requested=1
+         UNION
+         SELECT child.id FROM tasks child JOIN descendants parent ON parent.id=child.origin_task
+     )
+     UPDATE tasks SET delivery_requested=1 WHERE id IN descendants",
+    "ALTER TABLE wake_intents RENAME TO wake_intents_before_cancelled_stop_reason;
+CREATE TABLE wake_intents(
+    id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), task_id TEXT REFERENCES tasks(id),
+    target_seat TEXT NOT NULL, decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id), delivered_run_id TEXT UNIQUE REFERENCES runs(id),
+    state TEXT NOT NULL CHECK(state IN ('pending','delivered')), attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
+    continuation_context TEXT, shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
+);
+INSERT INTO wake_intents SELECT * FROM wake_intents_before_cancelled_stop_reason;
+DROP TABLE wake_intents_before_cancelled_stop_reason;
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
+UPDATE wake_intents SET stop_reason='cancelled'
+ WHERE stop_reason='attempts_exhausted' AND last_failure='cancelled';",
 ];
-
-/// The task-table rebuild must run with foreign-key enforcement disabled before its transaction
-/// starts: SQLite retains a deferred violation for a dropped referenced table even after rename.
-const TASK_REBUILD_MIGRATION_INDEX: usize = 12;
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -548,32 +579,27 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), Sto
 fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<(), StoreError> {
     let first = usize::try_from(version - BASELINE_SCHEMA_VERSION).unwrap_or(steps.len());
     for (index, sql) in steps.iter().enumerate().skip(first) {
-        let rebuilds_task_table = index == TASK_REBUILD_MIGRATION_INDEX;
-        if rebuilds_task_table {
-            connection.pragma_update(None, "foreign_keys", false)?;
-        }
+        connection.pragma_update(None, "foreign_keys", false)?;
         let result = (|| -> Result<(), StoreError> {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
             transaction.execute_batch(sql)?;
-            if rebuilds_task_table {
-                let has_violation: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if has_violation {
-                    return Err(StoreError::Persistence(PersistenceError::MalformedRecord));
-                }
+            let has_violation: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                [],
+                |row| row.get(0),
+            )?;
+            if has_violation {
+                return Err(StoreError::Persistence(
+                    PersistenceError::MigrationForeignKeyViolation,
+                ));
             }
             let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
             transaction.pragma_update(None, "user_version", next)?;
             transaction.commit()?;
             Ok(())
         })();
-        if rebuilds_task_table {
-            connection.pragma_update(None, "foreign_keys", true)?;
-        }
+        connection.pragma_update(None, "foreign_keys", true)?;
         result?;
     }
     Ok(())

@@ -637,7 +637,7 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
     let f = archived_target();
     f.store.set_project_archived(f.target, false).unwrap();
     let pod = hull_core::TeamObject::Pod(f.pod);
-    // A seat in the pod blocks it; nothing is removed or moved.
+    // Removing a pod ungroupes its seats in the same transaction.
     f.store
         .set_seat_pod(hull_core::SetSeatPodInput {
             project: f.target,
@@ -646,34 +646,26 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
             actor: Actor::Seat(f.worker),
         })
         .unwrap();
-    let refused = f.store.remove_team_object(f.target, pod, f.run, f.owner);
-    assert!(matches!(
-        refused,
-        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.seats == 1
-    ));
-    // A mission with a slice is refused; the slice goes first, then the mission.
+    assert_eq!(
+        f.store
+            .remove_team_object(f.target, pod, f.run, f.owner)
+            .unwrap(),
+        crate::TeamObjectRemoval::Deleted
+    );
+    assert_eq!(
+        f.store.project_roster(f.target, 10).unwrap().seats[0].pod,
+        None
+    );
+    // Finished slices leave with their mission.
     let slice = lead_slice_input(f.target, f.mission, "Part");
-    let slice_id = slice.slice;
     f.store.create_slice(slice).unwrap();
     let mission = hull_core::TeamObject::Mission(f.mission);
-    assert!(matches!(
-        f.store.remove_team_object(f.target, mission, f.run, f.owner),
-        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.slices == 1
-    ));
     // Another project's run owner cannot reach them by ID, and nothing was removed.
     assert!(matches!(
         f.store
             .remove_team_object(f.owner_project, mission, f.run, f.owner),
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
-    f.store
-        .remove_team_object(
-            f.target,
-            hull_core::TeamObject::Slice(slice_id),
-            f.run,
-            f.owner,
-        )
-        .unwrap();
     f.store
         .remove_team_object(f.target, mission, f.run, f.owner)
         .unwrap();
@@ -682,17 +674,6 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
             .remove_team_object(f.target, mission, f.run, f.owner),
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
-    f.store
-        .set_seat_pod(hull_core::SetSeatPodInput {
-            project: f.target,
-            seat: f.worker,
-            pod: None,
-            actor: Actor::Seat(f.worker),
-        })
-        .unwrap();
-    f.store
-        .remove_team_object(f.target, pod, f.run, f.owner)
-        .unwrap();
 }
 
 #[test]

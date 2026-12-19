@@ -74,7 +74,7 @@ fn routine_schedule_rejects_an_invalid_time() {
     let arguments = CreateRoutineArguments {
         title: "Review".into(),
         instruction: "Review the result".into(),
-        target: SeatId::new().to_string(),
+        target: Some(SeatId::new().to_string()),
         schedule_kind: "daily".into(),
         at: None,
         delay_seconds: None,

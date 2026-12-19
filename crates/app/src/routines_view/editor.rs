@@ -213,7 +213,7 @@ impl RoutinesView {
         self.mount_editor_dialog(Rc::new(()), window, cx);
     }
 
-    pub(crate) fn set_editor_visible(
+    pub(super) fn set_editor_visible(
         &mut self,
         visible: bool,
         window: &mut Window,

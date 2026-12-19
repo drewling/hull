@@ -2,7 +2,7 @@
 //! finish, swaps the bundle and relaunches. The About window and the launch toast read this one
 //! model; `hull_runtime::update` does the work.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, Task, WeakEntity,
@@ -12,7 +12,11 @@ use hull_runtime::{
     update::{self, AvailableUpdate, DownloadProgress},
 };
 
-use crate::{runtime_data::RuntimeHostData, save_drafts_and_quit, shell::RuntimeHostGlobal};
+use crate::{
+    runtime_data::{RuntimeHost, RuntimeHostData},
+    save_drafts_and_quit,
+    shell::RuntimeHostGlobal,
+};
 
 /// How often to look for active work to end once an update is downloaded.
 const ACTIVE_WORK_POLL: Duration = Duration::from_secs(2);
@@ -172,11 +176,17 @@ impl Updater {
             Ok(host) => host,
             Err(error) => return self.fail(&error, cx),
         };
+        let Some(runtime_host) = cx
+            .try_global::<RuntimeHostGlobal>()
+            .map(|host| host.0.clone())
+        else {
+            return self.fail("Hull is still starting", cx);
+        };
         self.error = None;
         self.progress = DownloadProgress::default();
         self.set_phase(Phase::Downloading, cx);
         self.task = Some(cx.spawn(async move |this, cx| {
-            if let Err(error) = install_and_restart(&this, host, found, cx).await {
+            if let Err(error) = install_and_restart(&this, host, runtime_host, found, cx).await {
                 this.update(cx, |this, cx| this.fail(&error, cx)).ok();
             }
         }));
@@ -186,6 +196,7 @@ impl Updater {
 async fn install_and_restart(
     this: &WeakEntity<Updater>,
     host: RuntimeHostData,
+    runtime_host: Arc<RuntimeHost>,
     found: AvailableUpdate,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
@@ -228,21 +239,42 @@ async fn install_and_restart(
     }
     this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
         .map_err(|error| error.to_string())?;
+    if !cx.update(|cx| {
+        cx.global::<crate::quit_warning::QuitWarningState>()
+            .begin_shutdown()
+    }) {
+        return Err("Hull is already quitting".into());
+    }
     // Arm the restart before closing admission. The bundle path remains stable across the atomic
     // exchange, so this starts the updated app on success or the current app on a failed swap.
-    update::relaunch_after_exit(staged.bundle()).map_err(|error| error.to_string())?;
-    let runtime = host.runtime.clone();
-    let install = async {
-        host.executor()
-            .spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
-        cx.background_spawn(async move { update::install_update(staged) })
-            .await
-            .map_err(|error| error.to_string())
-    };
-    if let Err(error) = install.await {
+    if let Err(error) = update::relaunch_after_exit(staged.bundle()) {
+        cx.update(|cx| {
+            cx.global::<crate::quit_warning::QuitWarningState>()
+                .cancel_shutdown()
+        });
+        return Err(error.to_string());
+    }
+    // A failed shutdown leaves Runtime open with results it could not save, so Hull stays open
+    // and a later quit can retry. Once Runtime has stopped, a failed swap restarts this version.
+    if let Err(error) = runtime_host.shutdown(ShutdownMode::Drain).await {
+        cx.update(|cx| {
+            cx.global::<crate::quit_warning::QuitWarningState>()
+                .cancel_shutdown()
+        });
+        return Err(match error {
+            hull_runtime::RuntimeError::ShellCompletionPersistenceLost => {
+                "Hull couldn’t save finished background command results, so the update wasn’t \
+                 installed. Quit Hull to try saving them again."
+                    .to_owned()
+            }
+            error => error.to_string(),
+        });
+    }
+    if let Err(error) = cx
+        .background_spawn(async move { update::install_update(staged) })
+        .await
+    {
+        let error = error.to_string();
         tracing::error!(%error, "update failed before bundle exchange");
         let response = cx.update(|cx| {
             let window = cx

@@ -488,6 +488,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
                 text.into(),
                 hull_core::RunId::new(),
                 Vec::new(),
+                false,
             ))
             .unwrap();
         senders.push(sender);

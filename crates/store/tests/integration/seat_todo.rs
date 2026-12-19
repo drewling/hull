@@ -490,7 +490,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
             .is_none()
     );
 
-    // A host plan continues only in the run a wake from its source run admits.
+    // A completed host turn's shell wake resumes its plan only in the run it admits.
     let hull = store.hull_seat_id();
     let source_run = RunId::new();
     crate::begin_run(&store, source_run, RunTarget::Host, hull);
@@ -498,18 +498,14 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
         .replace_seat_todo_plan(host_plan_write(hull, hull, source_run, "Resume host work"))
         .unwrap();
     store
-        .finish_run(source_run, RunState::Interrupted, hull, None)
+        .reserve_shell_completion_wake(None, None, hull, source_run, "build")
+        .unwrap();
+    store
+        .finish_run(source_run, RunState::Completed, hull, None)
         .unwrap();
     let context = r#"{"kind":"shell_completion","results":[]}"#;
     store
-        .create_shell_completion_wake_batch(
-            None,
-            None,
-            hull,
-            source_run,
-            &["build".into()],
-            context,
-        )
+        .create_shell_completion_wake_batch(None, hull, source_run, &["build".into()], context)
         .unwrap();
     let wake = store
         .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)

@@ -251,6 +251,19 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn open_work_evidence(
+        &mut self,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((data, _)) = &self.project_seat else {
+            return;
+        };
+        self.file_preview.update(cx, |preview, cx| {
+            preview.request_work_evidence(data.clone(), selection, window, cx);
+        });
+    }
     pub(crate) fn showing_open_folder(&self, cx: &gpui::App) -> bool {
         self.show_open_folder && self.transcript.read(cx).is_empty_hull_chat()
     }
@@ -1049,11 +1062,6 @@ impl SeatView {
                             this.stop_error = None;
                         }
                     }
-                    if target.project.is_none()
-                        && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-                    {
-                        quit.set_response_active(matches!(state, Ok(Some(_))));
-                    }
                     this.current_run = state;
                     cx.notify();
                 }
@@ -1418,11 +1426,6 @@ impl SeatView {
         let target = self.target;
         self.current_run = Ok(Some(run));
         self.stream_run = Some(run);
-        if target.project.is_none()
-            && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-        {
-            quit.set_response_active(true);
-        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let completion = std::mem::replace(&mut started.completion, receiver);
         cx.spawn(async move |this, cx| {

@@ -184,7 +184,7 @@ fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
 
 #[test]
 fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
-    let fixture = fixture();
+    let fixture = fixture_with_report_requested(true);
     let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
         .store
@@ -213,12 +213,35 @@ fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
     );
     assert!(stored_run_now.started_at.is_some());
     assert!(stored_run_now.finished_at.is_none());
+    let delivered = reopened
+        .project_completed_work(
+            Scope::of_project(fixture.project),
+            0,
+            &hull_core::ClearedResults::default(),
+        )
+        .unwrap();
+    assert_eq!(delivered.items.len(), 1);
+    assert_eq!(delivered.items[0].task, task);
+    assert_eq!(
+        delivered.items[0].result_preview.as_deref(),
+        Some("The routine was interrupted before it completed.")
+    );
+    assert_eq!(
+        persisted_count(
+            &reopened,
+            "routine_occurrences",
+            "routine_id",
+            &fixture.input.routine.to_string(),
+        ),
+        1
+    );
 
     let admitted = reopened
         .admit_scheduled_occurrence(scheduled, fixture.project)
         .unwrap()
         .unwrap();
     assert_eq!(admitted.routine, fixture.input.routine);
+    assert_ne!(admitted.task, Some(task));
     assert_eq!(
         persisted_count(&reopened, "tasks", "id", &task.to_string()),
         1
@@ -244,7 +267,7 @@ fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
             occurrence: stored_run_now.id,
             seat,
             task,
-            has_declared_result: false,
+            has_declared_result: true,
             state: RoutineLastRunState::Interrupted,
             at: stored_run_now.started_at.unwrap(),
         })
@@ -292,6 +315,122 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         );
         assert!(stored_run_now.finished_at.is_some());
     }
+}
+
+#[test]
+fn requested_routine_reports_failed_and_cancelled_runs() {
+    for (run_state, expected_disposition, expected_result) in [
+        (
+            RunState::Failed,
+            OccurrenceDisposition::Failed {
+                reason: OccurrenceFailureReason::ExecutionFailed,
+            },
+            "The routine failed before it completed.",
+        ),
+        (
+            RunState::Cancelled,
+            OccurrenceDisposition::Cancelled,
+            "The routine was cancelled before it completed.",
+        ),
+    ] {
+        let fixture = fixture_with_report_requested(true);
+        let (occurrence, run, seat) = start_routine_run(&fixture);
+        fixture
+            .store
+            .finish_run(run, run_state, seat, Some("provider diagnostic"))
+            .unwrap();
+
+        let delivered = fixture
+            .store
+            .project_completed_work(
+                Scope::of_project(fixture.project),
+                0,
+                &hull_core::ClearedResults::default(),
+            )
+            .unwrap();
+        assert_eq!(delivered.items.len(), 1);
+        assert_eq!(delivered.items[0].task, occurrence.task.unwrap());
+        assert_eq!(
+            delivered.items[0].result_preview.as_deref(),
+            Some(expected_result)
+        );
+        assert_eq!(
+            persisted_occurrence(&fixture.store, fixture.input.id).disposition,
+            expected_disposition
+        );
+    }
+
+    // A run that already declared its outcome keeps it when it fails afterwards.
+    let fixture = fixture_with_report_requested(true);
+    let (occurrence, run, seat) = start_routine_run(&fixture);
+    fixture
+        .store
+        .declare_work_cancelled(
+            occurrence.task.unwrap(),
+            run,
+            hull_core::AttemptId::FIRST,
+            seat,
+            "No longer needed.".into(),
+            Vec::new(),
+        )
+        .unwrap();
+    fixture
+        .store
+        .finish_run(run, RunState::Failed, seat, Some("provider diagnostic"))
+        .unwrap();
+}
+
+#[test]
+fn schedule_only_routine_terminal_runs_and_reschedules_do_not_deliver() {
+    let fixture = fixture();
+    let (_, run, seat) = start_routine_run(&fixture);
+    fixture
+        .store
+        .finish_run(run, RunState::Failed, seat, Some("provider diagnostic"))
+        .unwrap();
+    assert!(
+        fixture
+            .store
+            .project_completed_work(
+                Scope::of_project(fixture.project),
+                0,
+                &hull_core::ClearedResults::default(),
+            )
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    let rescheduled = fixture_with_report_requested(true);
+    let mut definition = rescheduled
+        .store
+        .routine(rescheduled.project, rescheduled.input.routine)
+        .unwrap()
+        .unwrap()
+        .definition;
+    definition.revision = RoutineRevision::new(2).unwrap();
+    definition.next_due = None;
+    rescheduled
+        .store
+        .edit_routine(EditRoutineInput {
+            routine: rescheduled.input.routine,
+            expected_revision: RoutineRevision::FIRST,
+            scheduled_at: Timestamp::now(),
+            definition,
+        })
+        .unwrap();
+    assert!(
+        rescheduled
+            .store
+            .project_completed_work(
+                Scope::of_project(rescheduled.project),
+                0,
+                &hull_core::ClearedResults::default(),
+            )
+            .unwrap()
+            .items
+            .is_empty()
+    );
 }
 
 #[test]

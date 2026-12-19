@@ -381,6 +381,7 @@ fn send_host_history_with_provider(
             let handle = runtime
                 .send_to_seat_with_cancellation(
                     DeliverSeatMessageInput {
+                        steer_busy: false,
                         seat: runtime.hull_seat_id(),
                         message: Message::from_text(Role::User, prompt),
                         execution: SeatMessageExecution {
@@ -899,7 +900,14 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     };
     let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "durable prompt".to_owned(), run, Vec::new())
+        .send_seat_message(
+            target,
+            None,
+            "durable prompt".to_owned(),
+            run,
+            Vec::new(),
+            false,
+        )
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
@@ -1140,6 +1148,7 @@ async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppCon
         let handle = runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
+                    steer_busy: false,
                     seat: runtime.hull_seat_id(),
                     message: Message::from_text(Role::User, "Fail this run"),
                     execution: SeatMessageExecution {

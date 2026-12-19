@@ -287,16 +287,9 @@ impl ProjectRuntimeContexts {
         true
     }
 
-    pub async fn shutdown(&self) {
+    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), crate::RuntimeError> {
         self.closed.store(true, Ordering::SeqCst);
-        if self
-            .root_runtime
-            .shutdown(ShutdownMode::Drain)
-            .await
-            .is_err()
-        {
-            tracing::warn!("Could not drain the root runtime during shutdown");
-        }
+        self.root_runtime.shutdown(mode).await
     }
 }
 
@@ -361,7 +354,7 @@ mod tests {
         ));
         assert_eq!(contexts.recovery_issue(project).await, None);
         assert!(contexts.is_open(project));
-        contexts.shutdown().await;
+        contexts.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
@@ -425,7 +418,7 @@ mod tests {
         let (_, name) = bound.open_parent(&relative, false).unwrap();
         assert_eq!(name.to_str().unwrap(), "notes.txt");
         assert_eq!(bound.path(), moved_root);
-        contexts.shutdown().await;
+        contexts.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
@@ -454,6 +447,6 @@ mod tests {
             ProjectRootRecoveryOutcome::StillUnavailable
         ));
         assert!(!contexts.is_open(project));
-        contexts.shutdown().await;
+        contexts.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }

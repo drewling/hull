@@ -123,9 +123,10 @@ impl Runtime {
             ));
         }
         // Disabled servers are deliberately tested in an isolated session.
+        let environment = self.inner.shell_environment.current();
         let connected = crate::tools::connect_with_timeout(
             registration,
-            self.inner.shell_environment.as_ref(),
+            environment.as_ref(),
             Some(&crate::host_mcp_lifecycle::auth_directory(&directory)),
             tokio_util::sync::CancellationToken::new(),
         )

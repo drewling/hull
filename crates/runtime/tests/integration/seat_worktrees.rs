@@ -123,6 +123,7 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: lead,
                 execution: SeatMessageExecution {
                     run: RunId::new(),
@@ -332,7 +333,6 @@ async fn check_worktree_cleanup(before: Before) {
             .dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake,
-                route: Some(RouteId::from("team")),
                 effort: None,
                 max_output_tokens: None,
             })

@@ -60,6 +60,11 @@ fn hook_failure_detail(
 }
 
 impl Runtime {
+    fn with_current_user_root(&self, mut paths: hooks::HookConfigPaths) -> hooks::HookConfigPaths {
+        paths.user_root = self.inner.shell_environment.user_root();
+        paths
+    }
+
     pub(crate) fn hook_paths_for_project(
         &self,
         project: ProjectId,
@@ -70,8 +75,8 @@ impl Runtime {
             .read()
             .ok()
             .and_then(|contexts| contexts.get(&project).map(|context| context.hooks.clone()));
-        if project_context.is_some() {
-            return project_context;
+        if let Some(paths) = project_context {
+            return Some(self.with_current_user_root(paths));
         }
         let paths = self.inner.hook_config_paths.as_ref()?;
         if !matches!(paths.scope, hooks::HookScope::Project { .. }) {
@@ -85,7 +90,7 @@ impl Runtime {
             .and_then(|project| *project)
         {
             Some(host_project) if host_project != project => None,
-            _ => Some(paths.clone()),
+            _ => Some(self.with_current_user_root(paths.clone())),
         }
     }
 
@@ -100,7 +105,8 @@ impl Runtime {
                 .hook_config_paths
                 .as_ref()
                 .filter(|paths| matches!(paths.scope, hooks::HookScope::Host { .. }))
-                .cloned(),
+                .cloned()
+                .map(|paths| self.with_current_user_root(paths)),
         }
     }
 
@@ -346,13 +352,21 @@ impl Runtime {
             })
             .await?;
         }
-        let environment = self
+        // Every run initiator reaches this shared path. Startup does not wait for login-shell
+        // capture, but hook commands must not use a guessed environment or skip a configured
+        // veto while the bounded capture is still in progress.
+        let Some(environment) = self
             .inner
             .shell_environment
-            .as_ref()
-            .ok_or(RuntimeError::LoginShellEnvironment("not configured"))?
-            .values
-            .clone();
+            .wait_for_capture(&cancellation)
+            .await
+        else {
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::Provider(ProviderError::Cancelled));
+            }
+            return Err(RuntimeError::LoginShellEnvironment("not configured"));
+        };
+        let environment = environment.values;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
         self.persist_transcript(context.run, attempt, invocation.note.clone())
             .await?;

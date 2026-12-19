@@ -154,7 +154,7 @@ pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
         "project.remove_team_object",
         serde_json::json!({
             "type": "object",
-            "description": "Remove an empty pod or mission by ID. Finished missions retire from active lists and keep their history.",
+            "description": "Remove a pod or mission by ID. Removing a pod ungroups its seats. A finished mission retires its finished slices and keeps their history; active work, questions and routines block removal.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "kind": {"type": "string", "enum": ["pod", "mission"]},
@@ -197,7 +197,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "role_prompt": {"type": "string", "description": "How the seat should work on every task: its role, standards and standing rules. Give one to any seat that will get more than one task. Not for the first request itself. Change it later with project.seat_role_prompt."},
                 "instructions": {"type": "string", "description": "Brief for the first task only, delivered once with it and never again. Put anything that must last in role_prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are the first-task brief. Provide this or instructions, but not both."},
-                "pod": {"type": ["string", "null"], "description": "Optional pod ID, as returned by project.create_pod or listed in the project roster (not the pod name)."},
+                "pod": {"type": ["string", "null"], "description": "Optional exact pod name or ID, as listed in the project roster."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats with include_models: true. Choose from the available models using seat_preference: prefer lighter models for speed, stronger models for deeper reasoning, and balance the role's needs for balanced. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
                 "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats (include_models: true). Use seat_preference and the role's needs to choose; explicit user choices win. Omit to let Hull apply the saved preference."},
@@ -310,16 +310,6 @@ impl ToolRegistration {
     pub fn project_create_routine(project: ProjectId) -> Self {
         let schema = project_create_routine_schema();
         Self::new(std::sync::Arc::new(super::RoutineCreateTool {
-            project,
-            schema,
-        }))
-    }
-
-    /// Registers creation of a one-off routine targeted only to the calling seat.
-    #[must_use]
-    pub fn project_create_own_routine(project: ProjectId) -> Self {
-        let schema = project_create_own_routine_schema();
-        Self::new(std::sync::Arc::new(super::RoutineCreateOwnTool {
             project,
             schema,
         }))
@@ -528,7 +518,7 @@ pub(crate) fn project_set_seat_pod_schema() -> hull_core::ToolSchema {
         "project.set_seat_pod",
         serde_json::json!({
             "type": "object",
-            "description": "Move a seat into a pod, or pass null to leave it ungrouped.",
+            "description": "Move a seat into an exact pod name or ID, or pass null to leave it ungrouped.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "seat": {"type": "string"},
@@ -605,11 +595,11 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
         "project.create_routine",
         serde_json::json!({
             "type": "object",
-            "description": "Schedule a one-off or repeating instruction for a project target. Set report_requested only when the user asked to receive every report from this routine; Hull accepts it only while this turn serves that user request.",
+            "description": "Schedule work for yourself, or as the project lead for a named project target. A seat may schedule only a one-off for itself. Set report_requested only when the user asked to receive the routine's eventual outcome; Hull accepts it only while this turn serves that user request.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
-                "target": {"type": "string", "description": "A seat name from project.list_seats or that seat's ID. The target must belong to this project."},
+                "target": {"type": "string", "description": "Project-lead only: a seat name from project.list_seats or that seat's ID. Omit to schedule yourself."},
                 "schedule_kind": {
                     "type": "string",
                     "enum": ["one_off", "daily", "weekly", "monthly"],
@@ -642,34 +632,10 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
                 },
                 "report_requested": {
                     "type": "boolean",
-                    "description": "Set true only when the user explicitly asked to receive each recurring report."
+                    "description": "Set true only when the user explicitly asked to receive the eventual outcome."
                 }
             },
-            "required": ["title", "instruction", "target", "schedule_kind"],
-            "additionalProperties": false
-        }),
-    )
-}
-
-pub(crate) fn project_create_own_routine_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.create_own_routine",
-        serde_json::json!({
-            "type": "object",
-            "description": "Schedule a one-off instruction to yourself at a set time.",
-            "properties": {
-                "title": {"type": "string"},
-                "instruction": {"type": "string"},
-                "delay_seconds": {
-                    "type": "integer",
-                    "description": "For a relative one-off, pass the positive delay in seconds (one minute = 60). Hull uses the current clock. Omit at."
-                },
-                "at": {
-                    "type": "string",
-                    "description": "For an absolute time, use an RFC 3339 datetime with an explicit UTC offset."
-                }
-            },
-            "required": ["title", "instruction"],
+            "required": ["title", "instruction", "schedule_kind"],
             "additionalProperties": false
         }),
     )
@@ -700,7 +666,7 @@ pub(crate) fn project_read_routine_status_schema() -> hull_core::ToolSchema {
             "type": "object",
             "description": "Read the saved state of one routine by its ID. Use the task ID in a completed occurrence with project.read_work_outcome to inspect its declared result.",
             "properties": {
-                "routine_id": {"type": "string", "description": "A routine ID returned by project.create_routine or project.create_own_routine."}
+                "routine_id": {"type": "string", "description": "A routine ID returned by project.create_routine."}
             },
             "required": ["routine_id"],
             "additionalProperties": false

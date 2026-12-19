@@ -399,7 +399,7 @@ fn open_main_window(
 
 fn install_quit_guard(window: &mut Window, cx: &mut App) {
     window.on_window_should_close(cx, |window, cx| {
-        if cx.windows().len() == 1 && cx.global::<QuitWarningState>().response_active() {
+        if cx.windows().len() == 1 && has_outstanding_work(cx) {
             show_quit_warning(window, cx);
             false
         } else if cx.windows().len() == 1 {
@@ -515,7 +515,7 @@ fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
 
 fn quit(_: &Quit, cx: &mut App) {
     let state = cx.global::<QuitWarningState>().clone();
-    let active_response = state.response_active();
+    let active_response = has_outstanding_work(cx);
     if !active_response && state.is_second_press() {
         begin_graceful_quit(cx);
         return;
@@ -543,6 +543,11 @@ fn quit(_: &Quit, cx: &mut App) {
     }
 }
 
+fn has_outstanding_work(cx: &App) -> bool {
+    cx.try_global::<shell::RuntimeHostGlobal>()
+        .is_some_and(|host| host.0.data().runtime.has_outstanding_work())
+}
+
 fn begin_graceful_quit(cx: &mut App) {
     let state = cx.global::<QuitWarningState>().clone();
     if !state.begin_shutdown() {
@@ -552,8 +557,44 @@ fn begin_graceful_quit(cx: &mut App) {
         .try_global::<shell::RuntimeHostGlobal>()
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
-        if let Some(host) = host {
-            host.shutdown_and_drain().await;
+        if let Some(host) = host
+            && let Err(error) = host
+                .shutdown(hull_runtime::ShutdownMode::CancelActive)
+                .await
+        {
+            cx.update(|cx| {
+                cx.global::<QuitWarningState>().cancel_shutdown();
+            });
+            let response = cx.update(|cx| {
+                let window = cx
+                    .active_window()
+                    .or_else(|| cx.windows().first().copied())?;
+                window
+                    .update(cx, |_, window, cx| {
+                        window.prompt(
+                            PromptLevel::Warning,
+                            "Finished background command results couldn’t be saved.",
+                            Some(&error.to_string()),
+                            &[
+                                PromptButton::cancel("Cancel quit"),
+                                PromptButton::new("Retry saving results"),
+                                PromptButton::new("Quit and lose results"),
+                            ],
+                            cx,
+                        )
+                    })
+                    .ok()
+            });
+            if let Some(response) = response {
+                match response.await {
+                    Ok(1) => {
+                        cx.update(begin_graceful_quit);
+                    }
+                    Ok(2) => save_drafts_and_quit(cx).await,
+                    _ => {}
+                }
+            }
+            return;
         }
         save_drafts_and_quit(cx).await;
     })
@@ -614,7 +655,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
     let answers = [PromptButton::cancel("Cancel"), PromptButton::new("Quit")];
     let response = window.prompt(
         PromptLevel::Warning,
-        "Quitting will interrupt the active Hull chat response.",
+        "Quitting will interrupt active work.",
         None,
         &answers,
         cx,
@@ -686,21 +727,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn active_chat_response_guards_the_last_window_close(cx: &mut TestAppContext) {
+    fn closing_the_last_window_starts_graceful_shutdown(cx: &mut TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
         let main = open_guarded_window(cx);
-        state.set_response_active(true);
-
         let mut main_context = VisualTestContext::from_window(main.into(), cx);
         assert!(!main_context.simulate_close());
-        assert!(state.response_active());
-        assert!(
-            !state.begin_prompt(),
-            "the last-window close should reserve the warning prompt"
-        );
-        state.end_prompt();
-        assert!(state.begin_prompt(), "a later quit attempt may warn again");
+        assert!(!state.begin_shutdown(), "shutdown has already started");
     }
 }

@@ -167,6 +167,10 @@ pub enum RuntimeError {
     ProviderRoutePreflight(#[source] ProviderError),
     #[error("runtime is shutting down")]
     ShuttingDown,
+    #[error(
+        "Some finished background command results could not be saved before Hull closed. They are unavailable after shutdown."
+    )]
+    ShellCompletionPersistenceLost,
     #[error("run is not active in this Runtime")]
     RunNotActive,
     #[error("queued message was added to the current run")]

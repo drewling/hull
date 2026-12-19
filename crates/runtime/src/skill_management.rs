@@ -127,12 +127,7 @@ impl Runtime {
             Some(project) => Some(self.project_roster(project, 1).await?.project.root),
             None => None,
         };
-        let user_root = self
-            .inner
-            .shell_environment
-            .as_ref()
-            .and_then(crate::ShellEnvironment::user_root)
-            .map(Path::to_path_buf);
+        let user_root = self.inner.shell_environment.user_root();
         let config_path = configuration_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
@@ -414,12 +409,7 @@ impl Runtime {
             Some(project) => Some(self.project_roster(project, 1).await?.project.root),
             None => None,
         };
-        let user_root = self
-            .inner
-            .shell_environment
-            .as_ref()
-            .and_then(crate::ShellEnvironment::user_root)
-            .map(Path::to_path_buf);
+        let user_root = self.inner.shell_environment.user_root();
         Ok((project_root, user_root))
     }
 }

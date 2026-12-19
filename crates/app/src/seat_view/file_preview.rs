@@ -166,12 +166,69 @@ struct Closing {
 
 pub(super) struct FileViewer {
     pub(super) path: PathBuf,
+    /// Saved Delivered evidence must not offer destructive file actions.
+    pub(super) saved_evidence: bool,
     /// The lines a link cited, kept so a retry reopens at them.
     pub(super) lines: Option<CitedLines>,
     pub(super) content: FileContent,
 }
 
 impl FilePreview {
+    pub(crate) fn request_work_evidence(
+        &mut self,
+        data: crate::runtime_data::RuntimeProjectData,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_open_file_state();
+        self.file_viewer = Some(FileViewer {
+            path: PathBuf::from("Saved evidence"),
+            saved_evidence: true,
+            lines: None,
+            content: FileContent::Loading,
+        });
+        self.focus_file_preview(window, cx);
+        // Replacing or clearing `file_viewer_task` cancels this load.
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = match data.work_evidence_file(selection).await {
+                Ok((path, artifact, bytes)) => {
+                    let display_path = evidence_display_path(&path, artifact.media_type.as_deref());
+                    let file =
+                        ReadFile::parse(&display_path, bytes, cx.background_executor()).await;
+                    Some((path, display_path, file))
+                }
+                Err(_) => None,
+            };
+            this.update_in(cx, |this, window, cx| {
+                // The panel may have closed, or shown the file tree, while this loaded.
+                if !this.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.saved_evidence && matches!(viewer.content, FileContent::Loading)
+                }) {
+                    return;
+                }
+                let (path, content) = match result {
+                    Some((path, display_path, file)) => {
+                        let content = file.content(&display_path, None, window, cx);
+                        (Some(path), content)
+                    }
+                    None => (
+                        None,
+                        FileContent::Error("The saved evidence is unavailable.".into()),
+                    ),
+                };
+                if let Some(viewer) = &mut this.file_viewer {
+                    if let Some(path) = path {
+                        viewer.path = path;
+                    }
+                    viewer.content = content;
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
     pub(crate) fn new(
         data: RuntimeHostData,
         origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
@@ -300,6 +357,7 @@ impl FilePreview {
                         drop(this.file_viewer_task.take());
                         this.file_viewer = Some(FileViewer {
                             path,
+                            saved_evidence: false,
                             lines,
                             content: FileContent::ResolutionError(reason.into()),
                         });
@@ -324,6 +382,7 @@ impl FilePreview {
         self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            saved_evidence: false,
             lines: None,
             content: FileContent::Loading,
         });
@@ -366,6 +425,7 @@ impl FilePreview {
         self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            saved_evidence: false,
             lines: lines.clone(),
             content: FileContent::Loading,
         });
@@ -396,21 +456,9 @@ impl FilePreview {
                 }
                 ok => ok,
             };
-            // A PDF is parsed once here; an unreadable one fails the whole file.
-            let (result, pdf) = match result {
-                Ok(bytes) if is_pdf(&path) => {
-                    let pages = cx.background_spawn(async move {
-                        let document = pdf::PdfDocument::open(&bytes)?;
-                        let image = document.render(1);
-                        Some(PdfPages {
-                            document: Arc::new(document),
-                            page: 1,
-                            image,
-                        })
-                    });
-                    (None, Some(pages.await))
-                }
-                result => (Some(result), None),
+            let result = match result {
+                Ok(bytes) => Ok(ReadFile::parse(&path, bytes, cx.background_executor()).await),
+                Err(reason) => Err(reason),
             };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
@@ -418,11 +466,9 @@ impl FilePreview {
                     viewer.path == path && matches!(viewer.content, FileContent::Loading)
                 }) {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
-                    let content = match (result, pdf) {
-                        (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
-                        (Some(Err(reason)), _) => FileContent::Error(reason.into()),
-                        _ => FileContent::Error("the PDF could not be rendered".into()),
+                    let content = match result {
+                        Ok(file) => file.content(&path, lines, window, cx),
+                        Err(reason) => FileContent::Error(reason.into()),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
@@ -920,10 +966,16 @@ impl FilePreview {
         let showing_changes = matches!(viewer.content, FileContent::GitChanges(_, _));
         let open_file_menu =
             (!close_browse && git_status != Some(GitFileStatus::Deleted)).then(|| {
-                let (path, weak) = (path.clone(), cx.weak_entity());
+                let (path, saved_evidence, weak) =
+                    (path.clone(), viewer.saved_evidence, cx.weak_entity());
                 std::rc::Rc::new(
                     move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                        file_menu(menu, &path, MenuTarget::File, &weak, window, cx)
+                        let target = if saved_evidence {
+                            MenuTarget::SavedEvidence
+                        } else {
+                            MenuTarget::File
+                        };
+                        file_menu(menu, &path, target, &weak, window, cx)
                     },
                 )
             });
@@ -1650,9 +1702,75 @@ fn file_viewer_error(
         .into_any_element()
 }
 
+/// A file's bytes as read, with a PDF parsed once off the UI thread and its first page drawn.
+enum ReadFile {
+    Bytes(Vec<u8>),
+    /// `None` when the PDF could not be parsed, which fails the whole file.
+    Pdf(Option<PdfPages>),
+}
+
+impl ReadFile {
+    async fn parse(
+        path: &std::path::Path,
+        bytes: Vec<u8>,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Self {
+        if !is_pdf(path) {
+            return Self::Bytes(bytes);
+        }
+        Self::Pdf(
+            executor
+                .spawn(async move {
+                    let document = pdf::PdfDocument::open(&bytes)?;
+                    let image = document.render(1);
+                    Some(PdfPages {
+                        document: Arc::new(document),
+                        page: 1,
+                        image,
+                    })
+                })
+                .await,
+        )
+    }
+
+    fn content(
+        self,
+        path: &std::path::Path,
+        lines: Option<CitedLines>,
+        window: &mut Window,
+        cx: &mut Context<FilePreview>,
+    ) -> FileContent {
+        match self {
+            Self::Bytes(bytes) => file_content(path, bytes, lines, window, cx),
+            Self::Pdf(Some(pages)) => FileContent::Pdf(pages),
+            Self::Pdf(None) => FileContent::Error("the PDF could not be rendered".into()),
+        }
+    }
+}
+
 fn is_pdf(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> PathBuf {
+    let extension = match media_type {
+        Some("text/markdown") => Some("md"),
+        Some(_) if path.extension().is_some() => None,
+        Some("application/pdf") => Some("pdf"),
+        Some("image/png") => Some("png"),
+        Some("image/jpeg") => Some("jpg"),
+        Some("image/gif") => Some("gif"),
+        Some("image/webp") => Some("webp"),
+        Some("image/bmp") => Some("bmp"),
+        Some("image/tiff") => Some("tiff"),
+        Some("image/svg+xml") => Some("svg"),
+        _ => None,
+    };
+    extension.map_or_else(
+        || path.to_path_buf(),
+        |extension| path.with_extension(extension),
+    )
 }
 
 fn file_content(

@@ -98,6 +98,7 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
     let result = match runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, "List projects"),
                 execution: SeatMessageExecution {
@@ -266,6 +267,7 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
         let delivery = sending
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
+                    steer_busy: false,
                     seat: sending.hull_seat_id(),
                     message: Message::from_text(Role::User, "List projects"),
                     execution: SeatMessageExecution {

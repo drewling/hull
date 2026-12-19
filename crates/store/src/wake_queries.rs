@@ -1,14 +1,42 @@
 use super::{
-    DueWakePage, ProjectId, Store, StoreError, Timestamp, WakeId, WakeIntent, WakeState, parse_id,
-    parse_timestamp, parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
+    DueWakePage, DueWakeProjectPage, ProjectId, Store, StoreError, Timestamp, WakeId, WakeIntent,
+    WakeState, parse_id, parse_timestamp, parse_wake_failure, parse_wake_state,
+    parse_wake_stop_reason,
 };
 use hull_core::{DecisionId, MAX_DUE_WAKE_PAGE_SIZE, RunId, SeatId, WakeTarget};
 use rusqlite::{Row, params};
 
-const DUE_WAKE_PAGE_SQL: &str = "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
-    FROM wake_intents WHERE project_id IS ?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL)
-    AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
-    AND id>COALESCE(?3,'') ORDER BY id LIMIT ?4";
+/// A pending, unstopped wake whose retry time has come. A shell completion waits for its saved
+/// result and for its source run to end without being stopped.
+macro_rules! due_wake {
+    () => {
+        "state='pending' AND stop_reason IS NULL
+    AND (shell_task_id IS NULL OR (continuation_context IS NOT NULL
+        AND EXISTS(SELECT 1 FROM runs WHERE id=source_run_id AND state IN ('completed','failed'))))"
+    };
+}
+
+const DUE_WAKE_PAGE_SQL: &str = concat!(
+    "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
+    FROM wake_intents WHERE project_id IS ?1 AND ",
+    due_wake!(),
+    " AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
+    AND id>COALESCE(?3,'') ORDER BY id LIMIT ?4"
+);
+
+const DUE_WAKE_PROJECT_PAGE_SQL: &str = concat!(
+    "SELECT project_id FROM wake_intents WHERE project_id IS NOT NULL AND ",
+    due_wake!(),
+    " AND (next_attempt_at IS NULL OR next_attempt_at<=?1) AND project_id>COALESCE(?2,'')
+    GROUP BY project_id ORDER BY project_id LIMIT ?3"
+);
+
+const DUE_WAKES_SQL: &str = concat!(
+    "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
+    FROM wake_intents WHERE project_id=?1 AND ",
+    due_wake!(),
+    " AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3"
+);
 
 fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
     let project: Option<String> = row.get(1)?;
@@ -78,6 +106,44 @@ fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
 }
 
 impl Store {
+    /// Reads one bounded page of projects with due wakes, ordered by project ID.
+    ///
+    /// # Errors
+    /// Returns an error for invalid bounds or persistence failure.
+    pub fn pending_wake_projects_due_page(
+        &self,
+        now: Timestamp,
+        after: Option<ProjectId>,
+        limit: usize,
+    ) -> Result<DueWakeProjectPage, StoreError> {
+        if limit == 0 || limit > MAX_DUE_WAKE_PAGE_SIZE {
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+        }
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(DUE_WAKE_PROJECT_PAGE_SQL)?;
+            let projects = statement
+                .query_map(
+                    params![
+                        now.to_string(),
+                        after.map(|project| project.to_string()),
+                        i64::try_from(limit + 1)
+                            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
+                    ],
+                    |row| row.get::<_, String>(0),
+                )?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)?
+                .into_iter()
+                .map(|project| parse_id(&project))
+                .collect::<Result<Vec<ProjectId>, StoreError>>()?;
+            let next_cursor = (projects.len() > limit).then(|| projects[limit - 1]);
+            Ok(DueWakeProjectPage {
+                projects: projects.into_iter().take(limit).collect(),
+                next_cursor,
+            })
+        })
+    }
+
     /// Reads one page of project wakes ordered by durable wake ID.
     ///
     /// # Errors
@@ -163,11 +229,18 @@ impl Store {
             return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND (continuation_context IS NOT NULL OR shell_task_id IS NULL) AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3")?;
-            let mut rows = statement.query(params![project.to_string(), now.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?])?;
+            let mut statement = connection.prepare(DUE_WAKES_SQL)?;
+            let mut rows = statement.query(params![
+                project.to_string(),
+                now.to_string(),
+                i64::try_from(limit + 1)
+                    .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
+            ])?;
             let mut wakes = Vec::new();
             while let Some(row) = rows.next()? {
-                if wakes.len() == limit { return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)); }
+                if wakes.len() == limit {
+                    return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+                }
                 wakes.push(read_wake(row)?);
             }
             Ok(wakes)
@@ -207,6 +280,7 @@ mod tests {
                 connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')", rusqlite::params![WakeId::new().to_string(), project.to_string(), task.to_string(), target.to_string()])?;
             }
             connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')", rusqlite::params![foreign_cursor.to_string(), cursor_project.to_string(), cursor_task.to_string(), target.to_string()])?;
+            connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state, last_failure, stop_reason) VALUES (?1, ?2, ?3, ?4, 'pending', 'cancelled', 'cancelled')", rusqlite::params![WakeId::new().to_string(), project.to_string(), task.to_string(), target.to_string()])?;
             Ok(())
         }).unwrap();
         let now = Timestamp::now();
@@ -242,6 +316,13 @@ mod tests {
         collected.sort_unstable();
         collected.dedup();
         assert_eq!(collected.len(), MAX_DUE_WAKE_PAGE_SIZE + 1);
+        let due_projects = store
+            .pending_wake_projects_due_page(now, None, MAX_DUE_WAKE_PAGE_SIZE)
+            .unwrap();
+        assert_eq!(due_projects.projects.len(), 2);
+        assert!(due_projects.projects.contains(&project));
+        assert!(due_projects.projects.contains(&cursor_project));
+        assert!(due_projects.next_cursor.is_none());
         assert!(matches!(
             store.pending_wakes_due_page(project, now, Some(foreign_cursor), 1),
             Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))

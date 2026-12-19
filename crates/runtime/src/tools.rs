@@ -73,7 +73,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),
-        ToolRegistration::project_create_own_routine(project),
         ToolRegistration::project_create_routine(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_list_own_routines(project),
@@ -772,7 +771,16 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
-            let Some(environment) = context.runtime.inner.shell_environment.as_ref() else {
+            let Some(environment) = context
+                .runtime
+                .inner
+                .shell_environment
+                .wait_for_capture(&cancellation)
+                .await
+            else {
+                if cancellation.is_cancelled() {
+                    return Ok(ToolOutcome::Cancelled);
+                }
                 return Ok(tool_error(
                     "shell_environment_unavailable",
                     "Login shell environment is unavailable; command was not started.",
@@ -1381,34 +1389,6 @@ impl RuntimeTool for RoutineCreateTool {
     }
 }
 
-struct RoutineCreateOwnTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RoutineCreateOwnTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move { Ok(routine::create_own_routine(context, &call, cancellation).await) })
-    }
-}
-
 struct RoutineCancelTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -1466,8 +1446,11 @@ impl RuntimeTool for SkillTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        let user_root = self.user_root.clone();
         Box::pin(async move {
+            let user_root = self
+                .user_root
+                .clone()
+                .or_else(|| context.runtime.inner.shell_environment.user_root());
             let name = call
                 .arguments()
                 .get("name")

@@ -6,13 +6,19 @@ use std::collections::HashMap;
 mod continuations;
 pub(super) mod evidence;
 
-/// Asks the shell to open the delivering seat's chat with the result as context.
-pub(super) struct FollowUpResult {
-    pub(super) seat: hull_core::SeatId,
-    pub(super) follow_up: crate::seat_view::ResultFollowUp,
+#[derive(Clone)]
+pub(super) enum CompletedResultsEvent {
+    FollowUp {
+        seat: hull_core::SeatId,
+        follow_up: crate::seat_view::ResultFollowUp,
+    },
+    OpenEvidence {
+        seat: hull_core::SeatId,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+    },
 }
 
-impl gpui::EventEmitter<FollowUpResult> for CompletedResults {}
+impl gpui::EventEmitter<CompletedResultsEvent> for CompletedResults {}
 
 pub(super) enum CompletedResultsPage {
     Loading,
@@ -44,7 +50,6 @@ pub(super) struct CompletedResults {
     pub(super) details: HashMap<hull_core::TaskId, CompletedWorkDetail>,
     /// Invalidates title and outcome continuations when a result page is replaced.
     pub(super) details_generation: usize,
-    pub(super) evidence_artifact: Option<EvidenceArtifactContinuation>,
 }
 
 #[derive(Default)]
@@ -79,16 +84,6 @@ pub(super) struct OutcomeContinuation {
     pub(super) next: Option<hull_core::WorkOutcomeCursor>,
     pub(super) loading: bool,
     pub(super) content: OutcomeContentState,
-    pub(super) error: Option<Rc<ContinuationError>>,
-    task: Option<Task<()>>,
-}
-
-#[derive(Default)]
-pub(super) struct EvidenceArtifactContinuation {
-    pub(super) selection: Option<hull_core::WorkEvidenceArtifactSelection>,
-    pub(super) text: Option<Rc<str>>,
-    pub(super) visible_chars: usize,
-    pub(super) loading: bool,
     pub(super) error: Option<Rc<ContinuationError>>,
     task: Option<Task<()>>,
 }
@@ -133,7 +128,6 @@ impl CompletedResults {
             refresh_pending: false,
             details: HashMap::new(),
             details_generation: 0,
-            evidence_artifact: None,
         }
     }
 
@@ -197,15 +191,16 @@ impl CompletedResults {
         }
     }
 
-    /// Fetches each shown result's full title, text and files so they can be read and opened
-    /// without another step.
+    /// Fetches detail only after a user expands its summary.
     pub(super) fn load_visible_results(&mut self, cx: &mut Context<Self>) {
         let CompletedResultsPage::Ready(page) = &self.items else {
             return;
         };
         for item in page.items.clone() {
-            self.load_full_title(&item, cx);
-            self.load_full_outcome(&item, cx);
+            if self.expanded.contains(&item.task) {
+                self.load_full_title(&item, cx);
+                self.load_full_outcome(&item, cx);
+            }
         }
     }
 
@@ -311,7 +306,7 @@ impl CompletedResults {
         let Some(seat) = item.delivered_by else {
             return;
         };
-        cx.emit(FollowUpResult {
+        cx.emit(CompletedResultsEvent::FollowUp {
             seat,
             follow_up: crate::seat_view::ResultFollowUp {
                 task: item.task,
@@ -319,6 +314,15 @@ impl CompletedResults {
                 preview: item.result_preview.clone().unwrap_or_default(),
             },
         });
+    }
+
+    pub(super) fn open_evidence(
+        &mut self,
+        seat: hull_core::SeatId,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(CompletedResultsEvent::OpenEvidence { seat, selection });
     }
 
     pub(super) fn accept(
@@ -344,7 +348,6 @@ impl CompletedResults {
         };
         let task = item.task;
         self.focus.focus(window, cx);
-        self.evidence_artifact = None;
         self.loading_offset = None;
         self.refresh_pending = false;
         self.accepting = Some(task);
@@ -429,7 +432,6 @@ impl CompletedResults {
         if self.accepting.is_some() {
             return;
         }
-        self.evidence_artifact = None;
         self.details_generation = self.details_generation.wrapping_add(1);
         self.details.clear();
         self.error = None;

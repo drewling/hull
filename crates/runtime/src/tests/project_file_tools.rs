@@ -870,6 +870,7 @@ async fn read_image_turn(
     runtime
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat,
                 message: Message::new(MessageId::new(), Role::User, content),
                 execution: crate::SeatMessageExecution {
@@ -1064,6 +1065,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     let error = runtime
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: teammate,
                 message: Message::new(
                     MessageId::new(),

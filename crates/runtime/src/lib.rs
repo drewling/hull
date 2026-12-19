@@ -194,7 +194,9 @@ pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, QueuedSeatMessageInfo, RunHandle,
     SeatMessageExecution, SeatTranscriptRun,
 };
-pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
+pub use shell_environment::{
+    ShellEnvironment, ShellEnvironmentState, capture_login_shell_environment,
+};
 pub use team_composition::seat_route::SeatPreference;
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{
@@ -207,8 +209,9 @@ mod wake_runtime;
 mod wake_scan;
 
 pub use hull_core::{
-    AnswerDecisionInput, CreateDecisionInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput, WakeFailure, WakeIntent,
+    AnswerDecisionInput, CreateDecisionInput, DueWakePage, DueWakeProjectPage,
+    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput,
+    WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};

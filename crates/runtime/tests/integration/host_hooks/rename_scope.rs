@@ -83,6 +83,7 @@ async fn rejects_redirect(change_project: bool) {
     let result = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 message: Message::from_text(Role::User, "Rename the seat"),
                 execution: SeatMessageExecution {

@@ -114,8 +114,7 @@ impl SettingsView {
         };
         let directory = data
             .user_root()
-            .or(data.data_dir())
-            .map(PathBuf::from)
+            .or_else(|| data.data_dir().map(PathBuf::from))
             .unwrap_or_default();
         let response = cx.prompt_for_new_path(&directory, Some("hull-setup.json"));
         self.setup_task = Some(cx.spawn(async move |this, cx| {
@@ -559,7 +558,7 @@ fn review_body(
     let home = weak
         .upgrade()
         .and_then(|view| view.read(cx).runtime_data.clone())
-        .and_then(|data| data.user_root().map(PathBuf::from));
+        .and_then(|data| data.user_root());
     let exported = plan
         .exported_at()
         .as_utc()

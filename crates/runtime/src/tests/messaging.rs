@@ -575,6 +575,42 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         .as_ref()
         .unwrap()
         .clone();
+    let slow_root = root.path().join("slow-project");
+    std::fs::create_dir(&slow_root).unwrap();
+    let slow_project = ProjectId::new();
+    let slow_seat = SeatId::new();
+    runtime
+        .create_project(slow_project, "Slow".into(), slow_root)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            slow_project,
+            slow_seat,
+            "Slow recipient".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    store
+        .insert_pending_message(
+            &hull_store::PendingMessage {
+                id: MessageId::new(),
+                seat: slow_seat,
+                work: None,
+                from_seat: runtime.hull_seat_id(),
+                text: "wait for the project context".into(),
+                display_text: None,
+                created_at: Timestamp::now(),
+                user_message: None,
+            },
+            None,
+        )
+        .unwrap();
+    let slow_gate = runtime
+        .project_context_registration_gate(slow_project)
+        .await;
+    let slow_registration = slow_gate.acquire().await.unwrap();
     let message = hull_store::PendingMessage {
         id: MessageId::new(),
         seat,
@@ -636,7 +672,24 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         .await
         .unwrap();
     release.notify_one();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let shutting_down = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.shutdown(ShutdownMode::Drain).await }
+    });
+    eventually("shutdown closes admission", || async {
+        runtime.begin_public_operation().is_err()
+    })
+    .await;
+    assert!(
+        !shutting_down.is_finished(),
+        "shutdown must supervise the blocked recovery"
+    );
+    drop(slow_registration);
+    tokio::time::timeout(std::time::Duration::from_secs(5), shutting_down)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(provider.request_count(), 1);
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
 }
@@ -885,6 +938,7 @@ async fn begin_requester(runtime: &Runtime, project: ProjectId, seat: SeatId) ->
 
 fn user_input(ids: BusySeat, blocks: Vec<ContentBlock>) -> crate::DeliverSeatMessageInput {
     crate::DeliverSeatMessageInput {
+        steer_busy: false,
         seat: ids.bravo,
         message: Message::new(MessageId::new(), Role::User, blocks),
         execution: crate::SeatMessageExecution {
@@ -1065,6 +1119,74 @@ async fn only_the_users_queued_message_can_be_taken_back() {
 }
 
 #[tokio::test]
+async fn busy_delivery_preference_is_saved_when_the_message_is_queued() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("one"), text_turn("two")]).with_gate_at_call(
+            0,
+            started.clone(),
+            release.clone(),
+        ),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider, ids).await;
+    let first = runtime
+        .send_to_seat_with_cancellation(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "first".into(),
+                }],
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+
+    let queued = runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                steer_busy: true,
+                ..user_input(
+                    ids,
+                    vec![ContentBlock::Text {
+                        text: "correct the count".into(),
+                    }],
+                )
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+    assert!(queued.queued);
+    assert!(
+        runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()[0]
+            .steering,
+        "the queued row records delivery intent before admission returns"
+    );
+
+    release.notify_waiters();
+    first.wait_for_completion().await.unwrap();
+    drop(queued);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn steering_delivers_each_correction_once_even_across_cancellation() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Stop {
@@ -1197,6 +1319,7 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
     let runtime = test_runtime_with(root.path(), provider.clone());
     let hull = runtime.hull_seat_id();
     let input = |message| crate::DeliverSeatMessageInput {
+        steer_busy: false,
         seat: hull,
         message,
         execution: crate::SeatMessageExecution {
@@ -2645,9 +2768,9 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
     });
 }
 
-/// A sender with several requests in one turn hears back once, and that reply settles them all.
+/// Separate requests from one sender stay with their own work, even while the first turn runs.
 #[tokio::test]
-async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
+async fn several_requests_from_one_seat_run_on_their_own_work() {
     for from_hull in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let (started, release) = (
@@ -2656,14 +2779,16 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
         );
         let provider = Arc::new(
             ScriptedProvider::new(vec![
-                // A second request joins only while the turn is still working.
+                // The first request is busy when the second arrives.
                 tool_turn(
                     "read",
                     "project.read_file",
                     serde_json::json!({"path":"missing.txt"}),
                 ),
-                text_turn("both are done"),
-                text_turn("thanks"),
+                text_turn("first request done"),
+                text_turn("first answer received"),
+                text_turn("second request done"),
+                text_turn("second answer received"),
             ])
             .with_gate_at_call(0, started.clone(), release.clone()),
         );
@@ -2701,11 +2826,13 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
                     Settle::No,
                 )
                 .await
-                .unwrap();
+                .unwrap()
+                .expect("project requests create work")
+                .1
         };
-        ask("check the logs").await;
+        let first_task = ask("check the logs").await;
         started.notified().await;
-        ask("update the notes").await;
+        let second_task = ask("update the notes").await;
         until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
         if let Some(run) = requester_run {
             runtime
@@ -2716,25 +2843,71 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
                 .unwrap();
         }
         release.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while provider.request_count() < 3 {
-                tokio::task::yield_now().await;
-            }
+        eventually("both task turns complete before shutdown", || async {
+            let runs = runtime
+                .latest_runs_for_tasks(ids.project, vec![first_task, second_task])
+                .await
+                .unwrap();
+            provider.request_count() >= 4
+                && runs.len() == 2
+                && runs
+                    .iter()
+                    .all(|(_, _, state)| *state == hull_core::RunState::Completed)
         })
-        .await
-        .unwrap();
+        .await;
+        eventually("completed task turns settle their queues", || async {
+            runtime
+                .store_call(move |store| {
+                    Ok::<_, hull_store::StoreError>(
+                        store.unanswered_requests()?.is_empty()
+                            && store.pending_messages(None)?.is_empty()
+                            && store.pending_messages(Some(ids.project))?.is_empty(),
+                    )
+                })
+                .await
+                .unwrap()
+        })
+        .await;
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        assert_eq!(provider.request_count(), 3, "one reply starts one turn");
+        assert_eq!(
+            provider.request_count(),
+            5,
+            "the two task turns each send one answer back to their requester"
+        );
         provider.requests(|requests| {
-            let reply = format!("{:?}", requests[2].messages);
+            let bravo = ids.bravo.to_string();
+            let bravo_turns = requests
+                .iter()
+                .filter(|request| request.cache_key.as_deref() == Some(bravo.as_str()))
+                .count();
             assert_eq!(
-                reply.matches("Reply to your messages (").count(),
-                1,
-                "{reply}"
+                bravo_turns, 3,
+                "the first task needs a tool follow-up and the second has its own turn"
             );
-            assert!(
-                reply.contains("check the logs") && reply.contains("update the notes"),
-                "{reply}"
+            assert_eq!(
+                requests.len() - bravo_turns,
+                2,
+                "each independent task reports its result to the requester once"
+            );
+            let first_user_message = |text: &str| {
+                requests
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, request)| {
+                        request.messages.iter().find_map(|message| {
+                            (message.role() == Role::User
+                                && format!("{:?}", message.content()).contains(text))
+                            .then(|| (index, message.id()))
+                        })
+                    })
+                    .expect("the request should reach its seat")
+            };
+            let (first_turn, first_message) = first_user_message("check the logs");
+            let (second_turn, second_message) = first_user_message("update the notes");
+            assert_ne!(first_message, second_message, "each task has its own input");
+            assert_ne!(
+                first_turn, second_turn,
+                "separate task inputs must first reach separate model turns"
             );
         });
         let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();

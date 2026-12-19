@@ -22,6 +22,8 @@ pub struct DeliverSeatMessageInput {
     pub seat: SeatId,
     pub message: Message,
     pub execution: SeatMessageExecution,
+    /// A busy seat reads it at its running turn's next model call instead of in a turn of its own.
+    pub steer_busy: bool,
 }
 
 impl DeliverSeatMessageInput {
@@ -132,14 +134,8 @@ impl Runtime {
         {
             input.message = input.message.with_path_context(context);
         }
-        let owner = input.seat;
-        let result = self
-            .deliver_seat_message_inner(input, pending_message.clone(), cancellation)
-            .await;
-        if result.is_ok() && pending_message.is_none() {
-            self.inner.shell_tasks.reclaim_undelivered(owner);
-        }
-        result
+        self.deliver_seat_message_inner(input, pending_message.clone(), cancellation)
+            .await
     }
 
     async fn expand_host_command(
@@ -161,7 +157,8 @@ impl Runtime {
             .inner
             .tools
             .get(&(None, "skill".to_owned()))
-            .and_then(|tool| tool.skill_user_root.clone().flatten());
+            .and_then(|registration| registration.skill_user_root.clone().flatten())
+            .or_else(|| self.inner.shell_environment.user_root());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
         let id = input.message.id();
         let expanded = tokio::task::spawn_blocking(move || {
@@ -248,7 +245,7 @@ impl Runtime {
                 run: queued.input.execution.run,
                 message: queued.input.message.clone(),
                 from_user: from_user(queued),
-                steering: queued.steer
+                steering: queued.input.steer_busy
                     || (seat_is_running
                         && queued.pending_message.as_ref().is_some_and(|pending| {
                             pending.user_message.is_none() && pending.from_seat != seat
@@ -307,10 +304,10 @@ impl Runtime {
             }) else {
                 return Ok(false);
             };
-            if queued.steer || queued.pending_message.is_none() {
+            if queued.input.steer_busy || queued.pending_message.is_none() {
                 return Ok(false);
             }
-            queued.steer = true;
+            queued.input.steer_busy = true;
             key
         };
         self.seat_queue_changed(key, run);
@@ -359,7 +356,7 @@ impl Runtime {
             .get(&key)
             .into_iter()
             .flat_map(|queue| &queue.messages)
-            .filter(|queued| queued.steer)
+            .filter(|queued| queued.input.steer_busy)
             .map(|queued| (queued.input.execution.run, queued.input.message.clone()))
             .collect::<Vec<_>>();
         let mut claimed = Vec::with_capacity(selected.len());
@@ -382,9 +379,9 @@ impl Runtime {
         let mut changes = self.inner.changes.subscribe();
         loop {
             let steered = self.inner.queued_seat_messages.lock().is_ok_and(|queues| {
-                queues
-                    .get(&(project, owner))
-                    .is_some_and(|queue| queue.messages.iter().any(|queued| queued.steer))
+                queues.get(&(project, owner)).is_some_and(|queue| {
+                    queue.messages.iter().any(|queued| queued.input.steer_busy)
+                })
             });
             if steered {
                 return;
@@ -733,7 +730,6 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
-            steer: false,
         });
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);
@@ -869,7 +865,6 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
-            steer: _,
         } = queued;
         let (submission, mut receipt) = oneshot::channel();
         let mut run = Box::pin(self.run_seat_message(SeatMessageRun {

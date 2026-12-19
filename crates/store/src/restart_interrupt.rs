@@ -21,6 +21,7 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
         )?;
     }
     // Shell workers never survive the process, so a reservation still waiting on one is over.
+    // Saved results are kept and still wake their seat.
     crate::wake_commands::stop_shell_completion_wake(transaction, None)?;
     Ok(())
 }

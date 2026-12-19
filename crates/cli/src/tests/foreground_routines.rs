@@ -4,15 +4,14 @@ use hull_core::{
     MissedRunPolicy, ProjectId, Recurrence, RoutineId, Scope, SeatId, Timestamp, WakeId,
 };
 use hull_runtime::{
-    HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
-    Route, RouteId, Runtime, ShutdownMode,
+    HostProviderRouteSettings, Provider, ProviderId, ProviderRegistration, Route, RouteId, Runtime,
+    ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 struct ForegroundFixture {
     runtime: Runtime,
     project: ProjectId,
     seat: SeatId,
-    host_routes: HostProviderRoutes,
     provider: Arc<ScriptedProvider>,
 }
 
@@ -45,22 +44,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
             ..HostProviderRouteSettings::default()
         })
         .expect("set fake-provider route selection");
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(directory),
-        serde_json::to_vec(&serde_json::json!({
-            "default_route": "foreground-test-route",
-            "routes": [{
-                "id": "foreground-test-route",
-                "provider_id": "foreground-test-provider",
-                "provider": "chat_completions",
-                "endpoint": "https://example.invalid",
-                "model": "test-model"
-            }]
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let host_routes = hull_runtime::load_host_provider_routes(directory).unwrap();
     runtime
         .create_project(
             project,
@@ -78,7 +61,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         runtime,
         project,
         seat,
-        host_routes,
         provider: scripted,
     }
 }
@@ -163,25 +145,17 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
         "the routine must not be admitted before it is due"
     );
     assert!(
-        !super::super::pipe::process_foreground_tick(
-            &fixture.runtime,
-            fixture.project,
-            &fixture.host_routes,
-        )
-        .await
-        .expect("complete tick before routine admission")
+        !super::super::pipe::process_foreground_tick(&fixture.runtime, fixture.project,)
+            .await
+            .expect("complete tick before routine admission")
     );
     assert_eq!(fixture.provider.request_count(), 0);
     admit_routine(&fixture.runtime, fixture.project, routine, scheduled_at).await;
 
     assert!(
-        super::super::pipe::process_foreground_tick(
-            &fixture.runtime,
-            fixture.project,
-            &fixture.host_routes,
-        )
-        .await
-        .expect("dispatch newly admitted routine through foreground tick")
+        super::super::pipe::process_foreground_tick(&fixture.runtime, fixture.project,)
+            .await
+            .expect("dispatch newly admitted routine through foreground tick")
     );
 
     assert_eq!(fixture.provider.request_count(), 1);

@@ -35,6 +35,7 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
+                steer_busy: false,
                 seat: runtime.hull_seat_id(),
                 execution: hull_runtime::SeatMessageExecution {
                     run: RunId::new(),

@@ -139,16 +139,24 @@ impl SeatView {
                     if target.project == Some(project.project()) && seat.seat == target.seat =>
                 {
                     project
-                        .send_follow_up(seat, message, &follow_up, submitted_run, blocks)
+                        .send_follow_up_with_busy_delivery(
+                            seat,
+                            message,
+                            &follow_up,
+                            submitted_run,
+                            blocks,
+                            steer_busy,
+                        )
                         .await
                 }
                 (Ok(blocks), true, Some((project, _)), _) => project
-                    .send_routine_intent_to_lead(
+                    .send_routine_intent_to_lead_with_busy_delivery(
                         message,
                         None,
                         Some(target.seat),
                         submitted_run,
                         blocks,
+                        steer_busy,
                     )
                     .await
                     .map(|(_, result)| result),
@@ -156,13 +164,17 @@ impl SeatView {
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
                 (Ok(blocks), false, project_seat, _) => {
-                    data.send_seat_message(target, project_seat, message, submitted_run, blocks)
-                        .await
+                    data.send_seat_message(
+                        target,
+                        project_seat,
+                        message,
+                        submitted_run,
+                        blocks,
+                        steer_busy,
+                    )
+                    .await
                 }
             };
-            if steer_busy {
-                data.steer_if_queued(&result);
-            }
             if result.is_ok() {
                 attachment_drafts.remove(target.project, target.seat, &attachments);
             }

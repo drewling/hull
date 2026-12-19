@@ -384,7 +384,7 @@ fn load_definition(
     };
     let seats = load_seats(connection, project)?;
     let pods = load_pods(connection, project)?;
-    let missions = load_missions(connection, project)?;
+    let missions = load_active_missions(connection, project)?;
     Ok(ProjectTeamDefinitionSnapshot {
         root: PathBuf::from(root),
         definition: ProjectTeamDefinition {
@@ -464,7 +464,7 @@ fn load_pods(
     .collect()
 }
 
-fn load_missions(
+pub(crate) fn load_active_missions(
     connection: &Connection,
     project: ProjectId,
 ) -> Result<Vec<ProjectTeamMission>, StoreError> {
