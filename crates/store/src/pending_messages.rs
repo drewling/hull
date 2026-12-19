@@ -635,24 +635,37 @@ impl Store {
                     ));
                 }
                 // Every revision names the chain's first assignment, which this seat sent.
-                let revision_root = revises
+                let revision = revises
                     .map(|revises| {
                         transaction
                             .query_row(
-                                "SELECT COALESCE(revision_root,id) FROM tasks
+                                "SELECT COALESCE(revision_root,id), mission_id, slice_id FROM tasks
                                   WHERE id=?1 AND project_id=?2 AND requester_seat=?3",
                                 params![
                                     revises.to_string(),
                                     work.scope.project().to_string(),
                                     message.from_seat.to_string()
                                 ],
-                                |row| row.get::<_, String>(0),
+                                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?)),
                             )
                             .optional()?
                             .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
                     })
                     .transpose()?;
-                persist_create_work(&transaction, work)?;
+                let mut work = work.clone();
+                let revision_root = if let Some((root, mission, slice)) = revision {
+                    let mission = mission.as_deref().map(parse_id).transpose()?;
+                    let slice = slice.as_deref().map(parse_id).transpose()?;
+                    if work.scope.mission().is_some_and(|id| Some(id) != mission)
+                        || work.scope.slice().is_some_and(|id| Some(id) != slice)
+                    {
+                        return Err(StoreError::Work(crate::WorkErrorKind::RevisionScope));
+                    }
+                    work.scope = hull_core::Scope::new(work.scope.project(), mission, slice)
+                        .map_err(|_| StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput))?;
+                    Some(root)
+                } else { None };
+                persist_create_work(&transaction, &work)?;
                 // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,

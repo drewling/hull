@@ -431,6 +431,7 @@ pub enum WorkErrorKind {
     TaskNotActive,
     WrongOwner,
     RevisionNotFound,
+    RevisionScope,
 }
 
 impl WorkErrorKind {
@@ -452,6 +453,7 @@ impl WorkErrorKind {
             Self::TaskNotActive => "task is not active",
             Self::WrongOwner => "task owner does not match the command",
             Self::RevisionNotFound => "revised task was not requested by this seat in this project",
+            Self::RevisionScope => "revision scope conflicts with the original assignment",
         }
     }
 }
