@@ -113,14 +113,7 @@ pub(super) async fn prepare_tool_schemas(
         tools.remove("github_skill_install");
     }
     // Only tools explicitly marked as needing a project disappear when Hull chat has none.
-    // A failed listing must not stop host chat, and cannot authorize project-only tools.
-    if project.is_none()
-        && runtime
-            .list_projects(0, 1)
-            .await
-            .map(|page| page.projects.is_empty())
-            .unwrap_or(true)
-    {
+    if project.is_none() && runtime.list_projects(0, 1).await?.projects.is_empty() {
         tools.retain(|_, tool| !matches!(tool.backend, crate::ToolBackend::ProjectRequired));
     }
     let mut code_only = Vec::new();

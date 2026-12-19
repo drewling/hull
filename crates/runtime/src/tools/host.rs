@@ -227,7 +227,9 @@ async fn execute(
                     "The registered project root has changed or is unavailable; no tool was run.",
                 );
             }
-            let call = without_project_id(call);
+            let Some(call) = without_project_id(call) else {
+                return tool_error("invalid_tool_call", "The tool call could not be routed.");
+            };
             match call.name() {
                 "project.rename" => {
                     crate::team_composition::rename_project(runtime, project, &context.run, &call)
@@ -339,8 +341,7 @@ async fn execute(
             .await
         }
         "project.read_work_outcome" => {
-            crate::team_composition::read_host_work_outcome(runtime, &context, call, cancellation)
-                .await
+            crate::team_composition::read_work_outcome(runtime, &context, call, cancellation).await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "mcp_servers" => tokio::select! {
@@ -363,18 +364,16 @@ async fn execute(
 
 /// Routing selects the authorized project before strict operation decoding. It remains in the
 /// recorded call, but is not an operation argument.
-fn without_project_id(call: &ToolCall) -> ToolCall {
+fn without_project_id(call: &ToolCall) -> Option<ToolCall> {
     let mut arguments = call.arguments().clone();
     if let Some(object) = arguments.as_object_mut() {
         object.remove("project_id");
     }
-    let Ok(mut stripped) = ToolCall::new(call.id(), call.name(), arguments) else {
-        return call.clone();
-    };
+    let mut stripped = ToolCall::new(call.id(), call.name(), arguments).ok()?;
     if let Some(provider_call_id) = call.provider_call_id() {
         stripped = stripped.with_provider_call_id(provider_call_id.clone());
     }
-    stripped
+    Some(stripped)
 }
 
 async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcome {
