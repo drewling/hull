@@ -394,6 +394,38 @@ pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
     }
 }
 
+pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
+    match value {
+        "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
+        "cancelled" => Ok(WakeStopReason::Cancelled),
+        "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
+    }
+}
+
+pub(super) fn wake_failure_text(failure: WakeFailure) -> &'static str {
+    match failure {
+        WakeFailure::Transient => "transient",
+        WakeFailure::TargetUnavailable => "target_unavailable",
+        WakeFailure::StaleOwner => "stale_owner",
+        WakeFailure::Cancelled => "cancelled",
+    }
+}
+
+pub(super) fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError> {
+    match value {
+        "transient" => Ok(WakeFailure::Transient),
+        "target_unavailable" => Ok(WakeFailure::TargetUnavailable),
+        "stale_owner" => Ok(WakeFailure::StaleOwner),
+        "cancelled" => Ok(WakeFailure::Cancelled),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,37 +629,5 @@ mod tests {
         for task in ["a", "b", "c"] {
             assert!(context.contains(&format!("\"{task}\"")), "missing {task}");
         }
-    }
-}
-
-pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
-    match value {
-        "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
-        "cancelled" => Ok(WakeStopReason::Cancelled),
-        "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
-        _ => Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        )),
-    }
-}
-
-pub(super) fn wake_failure_text(failure: WakeFailure) -> &'static str {
-    match failure {
-        WakeFailure::Transient => "transient",
-        WakeFailure::TargetUnavailable => "target_unavailable",
-        WakeFailure::StaleOwner => "stale_owner",
-        WakeFailure::Cancelled => "cancelled",
-    }
-}
-
-pub(super) fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError> {
-    match value {
-        "transient" => Ok(WakeFailure::Transient),
-        "target_unavailable" => Ok(WakeFailure::TargetUnavailable),
-        "stale_owner" => Ok(WakeFailure::StaleOwner),
-        "cancelled" => Ok(WakeFailure::Cancelled),
-        _ => Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        )),
     }
 }

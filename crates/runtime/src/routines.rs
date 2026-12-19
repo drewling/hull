@@ -130,9 +130,7 @@ impl Runtime {
         if !definition.enabled {
             return None;
         }
-        let Some(expected_due) = definition.next_due.clone() else {
-            return None;
-        };
+        let expected_due = definition.next_due.clone()?;
         prepare_scheduled_input(definition, definition.id, expected_due, now)
     }
 

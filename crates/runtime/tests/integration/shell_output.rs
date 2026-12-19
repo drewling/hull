@@ -655,10 +655,11 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let seen = seen.lock().unwrap();
-    assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
+    }
     assert_eq!(provider.request_count(), 3, "the wake arrives once");
-    drop(seen);
 
     let restarted = scripted_runtime(root.path(), project, provider.clone()).await;
     assert!(
