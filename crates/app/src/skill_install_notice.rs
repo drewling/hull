@@ -6,13 +6,16 @@ pub(crate) fn install(runtime: hull_runtime::Runtime, cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         while let Some(presentation) = presentations.recv().await {
             let _shown = cx.update(|cx| {
-                let Some(window) = cx.active_window().filter(|window| window.is_visible()) else {
+                let Some(window) = cx.active_window() else {
                     return false;
                 };
                 let destination = presentation.destination().to_owned();
                 let presentation = Rc::new(RefCell::new(Some(presentation)));
                 window
                     .update(cx, |_, window, cx| {
+                        if !window.visibility().is_visible() {
+                            return false;
+                        }
                         window.push_toast(
                             crate::toast_stack::Notice::default()
                                 .message(format!("Installing skill to {destination}"))
@@ -26,8 +29,9 @@ pub(crate) fn install(runtime: hull_runtime::Runtime, cx: &mut gpui::App) {
                                 }),
                             cx,
                         );
+                        true
                     })
-                    .is_ok()
+                    .unwrap_or(false)
             });
         }
     })
