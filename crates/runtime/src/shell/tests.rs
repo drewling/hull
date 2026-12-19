@@ -33,6 +33,36 @@ fn start_task(
     handle
 }
 
+#[test]
+fn completed_waking_task_is_claimable_before_its_source_run_ends() {
+    let tasks = ShellTasks::default();
+    let project = Some(ProjectId::new());
+    let owner = owner();
+    let run = RunId::new();
+    let handle = tasks
+        .start(
+            project,
+            (project, owner),
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    tasks.finish(
+        &handle.id,
+        ShellTaskCompletion {
+            status: "completed",
+            exit_code: Some(0),
+            detail: None,
+            cleanup_complete: Some(true),
+        },
+    );
+
+    assert_eq!(tasks.take_completions_for(owner, None).len(), 1);
+}
+
 #[tokio::test]
 async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
     let tasks = ShellTasks::default();
