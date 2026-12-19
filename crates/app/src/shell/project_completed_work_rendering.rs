@@ -183,6 +183,7 @@ fn render_result_row(
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if !view.expanded.remove(&task) {
                         view.expanded.insert(task);
+                        view.load_visible_results(cx);
                     }
                     cx.notify();
                 })),

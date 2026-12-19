@@ -197,15 +197,16 @@ impl CompletedResults {
         }
     }
 
-    /// Fetches each shown result's full title, text and files so they can be read and opened
-    /// without another step.
+    /// Fetches detail only after a user expands its summary.
     pub(super) fn load_visible_results(&mut self, cx: &mut Context<Self>) {
         let CompletedResultsPage::Ready(page) = &self.items else {
             return;
         };
         for item in page.items.clone() {
-            self.load_full_title(&item, cx);
-            self.load_full_outcome(&item, cx);
+            if self.expanded.contains(&item.task) {
+                self.load_full_title(&item, cx);
+                self.load_full_outcome(&item, cx);
+            }
         }
     }
 

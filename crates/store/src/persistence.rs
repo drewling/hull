@@ -523,6 +523,10 @@ ALTER TABLE tasks_rebuilt RENAME TO tasks;
 CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);",
+    // The task table already changed in this release, so remove these unused columns while
+    // preserving every remaining task field in SQLite's native column-drop migration.
+    "ALTER TABLE tasks DROP COLUMN source_revision_json;
+ALTER TABLE tasks DROP COLUMN outcome_audience;",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

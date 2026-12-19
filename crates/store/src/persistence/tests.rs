@@ -385,7 +385,10 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .execute_batch(include_str!("../baseline_schema.sql"))
         .unwrap();
     // Start before `delivery_requested` exists, so the upgrade must backfill it.
-    let delivery_step = MIGRATIONS.len() - 3;
+    let delivery_step = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("delivery_requested INTEGER"))
+        .unwrap();
     for step in &MIGRATIONS[..delivery_step] {
         connection.execute_batch(step).unwrap();
     }
@@ -449,12 +452,20 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
     )
     .unwrap();
 
-    let values: (bool, String, bool, String, String, String) = connection
+    let values: (bool, String, bool, String, String) = connection
         .query_row(
-            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,outcome_audience,done_condition
+            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,done_condition
              FROM tasks WHERE id='task'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .unwrap();
     assert_eq!(
@@ -464,7 +475,6 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             "owner".into(),
             true,
             "path context".into(),
-            "user".into(),
             "done".into()
         )
     );
