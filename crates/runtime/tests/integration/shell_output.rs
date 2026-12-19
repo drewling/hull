@@ -821,6 +821,99 @@ async fn shell_completion_retries_a_real_sqlite_lock_while_source_turn_is_held()
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// A final shutdown must not tear down retained output when the durable completion write is still
+/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
+#[tokio::test]
+async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "shell",
+                "shell",
+                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo final-flush-result"}),
+            ),
+            text_turn("source finished"),
+        ])
+        .with_input_tokens(1),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    submit_project_shell_run(&runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    crate::eventually(Duration::from_secs(10), "source turn must finish", || {
+        provider.request_count() == 2
+    })
+    .await;
+    // The worker has exited and owns the durable-write claim. The final flush must report the
+    // live claim instead of stealing it or destroying the retained result.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let first = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .expect("a live completion claim must fail shutdown without waiting for SQLite");
+    assert!(matches!(
+        first,
+        Err(hull_runtime::RuntimeError::ShellCompletionPersistenceLost)
+    ));
+    assert!(
+        connection
+            .query_row(
+                "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                [run.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap_or(None)
+            .is_none(),
+        "the locked write must not be mistaken for a durable wake"
+    );
+
+    connection.execute_batch("COMMIT").unwrap();
+    crate::eventually(
+        Duration::from_secs(15),
+        "the in-flight write must finish",
+        || {
+            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            database
+                .query_row(
+                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap_or(None)
+                .is_some_and(|context| context.contains("final-flush-result"))
+        },
+    )
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let wakes: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(wakes, 1, "retry must retain one durable completion wake");
+}
+
 #[tokio::test]
 async fn stopping_a_waking_command_cancels_its_wake() {
     let root = tempfile::tempdir().unwrap();

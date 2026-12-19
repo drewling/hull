@@ -476,7 +476,7 @@ impl Runtime {
         }
         if unsaved {
             tracing::error!(
-                "finished background command results could not be saved and will be unavailable after shutdown"
+                "finished background command results could not be saved; retry saving results before shutdown"
             );
             return Err(crate::RuntimeError::ShellCompletionPersistenceLost);
         }
