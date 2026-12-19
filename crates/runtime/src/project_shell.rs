@@ -320,6 +320,7 @@ impl Runtime {
                 } else {
                     let manager = self.inner.shell_tasks.clone();
                     let id = id.to_owned();
+                    let read_id = id.clone();
                     let cleanup_id = id.clone();
                     let owner = context.owner;
                     let run = context.run;
@@ -334,10 +335,10 @@ impl Runtime {
                             usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
                         });
                     let result = tokio::task::spawn_blocking(move || {
-                        let view = manager.read(&id, project, owner, run, after, max_bytes)?;
+                        let view = manager.read(&read_id, project, owner, run, after, max_bytes)?;
                         let read_to_end = view.read_to_end();
                         if read_to_end {
-                            manager.result_read(&id, run);
+                            manager.result_read(&read_id, run);
                         }
                         Ok((view, read_to_end))
                     })
