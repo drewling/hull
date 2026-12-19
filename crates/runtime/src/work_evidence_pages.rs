@@ -22,7 +22,13 @@ impl Runtime {
                 store.get_work_evidence_artifact_for_user(&[project], selection)
             })
             .await?;
-        self.read_evidence_artifact(project, artifact).await
+        let (path, artifact, bytes) = self.read_evidence_artifact(project, artifact).await?;
+        if !is_conversation(project, &artifact) {
+            return Ok((path, artifact, bytes));
+        }
+        // A saved conversation is one stored message; show its text, not the stored JSON.
+        let (_, text) = conversation_text(&bytes)?;
+        Ok((path.with_extension("md"), artifact, text.into_bytes()))
     }
 
     /// Reads an artifact of `project` whose bytes still match its recorded hash.
@@ -54,25 +60,6 @@ impl Runtime {
         .await
     }
 
-    /// Reads authenticated message or text-file evidence in the trusted local host's open project.
-    /// The selection does not grant access to its project.
-    ///
-    /// # Errors
-    /// Returns an error if access is denied, the evidence is unavailable or invalid, or the
-    /// evidence exceeds 16 MiB or is not a supported text format.
-    pub async fn work_evidence_text(
-        &self,
-        project: hull_core::ProjectId,
-        selection: WorkEvidenceArtifactSelection,
-    ) -> Result<(Option<String>, String), RuntimeError> {
-        let artifact = self
-            .store_call(move |store| {
-                store.get_work_evidence_artifact_for_user(&[project], selection)
-            })
-            .await?;
-        self.work_evidence_artifact_text(project, artifact).await
-    }
-
     /// Reads an artifact selected from the trusted local host's project task snapshot.
     pub async fn work_evidence_artifact_text(
         &self,
@@ -89,28 +76,37 @@ impl Runtime {
                 .map(|text| (None, text))
                 .map_err(|_| RuntimeError::WorkEvidenceArtifactRead);
         }
-        if artifact.media_type.as_deref() != Some("application/json")
-            || !artifact
-                .path
-                .as_str()
-                .starts_with(&format!("{}/work-evidence/", project))
-        {
+        if !is_conversation(project, &artifact) {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
         }
-        let message: hull_core::Message =
-            serde_json::from_slice(&bytes).map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
-        let text = message
-            .content()
-            .iter()
-            .filter_map(|block| match block {
-                hull_core::ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if text.is_empty() {
-            return Err(RuntimeError::WorkEvidenceArtifactRead);
-        }
-        Ok((message.sender_label().map(str::to_owned), text))
+        conversation_text(&bytes)
     }
+}
+
+/// Whether `artifact` is a saved conversation message of `project`.
+fn is_conversation(project: ProjectId, artifact: &ArtifactRef) -> bool {
+    artifact.media_type.as_deref() == Some("application/json")
+        && artifact
+            .path
+            .as_str()
+            .starts_with(&format!("{project}/work-evidence/"))
+}
+
+/// The sender label and joined text blocks of a saved conversation message.
+fn conversation_text(bytes: &[u8]) -> Result<(Option<String>, String), RuntimeError> {
+    let message: hull_core::Message =
+        serde_json::from_slice(bytes).map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
+    let text = message
+        .content()
+        .iter()
+        .filter_map(|block| match block {
+            hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if text.is_empty() {
+        return Err(RuntimeError::WorkEvidenceArtifactRead);
+    }
+    Ok((message.sender_label().map(str::to_owned), text))
 }
