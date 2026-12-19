@@ -211,8 +211,19 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
         .await
         .unwrap();
     assert_eq!(inbox.decisions.len(), 2);
-    assert!(inbox.decisions.iter().any(|decision| decision.request.question == multiline_question));
-    assert!(inbox.decisions.iter().any(|decision| decision.request.question == "Choose?" && decision.request.response_options.is_empty()));
+    assert!(
+        inbox
+            .decisions
+            .iter()
+            .any(|decision| decision.request.question == multiline_question)
+    );
+    assert!(
+        inbox
+            .decisions
+            .iter()
+            .any(|decision| decision.request.question == "Choose?"
+                && decision.request.response_options.is_empty())
+    );
     let transcript = runtime
         .transcript_page(None, runs[0], None, 100, 65536)
         .await

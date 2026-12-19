@@ -490,7 +490,10 @@ mod tests {
         assert!(!footer_can_answer(&snapshot.request, "", false));
         let (option, payload) =
             manual_answer_payload(&snapshot.request, "Tuesday").expect("typed answer is accepted");
-        assert_eq!(option, hull_core::workflows::decision::open_text_option_id(snapshot.request.id));
+        assert_eq!(
+            option,
+            hull_core::workflows::decision::open_text_option_id(snapshot.request.id)
+        );
         assert_eq!(
             payload,
             DecisionResponsePayload::Choose {

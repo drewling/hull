@@ -345,8 +345,7 @@ impl Render for Notice {
                             lines,
                             layout.text() == message.as_ref(),
                             show_full_message,
-                        )
-                        {
+                        ) {
                             callback(window, cx);
                         }
                     },

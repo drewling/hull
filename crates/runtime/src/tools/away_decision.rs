@@ -117,7 +117,8 @@ fn build_answer(
     if option.is_none()
         && !(snapshot.request.response_options.is_empty()
             && snapshot.request.question_kind == hull_core::DecisionQuestionKind::Choose
-            && input.option_id == hull_core::workflows::decision::open_text_option_id(snapshot.request.id))
+            && input.option_id
+                == hull_core::workflows::decision::open_text_option_id(snapshot.request.id))
     {
         return Err(tool_error(
             "invalid_answer",

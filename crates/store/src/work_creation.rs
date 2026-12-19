@@ -280,7 +280,8 @@ impl Store {
     /// Creates work directly requested by the user, making its result eligible for Delivered.
     pub fn create_user_requested_work(&self, input: CreateWorkInput) -> Result<(), StoreError> {
         self.with_connection(move |connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             persist_create_work(&transaction, &input, true)?;
             transaction.commit()?;
             Ok(())

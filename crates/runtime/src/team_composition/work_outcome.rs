@@ -172,7 +172,11 @@ fn page_response(
                 text,
                 next_cursor,
                 ..
-            } => (run, serde_json::Value::String(text.clone()), next_cursor.as_ref()),
+            } => (
+                run,
+                serde_json::Value::String(text.clone()),
+                next_cursor.as_ref(),
+            ),
             TaskResultPage::NoResult { run } => (run, serde_json::Value::Null, None),
         };
         let mut attempt = serde_json::json!({
