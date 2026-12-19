@@ -123,14 +123,12 @@ impl Runtime {
                     };
                 };
                 let id = handle.id.clone();
-                if wake {
-                    if let Err(error) = self.reserve_shell_wake(context, id.clone()).await {
-                        manager.discard_unstarted(&id);
-                        return tool_error(
-                            "shell_wake_unavailable",
-                            format!("background command was not started: {error}"),
-                        );
-                    }
+                if wake && let Err(error) = self.reserve_shell_wake(context, id.clone()).await {
+                    manager.discard_unstarted(&id);
+                    return tool_error(
+                        "shell_wake_unavailable",
+                        format!("background command was not started: {error}"),
+                    );
                 }
                 let foreground = action == "run";
                 let (finished, finished_receiver) = tokio::sync::oneshot::channel();
