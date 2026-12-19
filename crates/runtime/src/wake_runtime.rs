@@ -42,6 +42,27 @@ fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     let data = serde_json::from_str::<serde_json::Value>(context).ok();
     if data
         .as_ref()
+        .is_some_and(|value| value["kind"] == "shell_completion")
+    {
+        let results = data
+            .as_ref()
+            .and_then(|value| value["results"].as_array())
+            .map_or(&[][..], Vec::as_slice);
+        // This turn did not contain the original assistant tool call, so a Tool result would be
+        // rejected by providers that enforce tool-call pairing. Preserve the completion as a
+        // normal continuation message instead; it must never cause the command to run again.
+        messages.push(Message::from_text(
+            Role::User,
+            results.iter().map(|entry| {
+                let result = &entry["result"];
+                format!("Background command finished. status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
+                    result["status"].as_str().unwrap_or("unknown"),
+                    result["exit_code"].as_i64().map_or("none".to_owned(), |code| code.to_string()),
+                    result["output_bytes"].as_u64().unwrap_or(0), result)
+            }).collect::<Vec<_>>().join("\n\n"),
+        ));
+    } else if data
+        .as_ref()
         .is_some_and(|value| value["kind"] == "cancelled")
     {
         let [framing, data] = cancellation_context_messages(context);
@@ -78,6 +99,26 @@ mod handoff_message_tests {
         assert!(data.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text }
                 if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
+        }));
+    }
+
+    #[test]
+    fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
+        let context = serde_json::json!({
+            "kind": "shell_completion",
+            "results": [{"call_id": "call", "result": {"status": "completed", "output": "done"}}],
+        })
+        .to_string();
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, &context);
+
+        let [message] = messages.as_slice() else {
+            panic!("expected one tool result");
+        };
+        assert_eq!(message.role(), Role::User);
+        assert!(message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("status completed") && text.contains("done"))
         }));
     }
 }

@@ -230,8 +230,8 @@ async fn check_worktree_cleanup(before: Before) {
         routes,
         providers,
         vec![
-            ToolRegistration::project_file_read(project, &root),
-            ToolRegistration::project_edit(project, &root),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
             ToolRegistration::project_shell(project),
             ToolRegistration::project_send_message(project),
         ],

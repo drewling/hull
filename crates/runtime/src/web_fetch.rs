@@ -223,7 +223,7 @@ where
     });
     let rendered = tokio::select! {
         () = cancellation.cancelled() => return Err(FetchFailure::cancelled()),
-        result = render => result.map_err(|_| FetchFailure::conversion_failed())??,
+        result = render => result.map_err(|_| FetchFailure::render_worker_failed())??,
     };
     let (markdown, next_offset) = page_utf8(&rendered, offset, PAGE_BYTES);
     Ok(FetchOutput {
@@ -376,7 +376,7 @@ fn render_content(content_type: &str, body: &[u8], base: &Url) -> Result<String,
     let article =
         dom_smoothie::Readability::new(source.as_ref(), Some(base.as_str()), Some(config))
             .and_then(|mut readability| readability.parse())
-            .map_err(|_| FetchFailure::conversion_failed())?;
+            .map_err(|_| FetchFailure::no_readable_article())?;
     let title = article.title.trim();
     Ok(if title.is_empty() {
         article.text_content.to_string()
@@ -478,7 +478,7 @@ fn validate_html_nesting(source: &str) -> Result<(), FetchFailure> {
         }
         depth += 1;
         if depth > MAX_HTML_NESTING_DEPTH {
-            return Err(FetchFailure::conversion_failed());
+            return Err(FetchFailure::html_too_deep());
         }
     }
     Ok(())
@@ -569,10 +569,22 @@ fn map_target_error(error: TargetError) -> FetchFailure {
 }
 
 impl FetchFailure {
-    fn conversion_failed() -> Self {
+    fn render_worker_failed() -> Self {
         Self {
             code: "conversion_failed",
-            message: "The page could not be converted to readable text.".to_owned(),
+            message: "The page conversion worker failed. Try another source or report the failure if it persists.".to_owned(),
+        }
+    }
+    fn no_readable_article() -> Self {
+        Self {
+            code: "conversion_failed",
+            message: "The page did not yield a readable article. Try another source or inspect the page in a browser.".to_owned(),
+        }
+    }
+    fn html_too_deep() -> Self {
+        Self {
+            code: "conversion_failed",
+            message: "The page exceeds the HTML nesting safety limit. Try another source or inspect the page in a browser.".to_owned(),
         }
     }
     fn target_stopped(error: TargetError, original: &Url, stopped: &Url) -> Self {

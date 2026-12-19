@@ -157,7 +157,7 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             scope: Scope::new(project, None, None).unwrap(),
             title: title.into(),
             outcome: "A configured prompt hook controls provider dispatch".into(),
-            done_condition: "The applied hook result is visible in the transcript".into(),
+            done_condition: Some("The applied hook result is visible in the transcript".into()),
             owner: SeatId::new(),
             input: vec![Message::from_text(Role::User, prompt)],
         },

@@ -48,7 +48,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         scope: Scope::of_project(project),
         title: "One message".into(),
         outcome: "do work once".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner,
         // The task starts from the framed message the Store derives from the pending message.
         input: vec![framed(&store, &pending)],
@@ -505,7 +505,7 @@ fn concurrent_final_replies_settle_a_request_once() {
         scope: Scope::of_project(project),
         title: "One reply".into(),
         outcome: "finish this once".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner,
         input: vec![framed(&store, &request_message)],
     };
@@ -603,7 +603,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             scope: Scope::of_project(project),
             title: format!("Read {name}.csv"),
             outcome: "Answer".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner,
             input: vec![framed(&store, &request)],
         };
@@ -774,7 +774,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             scope: Scope::of_project(project),
             title: "Title".into(),
             outcome: "text".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: to,
             input: vec![input.clone()],
         };
@@ -891,12 +891,17 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks DROP COLUMN outcome_audience;
              ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context;
              ALTER TABLE tasks DROP COLUMN needs_no_answer;
+             ALTER TABLE tasks DROP COLUMN delivery_requested;
+             ALTER TABLE seats DROP COLUMN todo_source_run_id;
+             ALTER TABLE seats DROP COLUMN todo_source_task_id;
              ALTER TABLE pending_messages DROP COLUMN is_notice;
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;
+             INSERT INTO routines(project_id,routine_id,revision,definition_json,updated_at)
+                 VALUES('{project}','r',1,'{{}}','2026-01-01T00:00:00Z');
              INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,state,attempts,last_failure,stop_reason)
-                 VALUES('w','{project}','{routine_task}','{worker}','d','pending',3,'transient','attempts_exhausted');"
+                 VALUES('w','{project}','{routine_task}','{worker}',NULL,'pending',3,'transient','attempts_exhausted');"
         ))
         .unwrap();
     drop(connection);
@@ -917,5 +922,12 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             },
         )
         .unwrap();
-    assert_eq!(wake, (0, None, None));
+    assert_eq!(
+        wake,
+        (
+            3,
+            Some("attempts_exhausted".into()),
+            Some("transient".into())
+        )
+    );
 }

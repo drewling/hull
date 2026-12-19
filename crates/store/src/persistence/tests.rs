@@ -355,6 +355,126 @@ fn baseline_plus_migrations_equals_the_fresh_install_schema() {
 }
 
 #[test]
+fn task_rebuild_migration_preserves_preexisting_task_fields() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    // Start before `delivery_requested` exists, so the upgrade must backfill it.
+    let delivery_step = MIGRATIONS.len() - 3;
+    for step in &MIGRATIONS[..delivery_step] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('project','Project','now','/project')",
+            [],
+        )
+        .unwrap();
+    // Delivered showed the unaccepted user result and hid the team-only one.
+    for (id, audience) in [("task", "user"), ("team", "team")] {
+        connection
+            .execute(
+                "INSERT INTO tasks(
+                    id,project_id,title,owner,revision_root,needs_no_answer,state,
+                    outcome,done_condition,input_json,evidence_json,outcome_path_context,
+                    outcome_audience,outcome_revision,outcome_source_task_id,outcome_result,
+                    outcome_actor_json,outcome_declared_at
+                 ) VALUES(?1,'project','title','owner',?1,1,'completed','outcome','done','[]','[]',
+                          'path context',?2,1,?1,'Report','{}','now')",
+                [id, audience],
+            )
+            .unwrap();
+    }
+    for step in &MIGRATIONS[delivery_step..MIGRATIONS.len() - 1] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at)
+             VALUES('run','project','task','owner','completed','route','model','now')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_outcome_evidence(task_id,kind,ordinal,artifact_json)
+             VALUES('task','completion',0,'{}')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO seats(id,project_id,name,role,created_at,todo_source_task_id,todo_source_run_id)
+             VALUES('worker','project','Worker','worker','now','task','run')",
+            [],
+        )
+        .unwrap();
+
+    connection
+        .pragma_update(
+            None,
+            "user_version",
+            BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+        )
+        .unwrap();
+    migrate(
+        &mut connection,
+        MIGRATIONS,
+        BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+    )
+    .unwrap();
+
+    let values: (bool, String, bool, String, String, String) = connection
+        .query_row(
+            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,outcome_audience,done_condition
+             FROM tasks WHERE id='task'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        values,
+        (
+            true,
+            "owner".into(),
+            true,
+            "path context".into(),
+            "user".into(),
+            "done".into()
+        )
+    );
+    let team_delivery_requested: bool = connection
+        .query_row(
+            "SELECT delivery_requested FROM tasks WHERE id='team'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!team_delivery_requested);
+    for (table, column, value) in [
+        ("runs", "task_id", "task"),
+        ("task_outcome_evidence", "task_id", "task"),
+        ("seats", "todo_source_task_id", "task"),
+    ] {
+        let count: i64 = connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE {column}=?1"),
+                [value],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "{table} retains its task reference");
+    }
+    let foreign_key_violations: i64 = connection
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(foreign_key_violations, 0);
+}
+
+#[test]
 fn migration_steps_upgrade_a_baseline_database_and_keep_its_data() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");

@@ -58,7 +58,7 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
         scratch.path(),
         routes,
         providers,
-        hull_runtime::host_tool_registrations(project, &app, scratch.path()),
+        hull_runtime::host_tool_registrations(project, scratch.path()),
         None,
     )
     .await

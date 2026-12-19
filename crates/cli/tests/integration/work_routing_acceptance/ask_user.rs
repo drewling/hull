@@ -43,7 +43,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             scope: Scope::new(project, None, None).unwrap(),
             title: "Continue after an answer".into(),
             outcome: "The user answer is applied once".into(),
-            done_condition: "One continuation run completes".into(),
+            done_condition: Some("One continuation run completes".into()),
             owner,
             input: vec![Message::from_text(Role::User, "Ask before continuing.")],
         })

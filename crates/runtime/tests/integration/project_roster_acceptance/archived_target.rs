@@ -15,7 +15,6 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
             (&format!("pod-{index}"), "project.create_pod", serde_json::json!({"project_id":target,"name":format!("Forbidden pod {index}")})),
             (&format!("seat-{index}"), "project.create_seat", serde_json::json!({"project_id":target,"name":format!("Forbidden seat {index}"),"instructions":"Test instructions"})),
             (&format!("mission-{index}"), "project.create_mission", serde_json::json!({"project_id":target,"name":format!("Forbidden mission {index}")})),
-            (&format!("slice-{index}"), "project.create_slice", serde_json::json!({"project_id":target,"mission_id":mission,"name":format!("Forbidden slice {index}")})),
         ]),
         text_turn("done"),
     ]).collect()));
@@ -90,7 +89,6 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
                 [
                     "team_command_failed",
                     "seat_creation_failed",
-                    "project_archived",
                     "project_archived"
                 ]
             );

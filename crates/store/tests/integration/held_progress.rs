@@ -44,7 +44,10 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
     db.execute("INSERT INTO pending_messages(id,seat_id,task_id,from_seat,from_name,text,created_at) VALUES (?1,?2,?3,?4,'Worker','Partial progress','2026-01-01T00:00:00Z')", rusqlite::params![notice.to_string(), hull.to_string(), task.to_string(), sender.to_string()]).unwrap();
     db.execute_batch(
         "ALTER TABLE pending_messages DROP COLUMN is_notice;
-         ALTER TABLE tasks DROP COLUMN needs_no_answer;",
+         ALTER TABLE tasks DROP COLUMN needs_no_answer;
+         ALTER TABLE tasks DROP COLUMN delivery_requested;
+         ALTER TABLE seats DROP COLUMN todo_source_run_id;
+         ALTER TABLE seats DROP COLUMN todo_source_task_id;",
     )
     .unwrap();
     db.pragma_update(None, "user_version", 120).unwrap();

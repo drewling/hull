@@ -82,6 +82,7 @@ fn routine_schedule_rejects_an_invalid_time() {
         timezone: Some("America/Chicago".into()),
         weekdays: None,
         day_of_month: None,
+        report_requested: false,
     };
     assert!(recurrence(&arguments).is_none());
 }
@@ -94,7 +95,7 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
         target,
         work: PinnedRoutineWork {
             outcome: "Review support tickets".into(),
-            done_condition: "The requested review is complete".into(),
+            done_condition: Some("The requested review is complete".into()),
             instruction: "Review the open support tickets".into(),
         },
         recurrence: Recurrence::Daily {
@@ -105,5 +106,6 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges: Vec::new(),
         next_due: None,
+        report_requested: false,
     }
 }

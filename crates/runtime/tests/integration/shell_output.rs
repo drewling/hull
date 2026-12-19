@@ -99,6 +99,10 @@ async fn scripted_runtime(
         .await
         .unwrap();
     runtime
+        .register_host_project_context(root, project)
+        .await
+        .unwrap();
+    runtime
 }
 
 fn shell_access_provider(
@@ -146,7 +150,13 @@ async fn create_project_shell_seat(
         .await
         .unwrap();
     runtime
-        .create_task(project, task, "Shell task".into(), seat)
+        .create_task_with_input(
+            project,
+            task,
+            "Shell task".into(),
+            seat,
+            vec![Message::from_text(Role::User, "Check shell output access")],
+        )
         .await
         .unwrap();
 }
@@ -613,28 +623,11 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
                     json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3"}),
                 ),
                 1 => text_turn("Waiting for the build"),
-                2 => {
-                    let wake = messages.last().map(message_text).unwrap_or_default();
-                    let id = wake
-                        .split_once("task_id ")
-                        .and_then(|(_, rest)| rest.split_whitespace().next())
-                        .unwrap_or_default()
-                        .to_owned();
-                    recorded.lock().unwrap().push(wake);
-                    tool_turn(
-                        "shell",
-                        "shell",
-                        json!({"project_id":project,"action":"read","task_id":id}),
-                    )
-                }
                 _ => {
-                    let output = messages
-                        .iter()
-                        .rev()
-                        .find(|message| message.role() == Role::Tool)
-                        .map(message_text)
-                        .unwrap_or_default();
-                    recorded.lock().unwrap().push(output);
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(messages.last().map(message_text).unwrap_or_default());
                     text_turn("Saw the failure")
                 }
             }),
@@ -657,15 +650,14 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     assert_eq!(provider.request_count(), 2, "the seat is idle");
     std::fs::write(root.path().join("project/go"), "").unwrap();
     crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-        provider.request_count() == 4
+        provider.request_count() == 3
     })
     .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let seen = seen.lock().unwrap();
-    assert!(seen[0].contains("status failed") && seen[0].contains("exit code 3"));
-    assert!(seen[1].contains("suite failed") && seen[1].contains("\"exit_code\":3"));
-    assert_eq!(provider.request_count(), 4, "the wake arrives once");
+    assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
+    assert_eq!(provider.request_count(), 3, "the wake arrives once");
 }
 
 #[tokio::test]

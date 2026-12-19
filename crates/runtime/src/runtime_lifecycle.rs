@@ -205,6 +205,7 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
+        self.inner.shell_tasks.shutdown().await;
         let store = self
             .inner
             .store
@@ -212,7 +213,6 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .take();
         self.inner.store_workers.wait().await;
-        self.inner.shell_tasks.shutdown().await;
         self.close_host_mcp_sessions().await?;
         drop(store);
         Ok(())

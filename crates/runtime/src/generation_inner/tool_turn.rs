@@ -70,7 +70,6 @@ pub(super) async fn run(
 
     let run = context.run;
     let mut wait_for_reply = false;
-    let mut all_tools_succeeded = true;
     let mut assistant_content = Vec::with_capacity(tool_calls.len() + 1);
     if !text.is_empty() {
         assistant_content.push(ContentBlock::Text { text });
@@ -170,7 +169,6 @@ pub(super) async fn run(
             }
         };
         let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
-        all_tools_succeeded &= succeeded;
         let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
         let invalid_project_root = matches!(
             tool_result.outcome(),
@@ -232,7 +230,6 @@ pub(super) async fn run(
             *last_anchor = Some(message.id());
         }
         protected_context.extend(feedback.iter().cloned());
-        all_tools_succeeded &= post_hooks_succeeded;
         if cancellation.is_cancelled() {
             *provider_error = Some(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
@@ -268,9 +265,8 @@ pub(super) async fn run(
             }
         }
     }
-    let should_stop_generation = provider_error.is_some()
-        || *awaiting_user_answer
-        || (wait_for_reply && all_tools_succeeded);
-    *yielding_for_reply = wait_for_reply && all_tools_succeeded;
+    let should_stop_generation =
+        provider_error.is_some() || *awaiting_user_answer || wait_for_reply;
+    *yielding_for_reply = wait_for_reply;
     Ok(should_stop_generation)
 }

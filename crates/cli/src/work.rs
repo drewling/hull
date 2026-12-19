@@ -75,12 +75,12 @@ pub(super) async fn work_create(
     let task = TaskId::new();
     let message = Message::from_text(Role::User, prompt.to_owned());
     runtime
-        .create_work(CreateWorkInput {
+        .create_user_requested_work(CreateWorkInput {
             task,
             scope,
             title: title.clone(),
             outcome: prompt.to_owned(),
-            done_condition: "The requested work is complete and verified.".into(),
+            done_condition: None,
             owner: seat,
             input: vec![message.clone()],
         })

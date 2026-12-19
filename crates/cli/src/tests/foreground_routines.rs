@@ -102,7 +102,7 @@ async fn create_routine(
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Reply with hi".into(),
-                    done_condition: "A short reply is recorded".into(),
+                    done_condition: Some("A short reply is recorded".into()),
                     instruction: "Reply with hi.".into(),
                 },
                 recurrence: Recurrence::OneOff { at: scheduled_at },
@@ -110,6 +110,7 @@ async fn create_routine(
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),
                 next_due: None,
+                report_requested: false,
             },
         })
         .await

@@ -118,6 +118,19 @@ fn todo_items(count: usize) -> Vec<TodoItem> {
         .collect()
 }
 
+fn new_todo_item_arguments(items: &[TodoItem]) -> Vec<serde_json::Value> {
+    items
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "title": item.title,
+                "status": item.status,
+                "blocked_reason": item.blocked_reason,
+            })
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor_errors() {
     let root = tempfile::tempdir().unwrap();
@@ -128,7 +141,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
             tool_turn(
                 "replace",
                 "todo",
-                serde_json::json!({"action":"replace","expected_revision":0,"items":items.clone()}),
+                serde_json::json!({"action":"replace","items":new_todo_item_arguments(&items)}),
             ),
             text_turn("saved"),
         ])
@@ -219,7 +232,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
             tool_turn(
                 "revise",
                 "todo",
-                serde_json::json!({"action":"replace","expected_revision":1,"items":revised_items}),
+                serde_json::json!({"action":"replace","items":new_todo_item_arguments(&revised_items)}),
             ),
             text_turn("revised"),
         ])
@@ -304,7 +317,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             scope: Scope::of_project(project),
             title: "Recorded result".into(),
             outcome: "Persist the result".into(),
-            done_condition: "Record a completion".into(),
+            done_condition: Some("Record a completion".into()),
             owner: worker,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -423,6 +436,8 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
     assert_eq!(outcomes.len(), 4);
     let first: serde_json::Value = serde_json::from_str(success_text(&outcomes[0])).unwrap();
     let second: serde_json::Value = serde_json::from_str(success_text(&outcomes[1])).unwrap();
+    let first = &first["outcome"];
+    let second = &second["outcome"];
     assert_eq!(first["source_task"], target_task.to_string());
     assert_eq!(first["text_offset"], 0);
     assert_eq!(first["evidence_offset"], 0);

@@ -38,14 +38,12 @@ pub(super) async fn prepare(
     Ok(None)
 }
 
-type Instructions = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
-
 /// Model-facing schemas and tool names available to `code_mode`.
 pub(super) struct PreparedTools {
     pub(super) schemas: std::sync::Arc<[ToolSchema]>,
     pub(super) available_tool_names: Vec<String>,
     /// What the `code_mode` description was built from, so an unchanged catalog keeps it.
-    code_inputs: (Vec<ToolSchema>, Instructions),
+    code_inputs: Vec<ToolSchema>,
 }
 
 /// Watches mutations that may alter which tools are available to this run.
@@ -114,37 +112,20 @@ pub(super) async fn prepare_tool_schemas(
     if !github_skill_install_enabled {
         tools.remove("github_skill_install");
     }
-    // Project tools can only fail before the user has a project, so Hull chat goes without them.
+    // Only tools explicitly marked as needing a project disappear when Hull chat has none.
     if project.is_none() && runtime.list_projects(0, 1).await?.projects.is_empty() {
-        tools.retain(|name, tool| match tool.backend {
-            crate::ToolBackend::ProjectRequired => false,
-            crate::ToolBackend::Lead => !name.starts_with("project."),
-            // Host-backed project tools such as project.ask_user work without a project.
-            _ => true,
-        });
+        tools.retain(|_, tool| !matches!(tool.backend, crate::ToolBackend::ProjectRequired));
     }
-    // Keyed by text: servers run by one program share their guidance. Sorted, so the tool list
-    // and the provider's cached prefix stay the same across restarts.
-    let mut instructions = Instructions::new();
     let mut code_only = Vec::new();
     let mut direct = Vec::new();
     for tool in tools.into_values() {
-        if let crate::ToolBackend::Mcp { session, .. } = &tool.backend {
-            if let Some(text) = session.instructions() {
-                instructions
-                    .entry(text.to_owned())
-                    .or_default()
-                    .insert(session.key().server().to_owned());
-            }
-            code_only.push(tool.schema().clone());
+        if matches!(&tool.backend, crate::ToolBackend::Mcp { .. }) {
+            code_only.push(crate::tools::code_mode::schema_for_lookup(&tool));
         } else {
             direct.push(tool.schema().clone());
         }
     }
-    let reusable = previous.filter(|previous| {
-        let (schemas, guidance) = &previous.code_inputs;
-        *schemas == code_only && *guidance == instructions
-    });
+    let reusable = previous.filter(|previous| previous.code_inputs == code_only);
     if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
         *code_mode = match reusable.and_then(|previous| {
             previous
@@ -153,7 +134,7 @@ pub(super) async fn prepare_tool_schemas(
                 .find(|schema| schema.name == "code_mode")
         }) {
             Some(schema) => schema.clone(),
-            None => crate::tools::code_mode::schema(&code_only, &instructions),
+            None => crate::tools::code_mode::schema(&code_only),
         };
     }
     let available_tool_names = direct
@@ -164,7 +145,7 @@ pub(super) async fn prepare_tool_schemas(
     Ok(PreparedTools {
         schemas: direct.into(),
         available_tool_names,
-        code_inputs: (code_only, instructions),
+        code_inputs: code_only,
     })
 }
 

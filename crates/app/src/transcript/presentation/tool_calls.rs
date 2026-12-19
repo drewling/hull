@@ -1248,9 +1248,10 @@ fn team_tool_summary(
                 count_line(items, "item", flag("has_more")),
             )
         }
-        "project.read_task_result" => (
-            "Checked task result".to_owned(),
-            field("run_state")
+        "project.read_work_outcome" => (
+            "Checked work outcome".to_owned(),
+            field("attempt")
+                .and_then(|attempt| attempt.get("state"))
                 .and_then(serde_json::Value::as_str)
                 .map(run_state_line),
         ),

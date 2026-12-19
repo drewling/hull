@@ -1,8 +1,90 @@
-use super::{ProjectId, SeatId, Store, StoreError, Timestamp, WakeId, parse_id};
+use super::{ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, WakeId, parse_id};
 pub use hull_core::{WakeFailure, WakeStopReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
+    /// Stops a reserved shell-completion wake whose worker can no longer deliver a result.
+    /// This is idempotent because cancellation and shutdown may observe the same worker.
+    pub fn stop_shell_completion_wake(&self, shell_task: &str) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            stop_shell_completion_wake(&transaction, Some(shell_task))?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Stops automatic delivery retries without closing the source task, so a later user action
+    /// can persist the retained completion and resume the same request.
+    pub fn abandon_shell_completion_wake(&self, shell_task: &str) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+                 WHERE shell_task_id=?1 AND continuation_context IS NULL
+                   AND state='pending' AND stop_reason IS NULL",
+                [shell_task],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reserves a shell wake before its command starts, keeping the source task eligible until
+    /// the terminal result is recorded. It is deliberately not due while the command runs.
+    pub fn reserve_shell_completion_wake(
+        &self,
+        project: Option<ProjectId>,
+        task: Option<TaskId>,
+        seat: SeatId,
+        source_run: RunId,
+        shell_task: &str,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,shell_task_id)
+                 VALUES(?1,?2,?3,?4,?5,'pending',?6)",
+                params![WakeId::new().to_string(), project.map(|id| id.to_string()), task.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), shell_task],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Persists one request's completed shell commands as one continuation and retires the
+    /// sibling reservations atomically.
+    pub fn create_shell_completion_wake_batch(
+        &self,
+        project: Option<ProjectId>,
+        task: Option<TaskId>,
+        seat: SeatId,
+        source_run: RunId,
+        shell_tasks: &[String],
+        continuation_context: &str,
+    ) -> Result<(), StoreError> {
+        let Some(primary) = shell_tasks.first() else {
+            return Ok(());
+        };
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            transaction.execute(
+                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
+                 VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
+                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL,stop_reason=NULL
+                 WHERE wake_intents.state='pending' AND (wake_intents.stop_reason IS NULL
+                    OR (wake_intents.stop_reason='source_interrupted' AND wake_intents.continuation_context IS NULL))",
+                params![WakeId::new().to_string(), project.map(|id| id.to_string()), task.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), continuation_context, primary],
+            )?;
+            for sibling in &shell_tasks[1..] {
+                transaction.execute(
+                    "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+                     WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
+                    [sibling],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Records a failed wake delivery while keeping the wake pending for retry.
     ///
     /// # Errors
@@ -146,9 +228,6 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             }
         };
-        let decision = wake
-            .decision
-            .ok_or(StoreError::Run(crate::RunErrorKind::WakeNotEligible))?;
         let revision = i64::try_from(wake.revision).map_err(|source| {
             StoreError::caused(
                 StoreError::Persistence(crate::PersistenceError::MalformedRecord),
@@ -160,11 +239,12 @@ impl Store {
             let changed = transaction.execute(
                 "UPDATE wake_intents SET stop_reason='source_interrupted', revision=revision+1
                  WHERE id=?1 AND project_id IS ?2 AND target_seat=?3 AND source_run_id=?4
-                   AND decision_id=?5 AND revision=?6 AND state='pending' AND stop_reason IS NULL
+                   AND (decision_id=?5 OR (decision_id IS NULL AND shell_task_id IS NOT NULL))
+                   AND revision=?6 AND state='pending' AND stop_reason IS NULL
                    AND task_id IS NULL AND EXISTS(SELECT 1 FROM runs r
                        WHERE r.id=wake_intents.source_run_id AND r.project_id IS wake_intents.project_id AND r.seat_id=wake_intents.target_seat
                          AND r.source_task_id IS NULL AND r.state IN ('interrupted','failed','cancelled'))",
-                params![wake.id.to_string(), project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), decision.to_string(), revision],
+                params![wake.id.to_string(), project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), wake.decision.map(|id| id.to_string()), revision],
             )?;
             if changed != 1 {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
@@ -173,6 +253,33 @@ impl Store {
             Ok(())
         })
     }
+}
+
+pub(crate) fn stop_shell_completion_wake(
+    transaction: &rusqlite::Transaction<'_>,
+    shell_task: Option<&str>,
+) -> Result<(), StoreError> {
+    let tasks = {
+        let mut statement = transaction.prepare(
+            "SELECT task_id FROM wake_intents WHERE shell_task_id IS NOT NULL
+             AND continuation_context IS NULL AND state='pending'
+             AND (?1 IS NULL OR shell_task_id=?1)",
+        )?;
+        statement
+            .query_map([shell_task], |row| row.get::<_, Option<String>>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    transaction.execute(
+        "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+         WHERE shell_task_id IS NOT NULL AND continuation_context IS NULL
+           AND state='pending' AND stop_reason IS NULL
+           AND (?1 IS NULL OR shell_task_id=?1)",
+        [shell_task],
+    )?;
+    for task in tasks.into_iter().flatten() {
+        crate::runs::close_ended_task(transaction, parse_id::<TaskId>(&task)?)?;
+    }
+    Ok(())
 }
 
 pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {

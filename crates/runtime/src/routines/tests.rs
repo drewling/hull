@@ -16,7 +16,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
         target: SeatId::new(),
         work: PinnedRoutineWork {
             outcome: "Review".into(),
-            done_condition: "Reviewed".into(),
+            done_condition: Some("Reviewed".into()),
             instruction: "Review the work".into(),
         },
         recurrence: Recurrence::Daily {
@@ -27,6 +27,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges,
         next_due: None,
+        report_requested: false,
     };
     definition.next_due =
         crate::routine_scheduler::next_due(&definition, at("2026-01-01T00:00:00Z"));

@@ -33,10 +33,16 @@ pub(super) struct ShellCompletion {
     pub id: String,
     /// The run that started the command.
     pub run: RunId,
+    /// The tool call that started this command. Its eventual result is attached to this call.
+    pub call: ToolCallId,
     pub command: String,
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub output_bytes: u64,
+    pub output: String,
+    pub output_truncated: bool,
+    pub output_unavailable: bool,
+    pub detail: Option<String>,
 }
 
 struct ShellTaskState {
@@ -152,6 +158,23 @@ impl ShellTaskView {
 }
 
 impl ShellTasks {
+    /// Removes a task that failed before its worker was spawned.
+    pub(super) fn discard_unstarted(&self, id: &str) {
+        let Ok(mut tasks) = self.tasks.lock() else {
+            return;
+        };
+        let Some(task) = tasks.get(id) else { return };
+        let unstarted = task.join.try_lock().is_ok()
+            && task
+                .state
+                .lock()
+                .is_ok_and(|state| state.status == "queued");
+        if unstarted {
+            task.cancellation.cancel();
+            tasks.remove(id);
+        }
+    }
+
     pub(super) async fn acquire_active_slot(
         &self,
         cancellation: &CancellationToken,
@@ -421,32 +444,12 @@ impl ShellTasks {
             .find(|task| task.run == run && task.call == call)
             .cloned()?;
         let state = task.state.lock().ok()?;
-        if state.output_failed {
-            return None;
-        }
-        let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
-        let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
-        state.output.read_exact_at(&mut tail, start).ok()?;
+        let (output, truncated) = output_tail(&state)?;
         drop(state);
-        // The page may begin inside a character; drop its continuation bytes.
-        let first = tail
-            .iter()
-            .position(|byte| byte & 0xC0 != 0x80)
-            .unwrap_or(tail.len());
-        let tail = &tail[first..];
-        // A bounded read can begin inside a line, including inside a credential. Show only
-        // complete lines rather than handing a partial token to the display redactor.
-        let tail = if start > 0 {
-            tail.iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(&[][..], |newline| &tail[newline + 1..])
-        } else {
-            tail
-        };
         Some(LiveShellOutput {
             elapsed: task.started.elapsed(),
-            output: String::from_utf8_lossy(tail).into_owned(),
-            truncated: start > 0,
+            output,
+            truncated,
         })
     }
 
@@ -545,7 +548,7 @@ impl ShellTasks {
             .filter(|task| task.owner_project == project && task.owner == owner)
             .any(|task| {
                 let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.undelivered && !state.announced
+                state.undelivered
             })
     }
 
@@ -566,39 +569,74 @@ impl ShellTasks {
         }
     }
 
-    /// Stops retrying the seat's failed claims; its next turn claims them again.
-    pub(super) fn give_up_delivery(&self, owner: SeatId) {
+    /// Stops automatic retries; a later user action may claim the retained completion again.
+    pub(super) fn give_up_delivery(&self, owner: SeatId, exhausted: &[String]) -> Vec<String> {
         let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        for task in tasks.values().filter(|task| task.owner == owner) {
+        let mut abandoned = Vec::new();
+        for (id, task) in tasks
+            .iter()
+            .filter(|(id, task)| task.owner == owner && exhausted.contains(id))
+        {
             let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.undelivered = state.wake
                 && state.run_over
                 && state.retained_since.is_some()
                 && !state.announced
                 && state.saving.is_none();
+            if state.undelivered {
+                // Automatic schedulers must not reclaim this after retries are exhausted.
+                state.announced = true;
+                abandoned.push(id.clone());
+            }
         }
+        abandoned
     }
 
-    /// Records that a run ended. A stopped run's waking commands never announce themselves.
-    pub(super) fn run_ended(&self, run: RunId, stopped: bool) {
-        let Ok(tasks) = self.tasks.lock() else { return };
-        for task in tasks.values().filter(|task| task.run == run) {
-            if let Ok(mut state) = task.state.lock() {
-                state.run_over = true;
-                state.announced |= stopped;
+    /// A real user submission may retry a retained completion once; scheduler turns may not.
+    pub(super) fn reclaim_undelivered(&self, owner: SeatId) {
+        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        for task in tasks.values().filter(|task| task.owner == owner) {
+            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.undelivered {
+                state.announced = false;
+                state.undelivered = false;
             }
         }
     }
 
+    /// Records that a run ended. A stopped run's waking commands never announce themselves.
+    pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> Vec<String> {
+        let Ok(tasks) = self.tasks.lock() else {
+            return Vec::new();
+        };
+        let mut stopped_wakes = Vec::new();
+        for (id, task) in tasks.iter().filter(|(_, task)| task.run == run) {
+            if let Ok(mut state) = task.state.lock() {
+                state.run_over = true;
+                state.announced |= stopped;
+                if stopped && state.wake {
+                    stopped_wakes.push(id.clone());
+                }
+            }
+        }
+        stopped_wakes
+    }
+
     /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears
     /// about several of them in one message.
-    pub(super) fn take_completions(&self, owner: SeatId) -> Vec<ShellCompletion> {
+    /// Claims only the retained completions owned by one retry chain when IDs are supplied.
+    pub(super) fn take_completions_for(
+        &self,
+        owner: SeatId,
+        only: Option<&[String]>,
+    ) -> Vec<ShellCompletion> {
         let Ok(tasks) = self.tasks.lock() else {
             return Vec::new();
         };
         let mut found: Vec<_> = tasks
             .iter()
             .filter(|(_, task)| task.owner == owner)
+            .filter(|(id, _)| only.is_none_or(|ids| ids.contains(id)))
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
                 if !state.wake
@@ -611,15 +649,21 @@ impl ShellTasks {
                 }
                 state.saving = Some(CancellationToken::new());
                 state.undelivered = false;
+                let (output, output_truncated, output_unavailable) = completion_output(&state);
                 Some((
                     state.retained_since,
                     ShellCompletion {
                         id: id.clone(),
                         run: task.run,
+                        call: task.call,
                         command: task.command.clone(),
                         status: state.status,
                         exit_code: state.exit_code,
                         output_bytes: state.next_offset,
+                        output,
+                        output_truncated,
+                        output_unavailable,
+                        detail: state.detail.clone(),
                     },
                 ))
             })
@@ -718,6 +762,40 @@ impl ShellTasks {
         }
         Ok(task)
     }
+}
+
+/// The last page of retained output and whether earlier output was left out. Output has
+/// already passed through the task's streaming redactor before it reaches this file.
+fn output_tail(state: &ShellTaskState) -> Option<(String, bool)> {
+    if state.output_failed {
+        return None;
+    }
+    let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
+    let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
+    state.output.read_exact_at(&mut tail, start).ok()?;
+    // The page may begin inside a character; drop its continuation bytes.
+    let first = tail
+        .iter()
+        .position(|byte| byte & 0xC0 != 0x80)
+        .unwrap_or(tail.len());
+    let tail = &tail[first..];
+    // A bounded read can begin inside a line, including inside a credential. Show only
+    // complete lines rather than handing a partial token to the display redactor.
+    let tail = if start > 0 {
+        tail.iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(&[][..], |newline| &tail[newline + 1..])
+    } else {
+        tail
+    };
+    Some((String::from_utf8_lossy(tail).into_owned(), start > 0))
+}
+
+/// The final page a wake reports: the output's tail, where errors and summaries end up.
+fn completion_output(state: &ShellTaskState) -> (String, bool, bool) {
+    output_tail(state).map_or((String::new(), false, true), |(output, truncated)| {
+        (output, truncated, false)
+    })
 }
 
 impl ShellTaskOutput {
@@ -932,6 +1010,13 @@ fn next_utf8_unit_end(bytes: &[u8], start: usize) -> usize {
 
 fn utf8_boundary_before(bytes: &[u8], target: usize) -> usize {
     let target = target.min(bytes.len());
+    // `next_utf8_unit_end` deliberately always advances: readers use it to make progress over
+    // malformed bytes. Only a final-page boundary may discard an incomplete suffix.
+    if let Err(error) = std::str::from_utf8(&bytes[..target])
+        && error.error_len().is_none()
+    {
+        return error.valid_up_to();
+    }
     let mut boundary = 0;
     while boundary < target {
         let next = next_utf8_unit_end(bytes, boundary);

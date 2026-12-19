@@ -147,7 +147,6 @@ async fn configured_tools_cannot_shadow_common_cross_project_tools() {
         "project.create_pod",
         "project.create_seat",
         "project.create_mission",
-        "project.create_slice",
     ] {
         let registration = ToolRegistration::bounded_process(
             ProjectId::new(),

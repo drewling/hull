@@ -6,8 +6,8 @@ use crate::{
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Message, MessageId, MissionId, ProjectId, Role, RunId, RunState, Scope, SeatId, SliceId,
-    TaskId, Timestamp, ToolCall, ToolOutcome, ToolSchema,
+    Message, MessageId, MissionId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId,
+    Timestamp, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
@@ -18,7 +18,7 @@ pub(crate) enum SendMessageFailure {
     UnknownProject,
     UnknownSeat,
     SelfTarget,
-    /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
+    /// The mission is not one of the recipient's project, or a revision's scope does not match.
     Scope,
     /// The revised task is not an assignment the sender made to a project seat.
     Revision,
@@ -58,7 +58,6 @@ struct SendMessageArguments {
     project_id: Option<ProjectId>,
     seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
-    slice_id: Option<SliceId>,
     revises_task_id: Option<TaskId>,
     text: String,
     #[serde(default)]
@@ -78,9 +77,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
-    /// An existing mission, or slice of it, the recipient's task belongs to.
+    /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
-    pub slice: Option<SliceId>,
     pub settles: Settle,
 }
 
@@ -97,9 +95,6 @@ pub(crate) enum Settle {
     OneWay,
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
-    /// The seat's own message, read by the turn that answers this open request of its own. Its task
-    /// takes the request's title.
-    Continue { request: TaskId, title: String },
     /// The automatic answer to these requests, whose task takes the first one's title.
     Request { tasks: Vec<TaskId>, title: String },
 }
@@ -122,13 +117,12 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission and slice are inherited and any explicit scope must match."},
+                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission is inherited and any explicit mission must match."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
-                "wait_for_reply": {"type": "boolean", "description": "Set true on your last project assignment only when waiting for replies is all that remains. Messages to Hull never wait."},
+                "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
             },
             "required": ["text"],
             "additionalProperties": false
@@ -172,7 +166,6 @@ pub(crate) async fn send_message(
                 "project_id" => "Use the exact `project_id` from list_projects.",
                 "seat_id" => "Use the exact `seat_id` from project.list_seats.",
                 "mission_id" => "Use a valid `mission_id`.",
-                "slice_id" => "Use a valid `slice_id`.",
                 _ => "Supply `text` as a string and check the send_message arguments.",
             };
             return tool_error("invalid_message", hint);
@@ -284,7 +277,6 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some(context.run.run),
             mission: arguments.mission_id,
-            slice: arguments.slice_id,
             settles: if arguments.interrupt {
                 Settle::Interrupt(
                     if arguments.no_reply && arguments.requires_work == Some(true) {
@@ -385,7 +377,7 @@ pub(crate) async fn send_message(
         ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
-            "`mission_id` and `slice_id` must name an existing mission or slice of the recipient's project, and the slice must belong to the mission; revision scope must match the original.",
+            "`mission_id` must name an existing mission of the recipient's project; revision scope must match the original.",
         ),
     }
 }
@@ -467,7 +459,6 @@ impl Runtime {
             content: (text, display_text),
             run,
             mission,
-            slice,
             settles,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
@@ -508,10 +499,10 @@ impl Runtime {
         if expected_name.is_some() && run.is_none() {
             return Err(SendMessageFailure::Failed);
         }
-        let scope = if mission.is_some() || slice.is_some() {
+        let scope = if let Some(mission) = mission {
             let project = project.ok_or(SendMessageFailure::Scope)?;
             let resolved = self
-                .store_call(move |store| store.delegation_scope(project, mission, slice))
+                .store_call(move |store| store.delegation_scope(project, mission))
                 .await?;
             Some(resolved.ok_or(SendMessageFailure::Scope)?)
         } else {
@@ -543,7 +534,7 @@ impl Runtime {
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
-        scope: Option<(MissionId, Option<SliceId>)>,
+        scope: Option<MissionId>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         // Opening a project drains its saved messages. Do that before saving this one.
@@ -570,7 +561,6 @@ impl Runtime {
                 Settle::No
                     | Settle::OneWay
                     | Settle::Revision(_)
-                    | Settle::Continue { .. }
                     | Settle::Interrupt(Answer::Owed | Answer::OneWay)
             );
         let is_notice = matches!(settles, Settle::Inform)
@@ -609,7 +599,7 @@ impl Runtime {
                 framed = framed.with_path_context(context);
             }
             let title = match &settles {
-                Settle::Request { title, .. } | Settle::Continue { title, .. } => title.clone(),
+                Settle::Request { title, .. } => title.clone(),
                 _ => hull_core::work::work_title(&message.text),
             };
             message_work(&message, framed, scope, title)?
@@ -734,15 +724,13 @@ impl Runtime {
                     | Settle::OneWay
                     | Settle::Revision(_)
                     | Settle::Inform
-                    | Settle::Interrupt(_)
-                    | Settle::Continue { .. } => Vec::new(),
+                    | Settle::Interrupt(_) => Vec::new(),
                     Settle::Request { tasks, .. } => tasks.clone(),
                 };
                 // An automatic answer continues the request its recipient was asked. A routine can
                 // deliver to Hull directly without a requesting seat.
                 let origin = match (settles_requests.first(), &settles) {
                     (Some(request), _) => store.request_origin(*request)?,
-                    (None, Settle::Continue { request, .. }) => Some(*request),
                     // The sender's own answer does not wait for it.
                     (None, _) if no_reply => None,
                     (None, _) => owed.first().map(|(task, _, _)| *task),
@@ -1177,7 +1165,6 @@ impl Runtime {
                 content: (reply_text(&requests, &answer), Some(answer)),
                 run: None,
                 mission: None,
-                slice: None,
                 settles: Settle::Request {
                     tasks: requests.iter().map(|(task, _)| *task).collect(),
                     title: hull_core::work::work_title(request),
@@ -1231,7 +1218,7 @@ impl Runtime {
 fn message_work(
     message: &PendingMessage,
     framed: Message,
-    scope: Option<(MissionId, Option<SliceId>)>,
+    mission: Option<MissionId>,
     title: String,
 ) -> Result<Option<CreateWorkInput>, RuntimeError> {
     let Some((project, task)) = message.work else {
@@ -1239,15 +1226,10 @@ fn message_work(
     };
     Ok(Some(CreateWorkInput {
         task,
-        scope: Scope::new(
-            project,
-            scope.map(|(mission, _)| mission),
-            scope.and_then(|(_, slice)| slice),
-        )
-        .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+        scope: Scope::new(project, mission, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title,
         outcome: message.text.clone(),
-        done_condition: "The message is handled and any reply it needs has been sent.".into(),
+        done_condition: None,
         owner: message.seat,
         input: vec![framed],
     }))

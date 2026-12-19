@@ -281,6 +281,7 @@ impl RoutinesView {
             .child(self.render_instruction(cx))
             .child(self.render_target_picker(target_name, cx))
             .child(self.render_editor_schedule(cx))
+            .child(self.render_report_delivery_toggle(cx))
             .when(self.editing.is_none(), |fields| {
                 let weak = cx.weak_entity();
                 let intent = self
@@ -343,6 +344,59 @@ impl RoutinesView {
                     ),
                 )
             })
+    }
+
+    fn render_report_delivery_toggle(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let weak = cx.weak_entity();
+        let intent = self
+            .editor_dialog
+            .as_ref()
+            .map(|(_, intent)| intent.clone());
+        let report_requested = self.report_requested;
+        crate::components::focus_reveal_region(
+            self.editor_scroll.clone(),
+            &self.report_requested_focus,
+            &self.report_requested_was_focused,
+        )
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .id("routine-report-delivery-label")
+                .role(gpui::Role::Label)
+                .aria_label("Deliver each report")
+                .child("Deliver each report")
+                .test_support(),
+        )
+        .child(
+            crate::components::toggle(
+                "routine-report-delivery",
+                report_requested,
+                self.mutation_busy,
+                cx,
+            )
+            .track_focus(&self.report_requested_focus)
+            .accessibility_label("Deliver each routine report")
+            .on_change(move |checked, _, window, cx| {
+                drop(weak.update(cx, |view, cx| {
+                    if view.editor_open
+                        && !view.mutation_busy
+                        && view.report_requested == report_requested
+                        && view
+                            .editor_dialog
+                            .as_ref()
+                            .zip(intent.as_ref())
+                            .is_some_and(|((_, current), rendered)| Rc::ptr_eq(current, rendered))
+                    {
+                        view.discard_failed_save(window, cx);
+                        view.report_requested = checked;
+                        cx.notify();
+                    }
+                }));
+            }),
+        )
     }
 
     fn render_target_picker(&self, target_name: &str, cx: &mut Context<Self>) -> gpui::Div {

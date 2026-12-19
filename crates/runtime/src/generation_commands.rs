@@ -279,7 +279,7 @@ impl Runtime {
         let runtime = self.clone();
         tokio::spawn(async move {
             let _turn = turn;
-            let _active_guard = active_guard;
+            let active_guard = active_guard;
             let _done = done.drop_guard();
             let _tool_activity = runtime.inner.tool_activity.finish_guard(run);
             let mut notification = FinalizationNotification {
@@ -300,7 +300,19 @@ impl Runtime {
                 Some(hull_core::RunState::Cancelled | hull_core::RunState::Interrupted)
             );
             runtime.inner.shell_tasks.finish_run(run, stopped).await;
-            runtime.inner.shell_tasks.run_ended(run, stopped);
+            let stopped_wakes = runtime.inner.shell_tasks.run_ended(run, stopped);
+            for shell_task in stopped_wakes {
+                let cleanup_task = shell_task.clone();
+                if let Err(error) = runtime
+                    .store_call(move |store| store.stop_shell_completion_wake(&cleanup_task))
+                    .await
+                {
+                    tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
+                }
+            }
+            // Completion wakes are admitted only after this run releases the seat. Dropping the
+            // guard before announcing them makes the existing scheduler notification deterministic.
+            drop(active_guard);
             runtime
                 .announce_shell_completions(
                     notification.change.project,
@@ -309,6 +321,7 @@ impl Runtime {
                 )
                 .await;
             runtime.release_file_claims(run);
+            runtime.forget_displayed_todo_revisions(run);
             notification.finalized = true;
             result
         })

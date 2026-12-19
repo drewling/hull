@@ -35,9 +35,9 @@ fn persist_routine_work(
         work.instruction.clone(),
     )])?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![task, project, title, target, scope.mission().map(|id| id.to_string()),
+        "INSERT INTO tasks(id,project_id,title,delivery_requested,owner,mission_id,slice_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![task, project, title, definition.report_requested, target, scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
             input],
     )?;

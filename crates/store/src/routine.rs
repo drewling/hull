@@ -180,6 +180,11 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let RoutineCreationAuthority::Seat { run, seat } = authority {
                 super::runs::validate_live_run_owner(&transaction, run, seat)?;
+                if input.definition.report_requested
+                    && !run_serves_requested_delivery(&transaction, run)?
+                {
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+                }
             }
             if input.definition.revision != RoutineRevision::FIRST {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
@@ -399,6 +404,30 @@ impl Store {
             Ok(())
         })
     }
+}
+
+/// A seat may request a recurring delivery only while serving a user-requested assignment.
+/// This follows task provenance rather than trusting the model to classify its own routine.
+fn run_serves_requested_delivery(
+    transaction: &Transaction<'_>,
+    run: RunId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "WITH RECURSIVE lineage(id, origin_task) AS (
+             SELECT task.id, task.origin_task
+             FROM runs JOIN tasks task ON task.id=runs.source_task_id
+             WHERE runs.id=?1
+             UNION
+             SELECT parent.id, parent.origin_task
+             FROM tasks parent JOIN lineage ON lineage.origin_task=parent.id
+         )
+         SELECT EXISTS(SELECT 1 FROM lineage JOIN tasks ON tasks.id=lineage.id
+                       WHERE tasks.delivery_requested=1)",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static str {

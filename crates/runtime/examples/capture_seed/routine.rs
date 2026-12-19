@@ -127,7 +127,7 @@ fn definition(
         target,
         work: PinnedRoutineWork {
             outcome,
-            done_condition: "The checklist is reviewed".into(),
+            done_condition: Some("The checklist is reviewed".into()),
             instruction: "Review the release checklist.".into(),
         },
         recurrence: Recurrence::Daily {
@@ -138,5 +138,6 @@ fn definition(
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges: Vec::new(),
         next_due: None,
+        report_requested: false,
     })
 }

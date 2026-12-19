@@ -46,8 +46,8 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
             large_page_edit: false,
         }),
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -108,8 +108,8 @@ async fn project_patch_accepts_paged_read_of_large_file() {
         root.path(),
         provider.clone(),
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     let seat = SeatId::new();
@@ -213,9 +213,9 @@ async fn project_edits_and_patches_chain_after_one_full_read() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -268,8 +268,8 @@ async fn two_edits_in_one_batch_follow_one_full_read() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -336,10 +336,10 @@ async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_ed
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
-            ToolRegistration::project_file_write(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
+            ToolRegistration::project_file_write(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -386,10 +386,7 @@ async fn project_patch_requires_a_prior_read_for_an_existing_file() {
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done("project.apply_patch", serde_json::json!({"patch":patch})),
-        vec![ToolRegistration::project_apply_patch(
-            project,
-            project_root.clone(),
-        )],
+        vec![ToolRegistration::project_apply_patch(project)],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "patch the file", 64)
@@ -438,8 +435,8 @@ async fn project_patch_rejects_file_changed_after_paged_read() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -510,8 +507,8 @@ async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
             root.path(),
             provider,
             vec![
-                ToolRegistration::project_file_read(project, project_root.clone()),
-                ToolRegistration::project_apply_patch(project, project_root.clone()),
+                ToolRegistration::project_file_read(project),
+                ToolRegistration::project_apply_patch(project),
             ],
         );
         create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -561,7 +558,7 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
     let runtime = test_runtime_with_tools(
         root.path(),
         provider,
-        host_tool_registrations(project, &project_root, root.path()),
+        host_tool_registrations(project, root.path()),
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "run code", 64)
@@ -632,7 +629,7 @@ async fn code_mode_can_edit_or_patch_a_file_after_reading_it() {
     let runtime = test_runtime_with_tools(
         root.path(),
         provider,
-        host_tool_registrations(project, &project_root, root.path()),
+        host_tool_registrations(project, root.path()),
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "update the file", 64)
@@ -669,7 +666,7 @@ async fn one_code_mode_script_cannot_edit_from_another_scripts_read() {
     let runtime = test_runtime_with_tools(
         root.path(),
         provider,
-        host_tool_registrations(project, &project_root, root.path()),
+        host_tool_registrations(project, root.path()),
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "update the file", 64)
@@ -687,7 +684,7 @@ async fn one_code_mode_script_cannot_edit_from_another_scripts_read() {
 async fn tool_error_for(
     tool: &str,
     arguments: serde_json::Value,
-    registration: impl Fn(ProjectId, std::path::PathBuf) -> ToolRegistration,
+    registration: impl Fn(ProjectId) -> ToolRegistration,
 ) -> (String, String, String) {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -698,7 +695,7 @@ async fn tool_error_for(
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done(tool, arguments),
-        vec![registration(project, project_root.clone())],
+        vec![registration(project)],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "use the tool", 64)
@@ -812,8 +809,8 @@ async fn a_page_edit_needs_an_offset_only_to_choose_between_matches() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;

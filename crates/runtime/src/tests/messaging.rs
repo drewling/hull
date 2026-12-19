@@ -514,7 +514,7 @@ async fn two_seat_project(
             scope: Scope::new(project, None, None).unwrap(),
             title: "Coordinate".into(),
             outcome: "Bravo answers Alpha".into(),
-            done_condition: "Alpha has the answer".into(),
+            done_condition: Some("Alpha has the answer".into()),
             owner: alpha,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -602,7 +602,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                     scope: Scope::of_project(project),
                     title: "handle once".into(),
                     outcome: "handle once".into(),
-                    done_condition: "Done".into(),
+                    done_condition: Some("Done".into()),
                     owner: seat,
                     input: vec![input.clone()],
                 },
@@ -689,7 +689,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                         scope: Scope::new(project, None, None).unwrap(),
                         title: "ping".into(),
                         outcome: "ping".into(),
-                        done_condition: "Replied".into(),
+                        done_condition: Some("Replied".into()),
                         owner: bravo,
                         input: vec![input.clone()],
                     },
@@ -844,7 +844,7 @@ async fn busy_seat_runtime_with_tools(
             scope: Scope::of_project(ids.project),
             title: "Busy".into(),
             outcome: "Keep working".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: ids.bravo,
             input: vec![Message::from_text(Role::User, "Start")],
         })
@@ -862,7 +862,7 @@ async fn begin_requester(runtime: &Runtime, project: ProjectId, seat: SeatId) ->
             scope: Scope::of_project(project),
             title: "Ask for a count".into(),
             outcome: "Find the number of beds".into(),
-            done_condition: "The count is known".into(),
+            done_condition: Some("The count is known".into()),
             owner: seat,
             input: vec![Message::from_text(Role::User, "Count the beds")],
         })
@@ -1463,7 +1463,7 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         scope: Scope::of_project(ids.project),
         title: request_text.into(),
         outcome: request_text.into(),
-        done_condition: "Replied".into(),
+        done_condition: Some("Replied".into()),
         owner: ids.bravo,
         input: vec![saved_input(
             id,
@@ -1598,7 +1598,7 @@ async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_f
             scope: Scope::of_project(ids.project),
             title: "Count the beds".into(),
             outcome: "Count the beds".into(),
-            done_condition: "Replied".into(),
+            done_condition: Some("Replied".into()),
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
@@ -1845,7 +1845,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         scope: Scope::of_project(ids.project),
         title: "Count the beds".into(),
         outcome: "Count the beds".into(),
-        done_condition: "Replied".into(),
+        done_condition: Some("Replied".into()),
         owner: ids.bravo,
         input: vec![saved_input(
             id,
@@ -1951,7 +1951,7 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
             scope: Scope::of_project(ids.project),
             title: text.into(),
             outcome: text.into(),
-            done_condition: "Replied".into(),
+            done_condition: Some("Replied".into()),
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
@@ -2092,7 +2092,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
             scope: Scope::of_project(ids.project),
             title: "Message".into(),
             outcome: text.into(),
-            done_condition: "Replied".into(),
+            done_condition: Some("Replied".into()),
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
@@ -2158,7 +2158,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
 fn delegation(
     ids: BusySeat,
     text: &'static str,
-    (mission, slice): (Option<hull_core::MissionId>, Option<hull_core::SliceId>),
+    mission: Option<hull_core::MissionId>,
 ) -> SendSeatMessageInput<'static> {
     SendSeatMessageInput {
         project: Some(ids.project),
@@ -2169,16 +2169,15 @@ fn delegation(
         content: (text.into(), None),
         run: None,
         mission,
-        slice,
         settles: Settle::No,
     }
 }
 
-/// A delegated assignment joins an existing mission through its slice, its question carries
-/// that slice, and a mission or slice that is foreign or inconsistent saves nothing.
+/// A delegated assignment joins an existing mission, its question carries that mission, and a
+/// foreign or missing mission saves nothing.
 #[tokio::test]
-async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
-    use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, SliceId};
+async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
+    use hull_core::{CreateMissionInput, MissionId};
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -2192,7 +2191,7 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
             tool_turn(
                 "ask",
                 "project.ask_user",
-                serde_json::json!({"question": "Which slice data?", "options": ["Old", "New"]}),
+                serde_json::json!({"question": "Which mission data?", "options": ["Old", "New"]}),
             ),
             text_turn("done"),
         ])),
@@ -2205,15 +2204,10 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
         .create_project(other, "Other".into(), other_root.path().to_path_buf())
         .await
         .unwrap();
-    let (mission, other_mission, slice) = (MissionId::new(), MissionId::new(), SliceId::new());
-    let (second_mission, second_slice) = (MissionId::new(), SliceId::new());
+    let (mission, other_mission) = (MissionId::new(), MissionId::new());
     runtime
         .store_call(move |store| {
-            for (project, mission) in [
-                (ids.project, mission),
-                (ids.project, second_mission),
-                (other, other_mission),
-            ] {
+            for (project, mission) in [(ids.project, mission), (other, other_mission)] {
                 store.create_mission(CreateMissionInput {
                     project,
                     mission,
@@ -2222,24 +2216,13 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
                     done_condition: None,
                 })?;
             }
-            for (mission, slice) in [(mission, slice), (second_mission, second_slice)] {
-                store.create_slice(CreateSliceInput {
-                    parent: Scope::new(ids.project, Some(mission), None).unwrap(),
-                    slice,
-                    name: "Slice".into(),
-                })?;
-            }
             Ok(())
         })
         .await
         .unwrap();
-    for rejected in [
-        (Some(other_mission), None),
-        (Some(mission), Some(second_slice)),
-        (None, Some(SliceId::new())),
-    ] {
+    for rejected in [other_mission, MissionId::new()] {
         let sent = runtime
-            .send_seat_message(delegation(ids, "scoped", rejected))
+            .send_seat_message(delegation(ids, "scoped", Some(rejected)))
             .await;
         assert_eq!(sent, Err(SendMessageFailure::Scope));
     }
@@ -2259,14 +2242,14 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
         "a rejected scope saves no message"
     );
     let (_, work) = runtime
-        .send_seat_message(delegation(ids, "scoped", (None, Some(slice))))
+        .send_seat_message(delegation(ids, "scoped", Some(mission)))
         .await
         .unwrap()
         .unwrap();
     let (_, task) = work.unwrap();
     let snapshot = runtime.work_snapshot(ids.project, task, 10).await.unwrap();
     assert_eq!(snapshot.scope.mission(), Some(mission));
-    assert_eq!(snapshot.scope.slice(), Some(slice));
+    assert_eq!(snapshot.scope.slice(), None);
     assert_eq!(snapshot.owner, ids.bravo);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while runtime
@@ -2280,7 +2263,7 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
         }
     })
     .await
-    .expect("the delivered run's usage belongs to the slice's mission");
+    .expect("the delivered run's usage belongs to its mission");
     let context = crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
     let asked = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
@@ -2295,20 +2278,18 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
         }
     })
     .await
-    .expect("the slice task's question is recorded");
+    .expect("the mission task's question is recorded");
     assert_eq!(asked.request.origin.task, Some(task));
     assert_eq!(
         asked.request.scope,
-        hull_core::DecisionScope::Project(
-            Scope::new(ids.project, Some(mission), Some(slice)).unwrap()
-        )
+        hull_core::DecisionScope::Project(Scope::new(ids.project, Some(mission), None).unwrap())
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() {
-    use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, SliceId};
+    use hull_core::{CreateMissionInput, MissionId};
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -2322,12 +2303,7 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         ids,
     )
     .await;
-    let (mission, other_mission, slice, run) = (
-        MissionId::new(),
-        MissionId::new(),
-        SliceId::new(),
-        RunId::new(),
-    );
+    let (mission, other_mission, run) = (MissionId::new(), MissionId::new(), RunId::new());
     runtime
         .store_call(move |store| {
             for mission in [mission, other_mission] {
@@ -2339,11 +2315,6 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
                     done_condition: None,
                 })?;
             }
-            store.create_slice(CreateSliceInput {
-                parent: Scope::new(ids.project, Some(mission), None).unwrap(),
-                slice,
-                name: "Slice".into(),
-            })?;
             store.begin_run(&hull_store::NewRun {
                 id: run,
                 target: hull_core::RunTarget::Host,
@@ -2362,12 +2333,12 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         input
     };
     let (_, original) = runtime
-        .send_seat_message(send((None, Some(slice)), Settle::No))
+        .send_seat_message(send(Some(mission), Settle::No))
         .await
         .unwrap()
         .unwrap();
     let original = original.unwrap().1;
-    for scope in [(None, None), (Some(mission), None), (None, Some(slice))] {
+    for scope in [None, Some(mission)] {
         let (_, work) = runtime
             .send_seat_message(send(scope, Settle::Revision(original)))
             .await
@@ -2379,15 +2350,12 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
                 .await
                 .unwrap()
                 .scope,
-            Scope::new(ids.project, Some(mission), Some(slice)).unwrap()
+            Scope::new(ids.project, Some(mission), None).unwrap()
         );
     }
     assert_eq!(
         runtime
-            .send_seat_message(send(
-                (Some(other_mission), None),
-                Settle::Revision(original)
-            ))
+            .send_seat_message(send(Some(other_mission), Settle::Revision(original)))
             .await,
         Err(SendMessageFailure::Scope)
     );
@@ -2405,7 +2373,7 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         .create_seat(other_project, other_seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
-    let mut cross_project = send((None, None), Settle::Revision(original));
+    let mut cross_project = send(None, Settle::Revision(original));
     cross_project.project = Some(other_project);
     cross_project.target = Some((other_project, other_seat));
     assert_eq!(
@@ -2709,10 +2677,7 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
             root.path(),
             provider.clone(),
             ids,
-            vec![ToolRegistration::project_file_read(
-                ids.project,
-                root.path().to_path_buf(),
-            )],
+            vec![ToolRegistration::project_file_read(ids.project)],
         )
         .await;
         let sender = if from_hull {
@@ -2807,10 +2772,7 @@ async fn withdrawn_question_is_answered_after_restart() {
             root.path(),
             provider.clone(),
             ids,
-            vec![ToolRegistration::project_file_read(
-                ids.project,
-                root.path().to_path_buf(),
-            )],
+            vec![ToolRegistration::project_file_read(ids.project)],
         )
         .await;
         let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
@@ -2934,6 +2896,11 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .create_project(ids.project, "Queue".into(), root.path().to_path_buf())
             .await
             .unwrap();
+        // The scheduler delivers a project's shell wake once its host context is open.
+        runtime
+            .register_host_project_context(root.path(), ids.project)
+            .await
+            .unwrap();
         for (seat, name) in [(ids.alpha, "Alpha"), (ids.bravo, "Bravo")] {
             runtime
                 .create_seat(ids.project, seat, name.into(), "worker".into())
@@ -3044,6 +3011,10 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .filter(|item| item.owner == Some(ids.bravo))
             .map(|item| item.title.as_str())
             .collect();
-        assert_eq!(titles, ["build it"; 2], "named after the request it serves");
+        assert_eq!(
+            titles,
+            ["build it"],
+            "the completion resumes the original request"
+        );
     }
 }

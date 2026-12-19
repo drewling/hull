@@ -96,15 +96,18 @@ struct TodoToolProvider {
     block_second_call: Option<Arc<tokio::sync::Notify>>,
 }
 
-fn todo_replace_response(
-    call_id: &str,
-    expected_revision: u64,
-    items: &[TodoItem],
-) -> ProviderStream {
+fn todo_replace_response(call_id: &str, items: &[TodoItem]) -> ProviderStream {
     let provider_call_id = hull_core::ProviderCallId::new(call_id).unwrap();
+    let items = items
+        .iter()
+        .map(|item| {
+            let mut item = serde_json::to_value(item).unwrap();
+            item.as_object_mut().unwrap().remove("id");
+            item
+        })
+        .collect::<Vec<_>>();
     let arguments = json!({
         "action": "replace",
-        "expected_revision": expected_revision,
         "items": items
     });
     let events = vec![
@@ -155,7 +158,7 @@ impl Provider for TodoToolProvider {
         if call_number == 0 {
             assert!(request.tools().iter().any(|tool| tool.name == TOOL_NAME));
             let items = self.items.clone();
-            Box::pin(async move { Ok(todo_replace_response("todo-call", 0, &items)) })
+            Box::pin(async move { Ok(todo_replace_response("todo-call", &items)) })
         } else if call_number == 1 && self.finish_after_nudge {
             let items = self
                 .items
@@ -167,7 +170,7 @@ impl Provider for TodoToolProvider {
                     item
                 })
                 .collect::<Vec<_>>();
-            Box::pin(async move { Ok(todo_replace_response("todo-finish-call", 1, &items)) })
+            Box::pin(async move { Ok(todo_replace_response("todo-finish-call", &items)) })
         } else {
             let observed_outcomes = self.observed_outcomes.clone();
             if let Some(started) = self.block_second_call.clone() {

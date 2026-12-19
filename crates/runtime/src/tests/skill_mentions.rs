@@ -62,7 +62,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
         provider.clone(),
         vec![
             ToolRegistration::skill(&home),
-            ToolRegistration::project_file_read(project, root.path()),
+            ToolRegistration::project_file_read(project),
         ],
     )
     .await;
