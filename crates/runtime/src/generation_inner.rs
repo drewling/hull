@@ -71,6 +71,7 @@ impl Runtime {
             mut fallbacks,
             context,
             transcript_history,
+            continues_work,
             mut prior_chat_history,
             default_system_message,
             cancellation,
@@ -79,8 +80,6 @@ impl Runtime {
         let run = context.run;
         let owner = context.owner;
         let task = context.task();
-        // Transcript history belongs to this run; seat chat history can belong to an unrelated task.
-        let continues_work = !transcript_history.is_empty();
         {
             let project = context.project();
             let mut final_text = String::new();

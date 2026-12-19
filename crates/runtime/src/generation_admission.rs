@@ -185,6 +185,7 @@ pub(super) async fn prepare(
         fallbacks,
         context,
         transcript_history,
+        continues_work: !fresh,
         prior_chat_history: Vec::new(),
         default_system_message,
         cancellation: active_run.cancellation.clone(),
