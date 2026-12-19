@@ -565,9 +565,14 @@ pub(crate) fn user_prompt_submit_decision(
 pub(crate) fn pre_tool_use_decision(
     result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if result.blocked().is_some() {
+    if let Some(output) = result.blocked() {
+        let reason = output.stderr.trim();
         return Ok(BeforeDispatchDecision::Veto {
-            reason: "tool use was blocked by a configured hook".to_owned(),
+            reason: if reason.is_empty() {
+                "tool use was blocked by a configured hook".to_owned()
+            } else {
+                reason.chars().take(1024).collect()
+            },
         });
     }
     let output = parse_event_output(result, HookEvent::PreToolUse)?;

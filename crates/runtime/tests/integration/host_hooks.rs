@@ -131,7 +131,13 @@ type RuntimeResult = Result<(), String>;
 async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
     for matcher in ["list_projects", "list_*", "*"] {
         let root = tempfile::tempdir().unwrap();
-        let server = fixture(root.path(), "PreToolUse", "exit 2", 2, None);
+        let server = fixture(
+            root.path(),
+            "PreToolUse",
+            "echo 'This path is blocked by policy.' >&2; exit 2",
+            2,
+            None,
+        );
         let path = root.path().join("hooks.json");
         let mut config: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -147,7 +153,16 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
                     .path_context()
                     .is_some_and(|context| context.working_directory == root.path().join("home")))
         );
-        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. }))), "{matcher}");
+        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { reason } if reason == "This path is blocked by policy."))), "{matcher}");
+        assert!(
+            !messages
+                .iter()
+                .filter(|message| message.role() == Role::HookNote)
+                .flat_map(Message::content)
+                .any(
+                    |block| matches!(block, ContentBlock::Text { text } if text.contains("failed"))
+                )
+        );
         server.join().unwrap();
     }
 }
