@@ -84,6 +84,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             "Completed".into(),
             evidence.clone(),
             None,
+            None,
         )
         .unwrap();
     let outcome = store
@@ -243,6 +244,7 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             "Completed".into(),
             Vec::new(),
             None,
+            None,
         )
     };
     let error = complete().unwrap_err();
@@ -266,6 +268,7 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             owner,
             "Repeated completion".into(),
             Vec::new(),
+            None,
             None,
         ),
         Err(hull_store::StoreError::Work(
@@ -344,6 +347,7 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
             owner,
             "Completed".into(),
             Vec::new(),
+            None,
             None,
         )
         .unwrap();

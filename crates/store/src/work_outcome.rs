@@ -35,7 +35,8 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
 }
 
 impl Store {
-    /// Declares a work-level result while completing its task.
+    /// Declares a work-level result while completing its task, with the folders its relative
+    /// paths resolve against.
     ///
     /// Runtime is
     /// responsible for verifying referenced bytes and hashes before calling this Store boundary.
@@ -49,29 +50,6 @@ impl Store {
         reason = "The declaration binds the outcome to its work revision and run identity."
     )]
     pub fn declare_work_completed(
-        &self,
-        task: TaskId,
-        run: RunId,
-        attempt: AttemptId,
-        owner: SeatId,
-        result: String,
-        evidence: Vec<ArtifactRef>,
-        audience: Option<WorkOutcomeAudience>,
-    ) -> Result<(), StoreError> {
-        self.declare_work_completed_with_context(
-            task, run, attempt, owner, result, evidence, audience, None,
-        )
-    }
-
-    /// Declares a result with its originating path context.
-    ///
-    /// # Errors
-    /// Returns an error when the declaration or persistence fails.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The declaration carries its origin and authority."
-    )]
-    pub fn declare_work_completed_with_context(
         &self,
         task: TaskId,
         run: RunId,
