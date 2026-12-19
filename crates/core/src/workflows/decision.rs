@@ -221,6 +221,12 @@ pub enum DecisionError {
 }
 
 impl DecisionRequest {
+    /// Whether the question takes a typed answer because it offers no options.
+    #[must_use]
+    pub fn is_open_question(&self) -> bool {
+        self.response_options.is_empty() && self.question_kind == DecisionQuestionKind::Choose
+    }
+
     /// Checks structural invariants that do not require Store membership lookups.
     ///
     /// # Errors
@@ -233,7 +239,7 @@ impl DecisionRequest {
         if self.question.trim().is_empty() {
             return Err(DecisionError::EmptyQuestion);
         }
-        if self.response_options.is_empty() && self.question_kind != DecisionQuestionKind::Choose {
+        if self.response_options.is_empty() && !self.is_open_question() {
             return Err(DecisionError::NoResponseOptions);
         }
         if self.question_kind == DecisionQuestionKind::ResolveBlock && self.blocked.items.is_empty()
@@ -333,8 +339,7 @@ impl DecisionAnswer {
             .iter()
             .find(|option| option.id == self.selected_option);
         if option.is_none()
-            && request.response_options.is_empty()
-            && request.question_kind == DecisionQuestionKind::Choose
+            && request.is_open_question()
             && self.selected_option == open_text_option_id(request.id)
             && matches!(&self.payload, DecisionResponsePayload::Choose { value: DecisionValue::Text(text) } if !text.trim().is_empty())
         {

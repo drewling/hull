@@ -78,7 +78,7 @@ fn triage_message(
     let data = json!({
         "project_id": request.scope.project(), "decision_id": request.id,
         "question": request.question, "options": request.response_options,
-        "open_text_option_id": request.response_options.is_empty().then(|| hull_core::workflows::decision::open_text_option_id(request.id)),
+        "open_text_option_id": request.is_open_question().then(|| hull_core::workflows::decision::open_text_option_id(request.id)),
     });
     hull_store::PendingMessage {
         id: hull_core::MessageId::new(),

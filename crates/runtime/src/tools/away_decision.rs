@@ -115,8 +115,7 @@ fn build_answer(
         .iter()
         .find(|option| option.id == input.option_id);
     if option.is_none()
-        && !(snapshot.request.response_options.is_empty()
-            && snapshot.request.question_kind == hull_core::DecisionQuestionKind::Choose
+        && !(snapshot.request.is_open_question()
             && input.option_id
                 == hull_core::workflows::decision::open_text_option_id(snapshot.request.id))
     {

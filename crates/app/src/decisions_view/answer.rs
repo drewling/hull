@@ -424,7 +424,7 @@ pub(super) fn manual_answer_payload(
     request: &hull_core::DecisionRequest,
     draft: &str,
 ) -> Option<(DecisionOptionId, DecisionResponsePayload)> {
-    if request.response_options.is_empty() {
+    if request.is_open_question() {
         return (!draft.trim().is_empty()).then(|| {
             (
                 hull_core::workflows::decision::open_text_option_id(request.id),
