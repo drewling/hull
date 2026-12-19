@@ -169,6 +169,45 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         );
         server.join().unwrap();
     }
+    // A prompt hook blocks the same way: its stderr is the reason, and no failure is noted.
+    let root = tempfile::tempdir().unwrap();
+    let server = fixture(
+        root.path(),
+        "UserPromptSubmit",
+        "echo 'Prompts wait for review.' >&2; exit 2",
+        0,
+        None,
+    );
+    let path = root.path().join("hooks.json");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    config["hooks"]["UserPromptSubmit"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("matcher");
+    std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let (result, messages) = run(root.path(), RunId::new()).await;
+    assert!(result.is_ok(), "{result:?}");
+    let texts = messages
+        .iter()
+        .flat_map(|message| message.content().iter().map(move |block| (message.role(), block)))
+        .filter_map(|(role, block)| match block {
+            ContentBlock::Text { text } => Some((role, text.as_str())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        texts.iter().any(|(role, text)| *role == Role::Assistant
+            && text.ends_with("Prompts wait for review.")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|(role, text)| *role == Role::HookNote && text.contains("failed")),
+        "{texts:?}"
+    );
+    server.join().unwrap();
 }
 
 #[tokio::test]

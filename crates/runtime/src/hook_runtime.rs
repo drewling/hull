@@ -389,11 +389,11 @@ impl Runtime {
             outcome = tool_outcome_class(&outcome.outcome),
             "hook handler finished"
         );
-        if handler.event == hooks::HookEvent::PreToolUse
-            && outcome
-                .output
-                .as_ref()
-                .is_some_and(|output| output.exit_code == Some(2))
+        // Exit 2 is how a prompt or tool hook blocks; its decision reports that, not a failure.
+        if matches!(
+            handler.event,
+            hooks::HookEvent::UserPromptSubmit | hooks::HookEvent::PreToolUse
+        ) && outcome.blocked().is_some()
         {
             return Ok((vec![invocation.note], outcome, parsed_output));
         }
