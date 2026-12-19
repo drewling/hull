@@ -2,6 +2,25 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.28 (2026-12-19) — Clearer Work
+
+### New
+
+- Ask an open Inbox question when the agent needs a fact rather than a choice. Recurring reports can be marked for Delivered when creating or editing a routine.
+
+### Improved
+
+- Agents can update individual plan steps, keep blocked or parallel work accurate, and continue the right plan without bringing old steps into a new task.
+- Agents can delegate to standing seats, follow a named request without setting up a separate slice, and inspect a task’s latest attempt alongside its saved outcome.
+- Skill discovery keeps working when a source is unavailable. GitHub skill installs need less repeated information and show the complete destination before writing.
+- Background shell commands return their result to the work that started them, without a message from the seat to itself.
+
+### Fixed
+
+- File previews and web fetches give clearer next steps when their contents cannot be read.
+- Delivered keeps requested results and accepted history while leaving internal or unsolicited work in history.
+- Tools found in a project follow the same precedence when listed and called.
+
 ## v0.1.1-beta.27 (2026-12-19) — Clearer Handoffs
 
 ### Improved
