@@ -31,10 +31,14 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
         );
     // Formatting into a String cannot fail.
     for item in prioritized.take(SAVED_PLAN_ITEM_WINDOW) {
-        let status = match item.status {
-            TodoStatus::InProgress => "active",
-            TodoStatus::Pending => "pending",
-            TodoStatus::Completed | TodoStatus::Cancelled => continue,
+        let status = if item.blocked_reason.is_some() {
+            "blocked"
+        } else {
+            match item.status {
+                TodoStatus::InProgress => "active",
+                TodoStatus::Pending => "pending",
+                TodoStatus::Completed | TodoStatus::Cancelled => continue,
+            }
         };
         if let Some(reason) = item.blocked_reason.as_deref() {
             let _format_result = writeln!(

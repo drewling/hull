@@ -151,6 +151,21 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
 }
 
 #[tokio::test]
+async fn blocked_plan_is_not_described_as_active_work() {
+    let (_root, runtime, _project, _seat, _task, provider, _active, _pending) =
+        run_plan_fixture(false, Some("Waiting for access".into())).await;
+    let messages = provider.observed_messages.lock().unwrap();
+    assert!(
+        messages
+            .iter()
+            .flatten()
+            .flat_map(|(_, blocks)| blocks)
+            .any(|text| { text.contains("blocked [id=") && text.contains("Waiting for access") })
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn restarting_a_runtime_with_an_open_todo_plan_does_not_repeat_a_wake() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
