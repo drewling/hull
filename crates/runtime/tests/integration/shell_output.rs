@@ -919,6 +919,65 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
 }
 
 #[tokio::test]
+async fn source_read_retires_a_durable_shell_wake_before_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
+            0 => tool_turn("start", "shell", json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
+            1 => tool_turn("wait", "shell", json!({"project_id":project,"action":"run","command":"sleep 1"})),
+            2 => {
+                let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
+                tool_turn("read", "shell", json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
+            }
+            _ => text_turn("consumed"),
+        }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    submit_project_shell_run(&runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 4);
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let (context, stopped): (Option<String>, Option<String>) = database
+        .query_row(
+            "SELECT continuation_context,stop_reason FROM wake_intents WHERE source_run_id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
+    assert!(
+        stopped.is_some(),
+        "source read must durably retire its wake"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
+    let reopened = scripted_runtime(root.path(), project, reopened_provider.clone()).await;
+    assert!(
+        reopened
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(reopened_provider.request_count(), 0);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn stopping_a_waking_command_cancels_its_wake() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
