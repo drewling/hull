@@ -23,7 +23,6 @@ fn file_read_provider() -> ScriptedProvider {
 async fn file_read_runtime(
     scratch: &std::path::Path,
     project: ProjectId,
-    root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
     route: &RouteId,
 ) -> Runtime {
@@ -77,7 +76,7 @@ async fn async_runtime_startup_pins_saved_project_roots() {
     let owner = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("async-root");
-    let first = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let first = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&first, project, task, owner, root.clone()).await;
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
@@ -183,7 +182,7 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
         text_turn("done"),
     ]));
     let route = RouteId::from("imported-root");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     runtime
         .import_project_folder(root.clone())
         .await
@@ -217,7 +216,7 @@ async fn missing_project_file_read_names_the_path_and_reason() {
     let provider = Arc::new(file_read_provider());
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let route = RouteId::from("missing-read");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
     generate_project_read(&runtime, project, seat, task, route)
         .await
@@ -256,7 +255,7 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("root-identity");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
     let generation = generate_project_read(&runtime, project, seat, task, route);
     let replace_root = async {
