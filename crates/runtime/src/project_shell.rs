@@ -624,7 +624,7 @@ impl Runtime {
                 })
                 .await;
             match saved {
-                Ok(()) => {
+                Ok(true) => {
                     saved_any = true;
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, true);
@@ -634,6 +634,13 @@ impl Runtime {
                         decision: None,
                     }));
                     self.inner.routine_scheduler_changed.notify_one();
+                }
+                Ok(false) => {
+                    // The reservation was stopped before this worker reached the store. It did
+                    // not create a continuation, so settle the claim without starting dispatch.
+                    for task_id in &task_ids {
+                        self.inner.shell_tasks.finish_delivery(task_id, false);
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error, ?task_ids, "shell completion wake could not be stored");

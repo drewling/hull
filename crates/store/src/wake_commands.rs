@@ -45,9 +45,9 @@ impl Store {
         source_run: RunId,
         shell_tasks: &[String],
         continuation_context: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         if shell_tasks.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -64,7 +64,7 @@ impl Store {
             }
             if active_tasks.is_empty() {
                 transaction.commit()?;
-                return Ok(());
+                return Ok(false);
             }
             let mut continuation: serde_json::Value = serde_json::from_str(continuation_context)?;
             if let Some(results) = continuation
@@ -115,7 +115,7 @@ impl Store {
                     )?;
                 }
                 transaction.commit()?;
-                return Ok(());
+                return Ok(true);
             }
             let primary = active_tasks[0];
             transaction.execute(
@@ -133,7 +133,7 @@ impl Store {
                 )?;
             }
             transaction.commit()?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -478,7 +478,7 @@ mod tests {
             .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, "b")
             .unwrap();
         store.stop_shell_completion_wake("b").unwrap();
-        store
+        let retained = store
             .create_shell_completion_wake_batch(
                 None,
                 None,
@@ -488,6 +488,10 @@ mod tests {
                 &shell_context("b"),
             )
             .unwrap();
+        assert!(
+            !retained,
+            "a stopped reservation cannot create a continuation"
+        );
         let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite")).unwrap();
         let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
         assert!(context.contains("\"a\""));
