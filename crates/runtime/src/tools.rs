@@ -771,16 +771,16 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
-            if !context
+            let Some(environment) = context
                 .runtime
                 .inner
                 .shell_environment
                 .wait_for_capture(&cancellation)
                 .await
-            {
-                return Ok(ToolOutcome::Cancelled);
-            }
-            let Some(environment) = context.runtime.inner.shell_environment.current() else {
+            else {
+                if cancellation.is_cancelled() {
+                    return Ok(ToolOutcome::Cancelled);
+                }
                 return Ok(tool_error(
                     "shell_environment_unavailable",
                     "Login shell environment is unavailable; command was not started.",

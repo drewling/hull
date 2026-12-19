@@ -53,22 +53,22 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
-                if !self
+                let Some(environment) = self
                     .inner
                     .shell_environment
                     .wait_for_capture(&cancellation)
                     .await
-                {
-                    return ToolOutcome::Cancelled;
-                }
-                let Some(environment) = self.inner.shell_environment.current() else {
+                else {
+                    if cancellation.is_cancelled() {
+                        return ToolOutcome::Cancelled;
+                    }
                     return ToolOutcome::Error {
                         code: "shell_environment_unavailable".into(),
                         message: "Login shell environment is unavailable; command was not started."
                             .into(),
                     };
                 };
-                let mut environment = environment.values.clone();
+                let mut environment = environment.values;
                 let secrets = match project.filter(|project| context.project() == Some(*project)) {
                     Some(project) => {
                         match self

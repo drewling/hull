@@ -317,44 +317,26 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    /// The login shell's variables, which a Terminal starts with like an agent's shell does.
-    pub(crate) fn terminal_environment(
+    /// Waits for the bounded login-shell capture before a user-requested Terminal launch, and
+    /// returns the login shell's variables, which a Terminal starts with like an agent's shell does.
+    pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        self.shell_capture.start(&self.executor, &self.runtime);
-        self.captured_terminal_environment()
-    }
-
-    fn captured_terminal_environment(
-        &self,
-    ) -> Result<std::collections::HashMap<String, String>, String> {
-        let environment = self.shell_capture.state.current().ok_or(
-            "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
-        )?;
+        let state = &self.shell_capture.state;
+        if !state.capture_pending() && state.current().is_none() {
+            self.shell_capture.start(&self.executor, &self.runtime);
+        }
+        let environment = state
+            .wait_for_capture(&tokio_util::sync::CancellationToken::new())
+            .await
+            .ok_or(
+                "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
+            )?;
         Ok(environment
             .values()
             .iter()
             .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
             .collect())
-    }
-
-    /// Waits for the bounded login-shell capture before a user-requested Terminal launch.
-    pub(crate) async fn terminal_environment_after_capture(
-        &self,
-    ) -> Result<std::collections::HashMap<String, String>, String> {
-        if !self.shell_capture.state.capture_pending()
-            && let Ok(environment) = self.captured_terminal_environment()
-        {
-            return Ok(environment);
-        }
-        if !self.shell_capture.state.capture_pending() {
-            self.shell_capture.start(&self.executor, &self.runtime);
-        }
-        self.shell_capture
-            .state
-            .wait_for_capture(&tokio_util::sync::CancellationToken::new())
-            .await;
-        self.captured_terminal_environment()
     }
 
     /// Retries the login-shell capture after the user repaired the shell configuration.

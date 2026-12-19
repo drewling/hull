@@ -355,21 +355,18 @@ impl Runtime {
         // Every run initiator reaches this shared path. Startup does not wait for login-shell
         // capture, but hook commands must not use a guessed environment or skip a configured
         // veto while the bounded capture is still in progress.
-        if !self
+        let Some(environment) = self
             .inner
             .shell_environment
             .wait_for_capture(&cancellation)
             .await
-        {
-            return Err(RuntimeError::Provider(ProviderError::Cancelled));
-        }
-        let environment = self
-            .inner
-            .shell_environment
-            .current()
-            .ok_or(RuntimeError::LoginShellEnvironment("not configured"))?
-            .values
-            .clone();
+        else {
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::Provider(ProviderError::Cancelled));
+            }
+            return Err(RuntimeError::LoginShellEnvironment("not configured"));
+        };
+        let environment = environment.values;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
         self.persist_transcript(context.run, attempt, invocation.note.clone())
             .await?;

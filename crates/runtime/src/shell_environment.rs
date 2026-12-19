@@ -119,28 +119,31 @@ impl ShellEnvironmentState {
     /// Whether a login-shell capture is currently in progress.
     #[must_use]
     pub fn capture_pending(&self) -> bool {
-        let complete = self.0.capture_complete.subscribe();
-        !*complete.borrow()
+        !*self.0.capture_complete.borrow()
     }
 
-    /// Waits for an in-progress login-shell capture without creating one.
+    /// Waits for an in-progress login-shell capture without creating one, then returns the
+    /// captured environment.
     ///
-    /// Returns false when the caller is cancelled before capture is ready.
-    pub async fn wait_for_capture(&self, cancellation: &CancellationToken) -> bool {
+    /// Returns `None` when no environment is available or the caller is cancelled first.
+    pub async fn wait_for_capture(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Option<ShellEnvironment> {
         let mut complete = self.0.capture_complete.subscribe();
         loop {
             if cancellation.is_cancelled() {
-                return false;
+                return None;
             }
             if *complete.borrow_and_update() {
-                return true;
+                return self.current();
             }
             tokio::select! {
                 biased;
-                () = cancellation.cancelled() => return false,
+                () = cancellation.cancelled() => return None,
                 changed = complete.changed() => {
                     if changed.is_err() {
-                        return true;
+                        return self.current();
                     }
                 }
             }
