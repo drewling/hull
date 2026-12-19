@@ -267,6 +267,7 @@ pub fn init(cx: &mut App) {
     dialog::init(cx);
     focus_trap::init(cx);
     popover::init(cx);
+    hover_card::init(cx);
     sheet::init(cx);
     combobox::init(cx);
     color_picker::init(cx);

@@ -104,55 +104,6 @@ impl Composer {
             .into_any_element()
     }
 
-    fn context_hover_changed(&mut self, popup: bool, hovered: bool, cx: &mut Context<Self>) {
-        if popup {
-            self.context_popup_hover = hovered;
-        } else {
-            self.context_hover = hovered;
-        }
-        if hovered {
-            self.context_close = None;
-            self.context_suppressed = false;
-            self.context_open = true;
-        } else {
-            self.context_close = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(150))
-                    .await;
-                // The composer can disappear before the pointer leaves the popup.
-                this.update(cx, |this, cx| {
-                    if !this.context_hover && !this.context_popup_hover {
-                        this.context_open = false;
-                        cx.notify();
-                    }
-                })
-                .ok();
-            }));
-        }
-        cx.notify();
-    }
-
-    pub(super) fn dismiss_context_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_suppressed = true;
-        self.context_open = false;
-        self.context_popup_hover = false;
-        if self.focus.context_usage.is_focused(window) && self.context_blur.is_none() {
-            let weak = cx.weak_entity();
-            self.context_blur =
-                Some(
-                    window.on_focus_out(&self.focus.context_usage, cx, move |_, _, cx| {
-                        // The composer may close before focus leaves.
-                        weak.update(cx, |this, cx| {
-                            this.context_suppressed = false;
-                            cx.notify();
-                        })
-                        .ok();
-                    }),
-                );
-        }
-        cx.notify();
-    }
-
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let presentation = super::status::context_usage_presentation(
             self.status.context_usage?,
@@ -209,48 +160,35 @@ impl Composer {
             .into_any_element();
         let trigger = div()
             .debug_selector(|| "context-usage-trigger".to_owned())
-            .id(format!("{id}.hover"))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.context_hover_changed(false, *hovered, cx)
-            }))
             .child(Self::focusable_control(
                 crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
                 &listener,
             ));
-        let open = !self.context_suppressed
-            && (self.context_open || self.focus.context_usage.is_focused(window));
-        let mut popup = gpui_kit::base::Popup::new(format!("{id}.popup"), trigger)
+        let max_width = window.bounds().size.width.min(px(296.)) - px(16.);
+        let heading = match presentation.percent {
+            Some(percent) => format!("Context usage · {percent}%"),
+            None => "Context usage".to_owned(),
+        };
+        let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
             .anchor(gpui::Anchor::BottomRight)
-            .key_context("Popover")
-            .on_action(
-                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                    this.dismiss_context_popup(window, cx);
-                    cx.stop_propagation();
-                }),
-            );
-        if open {
-            popup = popup.content(
+            .open_delay(std::time::Duration::ZERO)
+            .close_delay(std::time::Duration::from_millis(150))
+            .open_on_focus(&self.focus.context_usage)
+            .trigger(trigger)
+            .content(move |_, _, cx| {
+                let theme = cx.hull_theme();
                 div()
                     .debug_selector(|| "context-usage-details".to_owned())
                     .id(format!("{id}.details"))
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        this.context_hover_changed(true, *hovered, cx)
-                    }))
                     .menu_surface_style(cx)
                     .p(px(spacing::COMPACT))
-                    .max_w(window.bounds().size.width.min(px(296.)) - px(16.))
+                    .max_w(max_width)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text)
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
-                        match presentation.percent {
-                            Some(percent) => format!("Context usage · {percent}%"),
-                            None => "Context usage".to_owned(),
-                        },
-                    ))
-                    .child(detail),
-            );
-        }
-        Some(popup.into_any_element())
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
+                    .child(detail)
+            });
+        Some(card.into_any_element())
     }
 
     pub(super) fn toolbar(

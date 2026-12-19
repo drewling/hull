@@ -1,14 +1,20 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, ElementId, InteractiveElement as _, IntoElement,
-    MouseDownEvent, ParentElement as _, Pixels, Render, RenderOnce, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Task, Window, div,
-    prelude::FluentBuilder as _,
+    Anchor, AnyElement, App, Bounds, Context, ElementId, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyBinding, MouseDownEvent, ParentElement as _, Pixels, Render, RenderOnce,
+    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _,
 };
 use std::time::Duration;
 
-use crate::{Popup, StyledExt as _};
+use crate::{Popup, StyledExt as _, actions::Cancel};
+
+const CONTEXT: &str = "HoverCard";
+
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", Cancel, Some(CONTEXT))]);
+}
 
 type ContentBuilder = Box<
     dyn FnOnce(
@@ -32,6 +38,7 @@ pub struct HoverCard {
     open_delay: Duration,
     close_delay: Duration,
     on_open_change: Option<OpenChangeHandler>,
+    focus: Option<FocusHandle>,
 }
 
 impl HoverCard {
@@ -46,6 +53,7 @@ impl HoverCard {
             open_delay: Duration::from_secs_f64(0.6),
             close_delay: Duration::from_secs_f64(0.3),
             on_open_change: None,
+            focus: None,
         }
     }
 
@@ -82,6 +90,13 @@ impl HoverCard {
         self
     }
 
+    /// Also opens the card when `focus`, the trigger's focus handle, gains
+    /// keyboard focus, and closes it when focus leaves. Escape closes it.
+    pub fn open_on_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     pub fn on_open_change(
         mut self,
         callback: impl Fn(&bool, &mut Window, &mut App) + 'static,
@@ -113,6 +128,8 @@ pub struct HoverCardState {
     /// Where the trigger is, as last placed, so a press on it is left to the
     /// trigger's own toggle rather than taken as a press outside the card.
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The focus handle that opens the card, with its focus in and out listeners.
+    focus: Option<(FocusHandle, [Subscription; 2])>,
 }
 
 impl HoverCardState {
@@ -128,6 +145,7 @@ impl HoverCardState {
             is_hovering_trigger: false,
             is_hovering_content: false,
             trigger_bounds: Rc::default(),
+            focus: None,
         }
     }
 
@@ -201,6 +219,27 @@ impl HoverCardState {
         }
     }
 
+    fn watch_focus(&mut self, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|(watched, _)| *watched == focus)
+        {
+            return;
+        }
+        let focus_in = cx.on_focus_in(&focus, window, |state, window, cx| {
+            state.cancel_tasks();
+            state.set_open(true, window, cx);
+        });
+        let focus_out = cx.on_focus_out(&focus, window, |state, _, window, cx| {
+            if !state.is_hovering_trigger && !state.is_hovering_content {
+                state.cancel_tasks();
+                state.set_open(false, window, cx);
+            }
+        });
+        self.focus = Some((focus, [focus_in, focus_out]));
+    }
+
     fn on_trigger_hover(&mut self, hovering: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_hovering_trigger = hovering;
         if hovering {
@@ -231,8 +270,11 @@ impl RenderOnce for HoverCard {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
             HoverCardState::new(self.open_delay, self.close_delay)
         });
-        state.update(cx, |state, _| {
-            state.sync(self.open_delay, self.close_delay, self.on_open_change)
+        state.update(cx, |state, cx| {
+            state.sync(self.open_delay, self.close_delay, self.on_open_change);
+            if let Some(focus) = self.focus {
+                state.watch_focus(focus, window, cx);
+            }
         });
         let open = state.read(cx).is_open();
 
@@ -256,6 +298,16 @@ impl RenderOnce for HoverCard {
         )
         .refine_style(&self.style)
         .anchor(self.anchor)
+        .when(open, |popup| {
+            popup.key_context(CONTEXT).on_action(window.listener_for(
+                &state,
+                |state, _: &Cancel, window, cx| {
+                    state.cancel_tasks();
+                    state.set_open(false, window, cx);
+                    cx.stop_propagation();
+                },
+            ))
+        })
         .when(self.tap_to_open, |popup| {
             let trigger_bounds = state.read(cx).trigger_bounds.clone();
             popup.on_position(move |_, bounds| trigger_bounds.set(bounds))

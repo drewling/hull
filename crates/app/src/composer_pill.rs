@@ -243,12 +243,6 @@ pub(crate) struct Composer {
     /// The messages currently owed to the user: toasts, never rows inside the pill.
     message_toasts: [Option<status::ComposerMessage>; 2],
     toast_window: Option<gpui::AnyWindowHandle>,
-    context_hover: bool,
-    context_popup_hover: bool,
-    context_open: bool,
-    context_suppressed: bool,
-    context_close: Option<gpui::Task<()>>,
-    context_blur: Option<gpui::Subscription>,
     pub(crate) focus: ComposerPillFocusHandles,
 }
 
@@ -319,12 +313,6 @@ impl Composer {
             dictation,
             message_toasts: [None, None],
             toast_window: None,
-            context_hover: false,
-            context_popup_hover: false,
-            context_open: false,
-            context_suppressed: false,
-            context_close: None,
-            context_blur: None,
             focus,
         }
     }

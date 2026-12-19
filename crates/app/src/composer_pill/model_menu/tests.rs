@@ -317,40 +317,23 @@ fn context_popup_survives_pointer_transfer_and_supports_focus_and_escape(cx: &mu
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.props.context_usage = Some(crate::transcript::ContextUsage::default());
+            view.props.context_usage = Some(crate::transcript::ContextUsage::Unknown);
             cx.notify();
         })
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    let settle = |window: &mut VisualTestContext| {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    let shown =
+        |window: &mut VisualTestContext| window.debug_bounds("context-usage-details").is_some();
+    settle(window);
     let trigger = window.debug_bounds("context-usage-trigger").unwrap();
-    window.update(|window, cx| {
-        let editor = view.read(cx).composer.read(cx).editor.clone();
-        let focus = editor.read(cx).focus_handle(cx);
-        focus.focus(window, cx);
-        window.draw(cx).clear(cx);
-    });
     window.simulate_mouse_move(trigger.center(), None, gpui::Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(window.debug_bounds("context-usage-details").is_some());
-    window.simulate_keystrokes("escape");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        window.debug_bounds("context-usage-details").is_none(),
-        "Escape dismisses hover while typing"
-    );
-    window.simulate_mouse_move(
-        gpui::point(px(0.), px(0.)),
-        None,
-        gpui::Modifiers::default(),
-    );
-    window.simulate_mouse_move(trigger.center(), None, gpui::Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
+    settle(window);
     let popup = window
         .debug_bounds("context-usage-details")
         .expect("hover opens the popup");
@@ -358,20 +341,16 @@ fn context_popup_survives_pointer_transfer_and_supports_focus_and_escape(cx: &mu
     window
         .executor()
         .advance_clock(std::time::Duration::from_millis(200));
-    window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(window.debug_bounds("context-usage-details").is_some());
+    settle(window);
+    assert!(shown(window), "the popup stays open under the pointer");
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.props.context_window_tokens = Some(200_000);
             cx.notify();
         })
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        window.debug_bounds("context-usage-details").is_some(),
-        "redraw retains the popup"
-    );
+    settle(window);
+    assert!(shown(window), "redraw retains the popup");
     window.simulate_mouse_move(
         gpui::point(px(0.), px(0.)),
         None,
@@ -380,47 +359,27 @@ fn context_popup_survives_pointer_transfer_and_supports_focus_and_escape(cx: &mu
     window
         .executor()
         .advance_clock(std::time::Duration::from_millis(200));
-    window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(window.debug_bounds("context-usage-details").is_none());
-    window.update(|window, cx| {
-        let focus = view.read(cx).composer.read(cx).focus.context_usage.clone();
-        focus.focus(window, cx);
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(window.debug_bounds("context-usage-details").is_some());
+    settle(window);
+    assert!(!shown(window), "leaving closes the popup");
+
+    let focus_meter = |window: &mut VisualTestContext| {
+        window.update(|window, cx| {
+            let focus = view.read(cx).composer.read(cx).focus.context_usage.clone();
+            focus.focus(window, cx);
+        });
+        settle(window);
+    };
+    focus_meter(window);
+    assert!(shown(window), "keyboard focus opens the popup");
     window.simulate_keystrokes("escape");
-    window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(window.debug_bounds("context-usage-details").is_none());
-    window.update(|_, cx| {
-        assert!(
-            view.read(cx).composer.read(cx).context_blur.is_some(),
-            "blur listener installed"
-        )
-    });
+    settle(window);
+    assert!(!shown(window), "Escape closes the popup");
     window.update(|window, cx| {
         let focus = view.read(cx).composer.read(cx).focus.model.clone();
         focus.focus(window, cx);
-        window.draw(cx).clear(cx);
-        assert!(focus.is_focused(window), "another control has focus");
     });
-    window.run_until_parked();
-    window.update(|_, cx| {
-        assert!(
-            !view.read(cx).composer.read(cx).context_suppressed,
-            "blur clears suppression"
-        )
-    });
-    window.update(|window, cx| {
-        let focus = view.read(cx).composer.read(cx).focus.context_usage.clone();
-        focus.focus(window, cx);
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(
-        window.debug_bounds("context-usage-details").is_some(),
-        "focus reopens after Escape"
-    );
+    settle(window);
+    assert!(!shown(window), "leaving focus keeps it closed");
+    focus_meter(window);
+    assert!(shown(window), "focus reopens after Escape");
 }

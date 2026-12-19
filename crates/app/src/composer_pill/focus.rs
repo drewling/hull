@@ -191,14 +191,6 @@ impl Composer {
         let forward_menu = model_menu.clone();
         let reverse_menu = model_menu.clone();
         composer
-            .capture_action(
-                cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
-                    if this.context_open && !this.context_suppressed {
-                        this.dismiss_context_popup(window, cx);
-                        cx.stop_propagation();
-                    }
-                }),
-            )
             .capture_action(move |_: &IndentInline, window, cx| {
                 window.prevent_default();
                 if !dismiss_focused_model_menu(&forward_menu, window, cx) {
