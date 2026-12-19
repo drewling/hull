@@ -45,7 +45,6 @@ mod routine;
 mod runs;
 mod seat_context;
 mod seat_model;
-mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
 mod team_composition;
@@ -64,7 +63,7 @@ mod work_snapshot;
 mod work_validation;
 pub use decision::{
     AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
-    DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
+    DecisionReadScope, DecisionRecord,
 };
 pub use generation_admission::GenerateAdmissionOptions;
 pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
@@ -514,7 +513,6 @@ pub enum SeatInputKind {
     Identity,
     FirstBrief,
     ModelRoute,
-    TurnLimit,
 }
 
 impl SeatInputKind {
@@ -527,7 +525,6 @@ impl SeatInputKind {
             Self::Identity => "seat icon or role instructions are invalid",
             Self::FirstBrief => "seat first-task brief must be non-empty and at most 1 MiB",
             Self::ModelRoute => "seat model route identifier is invalid",
-            Self::TurnLimit => "seat turn limit must be greater than zero",
         }
     }
 }
@@ -610,6 +607,7 @@ struct StoreInner {
     cursor_key_file: Option<cursor_signing::CursorKeyFile>,
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
+    removed_turn_limit: bool,
     _coordinator_lock: File,
 }
 

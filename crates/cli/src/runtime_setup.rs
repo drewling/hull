@@ -50,6 +50,11 @@ pub async fn open_command_runtime(
     if let Some(backup) = runtime.data_reset().await? {
         eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
     }
+    if runtime.removed_turn_limit().await? {
+        eprintln!(
+            "Hull seat turn limits have been removed; previously limited work can now continue until it finishes or you stop it."
+        );
+    }
     let project = command_project(&runtime, data_dir, saved, command, folder).await?;
     if ProjectUse::of(command) == ProjectUse::Read {
         return Ok((runtime, project));

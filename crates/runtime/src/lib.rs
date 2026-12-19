@@ -26,7 +26,6 @@ pub mod host_config;
 mod hull_instructions;
 pub use hull_instructions::HullInstructions;
 mod file_claims;
-mod loop_stop;
 mod manual_compaction;
 mod message_helpers;
 mod portable_instruction_update;
@@ -231,8 +230,8 @@ use active_run::{ActiveRun, ActiveRunGuard};
 use hull_core::Scope;
 use hull_core::{
     Actor, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId, ProjectId, Role,
-    RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, WakeId,
+    RunContext, RunId, RunState, SeatId, TaskId, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, WakeId,
 };
 use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,

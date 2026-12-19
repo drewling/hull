@@ -165,6 +165,8 @@ pub struct OpenHostRuntime {
     pub route_settings: HostProviderRouteSettings,
     /// File name an older database was moved to when Hull started with empty data.
     pub data_reset: Option<String>,
+    /// Whether seats had a turn limit before limits were removed.
+    pub removed_turn_limit: bool,
 }
 
 /// Safe failure categories for opening the app-compatible Store and provider Runtime.
