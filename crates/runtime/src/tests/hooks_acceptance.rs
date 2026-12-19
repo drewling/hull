@@ -37,7 +37,7 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
         &user_data,
         provider,
         vec![
-            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_file_write(project),
             ToolRegistration::project_shell(project),
         ],
     )
@@ -463,10 +463,7 @@ async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
         &source_root,
         &user_data,
         provider,
-        vec![ToolRegistration::project_file_write(
-            source,
-            source_root.clone(),
-        )],
+        vec![ToolRegistration::project_file_write(source)],
     )
     .await;
     runtime
@@ -542,8 +539,8 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
         &user_data,
         provider,
         vec![
-            ToolRegistration::project_file_write(source, source_root.clone()),
-            ToolRegistration::project_file_write(target, target_root.clone()),
+            ToolRegistration::project_file_write(source),
+            ToolRegistration::project_file_write(target),
         ],
     )
     .await;
@@ -774,10 +771,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         &project_root,
         &user_data_dir,
         provider.clone(),
-        vec![ToolRegistration::project_file_write(
-            project,
-            project_root.clone(),
-        )],
+        vec![ToolRegistration::project_file_write(project)],
     )
     .await;
     let seat = SeatId::new();

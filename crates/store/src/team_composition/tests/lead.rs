@@ -724,7 +724,7 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
         owner: recipient,
         title: "Review".into(),
         outcome: "Reviewed".into(),
-        done_condition: "Review complete".into(),
+        done_condition: Some("Review complete".into()),
         input: vec![input],
     };
     store
@@ -832,7 +832,7 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
         scope: Scope::new(f.target, Some(f.mission), Some(slice)).unwrap(),
         title: "Proof".into(),
         outcome: "Verified".into(),
-        done_condition: "Saved".into(),
+        done_condition: Some("Saved".into()),
         owner: f.worker,
         input: vec![hull_core::Message::from_text(
             hull_core::Role::User,

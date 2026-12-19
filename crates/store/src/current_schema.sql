@@ -145,6 +145,7 @@ CREATE TABLE routines(
     routine_id TEXT NOT NULL UNIQUE,
     revision INTEGER NOT NULL CHECK(revision > 0),
     definition_json TEXT NOT NULL,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
     deleted_at TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY(project_id,routine_id)
@@ -187,7 +188,9 @@ CREATE TABLE seats(
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
-    todo_items_json TEXT NOT NULL DEFAULT '[]'
+    todo_items_json TEXT NOT NULL DEFAULT '[]',
+    todo_source_task_id TEXT REFERENCES tasks(id),
+    todo_source_run_id TEXT REFERENCES runs(id)
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE chat_resets(
@@ -218,6 +221,7 @@ CREATE TABLE tasks(
     project_id TEXT NOT NULL REFERENCES projects(id),
     title TEXT NOT NULL,
     accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
     owner TEXT,
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,
@@ -258,7 +262,6 @@ CREATE TABLE tasks(
     cancellation_declared_at TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
-    CHECK((outcome IS NULL)=(done_condition IS NULL)),
     CHECK(json_valid(evidence_json)),
     CHECK(outcome IS NULL OR input_json IS NOT NULL),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
@@ -339,7 +342,10 @@ CREATE TABLE wake_intents(
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
     stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
     continuation_context TEXT,
-    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL))
+    -- A shell completion is tied to its source command rather than a decision. The unique
+    -- command id makes persisting a completion idempotent after a transient store failure.
+    shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
 );
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);

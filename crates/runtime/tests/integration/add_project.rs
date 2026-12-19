@@ -133,7 +133,7 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
                 scope: Scope::of_project(project),
                 title: "Fresh delegation".into(),
                 outcome: "Done".into(),
-                done_condition: "Answer".into(),
+                done_condition: Some("Answer".into()),
                 owner: seat,
                 input: vec![message.clone()],
             })

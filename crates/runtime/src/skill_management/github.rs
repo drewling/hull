@@ -187,7 +187,27 @@ impl Runtime {
                 candidates: Vec::new(),
             });
         }
-        Ok(discovery::github::scan_repository(repository).await)
+        let scan = discovery::github::scan_repository(repository).await;
+        if let Ok(mut discovered) = self.inner.discovered_github_skills.write() {
+            discovered.extend(
+                scan.candidates
+                    .iter()
+                    .cloned()
+                    .map(|candidate| (candidate.identity(), candidate)),
+            );
+        }
+        Ok(scan)
+    }
+
+    pub(crate) fn discovered_github_skill_candidate(
+        &self,
+        identity: &GitHubSkillCandidateIdentity,
+    ) -> Option<GitHubSkillCandidate> {
+        self.inner
+            .discovered_github_skills
+            .read()
+            .ok()
+            .and_then(|candidates| candidates.get(identity).cloned())
     }
 }
 

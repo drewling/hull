@@ -21,7 +21,7 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
             scope: hull_core::Scope::new(project, None, None).unwrap(),
             title: "Work".to_owned(),
             outcome: "Complete the work".to_owned(),
-            done_condition: "The work is no longer needed".to_owned(),
+            done_condition: Some("The work is no longer needed".to_owned()),
             owner,
             input: crate::work_input(),
         })

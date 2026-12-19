@@ -17,7 +17,7 @@ async fn completed_task(garden: &Garden) -> TaskId {
             scope: Scope::of_project(garden.project),
             title: "Already completed".into(),
             outcome: "Complete the earlier work".into(),
-            done_condition: "Work completed".into(),
+            done_condition: Some("Work completed".into()),
             owner: garden.lead,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,

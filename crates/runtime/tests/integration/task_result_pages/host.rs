@@ -13,18 +13,18 @@ async fn host_and_project_reject_each_others_task_result_cursors() {
     let host_saved = host_cursor.clone();
     let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(move |number, messages| {
         match number {
-            0 => tool_turn("project-start", "project.read_task_result", serde_json::json!({"task_id": target.task})),
+            0 => tool_turn("project-start", "project.read_work_outcome", serde_json::json!({"task_id": target.task})),
             1 => {
                 *project_saved.lock().unwrap() = latest_cursor(messages);
                 text_turn("Project cursor saved.")
             }
-            2 => tool_turn("host-start", "project.read_task_result", serde_json::json!({"project_id": target.project, "task_id": target.task})),
+            2 => tool_turn("host-start", "project.read_work_outcome", serde_json::json!({"project_id": target.project, "task_id": target.task})),
             3 => {
                 *host_saved.lock().unwrap() = latest_cursor(messages);
-                tool_turn("project-cursor-on-host", "project.read_task_result", serde_json::json!({"project_id": target.project, "task_id": target.task, "cursor": project_saved.lock().unwrap().clone().unwrap()}))
+                tool_turn("project-cursor-on-host", "project.read_work_outcome", serde_json::json!({"project_id": target.project, "task_id": target.task, "result_cursor": project_saved.lock().unwrap().clone().unwrap()}))
             }
             4 => text_turn("Project cursor rejected by host."),
-            5 => tool_turn("host-cursor-on-project", "project.read_task_result", serde_json::json!({"task_id": target.task, "cursor": host_saved.lock().unwrap().clone().unwrap()})),
+            5 => tool_turn("host-cursor-on-project", "project.read_work_outcome", serde_json::json!({"task_id": target.task, "result_cursor": host_saved.lock().unwrap().clone().unwrap()})),
             _ => text_turn("Host cursor rejected by project."),
         }
     }));
@@ -99,6 +99,7 @@ fn latest_cursor(messages: &[Message]) -> Option<serde_json::Value> {
         };
         serde_json::from_str::<serde_json::Value>(text)
             .ok()?
+            .get("attempt")?
             .get("next_cursor")
             .cloned()
     })

@@ -424,6 +424,16 @@ pub(super) fn manual_answer_payload(
     request: &hull_core::DecisionRequest,
     draft: &str,
 ) -> Option<(DecisionOptionId, DecisionResponsePayload)> {
+    if request.response_options.is_empty() {
+        return (!draft.trim().is_empty()).then(|| {
+            (
+                hull_core::workflows::decision::open_text_option_id(request.id),
+                DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text(draft.to_owned()),
+                },
+            )
+        });
+    }
     detail::answer_choices(request, draft)
         .into_iter()
         .find_map(|(option, payload, _)| {
@@ -466,5 +476,29 @@ pub(super) fn default_accept_payload(
             }
         }),
         DecisionResponseKind::ResolveBlock => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_question_requires_a_typed_answer() {
+        let (mut snapshot, _) = crate::decisions::test_support::fixture();
+        snapshot.request.response_options.clear();
+        assert!(!footer_can_answer(&snapshot.request, "", false));
+        let (option, payload) =
+            manual_answer_payload(&snapshot.request, "Tuesday").expect("typed answer is accepted");
+        assert_eq!(
+            option,
+            hull_core::workflows::decision::open_text_option_id(snapshot.request.id)
+        );
+        assert_eq!(
+            payload,
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Tuesday".into())
+            }
+        );
     }
 }

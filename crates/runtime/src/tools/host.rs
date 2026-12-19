@@ -24,7 +24,7 @@ struct ProjectEntry {
 /// Hull lead tools: `dispatch` validates and runs them, outside any one project's registrations.
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
-        super::code_mode::schema(&[], &std::collections::BTreeMap::new()),
+        super::code_mode::schema(&[]),
         schema(
             "list_projects",
             serde_json::json!({
@@ -52,7 +52,6 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::host_retained_worktrees_schema(),
         super::project::create_seat_schema(),
         super::project::create_mission_schema(),
-        super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         schema(
             "project.rename",
@@ -85,7 +84,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::project::host_active_work_schema(),
-        super::project::host_task_result_schema(),
+        super::project::work_outcome::host_work_outcome_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
         super::mcp_servers::schema(),
@@ -130,7 +129,6 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
         "project.create_pod"
             | "project.create_seat"
             | "project.create_mission"
-            | "project.create_slice"
             | "project.rename"
             | "project.rename_seat"
             | "project.seat_role_prompt"
@@ -207,7 +205,6 @@ async fn execute(
         "project.create_pod"
         | "project.create_seat"
         | "project.create_mission"
-        | "project.create_slice"
         | "project.rename"
         | "project.rename_seat"
         | "project.seat_role_prompt"
@@ -230,9 +227,10 @@ async fn execute(
                     "The registered project root has changed or is unavailable; no tool was run.",
                 );
             }
+            let call = without_project_id(call);
             match call.name() {
                 "project.rename" => {
-                    crate::team_composition::rename_project(runtime, project, &context.run, call)
+                    crate::team_composition::rename_project(runtime, project, &context.run, &call)
                         .await
                 }
                 "project.rename_seat" => {
@@ -242,7 +240,7 @@ async fn execute(
                         context.run.owner,
                         context.run.run,
                         context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -252,7 +250,7 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -262,13 +260,13 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
                 }
                 "project.start_seat_fresh" => {
-                    crate::team_composition::start_seat_fresh(runtime, project, &context.run, call)
+                    crate::team_composition::start_seat_fresh(runtime, project, &context.run, &call)
                         .await
                 }
                 "project.remove_seat" => {
@@ -276,7 +274,7 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -286,7 +284,7 @@ async fn execute(
                         runtime,
                         project,
                         &context.run,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -297,18 +295,7 @@ async fn execute(
                         project,
                         context.run.run,
                         context.run.owner,
-                        call,
-                        cancellation,
-                    )
-                    .await
-                }
-                "project.create_slice" => {
-                    crate::team_composition::create_slice(
-                        runtime,
-                        project,
-                        context.run.run,
-                        context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -320,7 +307,7 @@ async fn execute(
                         context.run.owner,
                         context.run.run,
                         context.run.owner,
-                        call,
+                        &call,
                         cancellation,
                     )
                     .await
@@ -351,8 +338,8 @@ async fn execute(
             )
             .await
         }
-        "project.read_task_result" => {
-            crate::team_composition::read_host_task_result(runtime, &context, call, cancellation)
+        "project.read_work_outcome" => {
+            crate::team_composition::read_host_work_outcome(runtime, &context, call, cancellation)
                 .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
@@ -372,6 +359,22 @@ async fn execute(
         }
         name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
     }
+}
+
+/// Routing selects the authorized project before strict operation decoding. It remains in the
+/// recorded call, but is not an operation argument.
+fn without_project_id(call: &ToolCall) -> ToolCall {
+    let mut arguments = call.arguments().clone();
+    if let Some(object) = arguments.as_object_mut() {
+        object.remove("project_id");
+    }
+    let Ok(mut stripped) = ToolCall::new(call.id(), call.name(), arguments) else {
+        return call.clone();
+    };
+    if let Some(provider_call_id) = call.provider_call_id() {
+        stripped = stripped.with_provider_call_id(provider_call_id.clone());
+    }
+    stripped
 }
 
 async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcome {
@@ -480,8 +483,7 @@ impl Runtime {
         .await
     }
 
-    /// The lead seat of the one active project that `to` (`<project name> lead` or
-    /// `<project id> lead`) names.
+    /// Resolves the designated lead of the one active project named `<project> lead`.
     pub(crate) async fn project_lead_named(
         &self,
         to: &str,

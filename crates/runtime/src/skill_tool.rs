@@ -86,6 +86,7 @@ fn load_from_registry(
                 message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
             }
         }
+        Err(SkillLoadError::NotFound) => unavailable_with_suggestions(registry, name),
         Err(_) => unavailable_with_message("skill is unavailable or cannot be loaded"),
     }
 }
@@ -138,6 +139,30 @@ fn unavailable_with_message(message: &str) -> ToolOutcome {
         code: "skill_unavailable".into(),
         message: message.to_owned(),
     }
+}
+
+fn unavailable_with_suggestions(registry: &SkillRegistry, name: &str) -> ToolOutcome {
+    let query = name.to_lowercase();
+    let matches = registry
+        .entries()
+        .iter()
+        .filter(|entry| !entry.disable_model_invocation)
+        .filter(|entry| {
+            entry.name.to_lowercase().contains(&query)
+                || entry.description.to_lowercase().contains(&query)
+        })
+        .take(5)
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    let message = if matches.is_empty() {
+        "This skill is unavailable.".to_owned()
+    } else {
+        format!(
+            "This skill is unavailable. Similar available skills: {}. Call skill with an exact name.",
+            matches.join(", ")
+        )
+    };
+    unavailable_with_message(&message)
 }
 
 #[cfg(test)]

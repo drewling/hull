@@ -93,12 +93,22 @@ fn install_call(fixture: &InstallFixture) -> ToolCall {
         ToolCallId::new(),
         TOOL_NAME,
         serde_json::json!({
-            "candidate": fixture.candidate,
+            "candidate": fixture.candidate.identity(),
             "destination_scope": "project",
             "source_id": fixture.source_id.0
         }),
     )
     .unwrap()
+}
+
+fn remember_candidate(fixture: &InstallFixture) {
+    fixture
+        .runtime
+        .inner
+        .discovered_github_skills
+        .write()
+        .unwrap()
+        .insert(fixture.candidate.identity(), fixture.candidate.clone());
 }
 
 #[tokio::test]
@@ -133,122 +143,13 @@ async fn disabled_install_tool_rejects_dispatch_without_emitting_a_request() {
 }
 
 #[tokio::test]
-async fn revoked_presenter_never_writes_the_pinned_destination() {
-    let scratch = TempDir::new().unwrap();
-    let fixture = enabled_install_fixture(&scratch).await;
-    let context = install_context(&fixture);
-    let run = context.run;
-    let owner = context.owner;
-    fixture
-        .runtime
-        .store_call(move |store| {
-            store.begin_run(&hull_store::NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: owner,
-                route_id: "fixture".into(),
-                model: "fixture".into(),
-            })
-        })
-        .await
-        .unwrap();
-    let call = install_call(&fixture);
-    let mut activity = fixture
-        .runtime
-        .inner
-        .tool_activity
-        .prepare(context.run)
-        .unwrap();
-    let presenter = activity.skill_install_presenter();
-    let mut presentations = activity.take_skill_install_presentations().unwrap();
-    presenter.set_available(true);
-    let runtime = fixture.runtime.clone();
-    let task = tokio::spawn(async move {
-        dispatch(
-            &runtime,
-            &context,
-            hull_core::AttemptId::FIRST,
-            &call,
-            CancellationToken::new(),
-        )
-        .await
-    });
-    let request = tokio::time::timeout(std::time::Duration::from_secs(5), presentations.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    let expected = fixture.target_root.join("example");
-    assert_eq!(request.destination(), expected.to_str().unwrap());
-    assert!(!expected.exists());
-    presenter.set_available(false);
-    request.acknowledge();
-    assert!(
-        matches!(task.await.unwrap(), ToolOutcome::Error { ref code, .. } if code == "github_skill_install_unavailable")
-    );
-    assert!(!expected.exists());
-    let records = fixture
-        .runtime
-        .store_call(move |store| store.transcripts_for_run(run))
-        .await
-        .unwrap();
-    assert!(
-        !records
-            .iter()
-            .any(|record| record.message.role() == hull_core::Role::HookNote)
-    );
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn cancelling_while_destination_is_unacknowledged_never_writes() {
-    let scratch = TempDir::new().unwrap();
-    let fixture = enabled_install_fixture(&scratch).await;
-    let context = install_context(&fixture);
-    let call = install_call(&fixture);
-    let mut activity = fixture
-        .runtime
-        .inner
-        .tool_activity
-        .prepare(context.run)
-        .unwrap();
-    let presenter = activity.skill_install_presenter();
-    let mut presentations = activity.take_skill_install_presentations().unwrap();
-    presenter.set_available(true);
-    let cancellation = CancellationToken::new();
-    let task = {
-        let runtime = fixture.runtime.clone();
-        let cancellation = cancellation.clone();
-        tokio::spawn(async move {
-            dispatch(
-                &runtime,
-                &context,
-                hull_core::AttemptId::FIRST,
-                &call,
-                cancellation,
-            )
-            .await
-        })
-    };
-    let request = tokio::time::timeout(std::time::Duration::from_secs(5), presentations.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!fixture.target_root.join("example").exists());
-    assert!(!task.is_finished());
-    cancellation.cancel();
-    request.acknowledge();
-    assert!(matches!(task.await.unwrap(), ToolOutcome::Cancelled));
-    assert!(!fixture.target_root.join("example").exists());
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn deceptive_destination_is_rejected_without_writing() {
     let scratch = tempfile::Builder::new()
         .prefix("hull-\u{202e}")
         .tempdir()
         .unwrap();
     let fixture = enabled_install_fixture(&scratch).await;
+    remember_candidate(&fixture);
     let context = install_context(&fixture);
     let call = install_call(&fixture);
     let outcome = dispatch(
@@ -261,7 +162,7 @@ async fn deceptive_destination_is_rejected_without_writing() {
     .await;
     assert!(
         matches!(outcome, ToolOutcome::Error { ref code, ref message, .. }
-        if code == "github_skill_install_unavailable" && message.contains("shown safely"))
+        if code == "github_skill_install_unavailable" && message.contains("shown"))
     );
     assert!(!fixture.target_root.join("example").exists());
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();

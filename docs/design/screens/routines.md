@@ -27,7 +27,7 @@ Row menu (tooltip "More, M"): Run now, Pause or Resume, Edit, divider, Delete in
 | One-time schedule | Shows its full local date and time after an early Run now. A scheduled occurrence for the current revision leaves the next-run cell blank because its result is shown alongside it. An unrun deadline after its catch-up window reads "Expired". |
 | Partial or unknown | Seat gone reads "Seat removed"; no stored schedule reads "Next run pending"; a time that does not exist in its zone reads "Time unresolved" with the reason in the tooltip |
 | Long and narrow | Name truncates; line 2 stacks into two short lines, never clips |
-| Edit form | Existing dialog: name (required, "Add a name for this routine."), frequency, seat, "Time" with a "local time" suffix and "Time zone: {zone}" under it (unknown zone uses the local offset, never raw UTC); Save primary, ghost Cancel, Discard draft confirm |
+| Edit form | Existing dialog: name (required, "Add a name for this routine."), frequency, seat, "Time" with a "local time" suffix and "Time zone: {zone}" under it (unknown zone uses the local offset, never raw UTC), then default-off **Deliver each report**. Turning it on is the explicit request to surface each completed run in Delivered; otherwise routine work stays in its history. Save primary, ghost Cancel, Discard draft confirm |
 
 ## Keys
 Up and Down move rows, Enter opens Edit, Cmd-N New routine, M or Shift-F10 opens the row menu, Esc closes dialogs and menus. Tab order: header, list, Load more.

@@ -73,31 +73,6 @@ impl SkillRegistry {
             // Formatting into a String cannot fail.
             let _format_result = writeln!(index, "- {}: {}", entry.name, entry.description);
         }
-        let mut definition_issues = self
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.kind == SkillDiagnosticKind::Definition)
-            .peekable();
-        if definition_issues.peek().is_some() {
-            index.push_str("\nSkill definition issues:\n");
-        }
-        for diagnostic in definition_issues {
-            let _format_result = writeln!(
-                index,
-                "- Skill definition at {}: {}",
-                diagnostic.source.display(),
-                diagnostic.message
-            );
-        }
-        if self
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
-        {
-            index.push_str(
-                "- Skill discovery is incomplete; additional skills may be missing. Treat this index as partial.\n",
-            );
-        }
         index
     }
 }

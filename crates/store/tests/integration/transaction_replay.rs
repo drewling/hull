@@ -31,7 +31,7 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, hull
             scope: Scope::new(project, None, None).unwrap(),
             title: "Replay task".into(),
             outcome: "Complete the replay task".into(),
-            done_condition: "The task is complete".into(),
+            done_condition: Some("The task is complete".into()),
             owner,
             input: crate::work_input(),
         })

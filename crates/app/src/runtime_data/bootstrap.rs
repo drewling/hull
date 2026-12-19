@@ -740,7 +740,7 @@ impl RuntimeProjectData {
                         .take(96)
                         .collect(),
                     outcome: text,
-                    done_condition: "The requested work is complete and verified.".to_owned(),
+                    done_condition: None,
                     owner: seat.seat,
                     input: vec![authored_message],
                 },
@@ -909,7 +909,7 @@ impl RuntimeProjectData {
             "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
             async move {
-                runtime_for_work.create_work(create).await?;
+                runtime_for_work.create_user_requested_work(create).await?;
                 runtime_for_work.task_input(project, task).await
             },
         )
@@ -929,9 +929,6 @@ impl RuntimeProjectData {
             .prepare_tool_activity(run)
             .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
             .ok();
-        if let Some(activity) = &tool_activity {
-            activity.expect_skill_install_presenter();
-        }
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
         self.executor.spawn(async move {

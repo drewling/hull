@@ -1,5 +1,5 @@
 use hull_core::{
-    Message, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId,
+    CreateWorkInput, Message, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId,
     WorkEvidenceArtifactSelection,
 };
 use hull_providers::{ProviderId, Route, RouteId};
@@ -249,7 +249,15 @@ async fn fixture(
         .await
         .unwrap();
     runtime
-        .create_task(project, task, "Report".into(), seat)
+        .create_user_requested_work(CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Report".into(),
+            outcome: "Write the report".into(),
+            done_condition: Some("Report completed".into()),
+            owner: seat,
+            input: vec![Message::from_text(Role::User, "Write the report")],
+        })
         .await
         .unwrap();
     runtime

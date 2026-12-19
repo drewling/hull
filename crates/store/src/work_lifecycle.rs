@@ -193,14 +193,26 @@ pub(crate) fn work_needs_completion_in(
     task: TaskId,
     owner: SeatId,
 ) -> Result<bool, StoreError> {
-    let row: Option<(String, Option<String>, String, bool, bool)> = connection
+    let row: Option<(String, Option<String>, String, bool, bool, bool)> = connection
         .query_row(
-            "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL FROM tasks WHERE id=?1",
+            "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL,
+                    NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+             FROM tasks WHERE id=?1",
             [task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((task_project, task_owner, state, unblocked, not_cancelled)) = row else {
+    let Some((task_project, task_owner, state, unblocked, not_cancelled, no_pending_wake)) = row
+    else {
         return Ok(false);
     };
     if crate::parse_id::<ProjectId>(&task_project)? != project {
@@ -213,5 +225,6 @@ pub(crate) fn work_needs_completion_in(
     Ok(task_owner == Some(owner)
         && state == hull_core::TaskState::Pending
         && unblocked
-        && not_cancelled)
+        && not_cancelled
+        && no_pending_wake)
 }

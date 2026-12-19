@@ -145,9 +145,8 @@ async fn folder_picker_discards_a_project_selection_after_context_changes(
             .any(|source| source.path.as_deref() == Some(user_folder.as_path()))
     );
     fixture
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .expect("scratch runtime shuts down");
 }
 
@@ -195,14 +194,12 @@ async fn user_folder_picker_does_not_write_to_a_replaced_host(cx: &mut gpui::Tes
             .any(|source| source.path.as_deref() == Some(selected.as_path()))
     );
     original
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
+        .executor
+        .block_on(original.runtime.shutdown(ShutdownMode::Drain))
         .expect("original scratch runtime shuts down");
     replacement
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
+        .executor
+        .block_on(replacement.runtime.shutdown(ShutdownMode::Drain))
         .expect("replacement scratch runtime shuts down");
 }
 
@@ -290,5 +287,8 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
             .block_on(fixture.runtime.github_skill_agent_install_enabled())
             .unwrap()
     );
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }

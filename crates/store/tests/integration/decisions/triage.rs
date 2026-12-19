@@ -77,7 +77,7 @@ fn another_ready(store: &Store, project: ProjectId) -> DecisionId {
             scope: Scope::of_project(project),
             title: "Work".into(),
             outcome: "Outcome".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: seat,
             input: crate::work_input(),
         })
@@ -669,7 +669,7 @@ fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingM
             scope: Scope::of_project(project),
             title: "Work".into(),
             outcome: "Outcome".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: seat,
             input: crate::work_input(),
         })

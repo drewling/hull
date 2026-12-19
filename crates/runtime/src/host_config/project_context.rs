@@ -101,7 +101,7 @@ impl Runtime {
             )));
         }
 
-        let tools = self.project_tools(project, &root, data_dir)?;
+        let tools = self.project_tools(project, data_dir)?;
 
         let context = crate::ProjectHostContext {
             root: root.clone(),
@@ -167,7 +167,6 @@ impl Runtime {
     fn project_tools(
         &self,
         project: ProjectId,
-        root: &Path,
         data_dir: &Path,
     ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
         let mut tools = HashMap::new();
@@ -185,7 +184,7 @@ impl Runtime {
                 .cloned()
         });
         let registrations = crate::tools::host_tool_registrations_with_user_root(
-            project, root, data_dir, user_root, shared_web,
+            project, data_dir, user_root, shared_web,
         );
         for registration in registrations {
             if registration

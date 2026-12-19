@@ -41,7 +41,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             scope: Scope::new(project, None, None).unwrap(),
             title: "Canceled task".into(),
             outcome: "A durable cancellation reason".into(),
-            done_condition: "Declare the cancellation".into(),
+            done_condition: Some("Declare the cancellation".into()),
             owner: seat,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,

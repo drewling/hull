@@ -23,6 +23,8 @@ struct CreateRoutineArguments {
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
     day_of_month: Option<u8>,
+    #[serde(default)]
+    report_requested: bool,
 }
 
 #[derive(Deserialize)]
@@ -344,6 +346,7 @@ pub(crate) async fn create_routine(
         arguments.instruction,
         target,
         recurrence,
+        arguments.report_requested,
     )
     .await
 }
@@ -395,6 +398,7 @@ pub(crate) async fn create_own_routine(
         arguments.instruction,
         context.run.owner,
         recurrence,
+        false,
     )
     .await
 }
@@ -406,6 +410,7 @@ async fn save_routine(
     instruction: String,
     target: SeatId,
     recurrence: Recurrence,
+    report_requested: bool,
 ) -> ToolOutcome {
     if title.trim().is_empty() || instruction.trim().is_empty() {
         return tool_error(
@@ -425,7 +430,7 @@ async fn save_routine(
         target,
         work: PinnedRoutineWork {
             outcome: title,
-            done_condition: "The routine's requested work is complete and verified.".into(),
+            done_condition: None,
             instruction,
         },
         recurrence,
@@ -433,6 +438,7 @@ async fn save_routine(
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges: Vec::<PausedRange>::new(),
         next_due: None,
+        report_requested,
     };
     let input = CreateRoutineInput {
         scheduled_at: Timestamp::now(),

@@ -410,7 +410,109 @@ CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
     "ALTER TABLE tasks ADD COLUMN outcome_path_context TEXT",
     "ALTER TABLE pending_messages ADD COLUMN is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))",
     "ALTER TABLE tasks ADD COLUMN needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1))",
+    // Shell completions are durable wakes too. Unlike decision continuations, their source is a
+    // command, so retain its unique id and permit project-chat and host routes without a decision.
+    "ALTER TABLE wake_intents RENAME TO wake_intents_before_shell_wakes;
+CREATE TABLE wake_intents(
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id),
+    task_id TEXT REFERENCES tasks(id),
+    target_seat TEXT NOT NULL,
+    decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id),
+    delivered_run_id TEXT UNIQUE REFERENCES runs(id),
+    state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
+    continuation_context TEXT,
+    shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
+);
+INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context)
+ SELECT id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context FROM wake_intents_before_shell_wakes;
+DROP TABLE wake_intents_before_shell_wakes;
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
+    "ALTER TABLE tasks ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1));
+ALTER TABLE routines ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1))",
+    "ALTER TABLE seats ADD COLUMN todo_source_task_id TEXT REFERENCES tasks(id);
+ALTER TABLE seats ADD COLUMN todo_source_run_id TEXT REFERENCES runs(id);",
+    // A work outcome may be described without a separate done condition. Rebuild the table to
+    // remove the obsolete paired-null constraint while preserving all task records and indexes.
+    "CREATE TABLE tasks_rebuilt(
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
+    owner TEXT,
+    requester_seat TEXT,
+    requester_run TEXT REFERENCES runs(id),
+    origin_task TEXT,
+    revision_root TEXT REFERENCES tasks_rebuilt(id),
+    reply_message_id TEXT,
+    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
+    state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
+    blocked_reason TEXT,
+    mission_id TEXT,
+    slice_id TEXT,
+    outcome TEXT,
+    done_condition TEXT,
+    source_revision_json TEXT,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+    input_json TEXT,
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
+    outcome_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    outcome_result TEXT,
+    outcome_path_context TEXT,
+    outcome_actor_json TEXT,
+    outcome_declared_at TEXT,
+    outcome_audience TEXT CHECK(outcome_audience IN ('user','team')),
+    cancellation_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    cancellation_source_run_id TEXT REFERENCES runs(id),
+    cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
+    cancellation_revision INTEGER CHECK(cancellation_revision IS NULL OR cancellation_revision > 0),
+    cancellation_reason TEXT,
+    cancellation_actor_json TEXT,
+    cancellation_declared_at TEXT,
+    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+    FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
+    CHECK(json_valid(evidence_json)),
+    CHECK(outcome IS NULL OR input_json IS NOT NULL),
+    CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
+    CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
+);
+INSERT INTO tasks_rebuilt(
+    id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,
+    origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,
+    slice_id,outcome,done_condition,source_revision_json,revision,input_json,evidence_json,
+    outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,
+    outcome_declared_at,outcome_audience,cancellation_source_task_id,cancellation_source_run_id,
+    cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,
+    cancellation_declared_at
+)
+SELECT
+    id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,
+    origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,
+    slice_id,outcome,done_condition,source_revision_json,revision,input_json,evidence_json,
+    outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,
+    outcome_declared_at,outcome_audience,cancellation_source_task_id,cancellation_source_run_id,
+    cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,
+    cancellation_declared_at
+FROM tasks;
+DROP TABLE tasks;
+ALTER TABLE tasks_rebuilt RENAME TO tasks;
+CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
+CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
+CREATE INDEX tasks_by_project_id ON tasks(project_id,id);",
 ];
+
+/// The task-table rebuild must run with foreign-key enforcement disabled before its transaction
+/// starts: SQLite retains a deferred violation for a dropped referenced table even after rename.
+const TASK_REBUILD_MIGRATION_INDEX: usize = 12;
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -435,11 +537,33 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), Sto
 fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<(), StoreError> {
     let first = usize::try_from(version - BASELINE_SCHEMA_VERSION).unwrap_or(steps.len());
     for (index, sql) in steps.iter().enumerate().skip(first) {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        transaction.execute_batch(sql)?;
-        let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
-        transaction.pragma_update(None, "user_version", next)?;
-        transaction.commit()?;
+        let rebuilds_task_table = index == TASK_REBUILD_MIGRATION_INDEX;
+        if rebuilds_task_table {
+            connection.pragma_update(None, "foreign_keys", false)?;
+        }
+        let result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(sql)?;
+            if rebuilds_task_table {
+                let has_violation: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if has_violation {
+                    return Err(StoreError::Persistence(PersistenceError::MalformedRecord));
+                }
+            }
+            let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
+            transaction.pragma_update(None, "user_version", next)?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        if rebuilds_task_table {
+            connection.pragma_update(None, "foreign_keys", true)?;
+        }
+        result?;
     }
     Ok(())
 }

@@ -36,18 +36,10 @@ pub(crate) use mcp::{
 pub use mcp::{McpServerFailure, McpServerRegistration, McpTransportConfig};
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
-///
-/// Project tools are bound to the supplied project root. `data_dir` remains in the signature for
-/// host API compatibility.
 #[must_use]
-pub fn host_tool_registrations(
-    project: ProjectId,
-    project_root: &Path,
-    data_dir: &Path,
-) -> Vec<ToolRegistration> {
+pub fn host_tool_registrations(project: ProjectId, data_dir: &Path) -> Vec<ToolRegistration> {
     host_tool_registrations_with_user_root(
         project,
-        project_root,
         data_dir,
         std::env::var_os("HOME").map(PathBuf::from),
         [None, None],
@@ -56,7 +48,6 @@ pub fn host_tool_registrations(
 
 pub(crate) fn host_tool_registrations_with_user_root(
     project: ProjectId,
-    project_root: &Path,
     data_dir: &Path,
     user_root: Option<PathBuf>,
     shared_web: [Option<ToolRegistration>; 2],
@@ -64,13 +55,13 @@ pub(crate) fn host_tool_registrations_with_user_root(
     let [search, fetch] = shared_web;
     let mut tools = vec![
         ToolRegistration::project_shell(project),
-        ToolRegistration::project_file_read(project, project_root),
-        ToolRegistration::project_file_write(project, project_root),
+        ToolRegistration::project_file_read(project),
+        ToolRegistration::project_file_write(project),
         search.unwrap_or_else(|| crate::web_search::registration(data_dir)),
-        ToolRegistration::project_edit(project, project_root),
-        ToolRegistration::project_grep(project, project_root),
-        ToolRegistration::project_glob(project, project_root),
-        ToolRegistration::project_apply_patch(project, project_root),
+        ToolRegistration::project_edit(project),
+        ToolRegistration::project_grep(project),
+        ToolRegistration::project_glob(project),
+        ToolRegistration::project_apply_patch(project),
         ToolRegistration::project_claim_file(project),
     ];
     tools.push(ToolRegistration::skill_with_scope(Some(project), user_root));
@@ -79,7 +70,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_retained_worktrees(project));
     tools.push(ToolRegistration::project_list_active_work(project));
-    tools.push(ToolRegistration::project_read_task_result(project));
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),
@@ -112,22 +102,6 @@ pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 11] {
         project::project_list_missions_schema(),
         project::project_rename_pod_schema(),
         project::project_set_seat_pod_schema(),
-    ]
-}
-
-/// Project tools that run only in a project seat's own run. Hull chat is offered them too, so
-/// Hull chat and every seat share one catalog, and there they report that a project is required.
-pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
-    [
-        project::project_cancel_own_routine_schema(),
-        work_outcome::project_cancel_work_schema(),
-        project::project_create_own_routine_schema(),
-        project::project_create_routine_schema(),
-        project::project_list_own_routines_schema(),
-        project::project_read_routine_status_schema(),
-        project::work_outcome::project_read_work_outcome_schema(),
-        project::project_set_working_directory_schema(),
-        project::project_update_lead_seat_instructions_schema(),
     ]
 }
 
@@ -437,44 +411,6 @@ impl RuntimeTool for ListSeatsTool {
                 .await
             };
             Ok(outcome)
-        })
-    }
-}
-
-struct ReadTaskResultTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for ReadTaskResultTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(crate::team_composition::read_project_task_result(
-                &context.runtime,
-                self.project,
-                context.run.owner,
-                context.run.run,
-                &call,
-                cancellation,
-            )
-            .await)
         })
     }
 }

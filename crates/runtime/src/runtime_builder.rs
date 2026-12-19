@@ -27,9 +27,17 @@ pub(super) struct RuntimeInner {
     pub(super) route_registry: RwLock<RouteRegistry>,
     pub(super) provider_config_writes: Mutex<()>,
     pub(super) skill_config_lock: Arc<Mutex<()>>,
+    pub(super) discovered_github_skills: RwLock<
+        HashMap<
+            crate::skills::discovery::GitHubSkillCandidateIdentity,
+            crate::skills::discovery::GitHubSkillCandidate,
+        >,
+    >,
     pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     /// The latest usage reading per seat and the run it came from.
     pub(super) context_usage: Mutex<HashMap<SeatId, (RunId, crate::ContextUsageState)>>,
+    /// The revision of a plan this run was actually shown, keyed by target seat.
+    pub(super) displayed_todo_revisions: Mutex<HashMap<(RunId, SeatId), u64>>,
     pub(super) code_outputs: Mutex<crate::tools::code_mode::OutputCache>,
     pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     pub(super) host_mcp: RwLock<crate::HostMcpContext>,
@@ -63,6 +71,10 @@ pub(super) struct RuntimeInner {
     pub(super) run_registered: tokio::sync::Notify,
     pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
     pub(super) routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The host contexts supplied by the app. Shell completions may start the scheduler before
+    /// the app has restored its projects, so a later app start upgrades this slot in place.
+    pub(super) routine_scheduler_contexts:
+        Mutex<Option<std::sync::Weak<crate::ProjectRuntimeContexts>>>,
     /// Cancelled once by shutdown; the routine scheduler, its profile rewrite and shell result
     /// retries stop on it.
     pub(super) shutdown: CancellationToken,
@@ -70,24 +82,6 @@ pub(super) struct RuntimeInner {
     pub(super) shutting_down: Mutex<bool>,
     pub(super) operations: tokio_util::task::TaskTracker,
     pub(super) shell_tasks: Arc<shell::ShellTasks>,
-}
-
-fn ensure_project_tool_names_do_not_collide(
-    tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
-) -> Result<(), RuntimeError> {
-    if tool_map.iter().any(|((project, name), host)| {
-        project.is_none()
-            && tool_map.iter().any(|((scope, other), scoped)| {
-                scope.is_some()
-                    && name == other
-                    && !(name == "skill"
-                        && host.skill_user_root.is_some()
-                        && scoped.skill_user_root.is_some())
-            })
-    }) {
-        return Err(RuntimeError::InvalidToolRegistration);
-    }
-    Ok(())
 }
 
 impl Runtime {
@@ -426,7 +420,6 @@ impl Runtime {
                         | "project.start_seat_fresh"
                         | "project.remove_seat"
                         | "project.remove_team_object"
-                        | "project.create_slice"
                         | "project.create_mission"
                         | "project.create_seat"
                 )
@@ -439,7 +432,6 @@ impl Runtime {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
         }
-        ensure_project_tool_names_do_not_collide(&tool_map)?;
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 hull_seat,
@@ -458,8 +450,10 @@ impl Runtime {
                 }),
                 provider_config_writes: Mutex::new(()),
                 skill_config_lock: Arc::new(Mutex::new(())),
+                discovered_github_skills: RwLock::new(HashMap::new()),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 context_usage: Mutex::new(HashMap::new()),
+                displayed_todo_revisions: Mutex::new(HashMap::new()),
                 code_outputs: Mutex::default(),
                 tools: tool_map,
                 host_mcp: RwLock::new(crate::HostMcpContext {
@@ -491,6 +485,7 @@ impl Runtime {
                 run_registered: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
+                routine_scheduler_contexts: Mutex::new(None),
                 shutdown: tokio_util::sync::CancellationToken::new(),
                 shutting_down: Mutex::new(false),
                 operations: tokio_util::task::TaskTracker::new(),

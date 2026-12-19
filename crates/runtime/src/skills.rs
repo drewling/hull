@@ -333,7 +333,7 @@ impl DiscoveryState {
         let mut discovery = Self::default();
         let mut priority = 0;
 
-        'roots: for (scope, root) in [
+        for (scope, root) in [
             (SkillScope::Project, project_root),
             (SkillScope::User, user_root),
         ] {
@@ -342,7 +342,7 @@ impl DiscoveryState {
             };
             if scope == SkillScope::Project && hull_store::validate_project_root(root).is_err() {
                 discovery.push_incomplete(root, "Project folder changed or is unavailable.");
-                break 'roots;
+                continue;
             }
             for folder in [".agents/skills", ".claude/skills"] {
                 let skills_root = root.join(folder);
@@ -354,7 +354,8 @@ impl DiscoveryState {
                         &skills_root,
                         "Skill folder resolves outside the registered project.",
                     );
-                    break 'roots;
+                    priority += 1;
+                    continue;
                 }
                 let source_id = SkillSourceId(format!("fixed:{}", skills_root.display()));
                 let source = DiscoverySource {
@@ -362,36 +363,13 @@ impl DiscoveryState {
                     scope,
                     priority,
                 };
-                let candidate_start = discovery.candidates.len();
-                let diagnostic_start = discovery.diagnostics.len();
                 discovery.discover_root(&skills_root, &source, directory_limit);
-                if discovery.has_incomplete_since(diagnostic_start) {
-                    // An unseen definition in this source could shadow any lower-priority skill.
-                    // Discard this incomplete source and stop before admitting those candidates.
-                    discovery.candidates.truncate(candidate_start);
-                    break 'roots;
-                }
                 priority += 1;
             }
         }
 
-        if !discovery.is_incomplete() {
-            discovery.append_builtins(priority);
-        }
+        discovery.append_builtins(priority);
         discovery
-    }
-
-    fn has_incomplete_since(&self, start: usize) -> bool {
-        self.diagnostics
-            .iter()
-            .skip(start)
-            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
-    }
-
-    fn is_incomplete(&self) -> bool {
-        self.diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
     }
 
     fn append_builtins(&mut self, priority: usize) {

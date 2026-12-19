@@ -119,7 +119,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
                 scope: Scope::of_project(project),
                 title: "Answer question".into(),
                 outcome: "Continue".into(),
-                done_condition: "Reply after the answer".into(),
+                done_condition: Some("Reply after the answer".into()),
                 owner: seat,
                 input: vec![original.clone()],
             })

@@ -11,10 +11,7 @@ async fn foreign_project_glob_is_denied_without_disclosing_files() {
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::project_glob(
-            ProjectId::new(),
-            foreign_root,
-        )],
+        vec![ToolRegistration::project_glob(ProjectId::new())],
     );
     let seat = SeatId::new();
     let task = TaskId::new();

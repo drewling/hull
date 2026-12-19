@@ -174,8 +174,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
                     "project.ask_user",
                     serde_json::json!({"question": "Choose?"}),
                 ),
-                10 => text_turn("Missing options refused"),
-                11 => tool_turn(
+                10 => tool_turn(
                     "ask-project-linebreak",
                     "project.ask_user",
                     serde_json::json!({
@@ -211,8 +210,20 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
         .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
         .await
         .unwrap();
-    assert_eq!(inbox.decisions.len(), 1, "only the valid question is saved");
-    assert_eq!(inbox.decisions[0].request.question, multiline_question);
+    assert_eq!(inbox.decisions.len(), 2);
+    assert!(
+        inbox
+            .decisions
+            .iter()
+            .any(|decision| decision.request.question == multiline_question)
+    );
+    assert!(
+        inbox
+            .decisions
+            .iter()
+            .any(|decision| decision.request.question == "Choose?"
+                && decision.request.response_options.is_empty())
+    );
     let transcript = runtime
         .transcript_page(None, runs[0], None, 100, 65536)
         .await
@@ -243,7 +254,6 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             "project_file references require a project-scoped run",
         ),
         (runs[4], "`question` is required"),
-        (runs[5], "`options` is required"),
     ] {
         let transcript = runtime
             .transcript_page(None, run, None, 100, 65536)
@@ -323,7 +333,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
         project_inbox.decisions[0].request.question,
         multiline_question
     );
-    assert_eq!(provider.request_count(), 12);
+    assert_eq!(provider.request_count(), 11);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -421,7 +431,7 @@ async fn garden_with_extra_route(
         providers,
         vec![
             ToolRegistration::project_send_message(project),
-            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
         ],
         None,
     )

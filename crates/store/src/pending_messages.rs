@@ -1006,7 +1006,14 @@ impl Store {
                 } else {
                     None
                 };
-                persist_create_work(&transaction, &work)?;
+                // A Hull-chat run has no source task. Its first persisted user turn is the
+                // durable authority for an explicit user request sent to a project lead.
+                // Other host activity (wakes, notices, and agent messages) has no such turn.
+                let delivery_requested = match authority {
+                    Some((run, _)) => run_has_direct_user_turn(&transaction, run)?,
+                    None => false,
+                };
+                persist_create_work(&transaction, &work, delivery_requested)?;
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,
                      revision_root=?5,needs_no_answer=?6 WHERE id=?1",
@@ -1452,11 +1459,36 @@ impl Store {
     }
 }
 
+/// Whether a host run was started from a direct user turn, rather than a wake or a teammate
+/// message. Wakes can persist synthetic user context, so they are excluded by durable wake
+/// admission; a direct initial turn is persisted at sequence one.
+fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
+    let message: Option<String> = transaction
+        .query_row(
+            "SELECT transcript.message_json
+             FROM runs
+             JOIN transcripts transcript ON transcript.run_id=runs.id
+             WHERE runs.id=?1 AND runs.project_id IS NULL
+               AND transcript.sequence=1 AND transcript.attempt=1 AND NOT transcript.rewound
+               AND NOT EXISTS(SELECT 1 FROM wake_intents wake
+                              WHERE wake.delivered_run_id=runs.id)
+             ORDER BY transcript.id LIMIT 1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(message) = message else {
+        return Ok(false);
+    };
+    let message: Message = serde_json::from_str(&message)?;
+    Ok(message.role() == Role::User && message.sender_label().is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::NewRun;
-    use hull_core::{RunTarget, TaskId};
+    use hull_core::{RunTarget, SeatId, TaskId};
 
     use tempfile::TempDir;
 
@@ -1508,7 +1540,7 @@ mod tests {
             scope: hull_core::Scope::of_project(project),
             title: "Work".into(),
             outcome: pending.text.clone(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: recipient,
             input: vec![input],
         };
@@ -1525,6 +1557,167 @@ mod tests {
                 )?;
                 assert!(no_answer);
                 assert!(reply.is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn host_user_message_marks_only_its_delegated_project_work_for_delivery() {
+        let (_directory, store) = open_store();
+        let project = ProjectId::new();
+        let recipient = SeatId::new();
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        store
+            .create_seat(project, recipient, "Lead", "lead")
+            .unwrap();
+
+        let user_run = RunId::new();
+        let user_turn = Message::from_text(Role::User, "Ask the project lead for a weekly report.");
+        store
+            .admit_generate(
+                &NewRun {
+                    id: user_run,
+                    target: RunTarget::Host,
+                    seat: SeatId::HULL_LEAD,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                },
+                crate::GenerateAdmissionOptions {
+                    initial_user_turn: Some(&user_turn),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let delegated = TaskId::new();
+        let pending = PendingMessage {
+            id: MessageId::new(),
+            seat: recipient,
+            work: Some((project, delegated)),
+            from_seat: SeatId::HULL_LEAD,
+            text: "Create the requested report routine.".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let (text, label) = store
+            .with_connection(|connection| framed_pending_text(&connection.transaction()?, &pending))
+            .unwrap();
+        let input = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
+            .with_sender_label(label);
+        let work = CreateWorkInput {
+            task: delegated,
+            scope: hull_core::Scope::of_project(project),
+            title: "Requested report".into(),
+            outcome: pending.text.clone(),
+            done_condition: Some("Done".into()),
+            owner: recipient,
+            input: vec![input],
+        };
+        store
+            .insert_pending_message_for_run(
+                &pending,
+                Some((&work, None)),
+                (user_run, None),
+                false,
+                None,
+            )
+            .unwrap();
+        store
+            .finish_run(user_run, RunState::Completed, SeatId::HULL_LEAD, None)
+            .unwrap();
+
+        let wake_run = RunId::new();
+        let synthetic_wake_turn = Message::from_text(Role::User, "Continue internal work.");
+        store
+            .admit_generate(
+                &NewRun {
+                    id: wake_run,
+                    target: RunTarget::Host,
+                    seat: SeatId::HULL_LEAD,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                },
+                crate::GenerateAdmissionOptions {
+                    initial_user_turn: Some(&synthetic_wake_turn),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO wake_intents(id,target_seat,source_run_id,delivered_run_id,state,shell_task_id)
+                     VALUES(?1,?2,?3,?3,'delivered',?4)",
+                    params![
+                        hull_core::WakeId::new().to_string(),
+                        SeatId::HULL_LEAD.to_string(),
+                        wake_run.to_string(),
+                        "synthetic-host-turn",
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let internal = TaskId::new();
+        let internal_pending = PendingMessage {
+            id: MessageId::new(),
+            seat: recipient,
+            work: Some((project, internal)),
+            from_seat: SeatId::HULL_LEAD,
+            text: "Perform internal housekeeping.".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let (text, label) = store
+            .with_connection(|connection| {
+                framed_pending_text(&connection.transaction()?, &internal_pending)
+            })
+            .unwrap();
+        let internal_work = CreateWorkInput {
+            task: internal,
+            scope: hull_core::Scope::of_project(project),
+            title: "Housekeeping".into(),
+            outcome: internal_pending.text.clone(),
+            done_condition: Some("Done".into()),
+            owner: recipient,
+            input: vec![
+                Message::new(
+                    internal_pending.id,
+                    Role::User,
+                    vec![ContentBlock::Text { text }],
+                )
+                .with_sender_label(label),
+            ],
+        };
+        store
+            .insert_pending_message_for_run(
+                &internal_pending,
+                Some((&internal_work, None)),
+                (wake_run, None),
+                false,
+                None,
+            )
+            .unwrap();
+
+        store
+            .with_connection(|connection| {
+                let rows = [delegated, internal]
+                    .into_iter()
+                    .map(|task| {
+                        connection.query_row(
+                            "SELECT delivery_requested,requester_run FROM tasks WHERE id=?1",
+                            [task.to_string()],
+                            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<String>>(1)?)),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                assert_eq!(rows[0], (true, Some(user_run.to_string())));
+                assert_eq!(rows[1], (false, Some(wake_run.to_string())));
                 Ok(())
             })
             .unwrap();
@@ -1606,7 +1799,7 @@ mod tests {
             scope: hull_core::Scope::of_project(project),
             title: "Work".into(),
             outcome: "Finish".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: recipient,
             input: vec![initial.clone()],
         };
@@ -1851,7 +2044,7 @@ mod tests {
                 scope: hull_core::Scope::of_project(project),
                 title: "Title".into(),
                 outcome: "text".into(),
-                done_condition: "Done".into(),
+                done_condition: Some("Done".into()),
                 owner: to,
                 input: vec![
                     Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])

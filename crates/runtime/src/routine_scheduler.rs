@@ -281,7 +281,7 @@ mod tests {
             target: hull_core::SeatId::new(),
             work: hull_core::PinnedRoutineWork {
                 outcome: "outcome".to_owned(),
-                done_condition: "done".to_owned(),
+                done_condition: Some("done".to_owned()),
                 instruction: "Review the work".into(),
             },
             recurrence,
@@ -289,6 +289,7 @@ mod tests {
             missed_policy: hull_core::MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+            report_requested: false,
         }
     }
 

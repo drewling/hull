@@ -31,7 +31,16 @@ impl crate::Runtime {
             .routine_scheduler_task
             .lock()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+        if let Some(contexts) = contexts {
+            *self
+                .inner
+                .routine_scheduler_contexts
+                .lock()
+                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)? =
+                Some(Arc::downgrade(contexts));
+        }
         if task.as_ref().is_some_and(|handle| !handle.is_finished()) {
+            self.inner.routine_scheduler_changed.notify_one();
             return Ok(());
         }
         let handle = tokio::runtime::Handle::try_current()
@@ -39,9 +48,8 @@ impl crate::Runtime {
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
         let stop = self.inner.shutdown.clone();
-        let contexts = contexts.map(Arc::downgrade);
         *task = Some(handle.spawn(async move {
-            scheduler_loop(weak, contexts, changed, stop).await;
+            scheduler_loop(weak, changed, stop).await;
         }));
         Ok(())
     }
@@ -64,7 +72,6 @@ impl crate::Runtime {
 
 async fn scheduler_loop(
     runtime: Weak<crate::RuntimeInner>,
-    contexts: Option<Weak<ProjectRuntimeContexts>>,
     changed: Arc<tokio::sync::Notify>,
     stop: CancellationToken,
 ) {
@@ -98,7 +105,12 @@ async fn scheduler_loop(
             });
         }
         let now = Timestamp::now();
-        let contexts = contexts.as_ref().and_then(Weak::upgrade);
+        let contexts = host
+            .inner
+            .routine_scheduler_contexts
+            .lock()
+            .ok()
+            .and_then(|contexts| contexts.as_ref().and_then(Weak::upgrade));
         let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
@@ -308,7 +320,13 @@ async fn dispatch_due_wake(
     wake: crate::WakeIntent,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if let Some(project) = project {
-        if !runtime.has_project_context(project) {
+        let static_shell_completion = runtime.inner.data_dir.is_none()
+            && wake
+                .continuation_context
+                .as_deref()
+                .and_then(|context| serde_json::from_str::<serde_json::Value>(context).ok())
+                .is_some_and(|context| context["kind"] == "shell_completion");
+        if !runtime.has_project_context(project) && !static_shell_completion {
             tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending until its host context is registered");
             return Ok(None);
         }

@@ -113,7 +113,7 @@ fn create_slice_decisions(
             scope,
             title: "Implement projection".to_owned(),
             outcome: "Sidebar has durable tree data".to_owned(),
-            done_condition: "Projection returns counts".to_owned(),
+            done_condition: Some("Projection returns counts".to_owned()),
             owner: seat,
             input: crate::work_input(),
         })

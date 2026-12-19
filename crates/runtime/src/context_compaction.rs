@@ -516,10 +516,9 @@ impl Runtime {
         let outbound_request = loop {
             let messages = build_summary_request(&older, &request, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
-            let mut messages =
-                crate::provider_dispatch::prepare_dispatch(self, messages, false, false)
-                    .await
-                    .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
+            let mut messages = crate::provider_dispatch::prepare_dispatch(self, messages, false)
+                .await
+                .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             let images = self
                 .load_request_attachments(
                     &*adapter,

@@ -514,7 +514,7 @@ async fn two_seat_project(
             scope: Scope::new(project, None, None).unwrap(),
             title: "Coordinate".into(),
             outcome: "Bravo answers Alpha".into(),
-            done_condition: "Alpha has the answer".into(),
+            done_condition: Some("Alpha has the answer".into()),
             owner: alpha,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -602,7 +602,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                     scope: Scope::of_project(project),
                     title: "handle once".into(),
                     outcome: "handle once".into(),
-                    done_condition: "Done".into(),
+                    done_condition: Some("Done".into()),
                     owner: seat,
                     input: vec![input.clone()],
                 },
@@ -689,7 +689,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                         scope: Scope::new(project, None, None).unwrap(),
                         title: "ping".into(),
                         outcome: "ping".into(),
-                        done_condition: "Replied".into(),
+                        done_condition: Some("Replied".into()),
                         owner: bravo,
                         input: vec![input.clone()],
                     },
@@ -844,7 +844,7 @@ async fn busy_seat_runtime_with_tools(
             scope: Scope::of_project(ids.project),
             title: "Busy".into(),
             outcome: "Keep working".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: ids.bravo,
             input: vec![Message::from_text(Role::User, "Start")],
         })
@@ -862,7 +862,7 @@ async fn begin_requester(runtime: &Runtime, project: ProjectId, seat: SeatId) ->
             scope: Scope::of_project(project),
             title: "Ask for a count".into(),
             outcome: "Find the number of beds".into(),
-            done_condition: "The count is known".into(),
+            done_condition: Some("The count is known".into()),
             owner: seat,
             input: vec![Message::from_text(Role::User, "Count the beds")],
         })
@@ -1463,7 +1463,7 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         scope: Scope::of_project(ids.project),
         title: request_text.into(),
         outcome: request_text.into(),
-        done_condition: "Replied".into(),
+        done_condition: Some("Replied".into()),
         owner: ids.bravo,
         input: vec![saved_input(
             id,
@@ -1598,7 +1598,7 @@ async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_f
             scope: Scope::of_project(ids.project),
             title: "Count the beds".into(),
             outcome: "Count the beds".into(),
-            done_condition: "Replied".into(),
+            done_condition: Some("Replied".into()),
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
@@ -1845,7 +1845,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         scope: Scope::of_project(ids.project),
         title: "Count the beds".into(),
         outcome: "Count the beds".into(),
-        done_condition: "Replied".into(),
+        done_condition: Some("Replied".into()),
         owner: ids.bravo,
         input: vec![saved_input(
             id,
@@ -1951,7 +1951,7 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
             scope: Scope::of_project(ids.project),
             title: text.into(),
             outcome: text.into(),
-            done_condition: "Replied".into(),
+            done_condition: Some("Replied".into()),
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
@@ -2092,7 +2092,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
             scope: Scope::of_project(ids.project),
             title: "Message".into(),
             outcome: text.into(),
-            done_condition: "Replied".into(),
+            done_condition: Some("Replied".into()),
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
@@ -2709,10 +2709,7 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
             root.path(),
             provider.clone(),
             ids,
-            vec![ToolRegistration::project_file_read(
-                ids.project,
-                root.path().to_path_buf(),
-            )],
+            vec![ToolRegistration::project_file_read(ids.project)],
         )
         .await;
         let sender = if from_hull {
@@ -2807,10 +2804,7 @@ async fn withdrawn_question_is_answered_after_restart() {
             root.path(),
             provider.clone(),
             ids,
-            vec![ToolRegistration::project_file_read(
-                ids.project,
-                root.path().to_path_buf(),
-            )],
+            vec![ToolRegistration::project_file_read(ids.project)],
         )
         .await;
         let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
@@ -3044,6 +3038,10 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .filter(|item| item.owner == Some(ids.bravo))
             .map(|item| item.title.as_str())
             .collect();
-        assert_eq!(titles, ["build it"; 2], "named after the request it serves");
+        assert_eq!(
+            titles,
+            ["build it"],
+            "the completion resumes the original request"
+        );
     }
 }

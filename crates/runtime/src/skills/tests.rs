@@ -94,7 +94,7 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
         "skill metadata file is a symlink and was ignored"
     );
     assert!(
-        registry
+        !registry
             .model_index()
             .contains("skill metadata file is a symlink and was ignored")
     );
@@ -130,4 +130,41 @@ fn a_full_skill_index_keeps_every_name() {
             "skill-{number:02} missing"
         );
     }
+}
+
+#[test]
+fn unavailable_project_root_keeps_user_skills_and_builtins_available() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let user = temp.path().join("user");
+    write_skill(
+        &user,
+        ".agents/skills/inspect/SKILL.md",
+        "inspect",
+        "Inspect a project.",
+        "body",
+    );
+    fs::create_dir_all(&project).unwrap();
+    fs::remove_dir(&project).unwrap();
+
+    let registry = SkillRegistry::discover(Some(&project), Some(&user));
+
+    assert!(
+        registry
+            .entries()
+            .iter()
+            .any(|skill| skill.name == "inspect")
+    );
+    assert!(
+        registry
+            .entries()
+            .iter()
+            .any(|skill| skill.name == "hull-app")
+    );
+    assert!(
+        registry
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+    );
 }

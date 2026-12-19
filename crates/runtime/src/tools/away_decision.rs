@@ -109,29 +109,39 @@ fn build_answer(
     {
         return Err(tool_error("invalid_answer", "Answer or basis is invalid."));
     }
-    let Some(option) = snapshot
+    let option = snapshot
         .request
         .response_options
         .iter()
-        .find(|option| option.id == input.option_id)
-    else {
+        .find(|option| option.id == input.option_id);
+    if option.is_none()
+        && !(snapshot.request.response_options.is_empty()
+            && snapshot.request.question_kind == hull_core::DecisionQuestionKind::Choose
+            && input.option_id
+                == hull_core::workflows::decision::open_text_option_id(snapshot.request.id))
+    {
         return Err(tool_error(
             "invalid_answer",
             "The option is not part of this decision.",
         ));
-    };
-    let payload = match option.response {
-        DecisionResponseKind::Choose => DecisionResponsePayload::Choose {
-            value: DecisionValue::Text(option.label.clone()),
+    }
+    let payload = match option {
+        None => DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(input.answer),
         },
-        DecisionResponseKind::ResolveBlock => DecisionResponsePayload::ResolveBlock {
-            answer: input.answer,
+        Some(option) => match option.response {
+            DecisionResponseKind::Choose => DecisionResponsePayload::Choose {
+                value: DecisionValue::Text(option.label.clone()),
+            },
+            DecisionResponseKind::ResolveBlock => DecisionResponsePayload::ResolveBlock {
+                answer: input.answer,
+            },
+            DecisionResponseKind::Approve => DecisionResponsePayload::Approve,
+            DecisionResponseKind::Reject => DecisionResponsePayload::Reject {
+                reason: Some(input.answer),
+            },
+            DecisionResponseKind::Defer => DecisionResponsePayload::Defer { until: None },
         },
-        DecisionResponseKind::Approve => DecisionResponsePayload::Approve,
-        DecisionResponseKind::Reject => DecisionResponsePayload::Reject {
-            reason: Some(input.answer),
-        },
-        DecisionResponseKind::Defer => DecisionResponsePayload::Defer { until: None },
     };
     let wake = (snapshot.blocker_pin.is_some()
         || matches!(
