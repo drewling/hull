@@ -15,7 +15,7 @@ async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
     std::fs::write(outside.join("AGENTS.md"), "outside secret").unwrap();
     std::fs::rename(&root, scratch.path().join("original")).unwrap();
     symlink(&outside, &root).unwrap();
-    let mut budget = 0;
+    let mut budget = InstructionLoading::default();
     assert!(
         load_instruction_path(&root.join("AGENTS.md"), &root, &mut budget)
             .await
@@ -55,7 +55,10 @@ async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
 
     let seat_path = hull_core::ProjectRelativePath::new("seat.md").unwrap();
     let expected = ContentHash::sha256(content.as_bytes());
-    let mut pinned_budget = SPENT;
+    let mut pinned_budget = InstructionLoading {
+        bytes: SPENT,
+        ..InstructionLoading::default()
+    };
     let loaded =
         load_project_instruction_source(root.path(), &seat_path, &expected, &mut pinned_budget)
             .await
@@ -67,7 +70,10 @@ async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
     tokio::fs::write(&path, changed_tail.as_bytes())
         .await
         .unwrap();
-    let mut stale_budget = SPENT;
+    let mut stale_budget = InstructionLoading {
+        bytes: SPENT,
+        ..InstructionLoading::default()
+    };
     assert!(matches!(
         load_project_instruction_source(root.path(), &seat_path, &expected, &mut stale_budget)
             .await,
@@ -185,7 +191,7 @@ async fn pinned_seat_instruction_cannot_escape_project_root_through_symlink() {
         .unwrap();
     let relative = hull_core::ProjectRelativePath::new("seat.md").unwrap();
     let expected = ContentHash::sha256(b"outside");
-    let mut budget = 0;
+    let mut budget = InstructionLoading::default();
     assert!(matches!(
         load_project_instruction_source(root.path(), &relative, &expected, &mut budget).await,
         Err(RuntimeError::ContextSourceUnavailable)
