@@ -820,7 +820,7 @@ async fn shell_completion_retries_a_real_sqlite_lock_while_source_turn_is_held()
     .await;
     runtime.cancel(run).await.unwrap();
     release.notify_waiters();
-    handle.wait_for_completion().await.unwrap();
+    assert!(handle.wait_for_completion().await.is_err());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -836,7 +836,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
             tool_turn(
                 "shell",
                 "shell",
-                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo final-flush-result"}),
+                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
             ),
             text_turn("source finished"),
         ])
@@ -852,8 +852,6 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         .unwrap();
     create_project_shell_seat(&runtime, project, seat, task).await;
 
-    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     submit_project_shell_run(&runtime, project, seat, task, run)
         .await
         .wait_for_completion()
@@ -863,6 +861,9 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         provider.request_count() == 2
     })
     .await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::write(root.path().join("project/go"), "").unwrap();
     // The worker has exited and owns the durable-write claim. The final flush must report the
     // live claim instead of stealing it or destroying the retained result.
     tokio::time::sleep(Duration::from_millis(100)).await;

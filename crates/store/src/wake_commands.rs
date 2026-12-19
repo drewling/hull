@@ -51,6 +51,36 @@ impl Store {
         };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            // Workers persist as they exit, including while their source run is still active.
+            // Keep one continuation per source run so those early writes retain the old
+            // one-message batching behavior when the run eventually releases its seat.
+            let existing = transaction
+                .query_row(
+                    "SELECT id,continuation_context FROM wake_intents
+                     WHERE project_id IS ?1 AND target_seat=?2 AND source_run_id=?3
+                       AND state='pending' AND stop_reason IS NULL
+                       AND continuation_context IS NOT NULL AND shell_task_id IS NOT NULL
+                     ORDER BY rowid LIMIT 1",
+                    params![project.map(|id| id.to_string()), seat.to_string(), source_run.to_string()],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            if let Some((wake, previous)) = existing {
+                let mut previous: serde_json::Value = serde_json::from_str(&previous)?;
+                let next: serde_json::Value = serde_json::from_str(continuation_context)?;
+                if let (Some(previous), Some(next)) = (
+                    previous.get_mut("results").and_then(serde_json::Value::as_array_mut),
+                    next.get("results").and_then(serde_json::Value::as_array),
+                ) {
+                    previous.extend(next.iter().cloned());
+                }
+                transaction.execute(
+                    "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL WHERE id=?1",
+                    params![wake, serde_json::to_string(&previous)?],
+                )?;
+                transaction.commit()?;
+                return Ok(());
+            }
             transaction.execute(
                 "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
