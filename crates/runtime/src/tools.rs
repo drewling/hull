@@ -441,14 +441,10 @@ impl RuntimeTool for ReadWorkOutcomeTool {
     ) -> ToolFuture<'_> {
         Box::pin(async move {
             let runtime = context.runtime.clone();
-            Ok(crate::team_composition::read_project_work_outcome(
-                &runtime,
-                self.project,
-                context,
-                &call,
-                cancellation,
+            Ok(
+                crate::team_composition::read_work_outcome(&runtime, &context, &call, cancellation)
+                    .await,
             )
-            .await)
         })
     }
 }

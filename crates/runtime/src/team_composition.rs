@@ -21,7 +21,7 @@ pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_seats,
     list_seats_of_project, seat_model_and_effort,
 };
-pub(super) use work_outcome::{read_host_work_outcome, read_project_work_outcome};
+pub(super) use work_outcome::read_work_outcome;
 
 pub(super) async fn list_retained_worktrees(
     context: &crate::ToolExecutionContext,
