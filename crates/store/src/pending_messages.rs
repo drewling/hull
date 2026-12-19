@@ -368,16 +368,37 @@ fn waiting_requester(
 }
 
 fn joins_running_turn(
+    connection: &rusqlite::Connection,
     row: &PendingMessage,
     context: &crate::RunContext,
     requester: Option<SeatId>,
-) -> bool {
-    row.user_message.is_some()
+) -> Result<bool, StoreError> {
+    if row.user_message.is_some()
         || row.work.is_none()
         || row
             .work
             .is_some_and(|(_, task)| Some(task) == context.task())
         || requester == Some(row.from_seat)
+    {
+        return Ok(true);
+    }
+    let Some((project, task)) = row.work else {
+        return Ok(false);
+    };
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND reply_message_id=?2
+         AND ((requester_seat=?3 AND EXISTS(SELECT 1 FROM runs source WHERE source.id=tasks.requester_run AND source.task_id=?5 AND source.seat_id=?3)) OR (id=?4 AND json_extract(input_json,'$[0].id')=?2)))",
+            params![
+                project.to_string(),
+                row.id.to_string(),
+                context.owner.to_string(),
+                task.to_string(),
+                context.task().map(|id| id.to_string())
+            ],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
 }
 
 impl Store {
@@ -602,9 +623,12 @@ impl Store {
                 false,
             )?;
             let requester = waiting_requester(connection, &context)?;
-            Ok(pending
-                .iter()
-                .any(|row| joins_running_turn(row, &context, requester)))
+            for row in &pending {
+                if joins_running_turn(connection, row, &context, requester)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         })
     }
 
@@ -636,7 +660,7 @@ impl Store {
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
-                if !joins_running_turn(&row, &context, requester) {
+                if !joins_running_turn(&transaction, &row, &context, requester)? {
                     continue;
                 }
                 if let Some(message) = &row.user_message {
@@ -1714,7 +1738,7 @@ mod tests {
         assert_eq!(store.pending_messages(None).unwrap(), replies);
     }
 
-    /// A teammate's request and Hull's join one turn, which passes work on for the first. The result
+    /// Two requests from the same teammate join one turn, which passes work on for the first. The result
     /// comes back during a later chat with the user and still answers it.
     #[test]
     fn requests_that_join_a_turn_are_owed_by_it_and_a_returning_result_by_the_turn_that_reads_it() {
@@ -1814,22 +1838,33 @@ mod tests {
         };
 
         let first = chat();
+        store.with_connection(|connection| {
+            connection.execute("UPDATE tasks SET requester_seat=?2 WHERE id=(SELECT task_id FROM runs WHERE id=?1)", params![first.to_string(), teammate.to_string()])?;
+            Ok(())
+        }).unwrap();
         let from_teammate = ask(teammate, lead, None, (None, None));
-        let from_hull = ask(SeatId::HULL_LEAD, lead, None, (None, None));
+        let second_request = ask(teammate, lead, None, (None, None));
         assert_eq!(claim(first).len(), 2);
-        assert_eq!(owed(first), [from_teammate, from_hull]);
+        assert_eq!(owed(first), [from_teammate, second_request]);
         let passed_on = ask(lead, worker, Some(first), (Some(from_teammate), None));
         finish(first, RunState::Completed);
         let outcome = |run, request| store.run_outcome(run, request, request).unwrap();
         assert!(outcome(first, from_teammate).handed_off);
-        assert!(!outcome(first, from_hull).handed_off);
+        assert!(!outcome(first, second_request).handed_off);
         // A restart before the answers were saved still finds both.
         let unanswered = store.unanswered_requests().unwrap();
-        for request in [from_teammate, from_hull] {
+        for request in [from_teammate, second_request] {
             assert!(unanswered.contains(&(first, project, request, lead)));
         }
 
-        let second = chat();
+        let first_task = store
+            .run_record(Some(project), first)
+            .unwrap()
+            .unwrap()
+            .context
+            .task()
+            .unwrap();
+        let second = start(first_task);
         let result = ask(worker, lead, None, (Some(from_teammate), Some(passed_on)));
         assert_eq!(claim(second).len(), 1);
         assert_eq!(owed(second), [from_teammate]);
@@ -1837,7 +1872,7 @@ mod tests {
         assert!(!outcome(second, from_teammate).handed_off);
         let unanswered = store.unanswered_requests().unwrap();
         assert!(unanswered.contains(&(second, project, result, lead)));
-        assert!(!unanswered.contains(&(first, project, from_hull, lead)));
+        assert!(!unanswered.contains(&(first, project, second_request, lead)));
         // The turn that passed the work on must not answer once a later one has the result.
         assert!(outcome(first, from_teammate).handed_off);
     }
@@ -2006,6 +2041,23 @@ mod tests {
                 .unwrap();
             task
         };
+        let earlier_task = make_task();
+        let earlier_run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: earlier_run,
+                target: RunTarget::Project {
+                    project,
+                    task: earlier_task,
+                },
+                seat: owner,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        store
+            .finish_run(earlier_run, RunState::Completed, owner, None)
+            .unwrap();
         let task = make_task();
         store
             .with_connection(|db| {
@@ -2037,6 +2089,11 @@ mod tests {
             user_message: None,
         };
         let unrelated = pending(other, Some((project, make_task())));
+        let delegated = make_task();
+        store.with_connection(|db| {
+            db.execute("UPDATE tasks SET requester_seat=?2,requester_run=?3,reply_message_id=?4 WHERE id=?1", params![delegated.to_string(), owner.to_string(), earlier_run.to_string(), unrelated.id.to_string()])?;
+            Ok(())
+        }).unwrap();
         store.insert_pending_message(&unrelated, None).unwrap();
         assert!(!store.has_waiting_messages(run).unwrap());
         assert!(
@@ -2146,7 +2203,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        assert!(store.has_waiting_messages(run).unwrap());
         assert_eq!(claim()[0].id(), pending.id);
+        assert!(!store.has_waiting_messages(run).unwrap());
         assert!(claim().is_empty());
         assert!(store.pending_messages(Some(project)).unwrap().is_empty());
         assert_eq!(

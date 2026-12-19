@@ -188,6 +188,7 @@ impl Runtime {
                     if finishing
                         && task.is_some()
                         && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty()
+                        && !self.store_call(move |store| store.has_waiting_messages(run)).await?
                     {
                         *steering = false;
                         break;

@@ -2443,6 +2443,15 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             task: TaskId::new(),
         };
         let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+        // Both queued updates come from the requester of this running work, so they share its
+        // next call; a request from another sender gets a separate turn.
+        rusqlite::Connection::open(root.path().join("store.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE tasks SET requester_seat=?1 WHERE id=?2",
+                [ids.alpha.to_string(), ids.task.to_string()],
+            )
+            .unwrap();
         let running = runtime
             .send_to_seat_with_cancellation(
                 user_input(

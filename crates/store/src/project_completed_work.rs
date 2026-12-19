@@ -383,6 +383,16 @@ mod tests {
                 store
                     .insert_final_reply_message(&message, Some((&work, origin)), &[])
                     .unwrap();
+                // Pre-upgrade synthetic replies used their own message as the settled marker.
+                store
+                    .with_connection(|connection| {
+                        connection.execute(
+                            "UPDATE tasks SET reply_message_id=?2 WHERE id=?1",
+                            params![task.to_string(), message.id.to_string()],
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
             } else if let Some(revises) = next_revision.take() {
                 let revise = |task| {
                     store.insert_pending_message_for_run(
