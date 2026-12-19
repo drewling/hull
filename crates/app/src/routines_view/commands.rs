@@ -64,6 +64,7 @@ impl RoutinesView {
         };
         self.outcome_input.read(cx).value().trim() == definition.work.outcome
             && (!creating || self.create_enabled == definition.enabled)
+            && self.report_requested == definition.report_requested
             && self.instruction_input.read(cx).value() == definition.work.instruction
             && self.selected_target == Some(definition.target)
             && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
@@ -210,6 +211,7 @@ impl RoutinesView {
             original.work.instruction = instruction;
             original.recurrence = recurrence;
             original.next_due = None;
+            original.report_requested = self.report_requested;
             PendingCommand::Edit(EditRoutineInput {
                 routine: original.id,
                 expected_revision,
@@ -236,11 +238,11 @@ impl RoutinesView {
                     },
                     recurrence,
                     enabled: self.create_enabled,
+                    report_requested: self.report_requested,
                     missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                     paused_ranges: Vec::new(),
                     next_due: None,
-                report_requested: false,
-        },
+                },
             })
         };
         self.discard_failed_save(window, cx);
