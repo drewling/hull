@@ -341,6 +341,11 @@ enum PendingCommand {
 }
 
 impl RoutinesView {
+    pub(crate) fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_paging_visible(active, window, cx);
+        self.set_editor_visible(active, window, cx);
+        self.set_delete_visible(active, window, cx);
+    }
     pub(crate) fn set_roster(
         &mut self,
         project: ProjectId,

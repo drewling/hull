@@ -105,7 +105,7 @@ impl RoutinesView {
             .child(self.render_editor_actions(intent, owner, save, cx).w_full())
     }
 
-    pub(crate) fn set_delete_visible(
+    pub(in crate::routines_view) fn set_delete_visible(
         &mut self,
         visible: bool,
         window: &mut Window,

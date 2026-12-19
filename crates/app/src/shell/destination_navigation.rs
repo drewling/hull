@@ -157,21 +157,7 @@ impl AppShell {
                 if current {
                     let result = window_handle.update(cx, |_, window, cx| {
                         view.update(cx, |view, cx| {
-                            view.set_paging_visible(
-                                destination == AppDestination::Routines,
-                                window,
-                                cx,
-                            );
-                            view.set_editor_visible(
-                                destination == AppDestination::Routines,
-                                window,
-                                cx,
-                            );
-                            view.set_delete_visible(
-                                destination == AppDestination::Routines,
-                                window,
-                                cx,
-                            );
+                            view.set_active(destination == AppDestination::Routines, window, cx);
                         });
                     });
                     if let Err(error) = result {
