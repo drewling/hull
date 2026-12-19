@@ -191,7 +191,7 @@ pub struct ProjectCompletedWorkItem {
     pub result_preview_has_more: bool,
     /// The seat that declared the outcome, for following up in its chat.
     pub delivered_by: Option<SeatId>,
-    #[serde(default)]
+    /// The folders the result's relative paths resolve against, when they were known.
     pub path_context: Option<crate::MessagePathContext>,
 }
 

@@ -360,10 +360,11 @@ impl Store {
         self.with_connection(|connection| Ok(load_run(connection, run)?.context))
     }
 
-    /// Returns the task a run originated from.
+    /// Returns the task this run was admitted for, if it has one.
     ///
     /// # Errors
-    /// Returns an error when the run cannot be read.
+    ///
+    /// Returns a typed store error if the run, attempt or owner is not current.
     pub fn run_source_task(
         &self,
         run: RunId,
