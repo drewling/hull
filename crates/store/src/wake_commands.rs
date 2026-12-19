@@ -534,6 +534,37 @@ mod tests {
     }
 
     #[test]
+    fn shell_completion_from_a_failed_source_remains_due() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let run = persisted_host_run(&store);
+        store
+            .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, "a")
+            .unwrap();
+        store
+            .create_shell_completion_wake_batch(
+                None,
+                None,
+                SeatId::HULL_LEAD,
+                run,
+                &["a".into()],
+                &shell_context("a"),
+            )
+            .unwrap();
+        store
+            .finish_run(run, RunState::Failed, SeatId::HULL_LEAD, None)
+            .unwrap();
+        assert_eq!(
+            store
+                .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+                .unwrap()
+                .wakes
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn a_late_completion_appends_without_retiring_a_still_running_sibling() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
