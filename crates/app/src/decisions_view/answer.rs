@@ -427,7 +427,7 @@ pub(super) fn manual_answer_payload(
     if request.response_options.is_empty() {
         return (!draft.trim().is_empty()).then(|| {
             (
-                hull_core::open_text_option_id(request.id),
+                hull_core::workflows::decision::open_text_option_id(request.id),
                 DecisionResponsePayload::Choose {
                     value: DecisionValue::Text(draft.to_owned()),
                 },
@@ -490,7 +490,7 @@ mod tests {
         assert!(!footer_can_answer(&snapshot.request, "", false));
         let (option, payload) =
             manual_answer_payload(&snapshot.request, "Tuesday").expect("typed answer is accepted");
-        assert_eq!(option, hull_core::open_text_option_id(snapshot.request.id));
+        assert_eq!(option, hull_core::workflows::decision::open_text_option_id(snapshot.request.id));
         assert_eq!(
             payload,
             DecisionResponsePayload::Choose {
