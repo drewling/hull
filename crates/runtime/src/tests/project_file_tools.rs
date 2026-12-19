@@ -684,7 +684,7 @@ async fn one_code_mode_script_cannot_edit_from_another_scripts_read() {
 async fn tool_error_for(
     tool: &str,
     arguments: serde_json::Value,
-    registration: impl Fn(ProjectId, std::path::PathBuf) -> ToolRegistration,
+    registration: impl Fn(ProjectId) -> ToolRegistration,
 ) -> (String, String, String) {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -695,7 +695,7 @@ async fn tool_error_for(
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done(tool, arguments),
-        vec![registration(project, project_root.clone())],
+        vec![registration(project)],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "use the tool", 64)
