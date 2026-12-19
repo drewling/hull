@@ -29,7 +29,10 @@ fn hook_failure_detail(
 ) -> String {
     let outcome = &result.outcome;
     let status = match (&result.output, outcome) {
-        (Some(output), _) => format!("exit {:?}", output.exit_code),
+        (Some(output), _) => output.exit_code.map_or_else(
+            || "terminated by signal".to_owned(),
+            |code| format!("exit {code}"),
+        ),
         (_, ToolOutcome::Error { code, .. }) => code.clone(),
         (_, ToolOutcome::Success { .. }) => "exit 0".to_owned(),
         (_, ToolOutcome::Denied { .. }) => "denied".to_owned(),
