@@ -892,7 +892,6 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context;
              ALTER TABLE tasks DROP COLUMN needs_no_answer;
              ALTER TABLE tasks DROP COLUMN delivery_requested;
-             ALTER TABLE routines DROP COLUMN delivery_requested;
              ALTER TABLE seats DROP COLUMN todo_source_run_id;
              ALTER TABLE seats DROP COLUMN todo_source_task_id;
              ALTER TABLE pending_messages DROP COLUMN is_notice;

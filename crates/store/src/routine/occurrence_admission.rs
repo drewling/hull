@@ -34,15 +34,10 @@ fn persist_routine_work(
         hull_core::Role::User,
         work.instruction.clone(),
     )])?;
-    let delivery_requested: bool = transaction.query_row(
-        "SELECT delivery_requested FROM routines WHERE project_id=?1 AND routine_id=?2",
-        params![project, definition.id.to_string()],
-        |row| row.get(0),
-    )?;
     transaction.execute(
         "INSERT INTO tasks(id,project_id,title,delivery_requested,owner,mission_id,slice_id,outcome,done_condition,input_json)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![task, project, title, delivery_requested, target, scope.mission().map(|id| id.to_string()),
+        params![task, project, title, definition.report_requested, target, scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
             input],
     )?;

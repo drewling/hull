@@ -360,7 +360,9 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
     connection
         .execute_batch(include_str!("../baseline_schema.sql"))
         .unwrap();
-    for step in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+    // Start before `delivery_requested` exists, so the upgrade must backfill it.
+    let delivery_step = MIGRATIONS.len() - 3;
+    for step in &MIGRATIONS[..delivery_step] {
         connection.execute_batch(step).unwrap();
     }
     connection
@@ -369,18 +371,24 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             [],
         )
         .unwrap();
-    connection
-        .execute(
-            "INSERT INTO tasks(
-                id,project_id,title,delivery_requested,owner,revision_root,needs_no_answer,
-                outcome,done_condition,input_json,evidence_json,outcome_path_context,outcome_audience
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-            rusqlite::params![
-                "task", "project", "title", true, "owner", "task", true, "outcome", "done",
-                "[]", "[]", "path context", "user",
-            ],
-        )
-        .unwrap();
+    // Delivered showed the unaccepted user result and hid the team-only one.
+    for (id, audience) in [("task", "user"), ("team", "team")] {
+        connection
+            .execute(
+                "INSERT INTO tasks(
+                    id,project_id,title,owner,revision_root,needs_no_answer,state,
+                    outcome,done_condition,input_json,evidence_json,outcome_path_context,
+                    outcome_audience,outcome_revision,outcome_source_task_id,outcome_result,
+                    outcome_actor_json,outcome_declared_at
+                 ) VALUES(?1,'project','title','owner',?1,1,'completed','outcome','done','[]','[]',
+                          'path context',?2,1,?1,'Report','{}','now')",
+                [id, audience],
+            )
+            .unwrap();
+    }
+    for step in &MIGRATIONS[delivery_step..MIGRATIONS.len() - 1] {
+        connection.execute_batch(step).unwrap();
+    }
     connection
         .execute(
             "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at)
@@ -436,6 +444,14 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             "done".into()
         )
     );
+    let team_delivery_requested: bool = connection
+        .query_row(
+            "SELECT delivery_requested FROM tasks WHERE id='team'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!team_delivery_requested);
     for (table, column, value) in [
         ("runs", "task_id", "task"),
         ("task_outcome_evidence", "task_id", "task"),

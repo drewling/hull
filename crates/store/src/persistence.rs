@@ -435,8 +435,19 @@ INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_ru
  SELECT id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context FROM wake_intents_before_shell_wakes;
 DROP TABLE wake_intents_before_shell_wakes;
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
+    // Delivered used to infer which unaccepted results the user wanted; keep each one it showed.
     "ALTER TABLE tasks ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1));
-ALTER TABLE routines ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1))",
+UPDATE tasks SET delivery_requested=1
+ WHERE state='completed' AND outcome_revision IS NOT NULL AND accepted_at IS NULL
+   AND outcome_audience IS NOT 'team'
+   AND (EXISTS(SELECT 1 FROM tasks request
+                WHERE request.id=tasks.origin_task AND request.project_id=tasks.project_id
+                  AND request.owner=tasks.owner AND request.outcome_revision IS NULL
+                  AND request.requester_seat='00000000-0000-4000-8000-000000000001')
+        OR ((requester_seat IS NULL OR requester_seat='00000000-0000-4000-8000-000000000001'
+             OR outcome_audience='user')
+            AND NOT (reply_message_id IS NOT NULL
+                     AND reply_message_id IS json_extract(input_json,'$[0].id'))))",
     "ALTER TABLE seats ADD COLUMN todo_source_task_id TEXT REFERENCES tasks(id);
 ALTER TABLE seats ADD COLUMN todo_source_run_id TEXT REFERENCES runs(id);",
     // A work outcome may be described without a separate done condition. Rebuild the table to
