@@ -836,7 +836,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
             tool_turn(
                 "shell",
                 "shell",
-                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
+                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result; touch shell-exited"}),
             ),
             text_turn("source finished"),
         ])
@@ -864,9 +864,16 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     std::fs::write(root.path().join("project/go"), "").unwrap();
+    crate::eventually(Duration::from_secs(10), "shell worker must exit", || {
+        root.path().join("project/shell-exited").exists()
+    })
+    .await;
     // The worker has exited and owns the durable-write claim. The final flush must report the
     // live claim instead of stealing it or destroying the retained result.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The process exit marker establishes that the worker can now make its persistence claim.
+    // Give its Tokio task a deterministic scheduling window before asserting the final-flush
+    // fence, rather than racing the subprocess exit under a busy full-suite executor.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let first = tokio::time::timeout(
         Duration::from_secs(2),
         runtime.shutdown(ShutdownMode::Drain),
