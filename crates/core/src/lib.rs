@@ -97,7 +97,7 @@ pub use work::{
     ProjectCompletedWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
     WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeIntent,
     WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkEvidenceArtifactSelection,
-    WorkEvidenceRecord, WorkOutcomeAudience, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
+    WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
     WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
