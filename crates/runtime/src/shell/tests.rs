@@ -63,6 +63,41 @@ fn completed_waking_task_is_claimable_before_its_source_run_ends() {
     assert_eq!(tasks.take_completions_for(owner, None).len(), 1);
 }
 
+#[test]
+fn source_read_settles_a_completion_already_claimed_for_persistence() {
+    let tasks = ShellTasks::default();
+    let project = Some(ProjectId::new());
+    let owner = owner();
+    let run = RunId::new();
+    let handle = tasks
+        .start(
+            project,
+            (project, owner),
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    tasks.finish(
+        &handle.id,
+        ShellTaskCompletion {
+            status: "completed",
+            exit_code: Some(0),
+            detail: None,
+            cleanup_complete: Some(true),
+        },
+    );
+    let claim = tasks.take_completions_for(owner, None);
+    assert_eq!(claim.len(), 1);
+    tasks.result_read(&handle.id, run);
+    // A store write that was already in flight may still finish, but it cannot leave another
+    // in-memory delivery claim after the source has consumed the result.
+    tasks.finish_delivery(&handle.id, true);
+    assert!(tasks.take_completions_for(owner, None).is_empty());
+}
+
 #[tokio::test]
 async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
     let tasks = ShellTasks::default();
