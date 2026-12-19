@@ -87,7 +87,7 @@ impl Runtime {
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
             let mut delivered_answer = None;
-            let mut claimed_updates = Vec::new();
+            let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut retry_call_kind = None;
@@ -208,7 +208,7 @@ impl Runtime {
                             break;
                         }
                     };
-                    claimed_updates.extend(incoming.iter().map(Message::id));
+                    claimed_updates |= !incoming.is_empty();
                     let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
                         Err(error) => {
@@ -838,6 +838,7 @@ impl Runtime {
             let was_cancelled = was_cancelled || cancellation.is_cancelled();
             let mut terminal_state = None;
             let mut joined_tasks = Vec::new();
+            let mut released_messages = Vec::new();
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
@@ -848,7 +849,7 @@ impl Runtime {
                 let changes = self.inner.changes.clone();
                 match self
                     .store_call(move |store| {
-                        store.stop_run_with_decision(stop)?;
+                        let released = store.stop_run_with_decision(stop)?;
                         drop(changes.send(crate::RuntimeChange::Data {
                             project,
                             decision: Some(decision),
@@ -859,11 +860,12 @@ impl Runtime {
                             run,
                             state: None,
                         })));
-                        Ok(())
+                        Ok(released)
                     })
                     .await
                 {
-                    Ok(()) => {
+                    Ok(released) => {
+                        released_messages = released;
                         terminal_state = Some(RunState::Interrupted);
                     }
                     Err(error) => {
@@ -878,7 +880,7 @@ impl Runtime {
                 } else {
                     RunState::Failed
                 };
-                if state == RunState::Completed && !claimed_updates.is_empty() {
+                if state == RunState::Completed && claimed_updates {
                     match self.store_call(move |store| store.joined_tasks(run)).await {
                         Ok(tasks) => joined_tasks = tasks,
                         Err(error) => {
@@ -896,7 +898,7 @@ impl Runtime {
                     .flatten();
                 terminal_state = Some(state);
                 let completes_work = source_work_evidence.is_some();
-                let mut persist_error = generation_finalization::persist_terminal_state(
+                let persisted = generation_finalization::persist_terminal_state(
                     self,
                     &context,
                     state,
@@ -904,36 +906,34 @@ impl Runtime {
                     source_work_evidence,
                 )
                 .await;
-                if completes_work && let Some(error) = persist_error.take() {
-                    // Nothing was written, so end the run as failed rather than leave it running.
-                    terminal_state = Some(RunState::Failed);
-                    persist_error = generation_finalization::persist_terminal_state(
-                        self,
-                        &context,
-                        RunState::Failed,
-                        generation_finalization::failure_detail(Some(&error)),
-                        None,
-                    )
-                    .await;
-                    finalization_error.get_or_insert(error);
-                }
-                if let Some(error) = persist_error {
-                    terminal_state = None;
-                    finalization_error.get_or_insert(error);
+                let persisted = match persisted {
+                    Err(error) if completes_work => {
+                        // Nothing was written, so end the run as failed rather than leave it running.
+                        terminal_state = Some(RunState::Failed);
+                        let failed = generation_finalization::persist_terminal_state(
+                            self,
+                            &context,
+                            RunState::Failed,
+                            generation_finalization::failure_detail(Some(&error)),
+                            None,
+                        )
+                        .await;
+                        finalization_error.get_or_insert(error);
+                        failed
+                    }
+                    other => other,
+                };
+                match persisted {
+                    Ok(released) => released_messages = released,
+                    Err(error) => {
+                        terminal_state = None;
+                        finalization_error.get_or_insert(error);
+                    }
                 }
             }
             *terminal = terminal_state;
-            if !claimed_updates.is_empty() {
-                // Only a finished answer uses up what it read. Stop-seat deletes the rest, so
-                // requeue surviving messages as their own tasks. Never restart the interrupted run.
-                let pending = self
-                    .store_call(move |store| store.pending_messages(project))
-                    .await?;
-                for message in pending {
-                    if claimed_updates.contains(&message.id) {
-                        self.spawn_delivery(message);
-                    }
-                }
+            for message in released_messages {
+                self.spawn_delivery(message);
             }
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project

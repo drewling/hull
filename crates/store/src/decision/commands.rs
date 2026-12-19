@@ -27,7 +27,7 @@ impl Store {
     pub fn stop_run_with_decision(
         &self,
         input: super::StopRunWithDecisionInput,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -75,7 +75,8 @@ impl Store {
             }
             crate::validate_scope_parents(&transaction, &Scope::of_project(project))?;
 
-            crate::runs::end_run(&transaction, context, RunState::Interrupted, None)?;
+            let released =
+                crate::runs::end_run(&transaction, context, RunState::Interrupted, None)?;
             let snapshot = DecisionSnapshot {
                 request: input.decision,
                 blocker_pin: None,
@@ -94,7 +95,7 @@ impl Store {
                 super::DecisionActivity::Opened,
             )?;
             transaction.commit()?;
-            Ok(())
+            Ok(released)
         })
     }
 

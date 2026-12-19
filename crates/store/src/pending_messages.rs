@@ -343,7 +343,7 @@ impl Store {
         seat: SeatId,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
-            Ok(!Self::read_pending(connection, project, Some(seat))?.is_empty())
+            Ok(!Self::read_pending(connection, project, Some(seat), None, false)?.is_empty())
         })
     }
 
@@ -365,7 +365,13 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let pending = Self::read_pending(&transaction, context.project(), Some(context.owner))?;
+            let pending = Self::read_pending(
+                &transaction,
+                context.project(),
+                Some(context.owner),
+                None,
+                false,
+            )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
                 let (mut text, sender) = framed_pending_text(&transaction, &row)?;
@@ -1084,18 +1090,24 @@ impl Store {
         &self,
         project: Option<ProjectId>,
     ) -> Result<Vec<PendingMessage>, StoreError> {
-        self.with_connection(|connection| Self::read_pending(connection, project, None))
+        self.with_connection(|connection| {
+            Self::read_pending(connection, project, None, None, false)
+        })
     }
 
-    fn read_pending(
+    pub(crate) fn read_pending(
         connection: &rusqlite::Connection,
         project: Option<ProjectId>,
         waiting_for: Option<SeatId>,
+        claimed_run: Option<RunId>,
+        only_question_requests: bool,
     ) -> Result<Vec<PendingMessage>, StoreError> {
         let mut statement = connection.prepare(
                 "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
-                 WHERE seats.project_id IS ?1 AND claimed_run IS NULL
+                 WHERE seats.project_id IS ?1 AND claimed_run IS ?3
+                 AND (NOT ?4 OR (pending_messages.task_id IS NOT NULL
+                    AND EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?3)))
                  AND NOT (seats.project_id IS NULL AND pending_messages.task_id IS NOT NULL)
                  -- A seat's own wakes and Hull's triage keep their own turn and its checks.
                  AND (?2 IS NULL OR (pending_messages.seat_id=?2 AND message_json IS NULL
@@ -1106,6 +1118,8 @@ impl Store {
             params![
                 project.map(|id| id.to_string()),
                 waiting_for.map(|seat| seat.to_string()),
+                claimed_run.map(|run| run.to_string()),
+                only_question_requests,
             ],
             |row| {
                 Ok((
@@ -1234,9 +1248,12 @@ mod tests {
         );
         assert!(claim().is_empty());
         assert!(store.pending_messages(None).unwrap().is_empty());
-        store
-            .finish_run(run, hull_core::RunState::Cancelled, seat, None)
-            .unwrap();
+        assert_eq!(
+            store
+                .finish_run(run, hull_core::RunState::Cancelled, seat, None)
+                .unwrap(),
+            replies
+        );
         assert_eq!(store.pending_messages(None).unwrap(), replies);
     }
 
@@ -1451,9 +1468,12 @@ mod tests {
             store.transcripts_for_run(run).unwrap()[0].message.id(),
             pending.id
         );
-        store
-            .finish_run(run, hull_core::RunState::Cancelled, seat, None)
-            .unwrap();
+        assert_eq!(
+            store
+                .finish_run(run, hull_core::RunState::Cancelled, seat, None)
+                .unwrap(),
+            [pending.clone()]
+        );
         assert_eq!(store.pending_messages(Some(project)).unwrap(), [pending]);
     }
 }

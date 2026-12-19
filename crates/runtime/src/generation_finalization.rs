@@ -33,34 +33,32 @@ pub(super) async fn persist_terminal_state(
     state: RunState,
     error: Option<String>,
     completing: Option<(TaskId, ArtifactRef)>,
-) -> Option<RuntimeError> {
+) -> Result<Vec<hull_store::PendingMessage>, RuntimeError> {
     let run = context.run;
     let owner = context.owner;
     let project = context.project();
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            match &completing {
-                Some((task, evidence)) if state == RunState::Completed => {
-                    store.finish_run_completing_work(
+            let released = match &completing {
+                Some((task, evidence)) if state == RunState::Completed => store
+                    .finish_run_completing_work(
                         run,
                         owner,
                         *task,
                         std::slice::from_ref(evidence),
-                    )?;
-                }
+                    )?,
                 _ => store.finish_run(run, state, owner, error.as_deref())?,
-            }
+            };
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project,
                 owner,
                 run,
                 state: None,
             })));
-            Ok(())
+            Ok(released)
         })
         .await
-        .err()
 }
 
 /// What to tell a model that ended without an answer its work still needs, or `None` when a blank
