@@ -284,6 +284,7 @@ impl Runtime {
                                     .into(),
                         };
                     }
+                    manager.wake_stopped(&id);
                 }
                 shell_task_outcome(Ok(view))
             }
@@ -311,6 +312,8 @@ impl Runtime {
                         {
                             tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
                             result = Err(shell::ShellTaskAccessError::Unavailable);
+                        } else {
+                            self.inner.shell_tasks.wake_stopped(id);
                         }
                     }
                     result
@@ -355,6 +358,7 @@ impl Runtime {
                                         .into(),
                                 };
                             }
+                            self.inner.shell_tasks.wake_stopped(&id);
                             Ok(view)
                         }
                         Ok((view, false)) => Ok(view),

@@ -486,10 +486,19 @@ impl ShellTasks {
             && let Ok(mut state) = task.state.lock()
         {
             state.announced = true;
-            state.persisted = false;
             if let Some(claim) = state.saving.take() {
                 claim.cancel();
             }
+        }
+    }
+
+    /// The durable reservation has been stopped after a source read or cancellation committed.
+    pub(super) fn wake_stopped(&self, id: &str) {
+        let Ok(tasks) = self.tasks.lock() else { return };
+        if let Some(task) = tasks.get(id)
+            && let Ok(mut state) = task.state.lock()
+        {
+            state.persisted = false;
         }
     }
 
