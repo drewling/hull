@@ -293,6 +293,7 @@ impl Runtime {
                 } else {
                     let manager = self.inner.shell_tasks.clone();
                     let id = id.to_owned();
+                    let cleanup_id = id.clone();
                     let owner = context.owner;
                     let run = context.run;
                     let after = arguments
@@ -307,13 +308,32 @@ impl Runtime {
                         });
                     tokio::task::spawn_blocking(move || {
                         let view = manager.read(&id, project, owner, run, after, max_bytes)?;
-                        if view.read_to_end() {
+                        let read_to_end = view.read_to_end();
+                        if read_to_end {
                             manager.result_read(&id, run);
                         }
-                        Ok(view)
+                        Ok((view, read_to_end))
                     })
                     .await
                     .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable))
+                    .map(|(view, read_to_end)| (view, read_to_end))
+                    .and_then(|(view, read_to_end)| {
+                        if read_to_end {
+                            let cleanup_id = cleanup_id.clone();
+                            let runtime = self.clone();
+                            tokio::spawn(async move {
+                                if let Err(error) = runtime
+                                    .store_call(move |store| {
+                                        store.stop_shell_completion_wake(&cleanup_id)
+                                    })
+                                    .await
+                                {
+                                    tracing::warn!(%error, "shell wake cleanup after source read could not be recorded");
+                                }
+                            });
+                        }
+                        Ok(view)
+                    })
                 };
                 shell_task_outcome(result)
             }
