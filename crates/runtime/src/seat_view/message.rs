@@ -109,7 +109,7 @@ impl Runtime {
 
     pub(crate) async fn send_to_seat(
         &self,
-        mut input: DeliverSeatMessageInput,
+        input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
     ) -> Result<RunHandle, RuntimeError> {
