@@ -595,19 +595,10 @@ async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
     tasks.finish_delivery(&claims[1].id, false);
     assert!(!tasks.waiting_for(claims[0].run));
     assert!(tasks.waiting_for(claims[1].run));
-    // Retries ran out: the durable reservation is stopped, but a later user action may retry the
-    // retained completion without rerunning its command.
-    let abandoned = tasks.give_up_delivery(owner, &[claims[1].id.clone()]);
-    assert_eq!(abandoned, vec![claims[1].id.clone()]);
-    assert!(tasks.outstanding_run(|_, seat| seat == owner).is_none());
-    assert!(tasks.undelivered(None, owner));
-    assert!(tasks.take_completions_for(owner, None).is_empty());
-    // A direct user action, not a scheduler turn, permits one retained completion retry.
-    tasks.reclaim_undelivered(owner);
+    // A failed durable write leaves the completion available for the next store attempt.
     let retry = tasks.take_completions_for(owner, None);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, claims[1].id);
-    assert!(!tasks.undelivered(None, owner));
     let stop = tasks.stop_wakes(|_, seat| seat == owner);
     tokio::pin!(stop);
     assert!(futures_util::poll!(&mut stop).is_pending());

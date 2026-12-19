@@ -275,12 +275,6 @@ impl Runtime {
             for seat in &mut page.snapshot.seats {
                 seat.background_run = shell_tasks
                     .outstanding_run(|scope, owner| scope == Some(project) && owner == seat.seat);
-                // A background command result that could not be told to the seat.
-                if shell_tasks.undelivered(Some(project), seat.seat) {
-                    seat.attention = hull_core::SeatAttention::NeedsAttention {
-                        reason: hull_core::AttentionReason::Failed,
-                    };
-                }
             }
             page
         })

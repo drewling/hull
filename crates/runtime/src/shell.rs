@@ -58,9 +58,6 @@ struct ShellTaskState {
     /// Its message is being saved, so the request it serves is still owed an answer. Cancelled
     /// once that save settles, saved or not.
     saving: Option<CancellationToken>,
-    /// Retries to tell the seat ran out. Nothing retries it until the seat's next turn ends, and
-    /// the seat shows as failed until then.
-    undelivered: bool,
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
@@ -83,10 +80,7 @@ struct ShellTaskState {
 
 impl ShellTaskState {
     fn outstanding(&self) -> bool {
-        self.wake
-            && (self.retained_since.is_none()
-                || (!self.announced && !self.undelivered)
-                || self.saving.is_some())
+        self.wake && (self.retained_since.is_none() || !self.announced || self.saving.is_some())
     }
 }
 
@@ -237,7 +231,6 @@ impl ShellTasks {
                 run_over: false,
                 announced: false,
                 saving: None,
-                undelivered: false,
                 status: "queued",
                 exit_code: None,
                 detail: None,
@@ -539,19 +532,6 @@ impl ShellTasks {
         self.outstanding_tasks(matches).first().map(|task| task.run)
     }
 
-    /// Whether a finished command of this seat could not be told to it after every retry.
-    pub(super) fn undelivered(&self, project: Option<ProjectId>, owner: SeatId) -> bool {
-        self.tasks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .filter(|task| task.owner_project == project && task.owner == owner)
-            .any(|task| {
-                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.undelivered
-            })
-    }
-
     /// Release a failed claim for retry. Only a committed message settles the wake.
     pub(super) fn finish_delivery(&self, id: &str, saved: bool) {
         let Ok(tasks) = self.tasks.lock() else { return };
@@ -565,41 +545,6 @@ impl ShellTasks {
             }
             if let Some(done) = state.saving.take() {
                 done.cancel();
-            }
-        }
-    }
-
-    /// Stops automatic retries; a later user action may claim the retained completion again.
-    pub(super) fn give_up_delivery(&self, owner: SeatId, exhausted: &[String]) -> Vec<String> {
-        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut abandoned = Vec::new();
-        for (id, task) in tasks
-            .iter()
-            .filter(|(id, task)| task.owner == owner && exhausted.contains(id))
-        {
-            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.undelivered = state.wake
-                && state.run_over
-                && state.retained_since.is_some()
-                && !state.announced
-                && state.saving.is_none();
-            if state.undelivered {
-                // Automatic schedulers must not reclaim this after retries are exhausted.
-                state.announced = true;
-                abandoned.push(id.clone());
-            }
-        }
-        abandoned
-    }
-
-    /// A real user submission may retry a retained completion once; scheduler turns may not.
-    pub(super) fn reclaim_undelivered(&self, owner: SeatId) {
-        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        for task in tasks.values().filter(|task| task.owner == owner) {
-            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.undelivered {
-                state.announced = false;
-                state.undelivered = false;
             }
         }
     }
@@ -648,7 +593,6 @@ impl ShellTasks {
                     return None;
                 }
                 state.saving = Some(CancellationToken::new());
-                state.undelivered = false;
                 let (output, output_truncated, output_unavailable) = completion_output(&state);
                 Some((
                     state.retained_since,

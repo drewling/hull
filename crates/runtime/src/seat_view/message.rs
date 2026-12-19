@@ -155,14 +155,8 @@ impl Runtime {
         {
             input.message = input.message.with_path_context(context);
         }
-        let owner = input.seat;
-        let result = self
-            .deliver_seat_message_inner(input, pending_message.clone(), cancellation, steer_busy)
-            .await;
-        if result.is_ok() && pending_message.is_none() {
-            self.inner.shell_tasks.reclaim_undelivered(owner);
-        }
-        result
+        self.deliver_seat_message_inner(input, pending_message.clone(), cancellation, steer_busy)
+            .await
     }
 
     async fn expand_host_command(

@@ -12,7 +12,6 @@ const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to
 
 #[derive(Default)]
 struct ShellCompletionDelivery {
-    retry: Vec<Vec<String>>,
     saved: bool,
 }
 
@@ -409,65 +408,9 @@ impl Runtime {
         let delivery = self
             .deliver_shell_completions(project, owner, ending_run, None)
             .await;
-        for failed in delivery.retry {
-            self.retry_shell_completions(project, owner, failed);
-        }
         if delivery.saved {
             self.start_shell_completion_scheduler();
         }
-    }
-
-    /// Retries a failed completion write after the ending turn has released its active slot.
-    /// When the retries run out the seat shows as failed, and its next turn tries again.
-    fn retry_shell_completions(
-        &self,
-        project: Option<hull_core::ProjectId>,
-        owner: hull_core::SeatId,
-        exhausted: Vec<String>,
-    ) {
-        let Ok(operation) = self.begin_public_operation() else {
-            return;
-        };
-        let runtime = self.clone();
-        let shutdown = self.inner.shutdown.clone();
-        drop(tokio::spawn(async move {
-            let _operation = operation;
-            for seconds in [1, 3, 10, 30, 60] {
-                let deadline =
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
-                tokio::select! {
-                    () = shutdown.cancelled() => return,
-                    () = tokio::time::sleep_until(deadline) => {},
-                }
-                let delivery = runtime
-                    .deliver_shell_completions(project, owner, None, Some(&exhausted))
-                    .await;
-                if delivery.saved {
-                    runtime.start_shell_completion_scheduler();
-                    return;
-                }
-                if delivery.retry.is_empty() {
-                    return;
-                }
-            }
-            for shell_task in runtime
-                .inner
-                .shell_tasks
-                .give_up_delivery(owner, &exhausted)
-            {
-                if let Err(error) = runtime
-                    .store_call(move |store| store.abandon_shell_completion_wake(&shell_task))
-                    .await
-                {
-                    tracing::error!(%error, "Background command wake cleanup could not be recorded");
-                }
-            }
-            tracing::error!(%owner, "Background command result could not be delivered.");
-            drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
-                project,
-                decision: None,
-            }));
-        }));
     }
 
     /// Starts wake dispatch only after a shell completion has been stored. Finalizing unrelated
@@ -478,14 +421,14 @@ impl Runtime {
         }
     }
 
-    /// Returns delivery batches that could not yet be made durable and whether a wake was saved.
+    /// Returns whether a completion wake was made durable.
     /// Once stored, the normal wake dispatcher owns busy-seat backoff and delivery.
     async fn deliver_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
-        only: Option<&[String]>,
+        _only: Option<&[String]>,
     ) -> ShellCompletionDelivery {
         let busy = self.inner.active.lock().is_ok_and(|runs| {
             runs.iter()
@@ -494,8 +437,7 @@ impl Runtime {
         if busy {
             return ShellCompletionDelivery::default();
         }
-        let mut completions = self.inner.shell_tasks.take_completions_for(owner, only);
-        let mut retry = Vec::new();
+        let mut completions = self.inner.shell_tasks.take_completions_for(owner, _only);
         let mut saved_any = false;
         while let Some(completion) = completions.pop() {
             let run = completion.run;
@@ -572,14 +514,10 @@ impl Runtime {
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
-                    retry.push(task_ids);
                 }
             }
         }
-        ShellCompletionDelivery {
-            retry,
-            saved: saved_any,
-        }
+        ShellCompletionDelivery { saved: saved_any }
     }
 }
 
