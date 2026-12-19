@@ -49,12 +49,9 @@ fn persist_routine_work(
     Ok(())
 }
 
-fn persist_occurrence(
+fn ensure_occurrence_identifiers_available(
     transaction: &Transaction<'_>,
-    project: super::ProjectId,
     occurrence: &Occurrence,
-    command: &str,
-    created_at: Timestamp,
 ) -> Result<(), StoreError> {
     let task = occurrence
         .task
@@ -78,6 +75,17 @@ fn persist_occurrence(
             "a caller-supplied routine run identifier is already in use",
         )));
     }
+    Ok(())
+}
+
+fn persist_occurrence(
+    transaction: &Transaction<'_>,
+    project: super::ProjectId,
+    occurrence: &Occurrence,
+    command: &str,
+    created_at: Timestamp,
+) -> Result<(), StoreError> {
+    ensure_occurrence_identifiers_available(transaction, occurrence)?;
     transaction.execute(
         "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
          VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
@@ -127,6 +135,8 @@ impl Store {
             let definition = record.definition;
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
+
+            ensure_occurrence_identifiers_available(&transaction, &occurrence)?;
 
             if record.has_active_manual_run {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict(

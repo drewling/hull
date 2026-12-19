@@ -100,6 +100,12 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let runtime = executor
         .block_on(Runtime::open_with_providers(root.path(), routes, providers))
         .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
