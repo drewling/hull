@@ -72,6 +72,14 @@ pub struct DueWakePage {
     pub next_cursor: Option<WakeId>,
 }
 
+/// One stable-key page of projects with due continuation wakes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DueWakeProjectPage {
+    pub projects: Vec<ProjectId>,
+    /// Resume after this project to read the next page, or `None` when the scan is complete.
+    pub next_cursor: Option<ProjectId>,
+}
+
 /// Explicit scope and seat for a durable continuation wake.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

@@ -268,6 +268,20 @@ impl Runtime {
             .await
     }
 
+    /// Reads one bounded page of projects with eligible due wakes.
+    ///
+    /// # Errors
+    /// Returns a Store or blocking-worker error when the page cannot be loaded.
+    pub async fn pending_wake_projects_due_page(
+        &self,
+        now: Timestamp,
+        after: Option<ProjectId>,
+        limit: usize,
+    ) -> Result<DueWakeProjectPage, RuntimeError> {
+        self.store_call(move |store| store.pending_wake_projects_due_page(now, after, limit))
+            .await
+    }
+
     /// Returns due, still-owed wake intents in deterministic Store order.
     ///
     /// # Errors

@@ -74,7 +74,7 @@ pub use hull_core::{AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPla
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
 };
-pub use hull_core::{DueWakePage, WakeIntent, WakeState};
+pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion};
 pub use persistence::PersistenceError;

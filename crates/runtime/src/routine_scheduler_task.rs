@@ -232,15 +232,28 @@ async fn scan_and_fire(
         project_offset = next;
     }
 
-    for project in active_projects {
-        if stop.is_cancelled() {
-            return Ok(None);
+    let mut due_project_cursor = None;
+    loop {
+        let due_projects = runtime
+            .pending_wake_projects_due_page(now, due_project_cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
+            .await?;
+        for project in due_projects.projects {
+            if !active_projects.contains(&project) {
+                continue;
+            }
+            if stop.is_cancelled() {
+                return Ok(None);
+            }
+            if let Some(retry_at) =
+                dispatch_due_wakes(runtime, contexts, Some(project), now, stop).await?
+            {
+                earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
+            }
         }
-        if let Some(retry_at) =
-            dispatch_due_wakes(runtime, contexts, Some(project), now, stop).await?
-        {
-            earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
-        }
+        let Some(next) = due_projects.next_cursor else {
+            break;
+        };
+        due_project_cursor = Some(next);
     }
     if let Some(retry_at) = dispatch_due_wakes(runtime, contexts, None, now, stop).await? {
         earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));

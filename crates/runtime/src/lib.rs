@@ -207,8 +207,9 @@ mod wake_runtime;
 mod wake_scan;
 
 pub use hull_core::{
-    AnswerDecisionInput, CreateDecisionInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput, WakeFailure, WakeIntent,
+    AnswerDecisionInput, CreateDecisionInput, DueWakePage, DueWakeProjectPage,
+    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput,
+    WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
