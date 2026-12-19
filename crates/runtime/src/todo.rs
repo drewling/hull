@@ -87,6 +87,15 @@ impl Runtime {
         Ok(nudge)
     }
 
+    /// Forgets the plan revisions a finished run last saw.
+    pub(super) fn forget_displayed_todo_revisions(&self, run: hull_core::RunId) {
+        self.inner
+            .displayed_todo_revisions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(shown_run, _), _| *shown_run != run);
+    }
+
     /// Reads one authorized page of a seat's saved todo plan.
     ///
     /// The project allowlist is rechecked for every page. Pass the returned cursor unchanged to
@@ -256,6 +265,7 @@ async fn execute_todo_action(
     let attempt = context.attempt;
     let owner = context.run.owner;
     let seat = arguments.seat_id.unwrap_or(owner);
+    let caller = (run, attempt, owner, seat);
     let runtime = &context.runtime;
     let result = match arguments.action.as_str() {
         "read" => {
@@ -265,45 +275,11 @@ async fn execute_todo_action(
                     "Reading a todo plan accepts only its action, optional seat_id, and optional cursor.",
                 ));
             }
-            let cursor = arguments.cursor;
-            let displayed_revisions = runtime.inner.clone();
-            let saved = runtime
-                .cancellable_store_call(&cancellation, move |store| {
-                    store
-                        .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, cursor)
-                        .map(|page| {
-                            displayed_revisions
-                                .displayed_todo_revisions
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .insert((run, seat), page.revision);
-                            TodoToolResult::Page(page)
-                        })
-                })
-                .await;
-            if matches!(
-                saved,
-                Err(RuntimeError::Store(RuntimeStoreFailure(
-                    StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)
-                )))
-            ) {
-                let displayed_revisions = runtime.inner.clone();
-                runtime
-                    .cancellable_store_call(&cancellation, move |store| {
-                        store
-                            .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, None)
-                            .map(|page| {
-                                displayed_revisions
-                                    .displayed_todo_revisions
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .insert((run, seat), page.revision);
-                                TodoToolResult::Conflict(page)
-                            })
-                    })
-                    .await
+            let page = read_plan_page(runtime, &cancellation, caller, arguments.cursor).await;
+            if is_revision_conflict(&page) {
+                current_plan_after_conflict(runtime, &cancellation, caller).await
             } else {
-                saved
+                page.map(|page| page.map(TodoToolResult::Page))
             }
         }
         "replace" | "update" => {
@@ -360,7 +336,7 @@ async fn execute_todo_action(
                 attempt,
                 owner,
                 expected_revision,
-                new_item_ids: Some(new_item_ids),
+                new_item_ids,
                 content: TodoPlanContent { items },
             };
             let changes = runtime.inner.changes.clone();
@@ -391,27 +367,8 @@ async fn execute_todo_action(
                     }))
                 })
                 .await;
-            if matches!(
-                saved,
-                Err(RuntimeError::Store(RuntimeStoreFailure(
-                    StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)
-                )))
-            ) {
-                let displayed_revisions = runtime.inner.clone();
-                runtime
-                    .cancellable_store_call(&cancellation, move |store| {
-                        store
-                            .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, None)
-                            .map(|page| {
-                                displayed_revisions
-                                    .displayed_todo_revisions
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .insert((run, seat), page.revision);
-                                TodoToolResult::Conflict(page)
-                            })
-                    })
-                    .await
+            if is_revision_conflict(&saved) {
+                current_plan_after_conflict(runtime, &cancellation, caller).await
             } else {
                 saved
             }
@@ -424,6 +381,56 @@ async fn execute_todo_action(
         }
     };
     todo_store_outcome(result)
+}
+
+/// The run, attempt, run owner and target seat a todo call acts for.
+type TodoCaller = (
+    hull_core::RunId,
+    AttemptId,
+    hull_core::SeatId,
+    hull_core::SeatId,
+);
+
+/// Reads a page and remembers its revision as the one this run last saw.
+async fn read_plan_page(
+    runtime: &Runtime,
+    cancellation: &CancellationToken,
+    (run, attempt, owner, seat): TodoCaller,
+    cursor: Option<TodoPlanCursor>,
+) -> Result<Option<TodoPlanPage>, RuntimeError> {
+    let inner = runtime.inner.clone();
+    runtime
+        .cancellable_store_call(cancellation, move |store| {
+            let page =
+                store.get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, cursor)?;
+            inner
+                .displayed_todo_revisions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert((run, seat), page.revision);
+            Ok(page)
+        })
+        .await
+}
+
+fn is_revision_conflict<T>(result: &Result<T, RuntimeError>) -> bool {
+    matches!(
+        result,
+        Err(RuntimeError::Store(RuntimeStoreFailure(
+            StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)
+        )))
+    )
+}
+
+/// Shows the plan's current first page after a stale cursor or save.
+async fn current_plan_after_conflict(
+    runtime: &Runtime,
+    cancellation: &CancellationToken,
+    caller: TodoCaller,
+) -> Result<Option<TodoToolResult>, RuntimeError> {
+    read_plan_page(runtime, cancellation, caller, None)
+        .await
+        .map(|page| page.map(TodoToolResult::Conflict))
 }
 
 fn todo_store_outcome(

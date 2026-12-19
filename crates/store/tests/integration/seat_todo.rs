@@ -26,6 +26,14 @@ fn in_progress_todo(title: String) -> TodoItem {
     }
 }
 
+/// A plan of new items with the IDs Runtime allocates for them.
+fn new_items(items: Vec<TodoItem>) -> (Vec<TodoItemId>, TodoPlanContent) {
+    (
+        items.iter().map(|item| item.id).collect(),
+        TodoPlanContent { items },
+    )
+}
+
 #[test]
 fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
     let directory = tempfile::tempdir().unwrap();
@@ -133,16 +141,15 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
         let barrier = barrier.clone();
         std::thread::spawn(move || {
             barrier.wait();
+            let (new_item_ids, content) = new_items(vec![in_progress_todo(owner.to_string())]);
             store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
                 seat: first,
                 run,
                 attempt: hull_core::AttemptId::FIRST,
                 owner,
                 expected_revision: 0,
-                new_item_ids: None,
-                content: TodoPlanContent {
-                    items: vec![in_progress_todo(owner.to_string())],
-                },
+                new_item_ids,
+                content,
             })
         })
     });
@@ -182,6 +189,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
         .unwrap();
     store.create_seat(project, first, "Seat", "worker").unwrap();
     let first_run = active_run(&store, project, first);
+    let (new_item_ids, content) = new_items(vec![in_progress_todo("Keep".into())]);
     store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             seat: first,
@@ -189,10 +197,8 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
             attempt: hull_core::AttemptId::FIRST,
             owner: first,
             expected_revision: 0,
-            new_item_ids: None,
-            content: TodoPlanContent {
-                items: vec![in_progress_todo("Keep".into())],
-            },
+            new_item_ids,
+            content,
         })
         .unwrap();
     let saved = store
@@ -209,7 +215,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
         attempt: stale,
         owner: first,
         expected_revision: saved.revision,
-        new_item_ids: None,
+        new_item_ids: Vec::new(),
         content: TodoPlanContent {
             items: saved.items.clone(),
         },
@@ -292,21 +298,15 @@ fn host_plan_write(
     run: RunId,
     title: &str,
 ) -> ReplaceSeatTodoPlanInput {
+    let (new_item_ids, content) = new_items(vec![in_progress_todo(title.into())]);
     ReplaceSeatTodoPlanInput {
         seat,
         run,
         attempt: hull_core::AttemptId::FIRST,
         owner: hull,
         expected_revision: 0,
-        new_item_ids: None,
-        content: TodoPlanContent {
-            items: vec![TodoItem {
-                id: TodoItemId::new(),
-                title: title.into(),
-                status: TodoStatus::InProgress,
-                blocked_reason: None,
-            }],
-        },
+        new_item_ids,
+        content,
     }
 }
 
@@ -358,6 +358,7 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
     let items = (0..9)
         .map(|index| in_progress_todo(format!("Step {index}")))
         .collect::<Vec<_>>();
+    let (new_item_ids, content) = new_items(items);
     let saved = store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             seat,
@@ -365,8 +366,8 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
             attempt: hull_core::AttemptId::FIRST,
             owner: seat,
             expected_revision: 0,
-            new_item_ids: None,
-            content: TodoPlanContent { items },
+            new_item_ids,
+            content,
         })
         .unwrap();
     let mut ninth = saved.items[8].clone();
@@ -377,7 +378,7 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
         attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: saved.revision,
-        new_item_ids: Some(Vec::new()),
+        new_item_ids: Vec::new(),
         content: TodoPlanContent { items: vec![ninth] },
     };
     let updated = store.update_seat_todo_plan(update.clone()).unwrap();
@@ -398,7 +399,7 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
         attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: updated.revision,
-        new_item_ids: Some(Vec::new()),
+        new_item_ids: Vec::new(),
         content: TodoPlanContent {
             items: vec![unknown],
         },
@@ -415,7 +416,7 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
 }
 
 #[test]
-fn todo_provenance_keeps_only_the_same_project_task() {
+fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -434,6 +435,8 @@ fn todo_provenance_keeps_only_the_same_project_task() {
         RunTarget::Project { project, task },
         seat,
     );
+    let (new_item_ids, content) =
+        new_items(vec![in_progress_todo("Continue original work".into())]);
     store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             seat,
@@ -441,10 +444,8 @@ fn todo_provenance_keeps_only_the_same_project_task() {
             attempt: hull_core::AttemptId::FIRST,
             owner: seat,
             expected_revision: 0,
-            new_item_ids: None,
-            content: TodoPlanContent {
-                items: vec![in_progress_todo("Continue original work".into())],
-            },
+            new_item_ids,
+            content,
         })
         .unwrap();
     store
@@ -485,6 +486,66 @@ fn todo_provenance_keeps_only_the_same_project_task() {
     assert!(
         store
             .continuing_owner_todo_plan(fresh_run, hull_core::AttemptId::FIRST, seat)
+            .unwrap()
+            .is_none()
+    );
+
+    // A host plan continues only in the run a wake from its source run admits.
+    let hull = store.hull_seat_id();
+    let source_run = RunId::new();
+    crate::begin_run(&store, source_run, RunTarget::Host, hull);
+    store
+        .replace_seat_todo_plan(host_plan_write(hull, hull, source_run, "Resume host work"))
+        .unwrap();
+    store
+        .finish_run(source_run, RunState::Interrupted, hull, None)
+        .unwrap();
+    let context = r#"{"kind":"shell_completion","results":[]}"#;
+    store
+        .create_shell_completion_wake_batch(
+            None,
+            None,
+            hull,
+            source_run,
+            &["build".into()],
+            context,
+        )
+        .unwrap();
+    let wake = store
+        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+        .unwrap()
+        .wakes[0]
+        .id;
+    let resumed_run = RunId::new();
+    store
+        .admit_generate(
+            &hull_store::NewRun {
+                id: resumed_run,
+                target: RunTarget::Host,
+                seat: hull,
+                route_id: "route".into(),
+                model: "model".into(),
+            },
+            hull_store::GenerateAdmissionOptions {
+                wake: Some((wake, Some(context))),
+                ..hull_store::GenerateAdmissionOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        store
+            .continuing_owner_todo_plan(resumed_run, hull_core::AttemptId::FIRST, hull)
+            .unwrap()
+            .is_some()
+    );
+    store
+        .finish_run(resumed_run, RunState::Completed, hull, None)
+        .unwrap();
+    let fresh_host_run = RunId::new();
+    crate::begin_run(&store, fresh_host_run, RunTarget::Host, hull);
+    assert!(
+        store
+            .continuing_owner_todo_plan(fresh_host_run, hull_core::AttemptId::FIRST, hull)
             .unwrap()
             .is_none()
     );

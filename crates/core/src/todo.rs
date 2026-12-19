@@ -64,7 +64,7 @@ pub struct ReplaceSeatTodoPlanInput {
     pub owner: SeatId,
     pub expected_revision: u64,
     /// IDs allocated by the trusted runtime for items created in this replacement.
-    pub new_item_ids: Option<Vec<TodoItemId>>,
+    pub new_item_ids: Vec<TodoItemId>,
     pub content: TodoPlanContent,
 }
 

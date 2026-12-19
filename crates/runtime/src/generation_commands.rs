@@ -321,6 +321,7 @@ impl Runtime {
                 )
                 .await;
             runtime.release_file_claims(run);
+            runtime.forget_displayed_todo_revisions(run);
             notification.finalized = true;
             result
         })
