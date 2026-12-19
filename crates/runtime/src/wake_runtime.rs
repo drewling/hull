@@ -1,5 +1,6 @@
 use super::{
-    DueWakePage, ProjectId, ProviderEffort, RouteId, RunId, Runtime, RuntimeError, StoreError,
+    DueWakePage, DueWakeProjectPage, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
+    RuntimeError, StoreError,
     Timestamp, WakeFailure, WakeId, WakeIntent, WakeState, WakeStopReason,
     wake_scan::decide_wake_retry, workflows,
 };
@@ -802,7 +803,11 @@ impl Runtime {
                         wake.id,
                         seat,
                         wake.revision,
-                        WakeStopReason::AttemptsExhausted,
+                        if failure == WakeFailure::Cancelled {
+                            WakeStopReason::Cancelled
+                        } else {
+                            WakeStopReason::AttemptsExhausted
+                        },
                     )
                 })
                 .await

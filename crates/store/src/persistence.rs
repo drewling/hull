@@ -551,7 +551,9 @@ CREATE TABLE wake_intents(
 );
 INSERT INTO wake_intents SELECT * FROM wake_intents_before_cancelled_stop_reason;
 DROP TABLE wake_intents_before_cancelled_stop_reason;
-CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
+UPDATE wake_intents SET stop_reason='cancelled'
+ WHERE stop_reason='attempts_exhausted' AND last_failure='cancelled';",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
