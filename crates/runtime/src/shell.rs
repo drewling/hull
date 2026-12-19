@@ -994,6 +994,13 @@ fn next_utf8_unit_end(bytes: &[u8], start: usize) -> usize {
 
 fn utf8_boundary_before(bytes: &[u8], target: usize) -> usize {
     let target = target.min(bytes.len());
+    // `next_utf8_unit_end` deliberately always advances: readers use it to make progress over
+    // malformed bytes. Only a final-page boundary may discard an incomplete suffix.
+    if let Err(error) = std::str::from_utf8(&bytes[..target])
+        && error.error_len().is_none()
+    {
+        return error.valid_up_to();
+    }
     let mut boundary = 0;
     while boundary < target {
         let next = next_utf8_unit_end(bytes, boundary);
