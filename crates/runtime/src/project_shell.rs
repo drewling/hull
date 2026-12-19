@@ -457,7 +457,12 @@ impl Runtime {
             let mut delay = std::time::Duration::from_secs(1);
             loop {
                 tokio::select! {
-                    () = shutdown.cancelled() => return,
+                    () = shutdown.cancelled() => {
+                        for task_id in &pending {
+                            runtime.inner.shell_tasks.finish_delivery(task_id, false);
+                        }
+                        return;
+                    },
                     () = tokio::time::sleep(delay) => {},
                 }
                 let delivery = runtime
