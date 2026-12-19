@@ -113,11 +113,11 @@ async fn ordinary_final_evidence_rejects_a_changed_artifact() {
         outcome_revision: outcome.outcome_revision,
         evidence_index: 0,
     };
-    let (path, _, bytes) = runtime
+    let (_, shown, bytes) = runtime
         .work_evidence_file(project, selection)
         .await
         .unwrap();
-    assert_eq!(path.extension().unwrap(), "md");
+    assert_eq!(shown.media_type.as_deref(), Some("text/markdown"));
     assert_eq!(bytes, final_answer.as_bytes());
     std::fs::write(
         root.path().join("artifacts").join(artifact.path.as_str()),

@@ -1754,10 +1754,9 @@ fn is_pdf(path: &std::path::Path) -> bool {
 }
 
 fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> PathBuf {
-    if path.extension().is_some() {
-        return path.to_path_buf();
-    }
     let extension = match media_type {
+        Some("text/markdown") => Some("md"),
+        Some(_) if path.extension().is_some() => None,
         Some("application/pdf") => Some("pdf"),
         Some("image/png") => Some("png"),
         Some("image/jpeg") => Some("jpg"),

@@ -8,7 +8,8 @@ use std::io::Read;
 const MAX_EVIDENCE_BYTES: u64 = 16 * 1024 * 1024;
 
 impl Runtime {
-    /// Reads a saved evidence file for the file viewer: its path, record and verified bytes.
+    /// Reads a saved evidence file for the file viewer: its path, record and verified bytes. A saved
+    /// conversation comes back as its text, with the record's media type set to Markdown.
     ///
     /// # Errors
     /// Returns an error if access is denied or the evidence is unavailable, too large or changed.
@@ -22,13 +23,14 @@ impl Runtime {
                 store.get_work_evidence_artifact_for_user(&[project], selection)
             })
             .await?;
-        let (path, artifact, bytes) = self.read_evidence_artifact(project, artifact).await?;
+        let (path, mut artifact, bytes) = self.read_evidence_artifact(project, artifact).await?;
         if !is_conversation(project, &artifact) {
             return Ok((path, artifact, bytes));
         }
-        // A saved conversation is one stored message; show its text, not the stored JSON.
+        // A saved conversation is one stored message: return its text as Markdown, not its JSON.
         let (_, text) = conversation_text(&bytes)?;
-        Ok((path.with_extension("md"), artifact, text.into_bytes()))
+        artifact.media_type = Some("text/markdown".into());
+        Ok((path, artifact, text.into_bytes()))
     }
 
     /// Reads an artifact of `project` whose bytes still match its recorded hash.
