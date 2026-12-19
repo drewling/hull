@@ -306,7 +306,7 @@ impl Runtime {
                         .map_or(shell::MAX_READ_BYTES, |bytes| {
                             usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
                         });
-                    tokio::task::spawn_blocking(move || {
+                    let result = tokio::task::spawn_blocking(move || {
                         let view = manager.read(&id, project, owner, run, after, max_bytes)?;
                         let read_to_end = view.read_to_end();
                         if read_to_end {
@@ -315,25 +315,22 @@ impl Runtime {
                         Ok((view, read_to_end))
                     })
                     .await
-                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable))
-                    .map(|(view, read_to_end)| (view, read_to_end))
-                    .and_then(|(view, read_to_end)| {
-                        if read_to_end {
-                            let cleanup_id = cleanup_id.clone();
-                            let runtime = self.clone();
-                            tokio::spawn(async move {
-                                if let Err(error) = runtime
-                                    .store_call(move |store| {
-                                        store.stop_shell_completion_wake(&cleanup_id)
-                                    })
-                                    .await
-                                {
-                                    tracing::warn!(%error, "shell wake cleanup after source read could not be recorded");
-                                }
-                            });
+                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
+                    match result {
+                        Ok((view, true)) => {
+                            if let Err(error) = self
+                                .store_call(move |store| {
+                                    store.stop_shell_completion_wake(&cleanup_id)
+                                })
+                                .await
+                            {
+                                tracing::warn!(%error, "shell wake cleanup after source read could not be recorded");
+                            }
+                            Ok(view)
                         }
-                        Ok(view)
-                    })
+                        Ok((view, false)) => Ok(view),
+                        Err(error) => Err(error),
+                    }
                 };
                 shell_task_outcome(result)
             }
