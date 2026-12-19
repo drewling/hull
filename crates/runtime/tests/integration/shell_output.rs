@@ -836,13 +836,16 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         "the locked write must not be mistaken for a durable wake"
     );
 
+    let mut changes = runtime.subscribe_changes();
     connection.execute_batch("COMMIT").unwrap();
-    crate::eventually(
-        Duration::from_secs(15),
-        "the in-flight write must finish",
-        || {
+    // The writer reports the saved wake only after releasing its claim, so shutdown can finish.
+    let saved = async {
+        loop {
+            if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changes.recv().await {
+                return;
+            }
             let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-            database
+            if database
                 .query_row(
                     "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
                     [run.to_string()],
@@ -850,9 +853,14 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
                 )
                 .unwrap_or(None)
                 .is_some_and(|context| context.contains("final-flush-result"))
-        },
-    )
-    .await;
+            {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(15), saved)
+        .await
+        .expect("the in-flight write must finish");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let wakes: i64 = database
