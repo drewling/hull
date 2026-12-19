@@ -4,12 +4,12 @@ use super::{
     RuntimeHostData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use hull_runtime::ShutdownMode;
+use std::thread;
 use std::{
     fs,
     path::Path,
     sync::{Mutex, PoisonError},
 };
-use std::thread;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HostStartupIssue {
@@ -331,7 +331,10 @@ fn initialize_runtime(
     let open_host = || {
         eprintln!("hull: opening host runtime");
         tokio
-            .block_on(open_project_free_host_runtime(root, shell_environment.clone()))
+            .block_on(open_project_free_host_runtime(
+                root,
+                shell_environment.clone(),
+            ))
             .map_err(|error| {
                 let error = host_runtime_startup_error(error);
                 tracing::error!(issue = ?error.issue, "host Runtime startup failed");

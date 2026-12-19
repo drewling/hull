@@ -821,7 +821,10 @@ impl Runtime {
             std::collections::HashMap::new();
         for (run, project, task, seat) in owed {
             let answers = answers.entry(project).or_default();
-            match answers.iter_mut().find(|answer| answer.run == run && answer.seat == seat) {
+            match answers
+                .iter_mut()
+                .find(|answer| answer.run == run && answer.seat == seat)
+            {
                 Some(answer) => answer.tasks.push(task),
                 None => answers.push(FinalAnswer {
                     run,
@@ -837,7 +840,10 @@ impl Runtime {
             let project_answers = answers.remove(&project).unwrap_or_default();
             let data_dir = data_dir.clone();
             tokio::spawn(async move {
-                if let Err(error) = runtime.register_host_project_context(&data_dir, project).await {
+                if let Err(error) = runtime
+                    .register_host_project_context(&data_dir, project)
+                    .await
+                {
                     tracing::warn!(%project, %error, "project with pending messages could not be opened");
                     return;
                 }

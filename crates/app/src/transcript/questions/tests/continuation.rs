@@ -196,7 +196,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             test_cx,
             (&runtime, &executor, &data),
             (root.path(), project, seat, run, decision),
-            route,
         )
         .await;
         return;
@@ -443,7 +442,6 @@ async fn interrupted_inbox(
         RunId,
         hull_core::DecisionId,
     ),
-    route: RouteId,
 ) {
     use futures_util::{
         StreamExt,

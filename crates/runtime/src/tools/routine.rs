@@ -455,10 +455,11 @@ async fn save_routine(
 
 fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
     let schedule = recurrence_label(&definition.recurrence);
-    let next = definition.next_due.as_ref().filter(|_| definition.enabled).map_or_else(
-        || "not scheduled".to_owned(),
-        next_run_label,
-    );
+    let next = definition
+        .next_due
+        .as_ref()
+        .filter(|_| definition.enabled)
+        .map_or_else(|| "not scheduled".to_owned(), next_run_label);
     tool_success(format!(
         "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
         definition.id,

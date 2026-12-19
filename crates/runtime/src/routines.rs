@@ -133,12 +133,7 @@ impl Runtime {
         let Some(expected_due) = definition.next_due.clone() else {
             return None;
         };
-        prepare_scheduled_input(
-            definition,
-            definition.id,
-            expected_due,
-            now,
-        )
+        prepare_scheduled_input(definition, definition.id, expected_due, now)
     }
 
     /// Atomically advances the schedule and starts the frozen run, if any. Returns the started run,

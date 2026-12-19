@@ -211,8 +211,8 @@ async fn scan_and_fire(
                         earliest =
                             Some(earliest.map_or(due, |current: Timestamp| current.min(due)));
                     }
-                    if let Some(candidate) = runtime
-                        .prepare_scheduled_occurrence_from_definition(&definition, now)
+                    if let Some(candidate) =
+                        runtime.prepare_scheduled_occurrence_from_definition(&definition, now)
                         && let Err(error) = runtime
                             .admit_scheduled_occurrence(project.id, candidate)
                             .await
