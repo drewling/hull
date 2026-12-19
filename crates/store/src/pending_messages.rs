@@ -634,21 +634,36 @@ impl Store {
                         crate::WorkErrorKind::InvalidExecutionInput,
                     ));
                 }
-                if let Some(revises) = revises {
-                    let valid: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND project_id=?2)", params![revises.to_string(), work.scope.project().to_string()], |row| row.get(0))?;
-                    if !valid { return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput)); }
-                }
+                // Every revision names the chain's first assignment, which this seat sent.
+                let revision_root = revises
+                    .map(|revises| {
+                        transaction
+                            .query_row(
+                                "SELECT COALESCE(revision_root,id) FROM tasks
+                                  WHERE id=?1 AND project_id=?2 AND requester_seat=?3",
+                                params![
+                                    revises.to_string(),
+                                    work.scope.project().to_string(),
+                                    message.from_seat.to_string()
+                                ],
+                                |row| row.get::<_, String>(0),
+                            )
+                            .optional()?
+                            .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
+                    })
+                    .transpose()?;
                 persist_create_work(&transaction, work)?;
                 // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,revises_task=?6 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5,
+                     revision_root=?6 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
                         needs_no_answer.then(|| message.id.to_string()),
-                        revises.map(|task| task.to_string())
+                        revision_root
                     ],
                 )?;
             }

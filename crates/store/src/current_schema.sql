@@ -224,7 +224,8 @@ CREATE TABLE tasks(
     -- The request this task serves for its requester: an answer coming back to that request's
     -- owner continues it, so a delegated request stays open until its result returns.
     origin_task TEXT,
-    revises_task TEXT REFERENCES tasks(id),
+    -- The first assignment of the chain this one revises; Delivered shows only a chain's latest.
+    revision_root TEXT REFERENCES tasks(id),
     -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),

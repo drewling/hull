@@ -20,19 +20,26 @@ pub(crate) enum SendMessageFailure {
     SelfTarget,
     /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
     Scope,
+    /// The revised task is not an assignment the sender made to a project seat.
     Revision,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
     fn from(error: RuntimeError) -> Self {
-        if matches!(
-            error,
-            RuntimeError::Store(ref failure)
-                if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound
-        ) {
-            Self::UnknownProject
-        } else {
-            Self::Failed
+        match error {
+            RuntimeError::Store(failure)
+                if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound =>
+            {
+                Self::UnknownProject
+            }
+            RuntimeError::Store(failure)
+                if failure.0.is_kind(&StoreError::Work(
+                    hull_store::WorkErrorKind::RevisionNotFound,
+                )) =>
+            {
+                Self::Revision
+            }
+            _ => Self::Failed,
         }
     }
 }
@@ -78,6 +85,7 @@ pub(crate) enum Settle {
     No,
     /// A non-final status update. A reply to Hull waits for the final result it belongs to.
     Progress,
+    /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
     Revision(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
@@ -87,15 +95,9 @@ pub(crate) enum Settle {
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The seat's own message, read by the turn that answers this open request of its own. Its task
     /// takes the request's title.
-    Continue {
-        request: TaskId,
-        title: String,
-    },
+    Continue { request: TaskId, title: String },
     /// The automatic answer to these requests, whose task takes the first one's title.
-    Request {
-        tasks: Vec<TaskId>,
-        title: String,
-    },
+    Request { tasks: Vec<TaskId>, title: String },
 }
 
 /// Whether the recipient of an interrupt owes its sender an answer.
@@ -366,7 +368,7 @@ pub(crate) async fn send_message(
         }
         Err(SendMessageFailure::Revision) => tool_error(
             "invalid_message",
-            "revises_task_id requires an assignment to a project seat.",
+            "`revises_task_id` must name an earlier assignment this seat sent within the recipient's project.",
         ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",

@@ -55,12 +55,7 @@ fn load_completed_work_page(
 ) -> Result<ProjectCompletedWorkPage, StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
-            "WITH RECURSIVE revisions(id, root, depth) AS (
-             SELECT id, id, 0 FROM tasks WHERE project_id=?1 AND revises_task IS NULL
-             UNION ALL
-             SELECT child.id, revisions.root, revisions.depth+1 FROM tasks child JOIN revisions ON child.revises_task=revisions.id
-             WHERE child.project_id=?1
-             ), deliveries AS (
+            "WITH deliveries AS (
              -- A reply can finish the owner's open request from Hull chat. Keep the result on
              -- the reply, but display it under the request's title and scope. Any task that
              -- continues that request qualifies for delivery too.
@@ -68,8 +63,9 @@ fn load_completed_work_page(
                     label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
                     -- Rank public results before dismissal so clearing a revision never
                     -- revives its predecessor.
-                    ROW_NUMBER() OVER (PARTITION BY COALESCE(revisions.root, label.id)
-                        ORDER BY revisions.depth DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision,
+                    -- The latest revision of an assignment replaces the earlier ones.
+                    ROW_NUMBER() OVER (PARTITION BY COALESCE(label.revision_root,label.id)
+                        ORDER BY label.rowid DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision,
                     CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
@@ -78,7 +74,6 @@ fn load_completed_work_page(
                ON request.id=t.origin_task AND request.project_id=?1
               AND request.owner=t.owner AND request.requester_seat=?8 AND request.outcome_revision IS NULL
              JOIN tasks label ON label.rowid=COALESCE(CASE WHEN t.reply THEN request.rowid END,t.rowid)
-             LEFT JOIN revisions ON revisions.id=label.id
              WHERE (t.accepted_at IS NOT NULL OR (
                    t.outcome_audience IS NOT 'team' AND (
                      request.rowid IS NOT NULL
@@ -336,6 +331,7 @@ mod tests {
         let scoped = Scope::new(project, Some(mission), None).unwrap();
         let lead_scope = std::cell::Cell::new(scoped);
         let next_revision = std::cell::Cell::new(None);
+        let foreign_task = std::cell::Cell::new(None);
         let hull_run = RunId::new();
         store
             .begin_run(&hull_core::NewRun {
@@ -388,15 +384,23 @@ mod tests {
                     .insert_final_reply_message(&message, Some((&work, origin)), &[])
                     .unwrap();
             } else if let Some(revises) = next_revision.take() {
-                store
-                    .insert_pending_message_for_run(
+                let revise = |task| {
+                    store.insert_pending_message_for_run(
                         &message,
                         Some((&work, origin)),
                         (hull_run, None),
                         false,
-                        Some(revises),
+                        Some(task),
                     )
-                    .unwrap();
+                };
+                // Only the seat that asked for a task can revise it.
+                if let Some(foreign) = foreign_task.take() {
+                    assert!(matches!(
+                        revise(foreign),
+                        Err(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
+                    ));
+                }
+                revise(revises).unwrap();
             } else {
                 store
                     .insert_pending_message(&message, Some((&work, origin)))
@@ -425,6 +429,7 @@ mod tests {
                     "Report".into(),
                     Vec::new(),
                     audience,
+                    None,
                 )
                 .unwrap();
             store
@@ -435,6 +440,7 @@ mod tests {
         use hull_core::WorkOutcomeAudience::{Team, User};
         let request = deliver(lead, SeatId::HULL_LEAD, None, false, None);
         let part = deliver(worker, lead, Some(request), false, Some(User));
+        foreign_task.set(Some(part));
         let internal = deliver(worker, lead, Some(request), false, None);
         deliver(worker, SeatId::HULL_LEAD, None, false, Some(Team));
         deliver(lead, worker, Some(request), true, Some(User));
