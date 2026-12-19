@@ -84,7 +84,6 @@ impl Runtime {
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
-            let mut delivered_answer = None;
             let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
@@ -168,7 +167,6 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
-                            delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
                     ).await?
@@ -224,7 +222,6 @@ impl Runtime {
                         finishing = false;
                     }
                     if !incoming.is_empty() || !steered.is_empty() {
-                        delivered_answer = None;
                     }
                     for message in steered.into_iter().chain(incoming) {
                         current_transcript_ids.insert(message.id());
@@ -506,7 +503,7 @@ impl Runtime {
                             break 'generation_turns;
                         }
                     }
-                    let mut turn = match model_call::run(
+                    let turn = match model_call::run(
                         self,
                         model_call::ProviderCallInput {
                             context: &context,
@@ -598,12 +595,6 @@ impl Runtime {
                             break;
                         }
                     };
-                    // A blank close after a final send uses the text that actually reached the recipient.
-                    if let Some(answer) = delivered_answer.take()
-                        && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
-                    {
-                        turn.text = answer;
-                    }
                     // A blank close that would fail the work gets one chance to answer whoever is waiting.
                     if !final_landing_turn
                         && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
@@ -685,7 +676,6 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
-                            delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
                     )

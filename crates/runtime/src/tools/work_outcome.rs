@@ -361,7 +361,7 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
         "project.complete_work",
         serde_json::json!({
             "type": "object",
-            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for an ordinary chat reply, progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for an ordinary chat reply, progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
             "properties": {
                 "result": {"type": "string", "description": "Start with one short sentence saying what changed for the user. Include necessary evidence and limitations below it. Keep progress logs in chat."},
                 "evidence": {

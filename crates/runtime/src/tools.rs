@@ -211,7 +211,6 @@ pub struct ToolRegistrationError;
 /// Only direct tools can end or yield a turn. Their display text is independent of this result.
 pub(crate) enum TurnEffect {
     Assigned { wait: bool },
-    FinalReplyDelivered(String),
     Completed(String),
     Asked(hull_core::DecisionId),
 }

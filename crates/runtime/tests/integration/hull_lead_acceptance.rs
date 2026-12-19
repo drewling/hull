@@ -696,18 +696,11 @@ async fn lead_question_answered(
 #[tokio::test]
 async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull() {
     let (_root, runtime, project, task, hull_provider, lead_provider) =
-        lead_question_answered(vec![
-            tool_turn(
-                "report",
-                "send_message",
-                serde_json::json!({"to":"hull","text":"Tomatoes planted","final":true}),
-            ),
-            tool_turn(
-                "complete",
-                "project.complete_work",
-                serde_json::json!({"result":"Tomatoes planted"}),
-            ),
-        ])
+        lead_question_answered(vec![tool_turn(
+            "complete",
+            "project.complete_work",
+            serde_json::json!({"result":"Tomatoes planted"}),
+        )])
         .await;
     let completed = runtime.work_snapshot(project, task, 100).await.unwrap();
     assert!(
@@ -715,23 +708,12 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         "the lead explicitly completed its delegated work after reporting"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(lead_provider.request_count(), 3);
+    assert_eq!(lead_provider.request_count(), 2);
     assert_eq!(hull_provider.request_count(), 3);
     lead_provider.requests(|requests| {
         let context = format!("{:?}", requests[1].messages);
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
-        let schema = requests[1].tools.iter().find(|tool| tool.name == "project.complete_work").unwrap().schema.to_string();
-        assert!(schema.contains("send_message final=true first"));
-        assert!(schema.contains("no further tools"));
-        assert!(requests[2].messages.iter().flat_map(Message::content).any(|block| {
-            if let ContentBlock::ToolResult(result) = block
-                && let hull_core::ToolOutcome::Success { content } = result.outcome()
-            {
-                return content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Message accepted for delivery")));
-            }
-            false
-        }));
     });
     hull_provider.requests(|requests| {
         assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
@@ -1386,15 +1368,6 @@ fn tell(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     )
 }
 
-/// A message the seat declares its complete answer, which stops the automatic one.
-fn tell_final(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
-    tool_turn(
-        id,
-        "send_message",
-        serde_json::json!({"to": to, "text": text, "final": true}),
-    )
-}
-
 #[tokio::test]
 async fn a_result_the_lead_passed_on_reaches_hull_once() {
     use tokio::sync::Notify;
@@ -1619,7 +1592,7 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
 }
 
 #[tokio::test]
-async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
+async fn a_status_update_does_not_settle_work_before_delegation() {
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Garden lead", "Count the beds"),
@@ -1627,7 +1600,7 @@ async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
         text_turn("Noted the Garden lead is checking"),
     ]));
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tell_final("reply", "hull", "I am checking"),
+        tell("reply", "hull", "I am checking"),
         tell("delegate", "Counter", "Count the beds"),
         text_turn("I delegated the count"),
         text_turn("The Counter found 2 beds"),
@@ -1656,7 +1629,7 @@ async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
 }
 
 #[tokio::test]
-async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
+async fn a_run_that_sends_a_partial_update_then_fails_reports_the_failure() {
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Garden lead", "Count the beds"),
@@ -1669,7 +1642,7 @@ async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
         text_turn("Verified: 2 beds"),
     ]));
     let counter_provider = Arc::new(ScriptedProvider::new(vec![
-        tell_final("reply", "Lead", "2 beds"),
+        tell("reply", "Lead", "2 beds"),
         vec![Err(hull_providers::ProviderError::InvalidRequest)],
     ]));
     let garden = garden_with_counter(
@@ -1689,7 +1662,7 @@ async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
             .map(|request| user_texts(&request.messages).join("\n"))
             .collect::<String>();
         assert!(
-            !seen.contains("The work failed before it finished"),
+            seen.contains("The work failed before it finished"),
             "{seen}"
         );
     });

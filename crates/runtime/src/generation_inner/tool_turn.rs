@@ -30,7 +30,6 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
     pub(super) yielding_for_reply: &'a mut bool,
-    pub(super) delivered_answer: &'a mut Option<String>,
     pub(super) protected_context: &'a mut Vec<Message>,
 }
 
@@ -66,7 +65,6 @@ pub(super) async fn run(
         final_text,
         final_reasoning,
         yielding_for_reply,
-        delivered_answer,
         protected_context,
     } = state;
 
@@ -260,9 +258,6 @@ pub(super) async fn run(
                 crate::tools::TurnEffect::Assigned { wait } => {
                     wait_for_reply |= *wait && post_hooks_succeeded;
                 }
-                crate::tools::TurnEffect::FinalReplyDelivered(answer) => {
-                    *delivered_answer = Some(answer.clone());
-                }
                 crate::tools::TurnEffect::Completed(answer) => {
                     completed_answer = Some(if answer.trim().is_empty() {
                         narration.clone()
@@ -293,9 +288,6 @@ pub(super) async fn run(
                 }
             }
         }
-    }
-    if !all_tools_succeeded {
-        *delivered_answer = None;
     }
     if let (Some(answer), None) = (completed_answer.as_ref(), provider_error.as_ref()) {
         *final_text = answer.clone();

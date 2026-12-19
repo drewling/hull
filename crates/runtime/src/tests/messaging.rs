@@ -448,11 +448,8 @@ impl Provider for MessagingProvider {
                 "send_message",
                 serde_json::json!({"to": "Bravo", "text": "ping"}),
             ),
-            Some(text) if text.ends_with("ping") => tool_call(
-                "send_message",
-                serde_json::json!({"to": "alpha", "text": "pong", "final": true}),
-            ),
-            Some(text) if text.ends_with("pong") => {
+            Some(text) if text.ends_with("ping") => text_stream("pong"),
+            Some(text) if text.contains("pong") => {
                 self.reply_seen.send(()).unwrap();
                 text_stream("got it")
             }
@@ -1496,18 +1493,17 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
     }
 }
 
-/// A seat that answers its requester with `final` has answered once even if its closing model
-/// response is blank: no automatic answer repeats it, and the answer it sent is not answered back.
+/// A final answer reaches its requester once and is not answered back.
 #[tokio::test]
-async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
+async fn an_ordinary_final_answer_is_delivered_once_and_never_echoed() {
     // Alpha may say nothing at all about the answer it got: that settles its turn too. A seat that
     // says nothing while Alpha waits is asked once, in the same turn, before its work fails.
     for (acknowledgement, blank_first) in [("Thanks", false), (" ", false), ("Thanks", true)] {
-        explicit_final_answer_settles_both_seats(acknowledgement, blank_first).await;
+        ordinary_final_answer_settles_both_seats(acknowledgement, blank_first).await;
     }
 }
 
-async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_first: bool) {
+async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_first: bool) {
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -1515,15 +1511,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         bravo: SeatId::new(),
         task: TaskId::new(),
     };
-    let mut script = vec![
-        tool_turn(
-            "answer",
-            "send_message",
-            serde_json::json!({"to": "Alpha", "text": "Forty beds", "final": true}),
-        ),
-        text_turn(" "),
-        text_turn(acknowledgement),
-    ];
+    let mut script = vec![text_turn("Forty beds"), text_turn(acknowledgement)];
     if blank_first {
         script.insert(0, text_turn(" "));
     }
@@ -1594,7 +1582,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         hull_core::TaskState::Completed
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    // Bravo's call and closing text, then Alpha's one turn; nothing answers Alpha or Bravo again.
+    // Bravo's answer and Alpha's one turn; nothing answers either seat again.
     assert_eq!(provider.request_count(), calls);
     if blank_first {
         let asked = provider.requests(|requests| format!("{:?}", requests[1].messages));

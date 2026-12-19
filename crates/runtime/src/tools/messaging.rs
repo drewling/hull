@@ -67,8 +67,6 @@ struct SendMessageArguments {
     interrupt: bool,
     #[serde(default)]
     no_reply: bool,
-    #[serde(rename = "final", default)]
-    is_final: bool,
 }
 
 pub(crate) struct SendSeatMessageInput<'a> {
@@ -98,8 +96,6 @@ pub(crate) enum Settle {
     Inform,
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
-    /// The sender's own final answer to the request it was asked, which stops the automatic one.
-    Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The seat's own message, read by the turn that answers this open request of its own. Its task
     /// takes the request's title.
     Continue { request: TaskId, title: String },
@@ -118,7 +114,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. Use final=true to deliver it explicitly: it answers everything that recipient asked this turn, so send it once, after all of it is done. If you passed work on, send its result to the original sender with final true. A delivered final result settles those requests: send no acknowledgement unless it adds a decision, question, evidence or assignment. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -129,7 +125,6 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true for information or an urgent stop that needs no answer. Can be combined with interrupt."},
-                "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
             },
             "required": ["text"],
@@ -180,9 +175,7 @@ pub(crate) async fn send_message(
             return tool_error("invalid_message", hint);
         }
     };
-    if arguments.revises_task_id.is_some()
-        && (arguments.is_final || arguments.no_reply || arguments.interrupt)
-    {
+    if arguments.revises_task_id.is_some() && (arguments.no_reply || arguments.interrupt) {
         return tool_error(
             "invalid_message",
             "revises_task_id is only for a new assignment expecting a result.",
@@ -192,28 +185,21 @@ pub(crate) async fn send_message(
         return tool_error("invalid_message", "`text` must not be empty.");
     }
     if arguments.interrupt
-        && (arguments.is_final
-            || (arguments.project_id.is_none()
-                && arguments
-                    .to
-                    .as_deref()
-                    .is_some_and(|to| to.trim().eq_ignore_ascii_case("hull"))))
+        && arguments.project_id.is_none()
+        && arguments
+            .to
+            .as_deref()
+            .is_some_and(|to| to.trim().eq_ignore_ascii_case("hull"))
     {
         return tool_error(
             "invalid_message",
             "Interrupt is for urgent instructions to project seats only.",
         );
     }
-    if arguments.wait_for_reply && arguments.is_final {
+    if arguments.no_reply && arguments.wait_for_reply {
         return tool_error(
             "invalid_message",
-            "wait_for_reply cannot be combined with final.",
-        );
-    }
-    if arguments.no_reply && (arguments.wait_for_reply || arguments.is_final) {
-        return tool_error(
-            "invalid_message",
-            "no_reply cannot be combined with wait_for_reply or final.",
+            "no_reply cannot be combined with wait_for_reply.",
         );
     }
     let project = context.run.project();
@@ -290,8 +276,6 @@ pub(crate) async fn send_message(
                 } else {
                     Answer::Owed
                 })
-            } else if arguments.is_final {
-                Settle::Final(context.effect.clone())
             } else if arguments.no_reply {
                 Settle::Inform
             } else if let Some(task) = arguments.revises_task_id {
@@ -634,7 +618,7 @@ impl Runtime {
                     )?;
                     return Ok(None);
                 }
-                let mut settles_requests = match &settles {
+                let settles_requests = match &settles {
                     Settle::No
                     | Settle::Progress
                     | Settle::Revision(_)
@@ -642,14 +626,10 @@ impl Runtime {
                     | Settle::Interrupt(_)
                     | Settle::Continue { .. } => Vec::new(),
                     Settle::Request { tasks, .. } => tasks.clone(),
-                    // A seat may question another seat, but a final answer to the seat that
-                    // asked settles what it asked.
-                    Settle::Final(_) => asked_by_recipient,
                 };
                 // A final answer continues the request its recipient was asked, as the
                 // automatic one does.
                 // A routine can deliver to Hull directly without a requesting seat.
-                let direct_to_hull = project.is_none() && owed.is_empty();
                 let origin = match (settles_requests.first(), &settles) {
                     (Some(request), _) => store.request_origin(*request)?,
                     (None, Settle::Continue { request, .. }) => Some(*request),
@@ -657,30 +637,8 @@ impl Runtime {
                     (None, _) if no_reply => None,
                     (None, _) => owed.first().map(|(task, _, _)| *task),
                 };
-                if let (Settle::Final(_), Some((run, _))) = (&settles, &sender_run) {
-                    let first = settles_requests.first().copied();
-                    let mut together = Vec::new();
-                    for request in settles_requests {
-                        if Some(request) == first
-                            || (store.request_origin(request)? == origin
-                                && !store.run_outcome(*run, request, request)?.handed_off)
-                        {
-                            together.push(request);
-                        }
-                    }
-                    settles_requests = together;
-                }
                 let work = work.as_ref().map(|work| (work, origin));
-                let inserted = if let Some((run, expected_name)) = &sender_run
-                    && !settles_requests.is_empty()
-                {
-                    store.insert_final_reply_message_for_run(
-                        &stored,
-                        work,
-                        (*run, expected_name.as_deref()),
-                        &settles_requests,
-                    )
-                } else if let Some((run, expected_name)) = &sender_run {
+                let inserted = if let Some((run, expected_name)) = &sender_run {
                     store
                         .insert_pending_message_for_run(
                             &stored,
@@ -698,14 +656,6 @@ impl Runtime {
                 } else {
                     store.insert_final_reply_message(&stored, work, &settles_requests)
                 }?;
-                if inserted
-                    && (!settles_requests.is_empty() || direct_to_hull)
-                    && let Settle::Final(effect) = settles
-                {
-                    effect.get_or_init(|| {
-                        super::TurnEffect::FinalReplyDelivered(stored.text.clone())
-                    });
-                }
                 Ok(inserted.then_some(stored))
             })
             .await
@@ -977,8 +927,7 @@ impl Runtime {
 
     /// Sends a finished run's final answer, or the reason it failed, to whoever sent the requests
     /// it serves, so the sender hears back even when the seat did not call `send_message`. A
-    /// reply to work the seat passed on answers the request the seat was asked, once. A sender
-    /// with several requests in the turn gets one reply for all of them.
+    /// reply to work the seat passed on answers the request the seat was asked, once.
     pub(crate) async fn send_final_answer(&self, answer: FinalAnswer) {
         let FinalAnswer {
             run,
