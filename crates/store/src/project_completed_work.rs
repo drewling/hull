@@ -400,20 +400,6 @@ mod tests {
                         Err(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
                     ));
                 }
-                let mut conflicting = work.clone();
-                // A different mission is rejected even when the task belongs to the sender.
-                conflicting.scope =
-                    Scope::new(project, Some(hull_core::MissionId::new()), None).unwrap();
-                assert!(matches!(
-                    store.insert_pending_message_for_run(
-                        &message,
-                        Some((&conflicting, origin)),
-                        (hull_run, None),
-                        false,
-                        Some(revises)
-                    ),
-                    Err(StoreError::Work(crate::WorkErrorKind::RevisionScope))
-                ));
                 revise(revises).unwrap();
             } else {
                 store

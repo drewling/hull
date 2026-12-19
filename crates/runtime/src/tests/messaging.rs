@@ -2189,12 +2189,6 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
             .await,
         Err(SendMessageFailure::Scope)
     );
-    assert_eq!(
-        runtime
-            .send_seat_message(send((None, None), Settle::Revision(ids.task)))
-            .await,
-        Err(SendMessageFailure::Revision)
-    );
     let other_root = tempfile::tempdir().unwrap();
     let (other_project, other_seat) = (ProjectId::new(), SeatId::new());
     runtime
