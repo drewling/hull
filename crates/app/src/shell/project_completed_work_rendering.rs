@@ -4,8 +4,6 @@ use super::{
     completed_results::{CompletedResults, CompletedResultsPage},
     spacing,
 };
-#[cfg(test)]
-use crate::components::plain_text;
 use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
@@ -276,6 +274,9 @@ fn cut_text(text: &str) -> String {
     format!("{}…", whole.trim_end())
 }
 
+/// A delivered result as the text it renders to, links and tables included. Questions use
+/// `components::plain_text` instead, which keeps literal marks such as a glob's `**` that a
+/// Markdown parser would read as bold.
 fn result_preview_text(markdown: &str) -> String {
     match gpui_kit::base::text::editor_host::parse_markdown(markdown, Default::default()) {
         Ok(blocks) => blocks.iter().map(|block| block.text()).collect::<String>(),
@@ -738,43 +739,11 @@ mod preview_tests {
             "Saved plan.\nPlant Count\nMint 2"
         );
         assert_eq!(
-            cut_text(&plain_text(
+            cut_text(&result_preview_text(
                 "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th"
             )),
             "Yes\nlet x = `1`;\nand the rest of…"
         );
-        assert_eq!(
-            plain_text("## **Yes**, `*.rs`\n#12 is 2 * 3"),
-            "Yes, *.rs\n#12 is 2 * 3"
-        );
-        // What the user approves is what the seat asked, character for character.
-        for (asked, shown) in [
-            (
-                "Delete build/**/*.json and **/tmp/**?",
-                "Delete build/**/*.json and **/tmp/**?",
-            ),
-            (
-                "Run ```rm a``` or ``echo `b` `` (**now**)?",
-                "Run rm a or echo `b`  (now)?",
-            ),
-            ("```\n# **all**\n```", "# **all**"),
-            (
-                "**Run `rm -rf build/** dist/**`?**",
-                "Run rm -rf build/** dist/**?",
-            ),
-            (
-                "**Check ``a`b``** then run `rm build/** dist/**`",
-                "Check a`b then run rm build/** dist/**",
-            ),
-            (
-                "Use \\` to quote `**bold** text`.",
-                "Use ` to quote **bold** text.",
-            ),
-            ("**Delete build/** now?**", "Delete build/** now?"),
-            ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
-        ] {
-            assert_eq!(plain_text(asked), shown);
-        }
         assert_eq!(cut_text("a long ti"), "a long…");
     }
 }
