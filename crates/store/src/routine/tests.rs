@@ -52,6 +52,7 @@ fn fixture() -> Fixture {
             },
             resolved_at: Some(at),
         }),
+        report_requested: false,
     };
     store
         .create_routine(CreateRoutineInput {

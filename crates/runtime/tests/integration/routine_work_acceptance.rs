@@ -236,7 +236,8 @@ pub(super) async fn create_one_off(
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),
                 next_due: None,
-            },
+            report_requested: false,
+        },
         })
         .await?;
     Ok(id)
@@ -332,7 +333,8 @@ async fn admit_routine_task(
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),
                 next_due: None,
-            },
+            report_requested: false,
+        },
         })
         .await?;
     let task = TaskId::new();
@@ -611,7 +613,8 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),
                 next_due: None,
-            },
+            report_requested: false,
+        },
         })
         .await?;
     let skipped = runtime

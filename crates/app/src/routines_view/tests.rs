@@ -118,7 +118,8 @@ async fn submitted_routine_create_stays_in_its_original_project(
                         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                         paused_ranges: Vec::new(),
                         next_due: None,
-                    },
+                    report_requested: false,
+        },
                 }),
                 cx,
             );
@@ -212,7 +213,8 @@ fn one_off_next_label_distinguishes_a_scheduled_occurrence_from_an_expired_deadl
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges: Vec::new(),
         next_due: None,
-    };
+    report_requested: false,
+        };
     assert_eq!(super::presentation::next_run_label(&definition, true), "—");
     assert_eq!(
         super::presentation::next_run_label(&definition, false),

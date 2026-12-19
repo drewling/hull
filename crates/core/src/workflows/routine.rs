@@ -18,6 +18,9 @@ pub struct RoutineDefinition {
     pub missed_policy: MissedRunPolicy,
     pub paused_ranges: Vec<PausedRange>,
     pub next_due: Option<NextDue>,
+    /// Whether the user explicitly asked Hull to deliver each completed occurrence.
+    #[serde(default)]
+    pub report_requested: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -361,6 +364,7 @@ mod tests {
             missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+        report_requested: false,
         };
         assert!(definition.validate().is_ok());
 
@@ -408,6 +412,7 @@ mod tests {
             missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+        report_requested: false,
         };
         assert!(definition.validate().is_ok());
         definition.next_due = Some(NextDue {

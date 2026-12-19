@@ -433,7 +433,8 @@ async fn save_routine(
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges: Vec::<PausedRange>::new(),
         next_due: None,
-    };
+    report_requested: false,
+        };
     let input = CreateRoutineInput {
         scheduled_at: Timestamp::now(),
         definition,

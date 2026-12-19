@@ -239,7 +239,8 @@ impl RoutinesView {
                     missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                     paused_ranges: Vec::new(),
                     next_due: None,
-                },
+                report_requested: false,
+        },
             })
         };
         self.discard_failed_save(window, cx);

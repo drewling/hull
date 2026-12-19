@@ -244,5 +244,6 @@ fn routine_definition(
             },
             resolved_at: Some(at),
         }),
+        report_requested: false,
     }
 }

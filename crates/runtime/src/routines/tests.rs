@@ -27,7 +27,8 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges,
         next_due: None,
-    };
+    report_requested: false,
+        };
     definition.next_due =
         crate::routine_scheduler::next_due(&definition, at("2026-01-01T00:00:00Z"));
     definition

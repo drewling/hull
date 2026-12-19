@@ -289,6 +289,7 @@ mod tests {
             missed_policy: hull_core::MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+        report_requested: false,
         }
     }
 

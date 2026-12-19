@@ -110,7 +110,8 @@ async fn create_routine(
                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                 paused_ranges: Vec::new(),
                 next_due: None,
-            },
+            report_requested: false,
+        },
         })
         .await
         .expect("create one-off routine");
