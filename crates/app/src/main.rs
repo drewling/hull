@@ -557,45 +557,44 @@ fn begin_graceful_quit(cx: &mut App) {
         .try_global::<shell::RuntimeHostGlobal>()
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
-        if let Some(host) = host {
-            if let Err(error) = host
+        if let Some(host) = host
+            && let Err(error) = host
                 .shutdown(hull_runtime::ShutdownMode::CancelActive)
                 .await
-            {
-                let _ = cx.update(|cx| {
-                    cx.global::<QuitWarningState>().cancel_shutdown();
-                });
-                let response = cx.update(|cx| {
-                    let window = cx
-                        .active_window()
-                        .or_else(|| cx.windows().first().copied())?;
-                    window
-                        .update(cx, |_, window, cx| {
-                            window.prompt(
-                                PromptLevel::Warning,
-                                "Finished background command results couldn’t be saved.",
-                                Some(&error.to_string()),
-                                &[
-                                    PromptButton::cancel("Cancel quit"),
-                                    PromptButton::new("Retry saving results"),
-                                    PromptButton::new("Quit and lose results"),
-                                ],
-                                cx,
-                            )
-                        })
-                        .ok()
-                });
-                if let Some(response) = response {
-                    match response.await {
-                        Ok(1) => {
-                            let _ = cx.update(begin_graceful_quit);
-                        }
-                        Ok(2) => save_drafts_and_quit(cx).await,
-                        _ => {}
+        {
+            cx.update(|cx| {
+                cx.global::<QuitWarningState>().cancel_shutdown();
+            });
+            let response = cx.update(|cx| {
+                let window = cx
+                    .active_window()
+                    .or_else(|| cx.windows().first().copied())?;
+                window
+                    .update(cx, |_, window, cx| {
+                        window.prompt(
+                            PromptLevel::Warning,
+                            "Finished background command results couldn’t be saved.",
+                            Some(&error.to_string()),
+                            &[
+                                PromptButton::cancel("Cancel quit"),
+                                PromptButton::new("Retry saving results"),
+                                PromptButton::new("Quit and lose results"),
+                            ],
+                            cx,
+                        )
+                    })
+                    .ok()
+            });
+            if let Some(response) = response {
+                match response.await {
+                    Ok(1) => {
+                        cx.update(begin_graceful_quit);
                     }
+                    Ok(2) => save_drafts_and_quit(cx).await,
+                    _ => {}
                 }
-                return;
             }
+            return;
         }
         save_drafts_and_quit(cx).await;
     })

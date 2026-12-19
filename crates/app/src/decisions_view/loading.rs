@@ -68,13 +68,12 @@ impl DecisionsView {
                     .load_decision_snapshot(projects, project, decision)
                     .await;
                 this.update(cx, |this, cx| {
-                    if this.submitted_decisions.contains_key(&decision)
-                        || this.state.selected == Some(decision)
+                    if (this.submitted_decisions.contains_key(&decision)
+                        || this.state.selected == Some(decision))
+                        && let Ok(Some(record)) = result
                     {
-                        if let Ok(Some(record)) = result {
-                            this.record_continuation_stop(decision, &record);
-                            cx.notify();
-                        }
+                        this.record_continuation_stop(decision, &record);
+                        cx.notify();
                     }
                 })
                 .ok();

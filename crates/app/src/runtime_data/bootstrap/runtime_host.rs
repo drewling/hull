@@ -236,7 +236,9 @@ impl RuntimeHost {
                         stop_cli_server(&cli_stop, cli_server).await;
                         shell_capture.shutdown().await;
                         tracker.close_and_drain().await;
-                        let _ = project_contexts.shutdown(ShutdownMode::Drain).await;
+                        if let Err(error) = project_contexts.shutdown(ShutdownMode::Drain).await {
+                            tracing::warn!(%error, "runtime shutdown after a failed start did not finish");
+                        }
                     });
                     return;
                 }
@@ -290,7 +292,8 @@ impl RuntimeHost {
         else {
             return false;
         };
-        let _ = stop.send(mode);
+        // A closed receiver means the driver already stopped, which is what was asked.
+        stop.send(mode).ok();
         true
     }
 
