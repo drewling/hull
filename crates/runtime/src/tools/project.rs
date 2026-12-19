@@ -154,7 +154,7 @@ pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
         "project.remove_team_object",
         serde_json::json!({
             "type": "object",
-            "description": "Remove an empty pod or mission by ID. Finished missions retire from active lists and keep their history.",
+            "description": "Remove a pod or mission by ID. Removing a pod ungroups its seats. A finished mission retires its finished slices and keeps their history; active work, questions and routines block removal.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "kind": {"type": "string", "enum": ["pod", "mission"]},
@@ -528,7 +528,7 @@ pub(crate) fn project_set_seat_pod_schema() -> hull_core::ToolSchema {
         "project.set_seat_pod",
         serde_json::json!({
             "type": "object",
-            "description": "Move a seat into a pod, or pass null to leave it ungrouped.",
+            "description": "Move a seat into a pod by ID, or pass null to leave it ungrouped.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "seat": {"type": "string"},

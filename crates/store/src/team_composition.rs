@@ -392,7 +392,6 @@ impl Store {
             let mut history = false;
             if let Some(kind) = kind {
                 if kind == "mission" {
-                    usage.slices = count("SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=0", &id)?;
                     history = count("SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=1", &id)? > 0;
                 }
                 let scope = format!("project_id=?1 AND {kind}_id=?2");
@@ -410,16 +409,44 @@ impl Store {
                         usage.routines += 1;
                     }
                 }
-            } else {
-                usage.seats = count("SELECT COUNT(*) FROM seats WHERE project_id=?1 AND pod_id=?2", &id)?;
             }
             if usage != ObjectUse::default() {
                 return Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage)));
             }
             if let Some(kind) = kind {
+                if kind == "mission" {
+                    let mut slices = transaction.prepare(
+                        "SELECT id,EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND slice_id=slices.id UNION ALL SELECT 1 FROM decisions WHERE project_id=?1 AND slice_id=slices.id) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=0",
+                    )?;
+                    let rows = slices.query_map(params![project_id, id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                    })?;
+                    let mut finished_slices = Vec::new();
+                    for row in rows {
+                        finished_slices.push(row?);
+                    }
+                    drop(slices);
+                    for (slice, has_history) in finished_slices {
+                        transaction.execute(
+                            "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='slice' AND entity_id=?2",
+                            params![project_id, slice],
+                        )?;
+                        if has_history {
+                            transaction.execute("UPDATE slices SET retired=1 WHERE id=?1", [&slice])?;
+                            history = true;
+                        } else {
+                            transaction.execute("DELETE FROM slices WHERE id=?1", [&slice])?;
+                        }
+                    }
+                }
                 transaction.execute(
                     "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind=?2 AND entity_id=?3",
                     params![project_id, kind, id],
+                )?;
+            } else {
+                transaction.execute(
+                    "UPDATE seats SET pod_id=NULL WHERE project_id=?1 AND pod_id=?2",
+                    params![project_id, id],
                 )?;
             }
             let removal = if history {
