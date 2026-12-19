@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod held_progress;
 mod pending_admission;
 mod task_scope;
 mod user_profile_api;

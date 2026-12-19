@@ -1,8 +1,7 @@
 use super::{
     ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role, RunState, Runtime,
-    RuntimeError, SeatTurnLimit, ToolOutcome, ToolResult, context_compaction,
-    generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
-    loop_stop, prompt_context, turn_loop,
+    RuntimeError, ToolOutcome, ToolResult, context_compaction, generation_activation,
+    generation_finalization, generation_payload, hook_runtime, hooks, prompt_context,
 };
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
@@ -80,17 +79,14 @@ impl Runtime {
         let run = context.run;
         let owner = context.owner;
         let task = context.task();
-        let mut max_turns_stop_requested = false;
         {
             let project = context.project();
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
-            let mut delivered_answer = None;
-            let mut claimed_updates = Vec::new();
+            let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
-            let mut retry_call_kind = None;
             let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
             let mut last_context_tokens: Option<u64> = None;
@@ -106,11 +102,7 @@ impl Runtime {
                 }
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
-                let turn_limit = self.store_call(move |store| store.seat_turn_limit(owner)).await?;
-                let mut turn_loop = turn_loop::TurnLoop::new(match turn_limit {
-                    Some(SeatTurnLimit::Limited(limit)) => Some(limit),
-                    Some(SeatTurnLimit::Unlimited) | None => None,
-                });
+                let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
                 let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
@@ -175,7 +167,6 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
-                            delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
                     ).await?
@@ -193,22 +184,29 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    // A finished answer goes out as it is. Anything waiting gets the next turn at once.
-                    if finishing
+                    let answers_requests = finishing
                         && task.is_some()
-                        && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty()
-                    {
-                        *steering = false;
-                        break;
-                    }
-                    let incoming = match self.store_call(move |store| store.claim_waiting_messages(run, attempt)).await {
+                        && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty();
+                    let incoming = match self.store_call(move |store| {
+                        if finishing {
+                            store.claim_finalizing_messages(run, attempt)
+                        } else {
+                            store.claim_waiting_messages(run, attempt)
+                        }
+                    }).await {
                         Ok(incoming) => incoming,
                         Err(error) => {
                             provider_error = Some(error);
                             break;
                         }
                     };
-                    claimed_updates.extend(incoming.iter().map(Message::id));
+                    // A finished answer goes out as it is unless something for this work supersedes
+                    // it. Anything else waiting gets the next turn at once.
+                    if answers_requests && incoming.is_empty() {
+                        *steering = false;
+                        break;
+                    }
+                    claimed_updates |= !incoming.is_empty();
                     let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
                         Err(error) => {
@@ -228,11 +226,7 @@ impl Runtime {
                         current_transcript_ids.insert(draft.id());
                         compaction_history.push(draft);
                         final_reasoning.clear();
-                        turn_loop.record_tool_round();
                         finishing = false;
-                    }
-                    if !incoming.is_empty() || !steered.is_empty() {
-                        delivered_answer = None;
                     }
                     for message in steered.into_iter().chain(incoming) {
                         current_transcript_ids.insert(message.id());
@@ -247,20 +241,9 @@ impl Runtime {
                         model: &route.model,
                     };
                     let final_landing_turn = std::mem::take(&mut final_landing);
-                    let call_kind = if final_landing_turn {
-                        turn_loop::CallKind::Landing
-                    } else {
-                        retry_call_kind
-                            .take()
-                            .unwrap_or_else(|| turn_loop.next_call())
-                    };
-                    if call_kind == turn_loop::CallKind::Stop {
-                        provider_error = Some(RuntimeError::ToolRoundLimit);
-                        break;
-                    }
                     // The reminder is optional context: read the plan once, then again only after a
                     // save; a failed read drops the reminder rather than ending unrelated work.
-                    if call_kind == turn_loop::CallKind::ToolEnabled
+                    if !final_landing_turn
                         && !cancellation.is_cancelled()
                         && plan_watch.take_stale()
                     {
@@ -281,7 +264,7 @@ impl Runtime {
                         prepared =
                             setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
                     }
-                    let call_tools = if call_kind == turn_loop::CallKind::Landing {
+                    let call_tools = if final_landing_turn {
                         std::sync::Arc::default()
                     } else {
                         prepared.schemas.clone()
@@ -313,7 +296,7 @@ impl Runtime {
                     );
                     last_anchor = full_projection.last().map(hull_core::Message::id);
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                        self, full_projection, call_kind != turn_loop::CallKind::Landing, true,
+                        self, full_projection, !final_landing_turn, true,
                     ).await?;
                     images = self
                         .load_request_attachments(
@@ -455,7 +438,7 @@ impl Runtime {
                             );
                             let compacted_anchor = compacted.last().map(hull_core::Message::id);
                             let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
-                                self, compacted, call_kind != turn_loop::CallKind::Landing, true,
+                                self, compacted, !final_landing_turn, true,
                             ).await?;
                             images = self
                                 .load_request_attachments(
@@ -525,7 +508,7 @@ impl Runtime {
                             break 'generation_turns;
                         }
                     }
-                    let mut turn = match model_call::run(
+                    let turn = match model_call::run(
                         self,
                         model_call::ProviderCallInput {
                             context: &context,
@@ -552,7 +535,6 @@ impl Runtime {
                             turn
                         }
                         model_call::ProviderCallOutcome::Retry => {
-                            retry_call_kind = Some(call_kind);
                             final_landing = final_landing_turn;
                             continue 'generation_turns;
                         }
@@ -571,7 +553,6 @@ impl Runtime {
                                             }
                                             () = tokio::time::sleep(delay) => {
                                                 self.inner.tool_activity.set_retry(run, None);
-                                                retry_call_kind = Some(call_kind);
                                                 final_landing = final_landing_turn;
                                                 continue 'generation_turns;
                                             }
@@ -594,7 +575,6 @@ impl Runtime {
                                         // The next provider gets the originals, not copies made for this one.
                                         images.clear();
                                         context_recovery = None;
-                                        retry_call_kind = Some(call_kind);
                                         last_context_tokens = None;
                                         final_landing = final_landing_turn;
                                         continue 'generation_turns;
@@ -604,8 +584,8 @@ impl Runtime {
                             }
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
-                            if call_kind == turn_loop::CallKind::ToolEnabled
-                                && (completed_auto_skill || turn_loop.current_tool_round() > 1)
+                            if !final_landing_turn
+                                && (completed_auto_skill || tool_round > 1)
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
@@ -620,18 +600,11 @@ impl Runtime {
                             break;
                         }
                     };
-                    // A blank close after a final send uses the text that actually reached the recipient.
-                    if let Some(answer) = delivered_answer.take()
-                        && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
-                    {
-                        turn.text = answer;
-                    }
                     // A blank close that would fail the work gets one chance to answer whoever is waiting.
-                    if call_kind == turn_loop::CallKind::ToolEnabled
+                    if !final_landing_turn
                         && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
                         && !answer_requested
                         && !cancellation.is_cancelled()
-                        && turn_loop.can_reserve_continuation_round()
                         && let (Some(project), Some(task)) = (project, task)
                         && let Some(request) = generation_finalization::missing_answer(
                             self, project, task, run, attempt, owner,
@@ -642,15 +615,13 @@ impl Runtime {
                         self.persist_transcript(run, attempt, note.clone()).await?;
                         current_transcript_ids.insert(note.id());
                         compaction_history.push(note);
-                        turn_loop.record_tool_round();
                         continue 'generation_turns;
                     }
-                    if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
+                    if final_landing_turn || turn.tool_calls.is_empty() {
                         match response::run(
                             self,
                             response::ProviderResponseInput {
                                 turn,
-                                call_kind,
                                 final_landing_turn,
                                 attempt,
                                 last_anchor,
@@ -660,10 +631,8 @@ impl Runtime {
                             response::ProviderResponseState {
                                 final_text: &mut final_text,
                                 final_reasoning: &mut final_reasoning,
-                                max_turns_stop_requested: &mut max_turns_stop_requested,
                                 provider_error: &mut provider_error,
                                 stop_continuation: &mut stop_continuation,
-                                turn_loop: &mut turn_loop,
                             },
                         )
                         .await?
@@ -672,7 +641,7 @@ impl Runtime {
                                 continue 'generation_turns;
                             }
                             response::ProviderResponseAction::Stop => {
-                                if call_kind != turn_loop::CallKind::ToolEnabled || !turn_loop.can_reserve_continuation_round() {
+                                if final_landing_turn {
                                     break;
                                 }
                                 finishing = true;
@@ -694,7 +663,7 @@ impl Runtime {
                             reasoning,
                             tool_calls,
                             unrequested_tool_calls,
-                            tool_round: turn_loop.current_tool_round(),
+                            tool_round,
                             attempt,
                             context: &context,
                             provider_adapter: &provider.adapter,
@@ -712,7 +681,6 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
-                            delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
                     )
@@ -720,7 +688,7 @@ impl Runtime {
                     if should_stop_generation {
                         break 'generation_turns;
                     }
-                    turn_loop.record_tool_round();
+                    tool_round = tool_round.saturating_add(1);
                 }
                 Ok(())
             }.await;
@@ -762,38 +730,41 @@ impl Runtime {
                     provider_error = Some(error);
                 }
             }
-            let provider_cancelled = matches!(
-                provider_error.as_ref(),
-                Some(RuntimeError::Provider(ProviderError::Cancelled))
-            );
-            let cancelled = cancellation.is_cancelled();
-            let was_cancelled = cancelled || provider_cancelled;
-            let mut completed = provider_error.is_none();
-            let mut finalization_error = None;
+            let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
+            let mut outcome = if cancellation.is_cancelled()
+                || matches!(
+                    provider_error,
+                    Some(RuntimeError::Provider(ProviderError::Cancelled))
+                ) {
+                generation_finalization::Outcome::Cancelled
+            } else if let Some(error) = provider_error {
+                generation_finalization::Outcome::Failed(error)
+            } else if yielding_for_reply {
+                generation_finalization::Outcome::WaitingForReply
+            } else if awaiting_user_answer {
+                generation_finalization::Outcome::WaitingForUser
+            } else {
+                generation_finalization::Outcome::Completed
+            };
             let mut final_assistant_message = None;
             let mut source_work_evidence = None;
-            // A failed run publishes no partial answer, except the notice for a blocked prompt and
-            // the closing summary of a run stopped at its turn limit; a blank answer is saved only for a run that completed.
-            let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
-            if (completed && !was_cancelled && !yielding_for_reply)
-                || (!final_text.is_empty()
-                    && (was_cancelled || prompt_blocked || max_turns_stop_requested))
+            // A failed run publishes no partial answer, except the notice for a blocked prompt.
+            if matches!(
+                outcome,
+                generation_finalization::Outcome::Completed
+                    | generation_finalization::Outcome::WaitingForUser
+            ) || (!final_text.is_empty()
+                && (matches!(outcome, generation_finalization::Outcome::Cancelled)
+                    || prompt_blocked))
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
                 match self.persist_transcript(run, attempt, message.clone()).await {
                     Ok(()) => final_assistant_message = Some(message),
-                    Err(error) => {
-                        completed = false;
-                        finalization_error = Some(error);
-                    }
+                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
-            if completed
-                && finalization_error.is_none()
-                && !was_cancelled
-                && !max_turns_stop_requested
-                && !awaiting_user_answer
+            if matches!(outcome, generation_finalization::Outcome::Completed)
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)
@@ -804,142 +775,100 @@ impl Runtime {
                     })
                     .await
                 {
-                    // An explicit completion leaves nothing to complete, and a reply that came back
-                    // needs no acknowledgement, so a blank final answer only fails work the run
-                    // never finished.
                     Ok(hull_store::RunWorkCompletion::AnswerNeeded)
                         if final_text.trim().is_empty() =>
                     {
-                        completed = false;
-                        finalization_error.get_or_insert(RuntimeError::EmptyResponse);
+                        outcome =
+                            generation_finalization::Outcome::Failed(RuntimeError::EmptyResponse);
                     }
                     Ok(
                         hull_store::RunWorkCompletion::AnswerNeeded
                         | hull_store::RunWorkCompletion::Ready,
-                    ) => match self
-                        .write_work_evidence_artifact(project, run, &message)
-                        .await
-                    {
-                        Ok(evidence) => source_work_evidence = Some((task, evidence)),
-                        Err(error) => {
-                            completed = false;
-                            finalization_error.get_or_insert(error);
+                    ) => {
+                        match self
+                            .write_work_evidence_artifact(project, run, &message)
+                            .await
+                        {
+                            Ok(evidence) => {
+                                let path_context =
+                                    self.message_path_context(Some(project), owner).await;
+                                source_work_evidence = Some((
+                                    task,
+                                    evidence,
+                                    final_text.clone(),
+                                    attempt,
+                                    path_context,
+                                ));
+                            }
+                            Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                         }
-                    },
-                    Ok(hull_store::RunWorkCompletion::NotNeeded) => {}
-                    Err(error) => {
-                        completed = false;
-                        finalization_error.get_or_insert(error);
                     }
+                    Ok(hull_store::RunWorkCompletion::NotNeeded) => {}
+                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
 
-            // A cancellation may arrive while the last assistant message or evidence is saved.
-            let was_cancelled = was_cancelled || cancellation.is_cancelled();
-            let mut terminal_state = None;
-            let mut joined_tasks = Vec::new();
-            if max_turns_stop_requested
-                && !awaiting_user_answer
-                && !was_cancelled
-                && let Some(scope) = scope
+            // Stop wins after a successful save; a failed save must remain visible and retryable.
+            if cancellation.is_cancelled()
+                && !matches!(outcome, generation_finalization::Outcome::Failed(_))
             {
-                let stop = loop_stop::max_turns(scope, run, attempt, owner);
-                let decision = stop.decision.id;
-                let changes = self.inner.changes.clone();
-                match self
-                    .store_call(move |store| {
-                        store.stop_run_with_decision(stop)?;
-                        drop(changes.send(crate::RuntimeChange::Data {
-                            project,
-                            decision: Some(decision),
-                        }));
-                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                            project,
-                            owner,
-                            run,
-                            state: None,
-                        })));
-                        Ok(())
-                    })
-                    .await
-                {
-                    Ok(()) => {
-                        terminal_state = Some(RunState::Interrupted);
-                    }
-                    Err(error) => {
-                        finalization_error.get_or_insert(error);
-                    }
-                }
-            } else {
-                let mut state = if was_cancelled {
-                    RunState::Cancelled
-                } else if completed && finalization_error.is_none() {
-                    RunState::Completed
-                } else {
-                    RunState::Failed
-                };
-                if state == RunState::Completed && !claimed_updates.is_empty() {
-                    match self.store_call(move |store| store.joined_tasks(run)).await {
-                        Ok(tasks) => joined_tasks = tasks,
-                        Err(error) => {
-                            state = RunState::Failed;
-                            finalization_error.get_or_insert(error);
-                        }
-                    }
-                }
-                let error = (state == RunState::Failed)
-                    .then(|| {
-                        generation_finalization::failure_detail(
-                            provider_error.as_ref().or(finalization_error.as_ref()),
-                        )
-                    })
-                    .flatten();
-                terminal_state = Some(state);
-                let completes_work = source_work_evidence.is_some();
-                let mut persist_error = generation_finalization::persist_terminal_state(
-                    self,
-                    &context,
-                    state,
-                    error,
-                    source_work_evidence,
-                )
-                .await;
-                if completes_work && let Some(error) = persist_error.take() {
-                    // Nothing was written, so end the run as failed rather than leave it running.
-                    terminal_state = Some(RunState::Failed);
-                    persist_error = generation_finalization::persist_terminal_state(
-                        self,
-                        &context,
-                        RunState::Failed,
-                        generation_finalization::failure_detail(Some(&error)),
-                        None,
-                    )
-                    .await;
-                    finalization_error.get_or_insert(error);
-                }
-                if let Some(error) = persist_error {
-                    terminal_state = None;
-                    finalization_error.get_or_insert(error);
+                outcome = generation_finalization::Outcome::Cancelled;
+            }
+            let mut joined_tasks = Vec::new();
+            if outcome.state() == RunState::Completed && claimed_updates {
+                match self.store_call(move |store| store.joined_tasks(run)).await {
+                    Ok(tasks) => joined_tasks = tasks,
+                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
-            *terminal = terminal_state;
-            if !claimed_updates.is_empty() {
-                // Only a finished answer uses up what it read. Stop-seat deletes the rest, so
-                // requeue surviving messages as their own tasks. Never restart the interrupted run.
-                let pending = self
-                    .store_call(move |store| store.pending_messages(project))
-                    .await?;
-                for message in pending {
-                    if claimed_updates.contains(&message.id) {
+            if cancellation.is_cancelled()
+                && !matches!(outcome, generation_finalization::Outcome::Failed(_))
+            {
+                outcome = generation_finalization::Outcome::Cancelled;
+            }
+            let mut terminal_state = Some(outcome.state());
+            let completes_work =
+                source_work_evidence.is_some() && outcome.state() == RunState::Completed;
+            let persisted = generation_finalization::persist_terminal_state(
+                self,
+                &context,
+                outcome.state(),
+                outcome.failure_detail(),
+                source_work_evidence,
+            )
+            .await;
+            let persisted = match persisted {
+                Err(error) if completes_work => {
+                    // Nothing was written, so end the run as failed rather than leave it running.
+                    outcome = generation_finalization::Outcome::Failed(error);
+                    terminal_state = Some(RunState::Failed);
+                    generation_finalization::persist_terminal_state(
+                        self,
+                        &context,
+                        outcome.state(),
+                        outcome.failure_detail(),
+                        None,
+                    )
+                    .await
+                }
+                other => other,
+            };
+            match persisted {
+                Ok(released_messages) => {
+                    for message in released_messages {
                         self.spawn_delivery(message);
                     }
                 }
+                Err(error) => {
+                    terminal_state = None;
+                    outcome = generation_finalization::Outcome::Failed(error);
+                }
             }
+            *terminal = terminal_state;
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project
                 && !joined_tasks.is_empty()
             {
-                // Answered together, so a sender with several requests here hears back once.
                 let own = task.filter(|_| answers_own_task);
                 self.send_final_answer(crate::tools::messaging::FinalAnswer {
                     run,
@@ -949,16 +878,7 @@ impl Runtime {
                 })
                 .await;
             }
-            if let Some(error) = finalization_error {
-                return Err(error);
-            }
-            if was_cancelled {
-                return Err(RuntimeError::Provider(ProviderError::Cancelled));
-            }
-            if let Some(error) = provider_error {
-                return Err(error);
-            }
-            Ok(())
+            outcome.into_result()
         }
     }
 }

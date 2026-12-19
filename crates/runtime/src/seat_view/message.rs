@@ -47,7 +47,7 @@ fn from_user(queued: &crate::QueuedSeatMessage) -> bool {
     queued
         .pending_message
         .as_ref()
-        .is_none_or(|pending| pending.user_message.is_some())
+        .is_none_or(|pending| pending.user_message.is_some() && pending.from_seat == pending.seat)
 }
 
 /// Tells a message that never reached its seat's turn that it was withdrawn.
@@ -372,7 +372,7 @@ impl Runtime {
     }
 
     /// Resolves once something a busy seat would read at its next model call is waiting.
-    pub(crate) async fn message_waiting(&self, (project, owner): crate::SeatKey) {
+    pub(crate) async fn message_waiting(&self, run: RunId, (project, owner): crate::SeatKey) {
         let mut changes = self.inner.changes.subscribe();
         loop {
             let steered = self.inner.queued_seat_messages.lock().is_ok_and(|queues| {
@@ -384,7 +384,7 @@ impl Runtime {
                 return;
             }
             match self
-                .store_call(move |store| store.has_waiting_messages(project, owner))
+                .store_call(move |store| store.has_waiting_messages(run))
                 .await
             {
                 Ok(true) => return,
@@ -570,7 +570,7 @@ impl Runtime {
         let run = input.execution.run;
         if let Some(id) = pending_message
             .as_ref()
-            .filter(|pending| pending.user_message.is_none())
+            .filter(|pending| pending.user_message.is_none() || pending.from_seat != pending.seat)
             .map(|pending| pending.id)
             && !self
                 .store_call(move |store| store.pending_message_is_unclaimed(id))
@@ -926,10 +926,9 @@ impl Runtime {
         let execution = input.execution;
         // Project pending deliveries are constructed internally without a caller-supplied route.
         // Their execution placeholder must not become a fallback when a real route shares its name.
-        let route_id = if pending_message
-            .as_ref()
-            .is_some_and(|pending| pending.user_message.is_none())
-            && execution.work.is_some()
+        let route_id = if pending_message.as_ref().is_some_and(|pending| {
+            pending.user_message.is_none() || pending.from_seat != pending.seat
+        }) && execution.work.is_some()
         {
             None
         } else {

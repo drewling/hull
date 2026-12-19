@@ -36,46 +36,6 @@ async fn init_rejects_a_project_root_replaced_by_a_symlink() {
 }
 
 #[tokio::test]
-async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
-    let directory = tempfile::tempdir().unwrap();
-    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-    let seat = SeatId::new();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "implementer".into())
-        .await
-        .unwrap();
-    let run = |value: &'static str| {
-        let runtime = runtime.clone();
-        let seat = seat.to_string();
-        let artifact_root = directory.path().join("artifacts");
-        async move {
-            execute(
-                &runtime,
-                Some(project),
-                &artifact_root,
-                &CliCommand::SeatTurnLimit {
-                    seat,
-                    limit: match value {
-                        "default" => None,
-                        "unlimited" => Some(SeatTurnLimit::Unlimited),
-                        _ => Some(SeatTurnLimit::Limited(value.parse().unwrap())),
-                    },
-                },
-            )
-            .await
-            .unwrap()
-        }
-    };
-
-    assert_eq!(run("7").await["turn_limit"]["rounds"], 7);
-    assert_eq!(run("unlimited").await["turn_limit"]["mode"], "unlimited");
-    let default_setting = run("default").await["turn_limit"].clone();
-    assert_eq!(default_setting, json!({ "mode": "default" }));
-    assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() {
     let data_dir = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();

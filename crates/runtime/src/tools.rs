@@ -83,7 +83,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),
-        ToolRegistration::project_complete_work(project),
         ToolRegistration::project_create_own_routine(project),
         ToolRegistration::project_create_routine(project),
         ToolRegistration::project_list_missions(project),
@@ -118,11 +117,10 @@ pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 11] {
 
 /// Project tools that run only in a project seat's own run. Hull chat is offered them too, so
 /// Hull chat and every seat share one catalog, and there they report that a project is required.
-pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 10] {
+pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
     [
         project::project_cancel_own_routine_schema(),
         work_outcome::project_cancel_work_schema(),
-        work_outcome::project_complete_work_schema(),
         project::project_create_own_routine_schema(),
         project::project_create_routine_schema(),
         project::project_list_own_routines_schema(),
@@ -211,8 +209,6 @@ pub struct ToolRegistrationError;
 /// Only direct tools can end or yield a turn. Their display text is independent of this result.
 pub(crate) enum TurnEffect {
     Assigned { wait: bool },
-    FinalReplyDelivered(String),
-    Completed(String),
     Asked(hull_core::DecisionId),
 }
 
@@ -548,37 +544,6 @@ impl RuntimeTool for SendMessageTool {
         Box::pin(async move {
             let runtime = context.runtime.clone();
             Ok(messaging::send_message(&runtime, context, &call).await)
-        })
-    }
-}
-
-struct CompleteWorkTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for CompleteWorkTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(work_outcome::complete_work(&runtime, context, &call, cancellation).await)
         })
     }
 }

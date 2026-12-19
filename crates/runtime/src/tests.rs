@@ -3,9 +3,7 @@ use crate::testing::{
     RecordedRequest, ScriptedProvider, Turn, text_turn, tool_calls_turn, tool_turn, with_usage,
 };
 use futures_util::stream;
-use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
-};
+use hull_core::{ContentHash, MessageId, ProviderCallId, Role, ToolOutcome, ToolSchema};
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::path::Path;
 use std::sync::{
@@ -51,7 +49,7 @@ mod sender_frame_replay;
 mod skill_mentions;
 mod tool_effects;
 mod transcript_paging;
-mod work_outcome;
+mod work_cancellation;
 
 // Bespoke: builds each edit from the previous tool result and changes the file between turns.
 struct ProjectReadThenEditProvider {

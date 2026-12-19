@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.27 (2026-12-19) — Clearer Handoffs
+
+### Improved
+
+- Seats can keep working until they finish, need an answer, are stopped or encounter an error. Previously configured turn limits no longer cut their work short.
+- Teammates can send progress and one-way instructions without creating extra reply work. Urgent updates can interrupt the current task.
+
+### Fixed
+
+- Progress updates stay visible without starting an extra turn, and final results arrive separately. Ordinary final answers appear in Delivered without a separate completion step.
+- A run reports the same outcome in its conversation and to its caller when saving the result fails.
+
 ## v0.1.1-beta.26 (2026-12-19) — More Room
 
 ### Improved

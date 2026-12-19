@@ -39,7 +39,6 @@ impl ProjectUse {
             | CliCommand::Inbox => Self::Read,
             CliCommand::Run { .. }
             | CliCommand::SeatSend { .. }
-            | CliCommand::SeatTurnLimit { .. }
             | CliCommand::WorkCreate { .. }
             | CliCommand::WorkAccept { .. }
             | CliCommand::InboxAnswer { .. }

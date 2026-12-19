@@ -129,12 +129,28 @@ type RuntimeResult = Result<(), String>;
 
 #[tokio::test]
 async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
-    for matcher in ["list_projects", "list_*", "*"] {
+    for (matcher, reason, expected) in [
+        (
+            "list_projects",
+            "This path is blocked by policy.",
+            "This path is blocked by policy.",
+        ),
+        (
+            "list_*",
+            "This path is blocked by policy.",
+            "This path is blocked by policy.",
+        ),
+        (
+            "*",
+            "secret=do-not-disclose",
+            "[redacted sensitive hook output]",
+        ),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let server = fixture(
             root.path(),
             "PreToolUse",
-            "echo x >> \"$HOME/hook-calls\"; echo 'This path is blocked by policy.' >&2; exit 2",
+            &format!("echo x >> \"$HOME/hook-calls\"; echo '{reason}' >&2; exit 2"),
             2,
             None,
         );
@@ -157,7 +173,7 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
                     .path_context()
                     .is_some_and(|context| context.working_directory == root.path().join("home")))
         );
-        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { reason } if reason == "This path is blocked by policy."))), "{matcher}");
+        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { reason } if reason == expected))), "{matcher}");
         assert!(
             !messages
                 .iter()

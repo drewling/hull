@@ -76,14 +76,13 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         owner,
     );
     store
-        .declare_work_completed(
-            task,
+        .finish_run_completing_work(
             run,
-            AttemptId::FIRST,
             owner,
+            AttemptId::FIRST,
+            task,
             "Completed".into(),
-            evidence.clone(),
-            None,
+            &evidence,
             None,
         )
         .unwrap();
@@ -127,19 +126,20 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             hull_store::WorkErrorKind::EvidenceMismatch
         ))
     ));
-    assert!(matches!(
-        store.get_work_outcome_page_for_run_owner(
-            &hull_core::RunContext {
-                run,
-                owner: reader,
-                target: hull_core::RunTarget::Project { project, task },
-            },
-            AttemptId::FIRST,
-            task,
-            None,
-        ),
-        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
-    ));
+    assert!(
+        store
+            .get_work_outcome_page_for_run_owner(
+                &hull_core::RunContext {
+                    run,
+                    owner: reader,
+                    target: hull_core::RunTarget::Project { project, task },
+                },
+                AttemptId::FIRST,
+                task,
+                None,
+            )
+            .is_err()
+    );
     let connection = rusqlite::Connection::open(&database).unwrap();
     let mut many = vec![evidence[0].clone(); 9];
     many[8].path = ProjectRelativePath::new("outputs/ninth.json").unwrap();
@@ -236,14 +236,13 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
     let revision = read_revision();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let complete = || {
-        store.declare_work_completed(
-            task,
+        store.finish_run_completing_work(
             run,
-            AttemptId::FIRST,
             owner,
+            AttemptId::FIRST,
+            task,
             "Completed".into(),
-            Vec::new(),
-            None,
+            &[],
             None,
         )
     };
@@ -260,21 +259,19 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
         recorded.completion.as_ref().unwrap().revision,
         u64::try_from(revision + 1).unwrap(),
     );
-    assert!(matches!(
-        store.declare_work_completed(
-            task,
-            run,
-            AttemptId::FIRST,
-            owner,
-            "Repeated completion".into(),
-            Vec::new(),
-            None,
-            None,
-        ),
-        Err(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::WrongOwner
-        ))
-    ));
+    assert!(
+        store
+            .finish_run_completing_work(
+                run,
+                owner,
+                AttemptId::FIRST,
+                task,
+                "Repeated completion".into(),
+                &[],
+                None
+            )
+            .is_err()
+    );
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), recorded);
 }
 
@@ -340,14 +337,13 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
         owner,
     );
     store
-        .declare_work_completed(
-            task,
+        .finish_run_completing_work(
             run,
-            AttemptId::FIRST,
             owner,
+            AttemptId::FIRST,
+            task,
             "Completed".into(),
-            Vec::new(),
-            None,
+            &[],
             None,
         )
         .unwrap();

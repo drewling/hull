@@ -38,6 +38,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
+hull-store = { path = "../store" }
 hull-runtime = { path = "../runtime", features = ["test-support"] }
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui-component = { git = "https://github.com/longbridge/gpui-kit", rev = "87be3e5d4378743fe1880587c22800a93be1d9f6", default-features = false, features = ["gpui-pre", "test-support"] }

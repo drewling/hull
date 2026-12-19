@@ -229,8 +229,6 @@ pub enum RuntimeError {
     InvalidToolArguments,
     #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
     HookFailed(String),
-    #[error("provider exceeded the Runtime tool-round limit")]
-    ToolRoundLimit,
     #[error(
         "Instruction files alone use {estimate}{tokens} tokens, over the model’s {budget}-token input budget. Shorten {files}."
     )]
@@ -271,8 +269,6 @@ pub enum RuntimeError {
     HullInstructionsTooLarge,
     #[error("could not read or write Hull instructions")]
     HullInstructionsIo(#[source] std::io::Error),
-    #[error("seat turn limit must be greater than zero")]
-    InvalidSeatTurnLimit,
     #[error("File exceeds 32 MiB. Choose a smaller file.")]
     FileTooLarge,
     #[error("could not read file: {0}")]

@@ -500,14 +500,12 @@ impl ContinuationConflictFixture {
         task: hull_core::TaskId,
     ) -> Runtime {
         use hull_core::{
-            ArtifactRef, ContentHash, CreateWorkInput, Message, ProjectRelativePath, Role, RunId,
-            Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+            ArtifactRef, AttemptId, ContentHash, CreateWorkInput, Message, ProjectRelativePath,
+            Role, RunId, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         };
-        use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
-        use hull_runtime::{
-            ProviderId, ProviderRegistration, Route, RouteId, SeatMessageExecution,
-            ToolRegistration,
-        };
+        use hull_runtime::testing::ScriptedProvider;
+        use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
+        use hull_store::{NewRun, Store};
 
         let artifacts = root.join("artifacts");
         std::fs::create_dir_all(artifacts.join(project.to_string())).unwrap();
@@ -524,14 +522,6 @@ impl ContinuationConflictFixture {
                 }
             })
             .collect();
-        let provider = ScriptedProvider::new(vec![
-            tool_calls_turn(&[(
-                "complete",
-                "project.complete_work",
-                serde_json::json!({"result": "Recorded work", "evidence": evidence}),
-            )]),
-            text_turn("Result recorded"),
-        ]);
         let route = RouteId::from("continuation-conflict");
         let provider_id = ProviderId::from("continuation-conflict");
         let runtime = Runtime::open_with_tools(
@@ -544,11 +534,11 @@ impl ContinuationConflictFixture {
                 None,
             )],
             vec![ProviderRegistration {
-                id: provider_id,
+                id: provider_id.clone(),
                 name: "Continuation conflict fixture".into(),
-                adapter: Arc::new(provider),
+                adapter: Arc::new(ScriptedProvider::new(vec![])),
             }],
-            vec![ToolRegistration::project_complete_work(project)],
+            Vec::new(),
             None,
         )
         .await
@@ -580,20 +570,52 @@ impl ContinuationConflictFixture {
             .await
             .unwrap();
         runtime
-            .generate(
-                seat,
-                SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((scope, task)),
-                    route,
-                    max_output_tokens: None,
-                },
-                vec![message],
-                None,
-            )
+            .shutdown(hull_runtime::ShutdownMode::Drain)
             .await
             .unwrap();
-        runtime
+        drop(runtime);
+        // This fixture exercises app continuation paging. Seed its historical multi-evidence
+        // completion through the Store boundary now that ordinary final answers own completion.
+        let store = Store::open(root.join("hull.sqlite")).unwrap();
+        let run = NewRun {
+            id: RunId::new(),
+            target: RunTarget::Project { project, task },
+            seat,
+            route_id: "continuation-conflict".into(),
+            model: "fixture".into(),
+        };
+        store.begin_run(&run).unwrap();
+        store
+            .finish_run_completing_work(
+                run.id,
+                seat,
+                AttemptId::FIRST,
+                task,
+                "Recorded work".into(),
+                &evidence,
+                None,
+            )
+            .unwrap();
+        drop(store);
+        Runtime::open_with_tools(
+            root,
+            vec![Route::new(
+                route,
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Continuation conflict fixture".into(),
+                adapter: Arc::new(ScriptedProvider::new(vec![])),
+            }],
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap()
     }
 
     fn stale_outcome_error(&self) -> super::ProjectLoadError {

@@ -1,12 +1,10 @@
 use super::{ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, hooks};
 use crate::provider_stream::ProviderTurn;
-use crate::turn_loop;
 use hull_core::{AttemptId, RunContext};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderResponseInput<'a> {
     pub(super) turn: ProviderTurn,
-    pub(super) call_kind: turn_loop::CallKind,
     pub(super) final_landing_turn: bool,
     pub(super) attempt: AttemptId,
     /// The last message the model saw, which stop-hook feedback follows.
@@ -18,10 +16,8 @@ pub(super) struct ProviderResponseInput<'a> {
 pub(super) struct ProviderResponseState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) max_turns_stop_requested: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) stop_continuation: &'a mut Option<(MessageId, Vec<Message>)>,
-    pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
 
 pub(super) enum ProviderResponseAction {
@@ -40,7 +36,6 @@ pub(super) async fn run(
 ) -> Result<ProviderResponseAction, RuntimeError> {
     let ProviderResponseInput {
         turn,
-        call_kind,
         final_landing_turn,
         attempt,
         last_anchor,
@@ -50,35 +45,23 @@ pub(super) async fn run(
     let ProviderResponseState {
         final_text,
         final_reasoning,
-        max_turns_stop_requested,
         provider_error,
         stop_continuation,
-        turn_loop,
     } = state;
 
     let run = context.run;
-    if call_kind == turn_loop::CallKind::Landing {
+    if final_landing_turn {
         if !turn.tool_calls.is_empty() {
-            let notice = if final_landing_turn {
-                format!(
-                    "Tools were unavailable in this final text-only turn. The response proposed {} tool call(s) and none were dispatched. Start a new turn if more work is needed.",
-                    turn.tool_calls.len()
-                )
-            } else {
-                format!(
-                    "Unattended turn limit reached. The final response requested {} tool call(s), but none were dispatched. Start a new turn if more work is needed.",
-                    turn.tool_calls.len()
-                )
-            };
+            let notice = format!(
+                "Tools were unavailable in this final text-only turn. The response proposed {} tool call(s) and none were dispatched. Start a new turn if more work is needed.",
+                turn.tool_calls.len()
+            );
             let note = Message::from_text(Role::System, notice);
             runtime.persist_transcript(run, attempt, note).await?;
         }
         *final_text = turn.text;
         *final_reasoning = turn.reasoning;
-        if !final_landing_turn {
-            *max_turns_stop_requested = true;
-            *provider_error = Some(RuntimeError::ToolRoundLimit);
-        } else if !turn.tool_calls.is_empty() {
+        if !turn.tool_calls.is_empty() {
             *provider_error = Some(RuntimeError::TextOnlyToolCall);
         }
         return Ok(ProviderResponseAction::Stop);
@@ -86,8 +69,7 @@ pub(super) async fn run(
 
     *final_text = turn.text;
     *final_reasoning = turn.reasoning;
-    if call_kind == turn_loop::CallKind::ToolEnabled
-        && let Some(paths) = runtime.hook_paths_for_run(context.project())
+    if let Some(paths) = runtime.hook_paths_for_run(context.project())
         && let Some(reason) = runtime
             .run_stop_hooks(
                 &paths,
@@ -101,10 +83,7 @@ pub(super) async fn run(
             )
             .await?
     {
-        if stop_continuation.is_none()
-            && turn_loop.can_reserve_continuation_round()
-            && !cancellation.is_cancelled()
-        {
+        if stop_continuation.is_none() && !cancellation.is_cancelled() {
             // The model must still see the rejected draft the feedback refers to.
             let draft = (!final_text.trim().is_empty())
                 .then(|| Message::from_text(Role::Assistant, std::mem::take(final_text)));
@@ -126,7 +105,6 @@ pub(super) async fn run(
                 Message::new(id, Role::User, vec![ContentBlock::Text { text: feedback }]);
             let anchor = last_anchor.ok_or(RuntimeError::InvalidSeatMessage)?;
             *stop_continuation = Some((anchor, draft.into_iter().chain([revision]).collect()));
-            turn_loop.record_tool_round();
             return Ok(ProviderResponseAction::Continue);
         }
         let mut diagnostics = Vec::new();
@@ -134,7 +112,7 @@ pub(super) async fn run(
             .persist_hook_text(
                 context,
                 attempt,
-                "Hook diagnostic from Stop hook: continuation was not admitted because the remaining turn budget is exhausted".into(),
+                "Hook diagnostic from Stop hook: only one continuation is permitted".into(),
                 &mut diagnostics,
             )
             .await?;

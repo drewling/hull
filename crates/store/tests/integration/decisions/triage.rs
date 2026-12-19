@@ -188,40 +188,6 @@ fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
 }
 
 #[test]
-fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let run = hull_core::RunId::new();
-    crate::begin_run(
-        &store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        requester,
-    );
-    let mut question = request(project, requester, task, item);
-    question.origin.task = None;
-    let decision = question.id;
-    store
-        .stop_run_with_decision(hull_store::StopRunWithDecisionInput {
-            run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner,
-            decision: question,
-        })
-        .unwrap();
-    away(&store);
-    let snapshot = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap()
-        .snapshot;
-    assert_eq!(snapshot.away_triage, None);
-    assert!(store.next_away_triage().unwrap().is_none());
-    assert!(store.pending_messages(None).unwrap().is_empty());
-}
-
-#[test]
 fn admitted_attempt_is_not_requeued_or_inferred_from_changed_transcript() {
     let (directory, store, project, decision) = ready_question();
     away(&store);

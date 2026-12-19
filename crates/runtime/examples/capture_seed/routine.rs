@@ -1,7 +1,7 @@
 use hull_core::{
     AttemptId, CreateRoutineInput, Message, MissedRunPolicy, PinnedRoutineWork, ProjectId,
-    Recurrence, Role, RoutineDefinition, RoutineId, RoutineRevision, RunId, RunState, Scope,
-    SeatId, Timestamp, ValidatedZone,
+    Recurrence, Role, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId,
+    Timestamp, ValidatedZone,
 };
 use hull_runtime::Runtime;
 use std::{fs, path::Path};
@@ -48,17 +48,15 @@ pub(super) async fn seed_result(
         route_id: "capture".into(),
         model: "capture".into(),
     })?;
-    store.declare_work_completed(
-        task,
+    store.finish_run_completing_work(
         run,
-        AttemptId::FIRST,
         target,
+        AttemptId::FIRST,
+        task,
         "Checklist reviewed.".into(),
-        vec![evidence],
-        None,
+        &[evidence],
         None,
     )?;
-    store.finish_run(run, RunState::Completed, target, None)?;
     Ok(())
 }
 

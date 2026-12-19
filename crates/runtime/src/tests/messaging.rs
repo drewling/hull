@@ -448,11 +448,8 @@ impl Provider for MessagingProvider {
                 "send_message",
                 serde_json::json!({"to": "Bravo", "text": "ping"}),
             ),
-            Some(text) if text.ends_with("ping") => tool_call(
-                "send_message",
-                serde_json::json!({"to": "alpha", "text": "pong", "final": true}),
-            ),
-            Some(text) if text.ends_with("pong") => {
+            Some(text) if text.ends_with("ping") => text_stream("pong"),
+            Some(text) if text.contains("pong") => {
                 self.reply_seen.send(()).unwrap();
                 text_stream("got it")
             }
@@ -672,36 +669,47 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
             "ping",
         ),
     );
+    let (_alpha_task, alpha_run) = begin_requester(&runtime, project, alpha).await;
+    runtime
+        .store_call(move |store| {
+            store.insert_pending_message_for_run(
+                &hull_store::PendingMessage {
+                    id,
+                    seat: bravo,
+                    work: Some((project, task)),
+                    from_seat: alpha,
+                    text: "ping".into(),
+                    display_text: None,
+                    created_at: Timestamp::now(),
+                    user_message: None,
+                },
+                Some((
+                    &hull_core::CreateWorkInput {
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        title: "ping".into(),
+                        outcome: "ping".into(),
+                        done_condition: "Replied".into(),
+                        owner: bravo,
+                        input: vec![input.clone()],
+                    },
+                    None,
+                )),
+                (alpha_run, None),
+                false,
+                None,
+            )
+        })
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.finish_run(alpha_run, hull_core::RunState::Completed, alpha, None)
+        })
+        .await
+        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .insert_pending_message(
-            &hull_store::PendingMessage {
-                id,
-                seat: bravo,
-                work: Some((project, task)),
-                from_seat: alpha,
-                text: "ping".into(),
-                display_text: None,
-                created_at: Timestamp::now(),
-                user_message: None,
-            },
-            Some((
-                &hull_core::CreateWorkInput {
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    title: "ping".into(),
-                    outcome: "ping".into(),
-                    done_condition: "Replied".into(),
-                    owner: bravo,
-                    input: vec![input.clone()],
-                },
-                None,
-            )),
-        )
-        .unwrap();
-    drop(store);
 
     let provider = Arc::new(MessagingProvider {
         user_texts: Mutex::new(Vec::new()),
@@ -843,6 +851,36 @@ async fn busy_seat_runtime_with_tools(
         .await
         .unwrap();
     runtime
+}
+
+async fn begin_requester(runtime: &Runtime, project: ProjectId, seat: SeatId) -> (TaskId, RunId) {
+    let task = TaskId::new();
+    let run = RunId::new();
+    runtime
+        .create_work(hull_core::CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Ask for a count".into(),
+            outcome: "Find the number of beds".into(),
+            done_condition: "The count is known".into(),
+            owner: seat,
+            input: vec![Message::from_text(Role::User, "Count the beds")],
+        })
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "scripted-route".into(),
+                model: "scripted".into(),
+            })
+        })
+        .await
+        .unwrap();
+    (task, run)
 }
 
 fn user_input(ids: BusySeat, blocks: Vec<ContentBlock>) -> crate::DeliverSeatMessageInput {
@@ -1406,6 +1444,7 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         ids,
     )
     .await;
+    let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
     let request = TaskId::new();
     let id = MessageId::new();
     let pending = hull_store::PendingMessage {
@@ -1436,7 +1475,21 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         )],
     };
     runtime
-        .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+        .store_call(move |store| {
+            store.insert_pending_message_for_run(
+                &row,
+                Some((&work, None)),
+                (alpha_run, None),
+                false,
+                None,
+            )
+        })
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
+        })
         .await
         .unwrap();
     // Finishing the run is the last thing this launch does; it never saves the answer.
@@ -1496,18 +1549,16 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
     }
 }
 
-/// A seat that answers its requester with `final` has answered once even if its closing model
-/// response is blank: no automatic answer repeats it, and the answer it sent is not answered back.
+/// A final answer reaches its requester once and is not answered back.
 #[tokio::test]
-async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
-    // Alpha may say nothing at all about the answer it got: that settles its turn too. A seat that
-    // says nothing while Alpha waits is asked once, in the same turn, before its work fails.
-    for (acknowledgement, blank_first) in [("Thanks", false), (" ", false), ("Thanks", true)] {
-        explicit_final_answer_settles_both_seats(acknowledgement, blank_first).await;
+async fn an_ordinary_final_answer_is_delivered_once_and_never_echoed() {
+    // A seat that says nothing while Alpha waits is asked once before its work fails.
+    for (acknowledgement, blank_first) in [("Thanks", false), ("Thanks", true)] {
+        ordinary_final_answer_settles_both_seats(acknowledgement, blank_first).await;
     }
 }
 
-async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_first: bool) {
+async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_first: bool) {
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -1515,15 +1566,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         bravo: SeatId::new(),
         task: TaskId::new(),
     };
-    let mut script = vec![
-        tool_turn(
-            "answer",
-            "send_message",
-            serde_json::json!({"to": "Alpha", "text": "Forty beds", "final": true}),
-        ),
-        text_turn(" "),
-        text_turn(acknowledgement),
-    ];
+    let mut script = vec![text_turn("Forty beds"), text_turn(acknowledgement)];
     if blank_first {
         script.insert(0, text_turn(" "));
     }
@@ -1536,6 +1579,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         vec![ToolRegistration::project_send_message(ids.project)],
     )
     .await;
+    let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
     let (request, id) = (TaskId::new(), MessageId::new());
     let pending = hull_store::PendingMessage {
         id,
@@ -1567,7 +1611,21 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         },
     );
     runtime
-        .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+        .store_call(move |store| {
+            store.insert_pending_message_for_run(
+                &row,
+                Some((&work, None)),
+                (alpha_run, None),
+                false,
+                None,
+            )
+        })
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
+        })
         .await
         .unwrap();
     runtime.spawn_delivery(pending);
@@ -1594,7 +1652,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         hull_core::TaskState::Completed
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    // Bravo's call and closing text, then Alpha's one turn; nothing answers Alpha or Bravo again.
+    // Bravo's answer and Alpha's one turn; nothing answers either seat again.
     assert_eq!(provider.request_count(), calls);
     if blank_first {
         let asked = provider.requests(|requests| format!("{:?}", requests[1].messages));
@@ -1613,6 +1671,134 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
     assert_eq!(open, 0, "nothing stays open after {acknowledgement:?}");
 }
 
+/// A progress update and a later request from somebody else do not make that request part of the
+/// first sender's answer. The worker must get a distinct chance to answer it.
+#[tokio::test]
+async fn ordinary_reply_does_not_settle_an_unrelated_request_that_joined_after_progress() {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+    let root = tempfile::tempdir().unwrap();
+    let (first_started, first_release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let (second_started, second_release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "progress",
+                "send_message",
+                serde_json::json!({"to":"Alpha", "text":"I have checked the first half.", "no_reply": true, "requires_work": false}),
+            ),
+            text_turn("Alpha's requested result is ready."),
+            text_turn("Charlie's unrelated result is ready."),
+        ])
+        .with_gate_at_call(0, first_started.clone(), first_release.clone())
+        .with_gate_at_call(2, second_started.clone(), second_release.clone()),
+    );
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let charlie = SeatId::new();
+    runtime
+        .create_seat(ids.project, charlie, "Charlie".into(), "worker".into())
+        .await
+        .unwrap();
+
+    let alpha_work = runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("Prepare Alpha's report".into(), None),
+            None,
+            None,
+            Settle::No,
+        )
+        .await
+        .unwrap()
+        .expect("project delivery creates work");
+    first_started.notified().await;
+    let charlie_work = runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            charlie,
+            ("Prepare Charlie's independent report".into(), None),
+            None,
+            None,
+            Settle::No,
+        )
+        .await
+        .unwrap()
+        .expect("project delivery creates work");
+    first_release.notify_one();
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while provider.request_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the partial update succeeds before the ordinary reply");
+    provider.requests(|requests| {
+        assert!(
+            requests[1].messages.iter().flat_map(Message::content).any(|block| matches!(
+                block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. })
+            )),
+            "the partial update must be accepted: {:?}",
+            requests[1].messages
+        );
+    });
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        second_started.notified(),
+    )
+    .await
+    .expect("the unrelated request gets its own follow-up turn");
+    assert_eq!(
+        runtime
+            .work_snapshot(alpha_work.0, alpha_work.1, 16)
+            .await
+            .unwrap()
+            .state,
+        hull_core::TaskState::Completed
+    );
+    assert_eq!(
+        runtime
+            .work_snapshot(charlie_work.0, charlie_work.1, 16)
+            .await
+            .unwrap()
+            .state,
+        hull_core::TaskState::Pending,
+        "Alpha's reply must not settle Charlie's fresh request"
+    );
+    second_release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !runtime.working_seats().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both requests finish");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    })
+    .await
+    .expect("the two independent requests must finish promptly");
+}
+
 /// A notice is read but its reader's answer goes nowhere, and the sender's own answer does not
 /// wait for it.
 #[tokio::test]
@@ -1628,7 +1814,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         tool_turn(
             "notice",
             "send_message",
-            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true, "interrupt": true}),
+            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true, "requires_work": false, "interrupt": true}),
         ),
         text_turn("Forty beds"),
         text_turn("Forty beds"),
@@ -1642,6 +1828,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         vec![ToolRegistration::project_send_message(ids.project)],
     )
     .await;
+    let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
     let (request, id) = (TaskId::new(), MessageId::new());
     let pending = hull_store::PendingMessage {
         id,
@@ -1671,7 +1858,21 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
     };
     let row = pending.clone();
     runtime
-        .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+        .store_call(move |store| {
+            store.insert_pending_message_for_run(
+                &row,
+                Some((&work, None)),
+                (alpha_run, None),
+                false,
+                None,
+            )
+        })
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
+        })
         .await
         .unwrap();
     runtime.spawn_delivery(pending);
@@ -1682,11 +1883,8 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
             .unwrap()
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        // Alpha read both the notice and the answer, and nothing is left to deliver.
-        while count(
-            "SELECT COUNT(*) FROM tasks WHERE owner=?1 AND reply_message_id IS NOT NULL AND state='completed'",
-            ids.alpha,
-        ) < 2
+        // Alpha's original task receives the notice and answer without a delivery task.
+        while count("SELECT COUNT(*) FROM runs WHERE seat_id=?1", ids.alpha) < 2
             || !runtime.working_seats().is_empty()
             || !runtime.inner.seat_deliveries.lock().unwrap().is_empty()
         {
@@ -1695,6 +1893,10 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
     })
     .await
     .expect("Alpha hears the notice and the answer");
+    assert_eq!(
+        count("SELECT COUNT(*) FROM tasks WHERE owner=?1", ids.alpha),
+        1
+    );
     assert_eq!(
         count("SELECT COUNT(*) FROM runs WHERE seat_id=?1", ids.bravo),
         1
@@ -2241,6 +2443,20 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             task: TaskId::new(),
         };
         let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+        // Revisions of the running assignment share its next call; a new request gets a
+        // separate turn even when it comes from the same sender.
+        let (_, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+        rusqlite::Connection::open(root.path().join("store.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE tasks SET requester_seat=?1,requester_run=?2 WHERE id=?3",
+                [
+                    ids.alpha.to_string(),
+                    alpha_run.to_string(),
+                    ids.task.to_string(),
+                ],
+            )
+            .unwrap();
         let running = runtime
             .send_to_seat_with_cancellation(
                 user_input(
@@ -2261,9 +2477,9 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                     (Some(ids.project), ids.bravo),
                     ids.alpha,
                     (text.into(), None),
+                    Some((alpha_run, None)),
                     None,
-                    None,
-                    Settle::No,
+                    Settle::Revision(ids.task),
                 )
                 .await
                 .unwrap();
@@ -2504,13 +2720,18 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
         } else {
             ids.alpha
         };
+        let requester_run = if from_hull {
+            None
+        } else {
+            Some(begin_requester(&runtime, ids.project, ids.alpha).await.1)
+        };
         let ask = async |text: &str| {
             runtime
                 .queue_seat_message(
                     (Some(ids.project), ids.bravo),
                     sender,
                     (text.into(), None),
-                    None,
+                    requester_run.map(|run| (run, None)),
                     None,
                     Settle::No,
                 )
@@ -2521,6 +2742,14 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
         started.notified().await;
         ask("update the notes").await;
         until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+        if let Some(run) = requester_run {
+            runtime
+                .store_call(move |store| {
+                    store.finish_run(run, hull_core::RunState::Completed, ids.alpha, None)
+                })
+                .await
+                .unwrap();
+        }
         release.notify_one();
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             while provider.request_count() < 3 {
@@ -2555,52 +2784,26 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
     }
 }
 
-/// A turn that needs no answer of its own still owes one to a request that joined it, so a blank
-/// ending is asked about once. A question the seat withdraws later leaves nothing to resume the
-/// work that asked it, so whoever wanted that work hears why.
+/// A question withdrawn after shutdown still tells the requester why its work stopped on reopen.
 #[tokio::test]
-async fn joined_requests_and_withdrawn_questions_are_still_answered() {
-    // The last case stops Hull between the withdrawal and the answer it owes.
-    for (withdraws, stops) in [(false, false), (true, false), (true, true)] {
+async fn withdrawn_question_is_answered_after_restart() {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let root = tempfile::tempdir().unwrap();
-        let (started, release) = (
-            Arc::new(tokio::sync::Notify::new()),
-            Arc::new(tokio::sync::Notify::new()),
-        );
-        let decision = Arc::new(std::sync::Mutex::new(String::new()));
-        let id = decision.clone();
-        let mut provider = ScriptedProvider::new(Vec::new()).with_responder(move |call, _| {
-            match (withdraws, call) {
-                (true, 0) => tool_turn(
-                    "ask",
-                    "project.ask_user",
-                    serde_json::json!({"question": "Which logs?", "options": ["Old", "New"]}),
-                ),
-                (true, 1) if !stops => tool_turn(
-                    "withdraw",
-                    "withdraw_question",
-                    serde_json::json!({"decision_id": *id.lock().unwrap(), "reason": "The logs are gone."}),
-                ),
-                (false, 0) => tool_turn(
-                    "read",
-                    "project.read_file",
-                    serde_json::json!({"path":"missing.txt"}),
-                ),
-                (false, 1) => text_turn(" "),
-                _ => text_turn("The logs are fine."),
-            }
-        });
-        if !withdraws {
-            provider = provider.with_gate_at_call(0, started.clone(), release.clone());
-        }
-        let provider = Arc::new(provider);
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "ask",
+                "project.ask_user",
+                serde_json::json!({"question": "Which logs?", "options": ["Old", "New"]}),
+            ),
+            text_turn("acknowledged"),
+        ]));
         let ids = BusySeat {
             project: ProjectId::new(),
             alpha: SeatId::new(),
             bravo: SeatId::new(),
             task: TaskId::new(),
         };
-        let mut runtime = busy_seat_runtime_with_tools(
+        let runtime = busy_seat_runtime_with_tools(
             root.path(),
             provider.clone(),
             ids,
@@ -2610,105 +2813,74 @@ async fn joined_requests_and_withdrawn_questions_are_still_answered() {
             )],
         )
         .await;
-        let tell = async |runtime: &Runtime, text: &str, settles: Settle| {
-            runtime
-                .queue_seat_message(
-                    (Some(ids.project), ids.bravo),
-                    ids.alpha,
-                    (text.into(), None),
-                    None,
-                    None,
-                    settles,
-                )
-                .await
-                .unwrap();
-        };
-        // Bravo asked Alpha this earlier, so Alpha's answer needs none back.
-        let asked = TaskId::new();
-        rusqlite::Connection::open(root.path().join("store.sqlite"))
-            .unwrap()
-            .execute(
-                "INSERT INTO tasks(id,project_id,title,owner,requester_seat) VALUES(?1,?2,'Server',?3,?4)",
-                [
-                    asked.to_string(),
-                    ids.project.to_string(),
-                    ids.alpha.to_string(),
-                    ids.bravo.to_string(),
-                ],
+        let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+        runtime
+            .queue_seat_message(
+                (Some(ids.project), ids.bravo),
+                ids.alpha,
+                ("check the logs".into(), None),
+                Some((alpha_run, None)),
+                None,
+                Settle::No,
             )
+            .await
             .unwrap();
-        let answer = || Settle::Request {
-            tasks: vec![asked],
-            title: "Server".into(),
-        };
-        let idle = async |runtime: &Runtime, calls: usize| {
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                while provider.request_count() < calls || !runtime.working_seats().is_empty() {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                }
+        runtime
+            .store_call(move |store| {
+                store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
             })
             .await
-            .expect("the seats finish");
-        };
-        if withdraws {
-            tell(&runtime, "check the logs", Settle::No).await;
-            idle(&runtime, 1).await;
-            let context =
-                crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
-            let waiting = runtime
-                .decision_inbox_page(&context, crate::DecisionInboxFilter::WaitingOnYou, None, 10)
-                .await
-                .unwrap();
-            let asked = waiting.decisions[0].request.id;
-            *decision.lock().unwrap() = asked.to_string();
-            if stops {
-                runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-                hull_store::Store::open(root.path().join("store.sqlite"))
-                    .unwrap()
-                    .withdraw_decision(asked, ids.bravo, Some(ids.project), "The logs are gone.")
-                    .unwrap();
-                runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
-                runtime
-                    .open_projects_with_pending_messages(root.path())
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the worker asks the question");
+        let context = crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
+        let decision = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let page = runtime
+                    .decision_inbox_page(
+                        &context,
+                        crate::DecisionInboxFilter::WaitingOnYou,
+                        None,
+                        10,
+                    )
                     .await
                     .unwrap();
-            } else {
-                tell(&runtime, "the logs were deleted", answer()).await;
+                if let Some(decision) = page.decisions.first() {
+                    break decision.request.id;
+                }
+                tokio::task::yield_now().await;
             }
-        } else {
-            tell(&runtime, "the server moved", answer()).await;
-            started.notified().await;
-            tell(&runtime, "check the logs", Settle::No).await;
-            until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
-            release.notify_one();
-        }
-        let turns = if stops { 2 } else { 4 };
-        idle(&runtime, turns).await;
+        })
+        .await
+        .expect("the question reaches the Inbox");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        assert_eq!(
-            provider.request_count(),
-            turns,
-            "one answer starts one turn"
-        );
-        let heard = provider.requests(|requests| {
-            requests
-                .iter()
-                .map(|request| format!("{:?}", request.messages))
-                .filter(|messages| messages.contains("Message from Bravo"))
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(heard.len(), 1, "{heard:?}");
-        assert!(
-            heard[0].contains(if withdraws {
-                "The logs are gone."
-            } else {
-                "The logs are fine."
-            }),
-            "{heard:?}"
-        );
-        let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
-        assert!(store.unanswered_requests().unwrap().is_empty());
-    }
+        hull_store::Store::open(root.path().join("store.sqlite"))
+            .unwrap()
+            .withdraw_decision(decision, ids.bravo, Some(ids.project), "The logs are gone.")
+            .unwrap();
+        let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+        runtime
+            .open_projects_with_pending_messages(root.path())
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the requester hears the withdrawal after restart");
+        let heard = provider.requests(|requests| format!("{:?}", requests[1].messages));
+        assert!(heard.contains("The logs are gone."), "{heard}");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    })
+    .await
+    .expect("the withdrawal recovery completes promptly");
 }
 
 /// A request is not answered by the interim text of a turn that left a command running. The turn
@@ -2773,17 +2945,30 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
         } else {
             ids.alpha
         };
+        let requester_run = if from_hull {
+            None
+        } else {
+            Some(begin_requester(&runtime, ids.project, ids.alpha).await.1)
+        };
         runtime
             .queue_seat_message(
                 (Some(ids.project), ids.bravo),
                 sender,
                 ("build it".into(), None),
-                None,
+                requester_run.map(|run| (run, None)),
                 None,
                 Settle::No,
             )
             .await
             .unwrap();
+        if let Some(run) = requester_run {
+            runtime
+                .store_call(move |store| {
+                    store.finish_run(run, hull_core::RunState::Completed, ids.alpha, None)
+                })
+                .await
+                .unwrap();
+        }
         let within = std::time::Duration::from_secs(20);
         tokio::time::timeout(within, async {
             while provider.request_count() < 2 || !runtime.inner.active.lock().unwrap().is_empty() {

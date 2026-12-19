@@ -362,12 +362,8 @@ async fn garden(root: &std::path::Path) -> Garden {
         text_turn("The Garden lead says the tomatoes are planted"),
     ]));
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "call-2",
-            "send_message",
-            serde_json::json!({"to": "hull", "text": "Tomatoes planted"}),
-        ),
-        text_turn("Reported to Hull"),
+        notice("call-2", "hull", "Planting is underway"),
+        text_turn("Tomatoes planted"),
     ]));
     garden_with_providers(root, hull_provider, lead_provider).await
 }
@@ -425,7 +421,6 @@ async fn garden_with_extra_route(
         providers,
         vec![
             ToolRegistration::project_send_message(project),
-            ToolRegistration::project_complete_work(project),
             ToolRegistration::project_file_read(project, project_root.clone()),
         ],
         None,
@@ -696,42 +691,19 @@ async fn lead_question_answered(
 #[tokio::test]
 async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull() {
     let (_root, runtime, project, task, hull_provider, lead_provider) =
-        lead_question_answered(vec![
-            tool_turn(
-                "report",
-                "send_message",
-                serde_json::json!({"to":"hull","text":"Tomatoes planted","final":true}),
-            ),
-            tool_turn(
-                "complete",
-                "project.complete_work",
-                serde_json::json!({"result":"Tomatoes planted"}),
-            ),
-        ])
-        .await;
+        lead_question_answered(vec![text_turn("Tomatoes planted")]).await;
     let completed = runtime.work_snapshot(project, task, 100).await.unwrap();
     assert!(
         completed.completion.is_some(),
-        "the lead explicitly completed its delegated work after reporting"
+        "the lead's completed final answer closes its delegated work"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(lead_provider.request_count(), 3);
+    assert_eq!(lead_provider.request_count(), 2);
     assert_eq!(hull_provider.request_count(), 3);
     lead_provider.requests(|requests| {
         let context = format!("{:?}", requests[1].messages);
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
-        let schema = requests[1].tools.iter().find(|tool| tool.name == "project.complete_work").unwrap().schema.to_string();
-        assert!(schema.contains("send_message final=true first"));
-        assert!(schema.contains("no further tools"));
-        assert!(requests[2].messages.iter().flat_map(Message::content).any(|block| {
-            if let ContentBlock::ToolResult(result) = block
-                && let hull_core::ToolOutcome::Success { content } = result.outcome()
-            {
-                return content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Message accepted for delivery")));
-            }
-            false
-        }));
     });
     hull_provider.requests(|requests| {
         assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
@@ -1378,20 +1350,19 @@ async fn follow_calls(
     }
 }
 
+fn notice(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
+    tool_turn(
+        id,
+        "send_message",
+        serde_json::json!({"to": to, "text": text, "no_reply": true, "requires_work": false}),
+    )
+}
+
 fn tell(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     tool_turn(
         id,
         "send_message",
         serde_json::json!({"to": to, "text": text}),
-    )
-}
-
-/// A message the seat declares its complete answer, which stops the automatic one.
-fn tell_final(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
-    tool_turn(
-        id,
-        "send_message",
-        serde_json::json!({"to": to, "text": text, "final": true}),
     )
 }
 
@@ -1480,7 +1451,7 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
         text_turn("Verified: 2 beds"),
     ]));
     let counter_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("status", "hull", "Counting now"),
+        notice("status", "hull", "Counting now"),
         text_turn("2 beds"),
     ]));
     let garden = garden_with_counter(
@@ -1519,7 +1490,7 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
     ]));
     let lead_provider = Arc::new(
         ScriptedProvider::new(vec![
-            tell("update", "hull", "Counting started"),
+            notice("update", "hull", "Counting started"),
             tool_turn(
                 "delegate",
                 "send_message",
@@ -1580,7 +1551,6 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Counter", "Count the beds"),
         text_turn("I've asked the Counter"),
-        text_turn("Noted the update"),
         text_turn("Verified: 2 beds"),
     ]));
     let (started, release) = (
@@ -1589,7 +1559,7 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
     );
     let counter_provider = Arc::new(
         ScriptedProvider::new(vec![
-            tell("status", "Lead", "Counting now"),
+            notice("status", "Lead", "Counting now"),
             text_turn("2 beds"),
             text_turn("Thanks"),
         ])
@@ -1604,7 +1574,17 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
     .await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "How many beds?").await;
-    follow_calls(&lead_provider, 2..5, &started, &release).await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        started.notified().await;
+        while lead_provider.request_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    })
+    .await
+    .expect("counter sends its update and result");
     wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
@@ -1619,7 +1599,7 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
 }
 
 #[tokio::test]
-async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
+async fn a_status_update_does_not_settle_work_before_delegation() {
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Garden lead", "Count the beds"),
@@ -1627,7 +1607,7 @@ async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
         text_turn("Noted the Garden lead is checking"),
     ]));
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tell_final("reply", "hull", "I am checking"),
+        notice("reply", "hull", "I am checking"),
         tell("delegate", "Counter", "Count the beds"),
         text_turn("I delegated the count"),
         text_turn("The Counter found 2 beds"),
@@ -1648,15 +1628,22 @@ async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
         assert_eq!(
             requests.len(),
             3,
-            "the explicit reply is the only Hull delivery"
+            "the progress update does not start an acknowledgement turn"
         );
         let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
-        assert!(reply[0].contains("I am checking"), "{reply:?}");
+        assert!(reply[0].contains("The Counter found 2 beds"), "{reply:?}");
+        assert!(!reply[0].contains("I am checking"), "{reply:?}");
+        let conversation = user_texts(&requests[2].messages).join("\n");
+        assert_eq!(
+            conversation.matches("I am checking").count(),
+            1,
+            "{conversation}"
+        );
     });
 }
 
 #[tokio::test]
-async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
+async fn a_run_that_sends_a_partial_update_then_fails_reports_the_failure() {
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Garden lead", "Count the beds"),
@@ -1669,7 +1656,7 @@ async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
         text_turn("Verified: 2 beds"),
     ]));
     let counter_provider = Arc::new(ScriptedProvider::new(vec![
-        tell_final("reply", "Lead", "2 beds"),
+        notice("reply", "Lead", "2 beds"),
         vec![Err(hull_providers::ProviderError::InvalidRequest)],
     ]));
     let garden = garden_with_counter(
@@ -1689,7 +1676,7 @@ async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
             .map(|request| user_texts(&request.messages).join("\n"))
             .collect::<String>();
         assert!(
-            !seen.contains("The work failed before it finished"),
+            seen.contains("The work failed before it finished"),
             "{seen}"
         );
     });
@@ -1806,18 +1793,21 @@ async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectI
         .await
         .unwrap();
     assert_eq!(runs.len(), 2);
-    let latest = runtime
-        .transcript_page(None, runs[0].run, None, 100, 65536)
-        .await
-        .unwrap();
-    assert_eq!(
-        latest
+    let mut attributed = 0;
+    for run in &runs {
+        let page = runtime
+            .transcript_page(None, run.run, None, 100, 65536)
+            .await
+            .unwrap();
+        attributed += page
             .blocks
             .iter()
             .filter(|block| block.message.sender_label() == Some("Garden / Lead"))
-            .count(),
-        1,
-        "Hull receives one attributed lead reply"
+            .count();
+    }
+    assert_eq!(
+        attributed, 2,
+        "Hull receives an attributed update and final reply"
     );
     assert!(
         runs.iter()
@@ -2151,4 +2141,136 @@ async fn asking_seat_withdraws_its_open_question_with_a_reason() {
             ))
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn urgent_notice_continues_existing_work_once_without_a_delivery_task() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let lead = Arc::new(
+        ScriptedProvider::new(vec![text_turn("obsolete"), text_turn("Stopped safely")])
+            .with_gate_at_call(0, started.clone(), Arc::new(tokio::sync::Notify::new())),
+    );
+    let hull = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "urgent",
+            "send_message",
+            serde_json::json!({
+                "to": "Garden lead", "text": "Stop the old edit immediately",
+                "no_reply": true, "requires_work": false, "interrupt": true
+            }),
+        ),
+        text_turn("Update sent"),
+    ]));
+    let garden = garden_with_providers(root.path(), hull.clone(), lead.clone()).await;
+    let task = TaskId::new();
+    garden
+        .runtime
+        .create_task(garden.project, task, "Edit".into(), garden.lead)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let delivery = garden
+        .runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: garden.lead,
+                message: Message::from_text(Role::User, "Edit the beds"),
+                execution: SeatMessageExecution {
+                    run,
+                    work: Some((hull_core::Scope::of_project(garden.project), task)),
+                    route: RouteId::from("lead-route"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    tell_hull(&garden.runtime, "Send the urgent update").await;
+    assert!(delivery.wait_for_completion().await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while lead.request_count() < 2 || !garden.runtime.working_seats().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("urgent continuation finishes");
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        let text = user_texts(&requests[1].messages).join("\n");
+        assert_eq!(
+            text.matches("Stop the old edit immediately").count(),
+            1,
+            "{text}"
+        );
+    });
+    let db = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let tasks: i64 = db
+        .query_row(
+            "SELECT count(*) FROM tasks WHERE owner=?1",
+            [garden.lead.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tasks, 1);
+    let runs: Vec<String> = {
+        let mut statement = db
+            .prepare("SELECT task_id FROM runs WHERE seat_id=?1 ORDER BY rowid")
+            .unwrap();
+        let rows = statement
+            .query_map([garden.lead.to_string()], |row| row.get(0))
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    assert_eq!(runs, vec![task.to_string(), task.to_string()]);
+    let notices: i64 = db.query_row("SELECT count(*) FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE r.seat_id=?1 AND t.message_json LIKE '%Stop the old edit immediately%'", [garden.lead.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(notices, 1);
+    assert_eq!(
+        hull.request_count(),
+        2,
+        "notice must not trigger an acknowledgement"
+    );
+}
+
+#[tokio::test]
+async fn fresh_assignment_to_requester_is_not_mistaken_for_progress() {
+    let root = tempfile::tempdir().unwrap();
+    let hull = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Count beds"),
+        text_turn("Delegated"),
+        text_turn("Noted"),
+        text_turn("Noted"),
+    ]));
+    let lead = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Counter", "Count beds"),
+        text_turn("Counting delegated"),
+        text_turn("Soil inspected"),
+        text_turn("All done"),
+        text_turn("All done"),
+    ]));
+    let counter = Arc::new(ScriptedProvider::new(vec![
+        tell("fresh", "Lead", "Please inspect the soil"),
+        text_turn("Two beds counted"),
+        text_turn("Soil result noted"),
+        text_turn("Done"),
+    ]));
+    let garden = garden_with_counter(root.path(), hull, lead, counter).await;
+    tell_hull(&garden.runtime, "Count beds").await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let db = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            let found: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE owner=?1 AND outcome='Please inspect the soil')", [garden.lead.to_string()], |row| row.get(0)).unwrap();
+            if found { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("fresh assignment to requester creates work");
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let db = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let count: i64 = db.query_row("SELECT count(*) FROM tasks WHERE owner=?1 AND outcome='Please inspect the soil' AND requester_seat IS NOT NULL", [garden.lead.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
 }

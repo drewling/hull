@@ -327,6 +327,39 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
 }
 
 #[tokio::test]
+async fn failed_notice_save_replaces_the_prompt_failure_in_the_run_result() {
+    let (root, project_root, user_data_dir) = hook_roots();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks": {
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf '%s' '{\"decision\":\"block\",\"reason\":\"not yet\"}'"}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_assistant BEFORE INSERT ON transcripts WHEN json_extract(NEW.message_json, '$.role') = 'assistant' BEGIN SELECT RAISE(ABORT, 'injected save failure'); END;").unwrap();
+    let result = run_task(&runtime, run, project, task, seat, "submit prompt", 64).await;
+    assert!(matches!(result, Err(RuntimeError::Store(_))));
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, RunState::Failed);
+    assert!(
+        record
+            .error
+            .unwrap()
+            .contains("couldn't update its saved data")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
@@ -796,56 +829,6 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
 }
 
 #[tokio::test]
-async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
-    let (root, project_root, user_data_dir) = hook_roots();
-    write_hook_config(
-        &project_root,
-        &serde_json::json!({
-            "hooks": {
-                "Stop": [{
-                    "hooks": [{
-                        "type": "command",
-                        "command": "cat >/dev/null; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'"
-                    }]
-                }]
-            }
-        }),
-    );
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        text_turn("Initial answer"),
-        text_turn("Finished after the requested check"),
-    ]));
-    let runtime =
-        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
-        .await
-        .unwrap();
-
-    run_task(
-        &runtime,
-        run,
-        project,
-        task,
-        seat,
-        "Stop at the configured turn limit",
-        32,
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(provider.request_count(), 1);
-    let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(hook_transcript_text(&transcript).contains("continuation was not admitted"));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedback() {
     let (root, project_root, user_data_dir) = hook_roots();
     // Reject only the first draft; the revised answer passes.
@@ -903,11 +886,12 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
 }
 
 #[tokio::test]
-async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
+async fn productive_tool_rounds_continue_until_the_answer() {
     let (root, project_root, user_data_dir) = hook_roots();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("round", "shell", serde_json::json!({"command": "true"})),
-        text_turn("Closing summary of the work so far"),
+        tool_turn("another", "shell", serde_json::json!({"command": "true"})),
+        text_turn("Finished the work"),
     ]));
     let project = ProjectId::new();
     let runtime = test_runtime_with_hooks_and_tools(
@@ -920,27 +904,11 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
     .await;
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
-        .await
-        .unwrap();
 
-    let result = run_task(
-        &runtime,
-        run,
-        project,
-        task,
-        seat,
-        "Work until the limit",
-        32,
-    )
-    .await;
+    let result = run_task(&runtime, run, project, task, seat, "Complete the work", 32).await;
 
-    assert!(
-        matches!(result, Err(RuntimeError::ToolRoundLimit)),
-        "{result:?}"
-    );
-    assert_eq!(provider.request_count(), 2);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(provider.request_count(), 3);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let last_assistant = transcript
         .iter()
@@ -949,7 +917,7 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
         .unwrap();
     assert_eq!(
         hook_transcript_text(std::slice::from_ref(last_assistant)),
-        "Closing summary of the work so far"
+        "Finished the work"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

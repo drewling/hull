@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AnswerDecisionInput, AttemptId, CreateDecisionInput, DecisionBlockerPin, DecisionId,
     DecisionInboxFilter, DecisionInboxPage, DecisionRequest, DecisionScope, DecisionSnapshot,
-    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId,
+    DecisionSource, DecisionState, DecisionUrgency, ProjectId, SeatId, TaskId,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -19,15 +19,6 @@ pub struct CreateDecisionForRunInput {
     pub actor: Actor,
     pub owner: SeatId,
     pub request: DecisionRequest,
-}
-
-/// Atomically interrupts a run and creates its user-facing stuck decision.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct StopRunWithDecisionInput {
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub owner: SeatId,
-    pub decision: DecisionRequest,
 }
 
 /// Authorization and target scope for one decision read.

@@ -300,7 +300,7 @@ impl Runtime {
             biased;
             () = cancellation.cancelled() => None,
             outcome = &mut finished => return outcome.map(Some),
-            () = self.message_waiting((context.project(), context.owner)) => Some(tokio::time::Instant::now() + MOVE_GRACE),
+            () = self.message_waiting(context.run, (context.project(), context.owner)) => Some(tokio::time::Instant::now() + MOVE_GRACE),
         };
         if let Some(deadline) = deadline {
             // A command that is about to finish keeps its result in this call.

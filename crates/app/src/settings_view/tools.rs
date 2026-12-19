@@ -303,11 +303,6 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Stop a routine it scheduled.",
             ),
             (
-                "project.complete_work",
-                "Complete work",
-                "Close a task with its result.",
-            ),
-            (
                 "project.cancel_work",
                 "Cancel work",
                 "Record a whole task as canceled, with a reason.",

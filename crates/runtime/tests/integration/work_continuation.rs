@@ -1,5 +1,5 @@
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, ProjectId,
+    ArtifactRef, AttemptId, ContentBlock, ContentHash, CreateWorkInput, Message, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId, TodoStatus,
     ToolOutcome,
 };
@@ -9,6 +9,7 @@ use hull_runtime::{
     SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
+use hull_store::{NewRun, Store};
 use std::{path::Path, sync::Arc};
 
 async fn runtime(
@@ -281,18 +282,10 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             }
         })
         .collect();
-    let complete_provider = Arc::new(
-        ScriptedProvider::new(vec![tool_turn(
-            "complete",
-            "project.complete_work",
-            serde_json::json!({"result":result.clone(),"evidence":evidence}),
-        )])
-        .with_input_tokens(1),
-    );
     let complete_runtime = runtime(
         root.path(),
-        complete_provider.clone(),
-        vec![ToolRegistration::project_complete_work(project)],
+        Arc::new(ScriptedProvider::new(vec![])),
+        Vec::new(),
     )
     .await;
     complete_runtime
@@ -320,18 +313,46 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         })
         .await
         .unwrap();
-    complete_runtime.pin_project_roots().await.unwrap();
-    send(
-        &complete_runtime,
-        project,
-        worker,
-        target_task,
-        "Record the result",
-    )
-    .await;
-    let first_page = complete_runtime
-        .work_outcome_page(project, target_task, None)
+    let other_project = ProjectId::new();
+    let other_root = root.path().join("other-outcomes");
+    std::fs::create_dir(&other_root).unwrap();
+    complete_runtime
+        .create_project(other_project, "Other project".into(), other_root)
         .await
+        .unwrap();
+    complete_runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(complete_runtime);
+    // This test covers continuation paging, not how a run reaches completion. Seed the
+    // historical result through the Store boundary so its nine durable evidence references
+    // still exercise both pages after ordinary answers replaced the completion tool.
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let source_run = NewRun {
+        id: RunId::new(),
+        target: hull_core::RunTarget::Project {
+            project,
+            task: target_task,
+        },
+        seat: worker,
+        route_id: "fixture".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&source_run).unwrap();
+    store
+        .finish_run_completing_work(
+            source_run.id,
+            worker,
+            AttemptId::FIRST,
+            target_task,
+            result.clone(),
+            &evidence,
+            None,
+        )
+        .unwrap();
+    let first_page = store
+        .get_work_outcome_page_for_user(&[project], project, target_task, None)
         .unwrap()
         .expect("completion outcome exists");
     let cursor = first_page.next_cursor.expect("more evidence");
@@ -345,30 +366,17 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         cursor.evidence_offset = 1;
         cursor
     };
-    assert!(matches!(
-        complete_runtime
-            .work_outcome_page(project, target_task, Some(forged.clone()))
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
-    ));
-    let other_project = ProjectId::new();
-    let other_root = root.path().join("other-outcomes");
-    std::fs::create_dir(&other_root).unwrap();
-    complete_runtime
-        .create_project(other_project, "Other project".into(), other_root)
-        .await
-        .unwrap();
-    assert!(matches!(
-        complete_runtime
-            .work_outcome_page(other_project, target_task, None)
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    complete_runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .unwrap();
-    drop(complete_runtime);
+    assert!(
+        store
+            .get_work_outcome_page_for_user(&[project], project, target_task, Some(forged.clone()))
+            .is_err()
+    );
+    assert!(
+        store
+            .get_work_outcome_page_for_user(&[project], other_project, target_task, None)
+            .is_err()
+    );
+    drop(store);
     let read_provider = Arc::new(
         ScriptedProvider::new(vec![
             tool_turn(

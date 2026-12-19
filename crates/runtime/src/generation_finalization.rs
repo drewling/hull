@@ -2,6 +2,39 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, SeatId, TaskId};
 use hull_store::RunWorkCompletion;
 
+pub(super) enum Outcome {
+    Completed,
+    WaitingForReply,
+    WaitingForUser,
+    Cancelled,
+    Failed(RuntimeError),
+}
+
+impl Outcome {
+    pub(super) fn state(&self) -> RunState {
+        match self {
+            Self::Completed | Self::WaitingForReply | Self::WaitingForUser => RunState::Completed,
+            Self::Cancelled => RunState::Cancelled,
+            Self::Failed(_) => RunState::Failed,
+        }
+    }
+
+    pub(super) fn failure_detail(&self) -> Option<String> {
+        match self {
+            Self::Failed(error) => failure_detail(Some(error)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn into_result(self) -> Result<(), RuntimeError> {
+        match self {
+            Self::Failed(error) => Err(error),
+            Self::Cancelled => Err(RuntimeError::Provider(crate::ProviderError::Cancelled)),
+            _ => Ok(()),
+        }
+    }
+}
+
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
 /// The stored reason a run failed, shown after reopening and relayed to the requester. Messages
@@ -32,35 +65,45 @@ pub(super) async fn persist_terminal_state(
     context: &RunContext,
     state: RunState,
     error: Option<String>,
-    completing: Option<(TaskId, ArtifactRef)>,
-) -> Option<RuntimeError> {
+    completing: Option<(
+        TaskId,
+        ArtifactRef,
+        String,
+        AttemptId,
+        Option<hull_core::MessagePathContext>,
+    )>,
+) -> Result<Vec<hull_store::PendingMessage>, RuntimeError> {
     let run = context.run;
     let owner = context.owner;
     let project = context.project();
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            match &completing {
-                Some((task, evidence)) if state == RunState::Completed => {
+            let released = match &completing {
+                Some((task, evidence, result, attempt, path_context))
+                    if state == RunState::Completed =>
+                {
                     store.finish_run_completing_work(
                         run,
                         owner,
+                        *attempt,
                         *task,
+                        result.clone(),
                         std::slice::from_ref(evidence),
-                    )?;
+                        path_context.clone(),
+                    )?
                 }
                 _ => store.finish_run(run, state, owner, error.as_deref())?,
-            }
+            };
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project,
                 owner,
                 run,
                 state: None,
             })));
-            Ok(())
+            Ok(released)
         })
         .await
-        .err()
 }
 
 /// What to tell a model that ended without an answer its work still needs, or `None` when a blank

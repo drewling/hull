@@ -185,7 +185,7 @@ pub(crate) fn close_ended_task(
      WHERE id=?1 AND state='pending' AND blocked_reason IS NULL
          AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
              WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
-             ELSE reply_message_id IS NOT NULL OR requester_seat=owner END
+             ELSE reply_message_id IS NOT NULL OR needs_no_answer=1 OR requester_seat=owner END
          AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
          AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
          AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
@@ -202,7 +202,7 @@ pub(crate) fn end_run(
     context: &RunContext,
     state: RunState,
     error: Option<&str>,
-) -> Result<(), StoreError> {
+) -> Result<Vec<crate::PendingMessage>, StoreError> {
     let now = Timestamp::now();
     transaction.execute(
         "UPDATE runs SET state=?2,ended_at=?3,error=?4 WHERE id=?1 AND state='running'",
@@ -212,6 +212,14 @@ pub(crate) fn end_run(
             timestamp_text(now),
             error
         ],
+    )?;
+    crate::pending_messages::show_unread_notices(transaction, context.owner, context.project())?;
+    let released = Store::read_pending(
+        transaction,
+        context.project(),
+        None,
+        Some(context.run),
+        state == RunState::Completed,
     )?;
     // A reply remains recoverable until its reader finishes, including across a crash.
     if state == RunState::Completed {
@@ -235,15 +243,6 @@ pub(crate) fn end_run(
         transaction.execute(
             "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1",
             [context.run.to_string()],
-        )?;
-    }
-    if matches!(state, RunState::Cancelled | RunState::Interrupted)
-        && let Some(task) = context.task()
-    {
-        // Stopped assignments never send an automatic answer to carry their updates.
-        transaction.execute(
-            "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
-            params![SeatId::HULL_LEAD.to_string(), task.to_string()],
         )?;
     }
     if let Some(task) = context.task() {
@@ -272,7 +271,7 @@ pub(crate) fn end_run(
             ],
         )?;
     }
-    Ok(())
+    Ok(released)
 }
 
 impl Store {
@@ -304,7 +303,7 @@ impl Store {
         state: RunState,
         owner: SeatId,
         error: Option<&str>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         if state == RunState::Running {
             return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
@@ -312,9 +311,9 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            end_run(&transaction, &context, state, error)?;
+            let released = end_run(&transaction, &context, state, error)?;
             transaction.commit()?;
-            Ok(())
+            Ok(released)
         })
     }
 
@@ -329,9 +328,12 @@ impl Store {
         &self,
         run: RunId,
         owner: SeatId,
+        attempt: AttemptId,
         task: TaskId,
+        result: String,
         evidence: &[hull_core::ArtifactRef],
-    ) -> Result<(), StoreError> {
+        path_context: Option<hull_core::MessagePathContext>,
+    ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -344,11 +346,29 @@ impl Store {
                     owner,
                 )?
             {
-                crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+                if result.trim().is_empty() {
+                    crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+                } else {
+                    crate::work_outcome::validate_result(&result, evidence)?;
+                    let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+                        task,
+                        run,
+                        attempt,
+                        owner,
+                        result,
+                        evidence: evidence.to_vec(),
+                    };
+                    crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
+                    crate::work_outcome::persist_declaration(
+                        &transaction,
+                        &declaration,
+                        path_context.as_ref(),
+                    )?;
+                }
             }
-            end_run(&transaction, &context, RunState::Completed, None)?;
+            let released = end_run(&transaction, &context, RunState::Completed, None)?;
             transaction.commit()?;
-            Ok(())
+            Ok(released)
         })
     }
 

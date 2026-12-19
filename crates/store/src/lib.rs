@@ -45,7 +45,6 @@ mod routine;
 mod runs;
 mod seat_context;
 mod seat_model;
-mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
 mod team_composition;
@@ -64,7 +63,7 @@ mod work_snapshot;
 mod work_validation;
 pub use decision::{
     AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
-    DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
+    DecisionReadScope, DecisionRecord,
 };
 pub use generation_admission::GenerateAdmissionOptions;
 pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
@@ -117,7 +116,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 120;
+pub const CURRENT_SCHEMA_VERSION: i64 = 122;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -514,7 +513,6 @@ pub enum SeatInputKind {
     Identity,
     FirstBrief,
     ModelRoute,
-    TurnLimit,
 }
 
 impl SeatInputKind {
@@ -527,7 +525,6 @@ impl SeatInputKind {
             Self::Identity => "seat icon or role instructions are invalid",
             Self::FirstBrief => "seat first-task brief must be non-empty and at most 1 MiB",
             Self::ModelRoute => "seat model route identifier is invalid",
-            Self::TurnLimit => "seat turn limit must be greater than zero",
         }
     }
 }
