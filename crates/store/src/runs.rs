@@ -276,7 +276,8 @@ pub(crate) fn end_run(
 }
 
 /// A requested routine report must say when its run did not complete, too.  The occurrence keeps
-/// its failed or cancelled disposition; this completion is the user-facing delivery record.
+/// its failed or cancelled disposition; this completion is the user-facing delivery record. A task
+/// that already has a result or was cancelled keeps it.
 fn persist_requested_routine_terminal_outcome(
     transaction: &Transaction<'_>,
     context: &RunContext,
@@ -297,7 +298,8 @@ fn persist_requested_routine_terminal_outcome(
              JOIN tasks ON tasks.id=?2
              WHERE occurrence.project_id=?1
                AND json_extract(occurrence.occurrence_json,'$.run')=?3
-               AND tasks.delivery_requested=1
+               AND tasks.delivery_requested=1 AND tasks.state='pending'
+               AND tasks.outcome_revision IS NULL AND tasks.cancellation_revision IS NULL
          )",
         params![
             context.project().map(|project| project.to_string()),

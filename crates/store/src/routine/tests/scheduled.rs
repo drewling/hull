@@ -359,6 +359,25 @@ fn requested_routine_reports_failed_and_cancelled_runs() {
             expected_disposition
         );
     }
+
+    // A run that already declared its outcome keeps it when it fails afterwards.
+    let fixture = fixture_with_report_requested(true);
+    let (occurrence, run, seat) = start_routine_run(&fixture);
+    fixture
+        .store
+        .declare_work_cancelled(
+            occurrence.task.unwrap(),
+            run,
+            hull_core::AttemptId::FIRST,
+            seat,
+            "No longer needed.".into(),
+            Vec::new(),
+        )
+        .unwrap();
+    fixture
+        .store
+        .finish_run(run, RunState::Failed, seat, Some("provider diagnostic"))
+        .unwrap();
 }
 
 #[test]
