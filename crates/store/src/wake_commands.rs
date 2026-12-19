@@ -530,14 +530,14 @@ mod tests {
         store
             .finish_run(run, RunState::Cancelled, SeatId::HULL_LEAD, None)
             .unwrap();
-        assert!(
-            store
-                .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-                .unwrap()
-                .wakes
-                .is_empty(),
-            "a shell continuation from a cancelled source is never due"
-        );
+        let live: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL",
+                [run.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(live, 0, "a cancelled source stops its shell continuation");
     }
 
     #[test]

@@ -246,6 +246,15 @@ pub(crate) fn end_run(
             [context.run.to_string()],
         )?;
     }
+    // A stopped or interrupted turn never resumes, so its shell results are not delivered.
+    if matches!(state, RunState::Cancelled | RunState::Interrupted) {
+        transaction.execute(
+            "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+             WHERE source_run_id=?1 AND shell_task_id IS NOT NULL
+               AND state='pending' AND stop_reason IS NULL",
+            [context.run.to_string()],
+        )?;
+    }
     if let Some(task) = context.task() {
         close_ended_task(transaction, task)?;
     }
