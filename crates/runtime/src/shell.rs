@@ -589,11 +589,14 @@ impl ShellTasks {
         }
     }
 
-    /// Stops retrying the seat's failed claims; its next turn claims them again.
-    pub(super) fn give_up_delivery(&self, owner: SeatId) -> Vec<String> {
+    /// Stops automatic retries; a later user action may claim the retained completion again.
+    pub(super) fn give_up_delivery(&self, owner: SeatId, exhausted: &[String]) -> Vec<String> {
         let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         let mut abandoned = Vec::new();
-        for (id, task) in tasks.iter().filter(|(_, task)| task.owner == owner) {
+        for (id, task) in tasks
+            .iter()
+            .filter(|(id, task)| task.owner == owner && exhausted.contains(id))
+        {
             let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.undelivered = state.wake
                 && state.run_over
@@ -601,11 +604,24 @@ impl ShellTasks {
                 && !state.announced
                 && state.saving.is_none();
             if state.undelivered {
+                // Automatic schedulers must not reclaim this after retries are exhausted.
                 state.announced = true;
                 abandoned.push(id.clone());
             }
         }
         abandoned
+    }
+
+    /// A real user submission may retry a retained completion once; scheduler turns may not.
+    pub(super) fn reclaim_undelivered(&self, owner: SeatId) {
+        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        for task in tasks.values().filter(|task| task.owner == owner) {
+            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.undelivered {
+                state.announced = false;
+                state.undelivered = false;
+            }
+        }
     }
 
     /// Records that a run ended. A stopped run's waking commands never announce themselves.
@@ -629,12 +645,22 @@ impl ShellTasks {
     /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears
     /// about several of them in one message.
     pub(super) fn take_completions(&self, owner: SeatId) -> Vec<ShellCompletion> {
+        self.take_completions_for(owner, None)
+    }
+
+    /// Claims only the retained completions owned by one retry chain when IDs are supplied.
+    pub(super) fn take_completions_for(
+        &self,
+        owner: SeatId,
+        only: Option<&[String]>,
+    ) -> Vec<ShellCompletion> {
         let Ok(tasks) = self.tasks.lock() else {
             return Vec::new();
         };
         let mut found: Vec<_> = tasks
             .iter()
             .filter(|(_, task)| task.owner == owner)
+            .filter(|(id, _)| only.is_none_or(|ids| ids.contains(id)))
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
                 if !state.wake

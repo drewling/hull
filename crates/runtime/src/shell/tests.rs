@@ -586,11 +586,15 @@ async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
     tasks.finish_delivery(&claims[1].id, false);
     assert!(!tasks.waiting_for(claims[0].run));
     assert!(tasks.waiting_for(claims[1].run));
-    // Retries ran out: the claim stops holding Hull awake and its seat shows the failure until
-    // its next turn claims it again.
-    tasks.give_up_delivery(owner);
+    // Retries ran out: the durable reservation is stopped, but a later user action may retry the
+    // retained completion without rerunning its command.
+    let abandoned = tasks.give_up_delivery(owner, &[claims[1].id.clone()]);
+    assert_eq!(abandoned, vec![claims[1].id.clone()]);
     assert!(tasks.outstanding_run(|_, seat| seat == owner).is_none());
     assert!(tasks.undelivered(None, owner));
+    assert!(tasks.take_completions(owner).is_empty());
+    // A direct user action, not a scheduler turn, permits one retained completion retry.
+    tasks.reclaim_undelivered(owner);
     let retry = tasks.take_completions(owner);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, claims[1].id);

@@ -15,6 +15,20 @@ impl Store {
         })
     }
 
+    /// Stops automatic delivery retries without closing the source task, so a later user action
+    /// can persist the retained completion and resume the same request.
+    pub fn abandon_shell_completion_wake(&self, shell_task: &str) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+                 WHERE shell_task_id=?1 AND continuation_context IS NULL
+                   AND state='pending' AND stop_reason IS NULL",
+                [shell_task],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Stops unfilled shell reservations, which belong to workers that cannot survive restart.
     pub fn stop_unfinished_shell_completion_wakes(&self) -> Result<(), StoreError> {
         self.with_connection(|connection| {
@@ -64,8 +78,9 @@ impl Store {
             transaction.execute(
                 "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
-                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL
-                 WHERE wake_intents.state='pending' AND wake_intents.stop_reason IS NULL",
+                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL,stop_reason=NULL
+                 WHERE wake_intents.state='pending' AND (wake_intents.stop_reason IS NULL
+                    OR (wake_intents.stop_reason='source_interrupted' AND wake_intents.continuation_context IS NULL))",
                 params![
                     WakeId::new().to_string(),
                     project.map(|id| id.to_string()),
@@ -100,8 +115,9 @@ impl Store {
             transaction.execute(
                 "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
-                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL
-                 WHERE wake_intents.state='pending' AND wake_intents.stop_reason IS NULL",
+                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL,stop_reason=NULL
+                 WHERE wake_intents.state='pending' AND (wake_intents.stop_reason IS NULL
+                    OR (wake_intents.stop_reason='source_interrupted' AND wake_intents.continuation_context IS NULL))",
                 params![WakeId::new().to_string(), project.map(|id| id.to_string()), task.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), continuation_context, primary],
             )?;
             for sibling in &shell_tasks[1..] {
@@ -301,7 +317,7 @@ pub(crate) fn stop_shell_completion_wake(
     let tasks = {
         let mut statement = transaction.prepare(
             "SELECT task_id FROM wake_intents WHERE shell_task_id IS NOT NULL
-             AND continuation_context IS NULL AND state='pending' AND stop_reason IS NULL
+             AND continuation_context IS NULL AND state='pending'
              AND (?1 IS NULL OR shell_task_id=?1)",
         )?;
         statement

@@ -420,11 +420,11 @@ impl Runtime {
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
     ) {
-        if self
-            .deliver_shell_completions(project, owner, ending_run)
+        for failed in self
+            .deliver_shell_completions(project, owner, ending_run, None)
             .await
         {
-            self.retry_shell_completions(project, owner);
+            self.retry_shell_completions(project, owner, failed);
         }
         if self.start_routine_scheduler(None).is_ok() {
             self.inner.routine_scheduler_changed.notify_one();
@@ -437,6 +437,7 @@ impl Runtime {
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
+        exhausted: Vec<String>,
     ) {
         let Ok(operation) = self.begin_public_operation() else {
             return;
@@ -452,16 +453,21 @@ impl Runtime {
                     () = shutdown.cancelled() => return,
                     () = tokio::time::sleep_until(deadline) => {},
                 }
-                if !runtime
-                    .deliver_shell_completions(project, owner, None)
+                if runtime
+                    .deliver_shell_completions(project, owner, None, Some(&exhausted))
                     .await
+                    .is_empty()
                 {
                     return;
                 }
             }
-            for shell_task in runtime.inner.shell_tasks.give_up_delivery(owner) {
+            for shell_task in runtime
+                .inner
+                .shell_tasks
+                .give_up_delivery(owner, &exhausted)
+            {
                 if let Err(error) = runtime
-                    .store_call(move |store| store.stop_shell_completion_wake(&shell_task))
+                    .store_call(move |store| store.abandon_shell_completion_wake(&shell_task))
                     .await
                 {
                     tracing::error!(%error, "Background command wake cleanup could not be recorded");
@@ -482,16 +488,17 @@ impl Runtime {
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
-    ) -> bool {
+        only: Option<&[String]>,
+    ) -> Vec<Vec<String>> {
         let busy = self.inner.active.lock().is_ok_and(|runs| {
             runs.iter()
                 .any(|(run, active)| active.owner == owner && Some(*run) != ending_run)
         });
         if busy {
-            return false;
+            return Vec::new();
         }
-        let mut completions = self.inner.shell_tasks.take_completions(owner);
-        let mut retry = false;
+        let mut completions = self.inner.shell_tasks.take_completions_for(owner, only);
+        let mut retry = Vec::new();
         while let Some(completion) = completions.pop() {
             let run = completion.run;
             let mut batch = vec![completion];
@@ -569,7 +576,7 @@ impl Runtime {
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
-                    retry = true;
+                    retry.push(task_ids);
                 }
             }
         }
