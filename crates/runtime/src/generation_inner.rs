@@ -107,6 +107,7 @@ impl Runtime {
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
                 let mut completed_tool_rounds = 0_u64;
+                let mut completed_auto_skill = false;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
                 let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
@@ -145,8 +146,8 @@ impl Runtime {
                     }
                     _ => None,
                 };
-                if let Some(call) = skill_call
-                    && tool_turn::run(
+                if let Some(call) = skill_call {
+                    if tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
                             text: String::new(),
@@ -174,9 +175,10 @@ impl Runtime {
                             delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
-                    ).await?
-                {
-                    return Ok(());
+                    ).await? {
+                        return Ok(());
+                    }
+                    completed_auto_skill = true;
                 }
                 let mut finishing = false;
                 'generation_turns: loop {
@@ -580,7 +582,7 @@ impl Runtime {
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
                             if !final_landing_turn
-                                && completed_tool_rounds > 0
+                                && (completed_auto_skill || completed_tool_rounds > 0)
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {

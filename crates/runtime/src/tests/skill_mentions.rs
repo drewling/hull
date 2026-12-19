@@ -221,3 +221,82 @@ async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let skill_dir = home.join(".agents/skills/release-notes");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: release-notes\ndescription: Draft release notes.\n---\nSKILL-BODY-MARKER",
+    )
+    .unwrap();
+    let mut cut_off = tool_turn(
+        "partial",
+        "skill",
+        serde_json::json!({"name": "release-notes"}),
+    );
+    cut_off.truncate(1);
+    cut_off.extend([
+        Ok(ProviderEvent::ToolCallArgumentsDelta {
+            index: 0,
+            fragment: "{\"name\":".into(),
+        }),
+        Err(ProviderError::MaxTokens {
+            max_output_tokens: 64,
+        }),
+    ]);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        cut_off,
+        text_turn("Skill loaded; work remains."),
+    ]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        root.path(),
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::skill(&home)],
+    )
+    .await;
+    let run = RunId::new();
+    let hull = runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, MESSAGE),
+                execution: crate::SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    hull.admitted.await.unwrap().unwrap();
+    hull.completion.await.unwrap().unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        assert!(
+            skill_result(&requests[1])
+                .unwrap()
+                .contains("SKILL-BODY-MARKER")
+        );
+        assert!(requests[1].tools.is_empty());
+    });
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert_eq!(
+        transcript
+            .iter()
+            .flat_map(Message::content)
+            .filter(|block| matches!(block, ContentBlock::ToolResult(_)))
+            .count(),
+        1
+    );
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::Text { text } if text == "Skill loaded; work remains.")));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
