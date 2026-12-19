@@ -3754,6 +3754,7 @@ dependencies = [
  "hull-cli",
  "hull-core",
  "hull-runtime",
+ "hull-store",
  "hull-voice",
  "image",
  "jiff 0.2.38",
