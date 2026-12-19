@@ -321,6 +321,7 @@ impl FilePreview {
                 path: PathBuf::new(),
                 lines: None,
                 content: FileContent::Browse,
+                saved_evidence: false,
             });
         }
         self.file_tree = Some(FileTree {
