@@ -241,8 +241,8 @@ impl Runtime {
                 "tool_name": call.name(),
                 "tool_input": call.arguments(),
             });
-            let (_, outcome) = self
-                .execute_hook_handler(
+            let (_, outcome, decision) = self
+                .execute_hook_handler_with_output(
                     HookExecutionSpec {
                         paths,
                         handler,
@@ -251,12 +251,13 @@ impl Runtime {
                         event_input: input,
                     },
                     cancellation.clone(),
+                    hooks::pre_tool_use_decision,
                 )
                 .await?;
             if cancellation.is_cancelled() {
                 return Ok(Err(ToolOutcome::Cancelled));
             }
-            match hooks::pre_tool_use_decision(&outcome) {
+            match decision {
                 Ok(hooks::BeforeDispatchDecision::Continue { .. }) => {}
                 Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {
                     return Ok(Err(ToolOutcome::Denied {
@@ -388,6 +389,14 @@ impl Runtime {
             outcome = tool_outcome_class(&outcome.outcome),
             "hook handler finished"
         );
+        // Exit 2 is how a prompt or tool hook blocks; its decision reports that, not a failure.
+        if matches!(
+            handler.event,
+            hooks::HookEvent::UserPromptSubmit | hooks::HookEvent::PreToolUse
+        ) && outcome.blocked().is_some()
+        {
+            return Ok((vec![invocation.note], outcome, parsed_output));
+        }
         let detail = if matches!(&outcome.outcome, ToolOutcome::Success { .. }) {
             "completed".to_owned()
         } else {

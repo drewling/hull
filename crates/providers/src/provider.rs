@@ -150,6 +150,7 @@ impl ImageLimits {
 ///
 /// This type deliberately does not implement `Debug`: message content and tool schemas may be
 /// sensitive. The route's custom Debug implementation redacts its endpoint and credential.
+#[derive(Clone)]
 pub struct ProviderRequest {
     route: Route,
     messages: Vec<Message>,

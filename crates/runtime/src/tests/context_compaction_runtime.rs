@@ -22,11 +22,14 @@ struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
     count_mode: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
+    counted_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     options: CompactionProviderOptions,
 }
 
 struct CompactionProviderOptions {
-    context_window_call: Option<usize>,
+    context_window_calls: Vec<usize>,
+    /// The model call that asks for the tool a second time.
+    second_tool_call: Option<usize>,
     transient_summary_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     saved_plan: Option<Vec<TodoItem>>,
@@ -71,8 +74,15 @@ impl CountingCompactionProvider {
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
-        if self.options.context_window_call == Some(invocation) {
+        if self.options.context_window_calls.contains(&invocation) {
             return Err(ProviderError::ContextWindowExceeded);
+        }
+        if self.options.second_tool_call == Some(invocation) {
+            return Ok(Self::tool_call_stream(
+                "second-tool",
+                "echo",
+                serde_json::json!({"text":"again"}),
+            ));
         }
         if invocation == 0
             && let Some(items) = &self.options.saved_plan
@@ -270,6 +280,10 @@ impl Provider for CountingCompactionProvider {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
+            self.counted_requests
+                .lock()
+                .unwrap()
+                .push(request.messages().to_vec());
             match self.count_mode.load(Ordering::SeqCst) {
                 1 if self
                     .count_mode
@@ -339,7 +353,8 @@ fn compaction_runtime_with_tool(
         calls,
         observed_requests,
         CompactionProviderOptions {
-            context_window_call,
+            context_window_calls: context_window_call.into_iter().collect(),
+            second_tool_call: None,
             transient_summary_call: None,
             fixed_input_tokens,
             saved_plan: None,
@@ -368,6 +383,7 @@ fn compaction_runtime_with_plan(
             calls,
             count_mode: count_mode.clone(),
             observed_requests,
+            counted_requests: Arc::default(),
             options,
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {

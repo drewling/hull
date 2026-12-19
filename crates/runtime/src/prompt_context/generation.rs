@@ -39,8 +39,14 @@ pub(crate) async fn prepare_generation_instructions(
 ) -> Result<Vec<PromptContextLayer>, RuntimeError> {
     let layers = if let Some(scope) = activation.scope {
         runtime
-            .project_instruction_layers(scope.project(), activation.context.owner)
+            .project_instruction_layers(
+                scope.project(),
+                activation.context.owner,
+                String::new(),
+                None,
+            )
             .await?
+            .layers
     } else {
         let data_dir = runtime.global_instructions_dir();
         let instructions =

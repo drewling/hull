@@ -8,10 +8,22 @@ pub(crate) struct HookResult {
 
 impl HookResult {
     /// The hook's output when it exited with status 2, the Claude Code blocking status.
-    fn blocked(&self) -> Option<&ProcessOutput> {
+    pub(crate) fn blocked(&self) -> Option<&ProcessOutput> {
         self.output
             .as_ref()
             .filter(|output| output.exit_code == Some(2))
+    }
+
+    /// A status-2 block of a prompt or tool call, with the hook's stderr as its reason.
+    fn blocked_veto(&self, fallback: &str) -> Option<BeforeDispatchDecision> {
+        let reason = self.blocked()?.stderr.trim();
+        Some(BeforeDispatchDecision::Veto {
+            reason: if reason.is_empty() {
+                fallback.to_owned()
+            } else {
+                reason.chars().take(1024).collect()
+            },
+        })
     }
 }
 
@@ -527,10 +539,8 @@ impl BeforeDispatchDecision {
 pub(crate) fn user_prompt_submit_decision(
     result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if result.blocked().is_some() {
-        return Ok(BeforeDispatchDecision::Veto {
-            reason: "prompt was blocked by a configured hook".to_owned(),
-        });
+    if let Some(veto) = result.blocked_veto("prompt was blocked by a configured hook") {
+        return Ok(veto);
     }
     let document = parse_hook_document(result)?;
     let output = parse_event_output_value(&document, HookEvent::UserPromptSubmit)?;
@@ -565,10 +575,8 @@ pub(crate) fn user_prompt_submit_decision(
 pub(crate) fn pre_tool_use_decision(
     result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if result.blocked().is_some() {
-        return Ok(BeforeDispatchDecision::Veto {
-            reason: "tool use was blocked by a configured hook".to_owned(),
-        });
+    if let Some(veto) = result.blocked_veto("tool use was blocked by a configured hook") {
+        return Ok(veto);
     }
     let output = parse_event_output(result, HookEvent::PreToolUse)?;
     let Some(output) = output else {

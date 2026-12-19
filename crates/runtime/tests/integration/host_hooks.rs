@@ -131,7 +131,13 @@ type RuntimeResult = Result<(), String>;
 async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
     for matcher in ["list_projects", "list_*", "*"] {
         let root = tempfile::tempdir().unwrap();
-        let server = fixture(root.path(), "PreToolUse", "exit 2", 2, None);
+        let server = fixture(
+            root.path(),
+            "PreToolUse",
+            "echo x >> \"$HOME/hook-calls\"; echo 'This path is blocked by policy.' >&2; exit 2",
+            2,
+            None,
+        );
         let path = root.path().join("hooks.json");
         let mut config: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -139,6 +145,10 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
         let (result, messages) = run(root.path(), RunId::new()).await;
         assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("home/hook-calls")).unwrap(),
+            "x\n"
+        );
         assert!(
             messages
                 .iter()
@@ -147,9 +157,64 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
                     .path_context()
                     .is_some_and(|context| context.working_directory == root.path().join("home")))
         );
-        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. }))), "{matcher}");
+        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { reason } if reason == "This path is blocked by policy."))), "{matcher}");
+        assert!(
+            !messages
+                .iter()
+                .filter(|message| message.role() == Role::HookNote)
+                .flat_map(Message::content)
+                .any(
+                    |block| matches!(block, ContentBlock::Text { text } if text.contains("failed"))
+                )
+        );
         server.join().unwrap();
     }
+    // A prompt hook blocks the same way: its stderr is the reason, and no failure is noted.
+    let root = tempfile::tempdir().unwrap();
+    let server = fixture(
+        root.path(),
+        "UserPromptSubmit",
+        "echo 'Prompts wait for review.' >&2; exit 2",
+        0,
+        None,
+    );
+    let path = root.path().join("hooks.json");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    config["hooks"]["UserPromptSubmit"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("matcher");
+    std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let (result, messages) = run(root.path(), RunId::new()).await;
+    assert!(result.is_ok(), "{result:?}");
+    let texts = messages
+        .iter()
+        .flat_map(|message| {
+            message
+                .content()
+                .iter()
+                .map(move |block| (message.role(), block))
+        })
+        .filter_map(|(role, block)| match block {
+            ContentBlock::Text { text } => Some((role, text.as_str())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        texts
+            .iter()
+            .any(|(role, text)| *role == Role::Assistant
+                && text.ends_with("Prompts wait for review.")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|(role, text)| *role == Role::HookNote && text.contains("failed")),
+        "{texts:?}"
+    );
+    server.join().unwrap();
 }
 
 #[tokio::test]

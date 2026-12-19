@@ -40,10 +40,10 @@ pub(super) async fn prepare(
 
 type Instructions = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
-/// Model-facing schemas and the MCP tool names reachable only through `code_mode`.
+/// Model-facing schemas and tool names available to `code_mode`.
 pub(super) struct PreparedTools {
     pub(super) schemas: std::sync::Arc<[ToolSchema]>,
-    pub(super) code_tools: Vec<String>,
+    pub(super) available_tool_names: Vec<String>,
     /// What the `code_mode` description was built from, so an unchanged catalog keeps it.
     code_inputs: (Vec<ToolSchema>, Instructions),
 }
@@ -156,9 +156,14 @@ pub(super) async fn prepare_tool_schemas(
             None => crate::tools::code_mode::schema(&code_only, &instructions),
         };
     }
+    let available_tool_names = direct
+        .iter()
+        .chain(&code_only)
+        .map(|schema| schema.name.clone())
+        .collect();
     Ok(PreparedTools {
         schemas: direct.into(),
-        code_tools: code_only.iter().map(|schema| schema.name.clone()).collect(),
+        available_tool_names,
         code_inputs: (code_only, instructions),
     })
 }

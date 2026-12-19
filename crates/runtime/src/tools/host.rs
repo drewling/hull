@@ -1,9 +1,9 @@
 //! Cross-project listing, project adding, messaging and Away-decision tools.
 
-use super::{invalid_tool_arguments_for, schema, tool_error};
+use super::{schema, tool_error};
 use crate::{
-    NativeSearchContext, PreToolUseSpec, ProjectFolderAdded, ProjectFolderImportError, Runtime,
-    RuntimeError, ToolExecutionContext,
+    NativeSearchContext, ProjectFolderAdded, ProjectFolderImportError, Runtime, RuntimeError,
+    ToolExecutionContext,
 };
 use hull_core::{ProjectId, RunId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
@@ -103,33 +103,17 @@ pub(crate) async fn dispatch(
     if call.name() == "project.rename_seat" && call.provider_call_id().is_none() {
         return Ok((call, super::invalid_tool_arguments()));
     }
-    if let Some(outcome) = invalid_tool_arguments_for(schema, call.arguments()) {
+    let original = call.clone();
+    if let Some(outcome) = super::invalid_tool_arguments_for(schema, call.arguments()) {
         return Ok((call, outcome));
     }
-    let original = call.clone();
-    if let Some(paths) = runtime.hook_paths_for_run(context.run.project()) {
-        match runtime
-            .run_pre_tool_use_hooks(PreToolUseSpec {
-                paths: &paths,
-                context: &context.run,
-                attempt: context.attempt,
-                schema: &schema.schema,
-                call: call.clone(),
-                cancellation: cancellation.clone(),
-            })
-            .await
-        {
-            Ok(Ok(transformed)) => call = transformed,
-            Ok(Err(outcome)) => return Ok((call, outcome)),
-            Err(RuntimeError::Provider(hull_providers::ProviderError::Cancelled)) => {
-                return Ok((call, ToolOutcome::Cancelled));
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    if cancellation.is_cancelled() {
-        return Ok((call, ToolOutcome::Cancelled));
-    }
+    call = match runtime
+        .prepare_tool_call(&context.run, context.attempt, call, schema, &cancellation)
+        .await?
+    {
+        Ok(call) => call,
+        Err(failed) => return Ok(failed),
+    };
     if let Some(outcome) = validate_hook_input(&original, &call) {
         return Ok((call, outcome));
     }

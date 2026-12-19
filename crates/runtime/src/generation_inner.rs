@@ -50,6 +50,12 @@ impl Runtime {
             if activation.cancellation.is_cancelled() {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
+            let (project, seat) = match activation.scope {
+                Some(scope) => (Some(scope.project()), activation.context.owner),
+                None => (None, hull_core::SeatId::HULL_LEAD),
+            };
+            activation.prior_chat_history =
+                self.load_generation_chat_history(project, seat).await?;
             prompt_layers =
                 prompt_context::prepare_generation_instructions(self, &mut activation).await?;
             setup::prepare(self, &mut activation).await
@@ -83,13 +89,10 @@ impl Runtime {
             let mut delivered_answer = None;
             let mut claimed_updates = Vec::new();
             let mut provider_error = None;
-            let mut context_window_retry_used = false;
-            let mut context_window_retry_pending = false;
-            let mut context_window_retry_original = None;
+            let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut retry_call_kind = None;
             let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
-            // Context size the provider reported for the latest response, when it reported one.
             let mut last_context_tokens: Option<u64> = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
@@ -108,33 +111,22 @@ impl Runtime {
                     Some(SeatTurnLimit::Limited(limit)) => Some(limit),
                     Some(SeatTurnLimit::Unlimited) | None => None,
                 });
+                let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
+                prompt_messages.insert(0, default_system_message.clone());
+                let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
                 let context::RouteContext {
-                    mut conversation,
-                    raw_projected_transcript,
-                    projected_transcript,
+                    protected: mut protected_context,
+                    history: mut compaction_history,
+                    mut current_transcript_ids,
+                    mut last_anchor,
                 } = context::prepare_route_context(
-                    &prompt_context::system_messages(prompt_layers.iter().cloned()),
+                    &prompt_messages,
                     &prior_chat_history,
                     &messages,
                     &transcript_history,
                 );
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-                let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
-                conversation.insert(0, default_system_message.clone());
-                let (mut protected_context, mut compaction_history) = context::prepare_compaction_context(
-                    &conversation,
-                    &projected_transcript,
-                    &prior_chat_history,
-                    &raw_projected_transcript,
-                );
-                // Later tool rows belong after this turn's input, not before it as prior history.
-                let mut current_transcript_ids: std::collections::HashSet<_> = raw_projected_transcript
-                    .iter()
-                    .map(hull_core::Message::id)
-                    .collect();
-                // `compaction_history` and `conversation` carry the history from here; each of these
-                // is another full copy of it that every concurrent seat would otherwise keep.
-                drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
+                drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut todo_nudge = None;
                 let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
 
@@ -156,6 +148,7 @@ impl Runtime {
                     }
                     _ => None,
                 };
+                let completed_auto_skill = skill_call.is_some();
                 if let Some(call) = skill_call
                     && tool_turn::run(
                         self,
@@ -169,14 +162,14 @@ impl Runtime {
                             context: &context,
                             provider_adapter: &provider.adapter,
                             route: &route,
-                            request_tool_names: &[],
-                            code_tools: &prepared.code_tools,
+                            request_tools: &[],
+                            available_tool_names: &prepared.available_tool_names,
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
-                            conversation: &mut conversation,
+                            last_anchor: &mut last_anchor,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
@@ -273,9 +266,7 @@ impl Runtime {
                     {
                         match self.unfinished_todo_nudge(project, owner).await {
                             Ok(nudge) if !cancellation.is_cancelled() => {
-                                let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or_else(|| {
-                                    conversation.last().map(hull_core::Message::id)
-                                });
+                                let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or(last_anchor);
                                 todo_nudge = nudge.zip(anchor);
                             }
                             Ok(_) => {}
@@ -296,6 +287,8 @@ impl Runtime {
                         prepared.schemas.clone()
                     };
                     let mut compaction_applied = false;
+                    let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
+                    let mut outbound_request;
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
@@ -318,53 +311,53 @@ impl Runtime {
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                         stop_continuation.as_ref(),
                     );
-                    conversation = full_projection;
+                    last_anchor = full_projection.last().map(hull_core::Message::id);
+                    let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
+                        self, full_projection, call_kind != turn_loop::CallKind::Landing, true,
+                    ).await?;
                     images = self
                         .load_request_attachments(
                             &*provider.adapter,
                             &route,
-                            &mut conversation,
+                            &mut outbound_messages,
                             &images,
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;
-                    let has_existing_summary = prompt_history
-                        .iter()
-                        .any(|message| message.covered_up_to().is_some());
+                    let count = context_compaction::CountRequest {
+                        adapter: provider.adapter.clone(),
+                        route: route.clone(),
+                        messages: outbound_messages,
+                        tools: call_tools.clone(),
+                        max_output_tokens,
+                        effort: effort.clone(),
+                        images: images.clone(),
+                    };
                     // A recent provider-reported size far below the limit makes the count request
                     // pure latency; a context-window failure still forces a compaction.
                     if !context_window_retry_pending
-                        && last_context_tokens
-                            .is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
+                        && last_context_tokens.is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
                     {
+                        outbound_request = count.into_request(Some(owner.to_string()));
                         break 'prepare_compaction;
                     }
-                    let size = context_compaction::count_request_input(
-                        context_compaction::CountRequest {
-                            adapter: provider.adapter.clone(),
-                            route: route.clone(),
-                            messages: conversation.clone(),
-                            tools: call_tools.clone(),
-                            max_output_tokens,
-                            effort: effort.clone(),
-                            images: images.clone(),
-                        },
+                    let (size, request) = context_compaction::count_outbound_request(
+                        count,
+                        Some(owner.to_string()),
                         cancellation.clone(),
                     )
                     .await?;
+                    outbound_request = request;
                     if !size.counted && !compaction_limits.known && !context_window_retry_pending {
                         // Neither the size nor the limit is known: let the request report its outcome.
                         break 'prepare_compaction;
                     }
-                    // What the provider reported for the last response beats an estimate.
-                    let prompt_tokens = last_context_tokens
-                        .filter(|_| !size.counted)
-                        .map_or(size.tokens, |tokens| u32::try_from(tokens).unwrap_or(u32::MAX));
+                    let prompt_tokens = if size.counted {
+                        size.tokens
+                    } else {
+                        size.tokens.max(u32::try_from(last_context_tokens.unwrap_or(0)).unwrap_or(u32::MAX))
+                    };
                     let over_limit = compaction_limits.budget(prompt_tokens).needs_compaction;
-                    // An estimate cannot show that a refused request now fits.
-                    compaction_applied = has_existing_summary
-                        && !over_limit
-                        && (size.counted || !context_window_retry_pending);
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
                             let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
@@ -389,7 +382,7 @@ impl Runtime {
                             )
                             .await?;
                             if source_prefix.is_empty() {
-                                if !size.counted {
+                                if !size.counted || context_window_retry_pending {
                                     break 'prepare_compaction;
                                 }
                                 provider_error = Some(RuntimeError::PromptExceedsBudget {
@@ -452,7 +445,7 @@ impl Runtime {
                             let compacted_history = std::iter::once(summary_message.clone())
                                 .chain(recent)
                                 .collect::<Vec<_>>();
-                            let mut compacted = context_compaction::complete_projection(
+                            let compacted = context_compaction::complete_projection(
                                 &protected_context,
                                 &compacted_history,
                                 &messages,
@@ -460,35 +453,43 @@ impl Runtime {
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                                 stop_continuation.as_ref(),
                             );
+                            let compacted_anchor = compacted.last().map(hull_core::Message::id);
+                            let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
+                                self, compacted, call_kind != turn_loop::CallKind::Landing, true,
+                            ).await?;
                             images = self
                                 .load_request_attachments(
                                     &*provider.adapter,
                                     &route,
-                                    &mut compacted,
+                                    &mut outbound_messages,
                                     &images,
                                     KeepAttachments::Turn(&current_message),
                                 )
                                 .await?;
-                            let compacted_size = context_compaction::count_request_input(
+                            let (compacted_size, request) = context_compaction::count_outbound_request(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),
                                     route: route.clone(),
-                                    messages: compacted.clone(),
+                                    messages: outbound_messages,
                                     tools: call_tools.clone(),
                                     max_output_tokens,
                                     effort: effort.clone(),
                                     images: images.clone(),
                                 },
+                                Some(owner.to_string()),
                                 cancellation.clone(),
                             )
                             .await?;
                             if compacted_size.counted
                                 && compaction_limits.budget(compacted_size.tokens).needs_compaction
                             {
-                                provider_error = Some(RuntimeError::PromptExceedsBudget {
-                                    prompt_tokens: compacted_size.tokens,
-                                    budget_tokens: compaction_limits.input_limit(),
-                                });
+                                provider_error = Some(context_recovery.take().map_or(
+                                    RuntimeError::PromptExceedsBudget {
+                                        prompt_tokens: compacted_size.tokens,
+                                        budget_tokens: compaction_limits.input_limit(),
+                                    },
+                                    |recovery| recovery.error,
+                                ));
                                 break 'generation_turns;
                             }
                             let persist_result = self.persist_transcript(
@@ -508,66 +509,50 @@ impl Runtime {
                                 return Err(error);
                             }
                             compaction_history.push(summary_message.clone());
-                            conversation = compacted;
+                            last_anchor = compacted_anchor;
+                            outbound_request = request;
                             last_context_tokens = None;
                             compaction_applied = true;
                     }
                     }
                     if context_window_retry_pending {
                         if compaction_applied {
-                            context_window_retry_pending = false;
-                            context_window_retry_original = None;
+                            if let Some(recovery) = &mut context_recovery {
+                                recovery.compacted = true;
+                            }
                         } else {
-                            provider_error = Some(context_window_retry_original.take().unwrap_or(
-                                RuntimeError::ContextWindowExceeded,
-                            ));
+                            provider_error = context_recovery.take().map(|recovery| recovery.error);
                             break 'generation_turns;
                         }
                     }
-                    let request_tool_names = call_tools
-                        .iter()
-                        .map(|tool| tool.name.clone())
-                        .collect::<Vec<_>>();
                     let mut turn = match model_call::run(
                         self,
                         model_call::ProviderCallInput {
                             context: &context,
                             attempt,
-                            route: &route,
                             adapter: &provider.adapter,
-                            conversation: &conversation,
-                            tools: &call_tools,
-                            images: &images,
-                            max_output_tokens,
-                            effort: effort.clone(),
+                            request: outbound_request,
                             cancellation: &cancellation,
-                            call_kind,
                             usage_source,
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
-                            context_window_retry_used: &mut context_window_retry_used,
-                            context_window_retry_pending: &mut context_window_retry_pending,
-                            context_window_retry_original: &mut context_window_retry_original,
-                            retry_call_kind: &mut retry_call_kind,
+                            context_recovery: &mut context_recovery,
                         },
                     )
                     .await
                     {
                         model_call::ProviderCallOutcome::Turn(turn) => {
                             recovery.reset();
+                            context_recovery = None;
                             if let Some(usage) = &turn.tokens {
-                                last_context_tokens = Some(
-                                    usage.input
-                                        + usage.cache_read.unwrap_or(0)
-                                        + usage.cache_write.unwrap_or(0)
-                                        + usage.output,
-                                );
+                                last_context_tokens = Some(usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0) + usage.output);
                             }
                             turn
                         }
                         model_call::ProviderCallOutcome::Retry => {
+                            retry_call_kind = Some(call_kind);
                             final_landing = final_landing_turn;
                             continue 'generation_turns;
                         }
@@ -608,9 +593,7 @@ impl Runtime {
                                         max_output_tokens = defaults.max_output_tokens;
                                         // The next provider gets the originals, not copies made for this one.
                                         images.clear();
-                                        context_window_retry_used = false;
-                                        context_window_retry_pending = false;
-                                        context_window_retry_original = None;
+                                        context_recovery = None;
                                         retry_call_kind = Some(call_kind);
                                         last_context_tokens = None;
                                         final_landing = final_landing_turn;
@@ -622,15 +605,14 @@ impl Runtime {
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
                             if call_kind == turn_loop::CallKind::ToolEnabled
-                                && turn_loop.current_tool_round() > 1
+                                && (completed_auto_skill || turn_loop.current_tool_round() > 1)
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
                                 let note = Message::from_text(Role::System, "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.");
                                 self.persist_transcript(run, attempt, note.clone()).await?;
-                                compaction_history.push(note.clone());
                                 current_transcript_ids.insert(note.id());
-                                conversation.push(note);
+                                compaction_history.push(note);
                                 final_landing = true;
                                 continue 'generation_turns;
                             }
@@ -671,11 +653,11 @@ impl Runtime {
                                 call_kind,
                                 final_landing_turn,
                                 attempt,
+                                last_anchor,
                                 context: &context,
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
-                                conversation: &conversation,
                                 final_text: &mut final_text,
                                 final_reasoning: &mut final_reasoning,
                                 max_turns_stop_requested: &mut max_turns_stop_requested,
@@ -717,14 +699,14 @@ impl Runtime {
                             context: &context,
                             provider_adapter: &provider.adapter,
                             route: &route,
-                            request_tool_names: &request_tool_names,
-                            code_tools: &prepared.code_tools,
+                            request_tools: &call_tools,
+                            available_tool_names: &prepared.available_tool_names,
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
-                            conversation: &mut conversation,
+                            last_anchor: &mut last_anchor,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,

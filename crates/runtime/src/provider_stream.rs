@@ -1,11 +1,10 @@
 //! Provider stream event assembly and protocol validation for Runtime generations.
 
 use super::{
-    AttemptId, ContextUsageSnapshot, ContextUsageState, Provider, ProviderEffort, ProviderError,
-    ProviderEvent, ProviderRequest, ProviderStream, ProvisionalOutput, Route, RunId, Runtime,
-    RuntimeError, TokenUsage, ToolCall, ToolCallId, provider_error_class::provider_error_class,
+    AttemptId, ContextUsageSnapshot, ContextUsageState, Provider, ProviderError, ProviderEvent,
+    ProviderRequest, ProviderStream, ProvisionalOutput, RunId, Runtime, RuntimeError, TokenUsage,
+    ToolCall, ToolCallId, provider_error_class::provider_error_class,
 };
-use crate::request_images::KeepAttachments;
 use futures_util::StreamExt;
 use std::{
     collections::BTreeMap,
@@ -43,66 +42,27 @@ struct StartedToolCall {
 }
 
 impl Runtime {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Existing run dispatch carries the provider, run and seat context."
-    )]
     #[tracing::instrument(
         name = "runtime.provider_call",
         skip_all,
         fields(
             run_id = %run,
             attempt_id = %attempt,
-            route_id = %route.id.as_str(),
-            provider_id = %route.provider.as_str(),
-            model = %route.model,
-            max_output_tokens,
+            route_id = %request.route().id.as_str(),
+            provider_id = %request.route().provider.as_str(),
+            model = %request.route().model,
+            max_output_tokens = ?request.max_output_tokens(),
         )
     )]
     pub(super) async fn run_provider(
         &self,
         run: RunId,
         attempt: AttemptId,
-        route: Route,
         adapter: Arc<dyn Provider>,
-        messages: Vec<hull_core::Message>,
-        tools: Arc<[hull_core::ToolSchema]>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
+        request: ProviderRequest,
         cancellation: CancellationToken,
         publish_provisional: bool,
-        dispatch_context: (Option<hull_core::ProjectId>, hull_core::SeatId),
-        include_saved_plan: bool,
-        loaded_images: &[(hull_core::ArtifactRef, Arc<[u8]>)],
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        let mut messages = match crate::provider_dispatch::prepare_dispatch(
-            self,
-            messages,
-            include_saved_plan,
-            publish_provisional,
-        )
-        .await
-        {
-            Ok(messages) => messages,
-            Err(error) => return Err((error, Box::new(empty_turn()))),
-        };
-        let images = match self
-            .load_request_attachments(
-                &*adapter,
-                &route,
-                &mut messages,
-                loaded_images,
-                KeepAttachments::Fitted,
-            )
-            .await
-        {
-            Ok(images) => images,
-            Err(error) => return Err((error, Box::new(empty_turn()))),
-        };
-        let request = ProviderRequest::new(route, messages, tools, max_output_tokens)
-            .with_cache_key(dispatch_context.1.to_string())
-            .with_effort(effort)
-            .with_images(images);
         let active = self
             .inner
             .active

@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.26 (2026-12-19) — More Room
+
+### Improved
+
+- Starting a fresh task no longer loads the seat’s old conversation.
+
+### Fixed
+
+- Hull counts the request it actually sends when deciding whether to compact context, and can recover from separate context-limit errors in a long turn.
+- A PreToolUse or UserPromptSubmit hook that blocks with exit 2 shows as a block instead of a hook failure. Its reason is included when it passes Hull’s sensitive-text filter.
+- A reply that hits the output limit right after a skill loads automatically now finishes instead of failing.
+
 ## v0.1.1-beta.25 (2026-12-18) — Clear Signals
 
 ### Improved

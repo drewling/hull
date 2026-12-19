@@ -298,9 +298,24 @@ async fn a_fresh_start_waits_for_open_work_then_applies_once() {
             [scout.to_string()],
         )
         .unwrap();
-    for _ in 0..2 {
-        run_team_request(&runtime, project, scout, &cheap).await;
-    }
+    let (old_id, old_message): (i64, String) = database.query_row(
+        "SELECT t.id,t.message_json FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE r.seat_id=?1 LIMIT 1",
+        [scout.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    database
+        .execute(
+            "UPDATE transcripts SET message_json='{}' WHERE id=?1",
+            [old_id],
+        )
+        .unwrap();
+    run_team_request(&runtime, project, scout, &cheap).await;
+    database
+        .execute(
+            "UPDATE transcripts SET message_json=?1 WHERE id=?2",
+            rusqlite::params![old_message, old_id],
+        )
+        .unwrap();
+    run_team_request(&runtime, project, scout, &cheap).await;
     run_team_request(&runtime, project, lead, &cheap).await;
     run_team_request(&runtime, project, scout, &cheap).await;
 
