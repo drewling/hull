@@ -6,8 +6,8 @@ use crate::{
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Message, MessageId, MissionId, ProjectId, Role, RunId, RunState, Scope, SeatId, SliceId,
-    TaskId, Timestamp, ToolCall, ToolOutcome, ToolSchema,
+    Message, MessageId, MissionId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId,
+    Timestamp, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
@@ -18,7 +18,7 @@ pub(crate) enum SendMessageFailure {
     UnknownProject,
     UnknownSeat,
     SelfTarget,
-    /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
+    /// The mission is not one of the recipient's project, or a revision's scope does not match.
     Scope,
     /// The revised task is not an assignment the sender made to a project seat.
     Revision,
@@ -77,9 +77,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
-    /// An existing mission, or slice of it, the recipient's task belongs to.
+    /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
-    pub slice: Option<SliceId>,
     pub settles: Settle,
 }
 
@@ -167,7 +166,6 @@ pub(crate) async fn send_message(
                 "project_id" => "Use the exact `project_id` from list_projects.",
                 "seat_id" => "Use the exact `seat_id` from project.list_seats.",
                 "mission_id" => "Use a valid `mission_id`.",
-                "slice_id" => "Use a valid `slice_id`.",
                 _ => "Supply `text` as a string and check the send_message arguments.",
             };
             return tool_error("invalid_message", hint);
@@ -279,7 +277,6 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some(context.run.run),
             mission: arguments.mission_id,
-            slice: None,
             settles: if arguments.interrupt {
                 Settle::Interrupt(
                     if arguments.no_reply && arguments.requires_work == Some(true) {
@@ -462,7 +459,6 @@ impl Runtime {
             content: (text, display_text),
             run,
             mission,
-            slice,
             settles,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
@@ -503,10 +499,10 @@ impl Runtime {
         if expected_name.is_some() && run.is_none() {
             return Err(SendMessageFailure::Failed);
         }
-        let scope = if mission.is_some() || slice.is_some() {
+        let scope = if let Some(mission) = mission {
             let project = project.ok_or(SendMessageFailure::Scope)?;
             let resolved = self
-                .store_call(move |store| store.delegation_scope(project, mission, slice))
+                .store_call(move |store| store.delegation_scope(project, mission))
                 .await?;
             Some(resolved.ok_or(SendMessageFailure::Scope)?)
         } else {
@@ -538,7 +534,7 @@ impl Runtime {
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
-        scope: Option<(MissionId, Option<SliceId>)>,
+        scope: Option<MissionId>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         // Opening a project drains its saved messages. Do that before saving this one.
@@ -1169,7 +1165,6 @@ impl Runtime {
                 content: (reply_text(&requests, &answer), Some(answer)),
                 run: None,
                 mission: None,
-                slice: None,
                 settles: Settle::Request {
                     tasks: requests.iter().map(|(task, _)| *task).collect(),
                     title: hull_core::work::work_title(request),
@@ -1223,7 +1218,7 @@ impl Runtime {
 fn message_work(
     message: &PendingMessage,
     framed: Message,
-    scope: Option<(MissionId, Option<SliceId>)>,
+    mission: Option<MissionId>,
     title: String,
 ) -> Result<Option<CreateWorkInput>, RuntimeError> {
     let Some((project, task)) = message.work else {
@@ -1231,12 +1226,7 @@ fn message_work(
     };
     Ok(Some(CreateWorkInput {
         task,
-        scope: Scope::new(
-            project,
-            scope.map(|(mission, _)| mission),
-            scope.and_then(|(_, slice)| slice),
-        )
-        .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+        scope: Scope::new(project, mission, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title,
         outcome: message.text.clone(),
         done_condition: None,

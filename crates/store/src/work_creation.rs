@@ -2,7 +2,7 @@ use super::{
     Actor, CreateWorkInput, Message, ProjectId, RunId, SeatId, Store, StoreError, TaskId, parse_id,
     validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, Scope, SliceId};
+use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, Scope};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and the messages its seat starts from.
@@ -155,40 +155,23 @@ impl Store {
         })
     }
 
-    /// Resolves the mission, and slice, an assignment names inside `project`: a slice implies its
-    /// mission. `None` when either is missing, belongs to another project, or does not match.
+    /// The mission an assignment names inside `project`, or `None` when it is missing, retired
+    /// or belongs to another project.
     ///
     /// # Errors
     /// Returns an error if the database read fails.
     pub fn delegation_scope(
         &self,
         project: ProjectId,
-        mission: Option<MissionId>,
-        slice: Option<SliceId>,
-    ) -> Result<Option<(MissionId, Option<SliceId>)>, StoreError> {
+        mission: MissionId,
+    ) -> Result<Option<MissionId>, StoreError> {
         self.with_connection(|connection| {
-            let mission = match slice {
-                Some(slice) => connection
-                    .query_row(
-                        "SELECT mission_id FROM slices WHERE project_id=?1 AND retired=0 AND id=?2",
-                        params![project.to_string(), slice.to_string()],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .map(|found| parse_id::<MissionId>(&found))
-                    .transpose()?
-                    .filter(|found| mission.is_none_or(|named| named == *found)),
-                None => mission.filter(|named| {
-                    connection
-                        .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND retired=0 AND id=?2)",
-                            params![project.to_string(), named.to_string()],
-                            |row| row.get(0),
-                        )
-                        .unwrap_or(false)
-                }),
-            };
-            Ok(mission.map(|mission| (mission, slice)))
+            let exists: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND retired=0 AND id=?2)",
+                params![project.to_string(), mission.to_string()],
+                |row| row.get(0),
+            )?;
+            Ok(exists.then_some(mission))
         })
     }
 
@@ -198,30 +181,6 @@ impl Store {
     ///
     /// Returns an error if the parent mission is invalid, the slice ID already exists, or persistence fails.
     pub fn create_slice(&self, input: CreateSliceInput) -> Result<(), StoreError> {
-        self.create_slice_inner(input, None)
-    }
-
-    /// Creates a slice for a verified project run owner under an existing mission.
-    ///
-    /// Run ownership and membership are checked in the same transaction as the slice write.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the run owner or parent mission is invalid, or persistence fails.
-    pub fn create_slice_for_run_owner(
-        &self,
-        input: CreateSliceInput,
-        run: RunId,
-        seat: SeatId,
-    ) -> Result<(), StoreError> {
-        self.create_slice_inner(input, Some((run, seat)))
-    }
-
-    fn create_slice_inner(
-        &self,
-        input: CreateSliceInput,
-        run_owner: Option<(RunId, SeatId)>,
-    ) -> Result<(), StoreError> {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -232,16 +191,7 @@ impl Store {
             if input.parent.slice().is_some() {
                 return Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound));
             }
-            if let Some((run, seat)) = run_owner {
-                super::team_composition::validate_seat_mutation(
-                    &transaction,
-                    input.parent.project(),
-                    Actor::Seat(seat),
-                    Some((run, seat)),
-                )?;
-            } else {
-                validate_project_exists(&transaction, input.parent.project())?;
-            }
+            validate_project_exists(&transaction, input.parent.project())?;
             crate::work_validation::validate_scope_mission_and_slice(
                 &transaction,
                 &input.parent,
