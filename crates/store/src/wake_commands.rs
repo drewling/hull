@@ -60,42 +60,6 @@ impl Store {
         })
     }
 
-    /// Persists one finished background command as an idempotent durable wake.
-    ///
-    /// The command has already run. A conflict means a previous attempt saved this exact
-    /// completion, so callers can acknowledge their in-memory claim without ever rerunning it.
-    pub fn create_shell_completion_wake(
-        &self,
-        project: Option<ProjectId>,
-        task: Option<TaskId>,
-        seat: SeatId,
-        source_run: RunId,
-        shell_task: &str,
-        continuation_context: &str,
-    ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            transaction.execute(
-                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
-                 VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
-                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL,stop_reason=NULL
-                 WHERE wake_intents.state='pending' AND (wake_intents.stop_reason IS NULL
-                    OR (wake_intents.stop_reason='source_interrupted' AND wake_intents.continuation_context IS NULL))",
-                params![
-                    WakeId::new().to_string(),
-                    project.map(|id| id.to_string()),
-                    task.map(|id| id.to_string()),
-                    seat.to_string(),
-                    source_run.to_string(),
-                    continuation_context,
-                    shell_task,
-                ],
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
     /// Persists one request's completed shell commands as one continuation and retires the
     /// sibling reservations atomically.
     pub fn create_shell_completion_wake_batch(
@@ -275,14 +239,6 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             }
         };
-        let shell_completion = wake
-            .continuation_context
-            .as_deref()
-            .and_then(|context| serde_json::from_str::<serde_json::Value>(context).ok())
-            .is_some_and(|context| context["kind"] == "shell_completion");
-        if wake.decision.is_none() && !shell_completion {
-            return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
-        }
         let revision = i64::try_from(wake.revision).map_err(|source| {
             StoreError::caused(
                 StoreError::Persistence(crate::PersistenceError::MalformedRecord),
@@ -294,12 +250,12 @@ impl Store {
             let changed = transaction.execute(
                 "UPDATE wake_intents SET stop_reason='source_interrupted', revision=revision+1
                  WHERE id=?1 AND project_id IS ?2 AND target_seat=?3 AND source_run_id=?4
-                   AND ((decision_id=?5) OR (?6=1 AND decision_id IS NULL AND shell_task_id IS NOT NULL))
-                   AND revision=?7 AND state='pending' AND stop_reason IS NULL
+                   AND (decision_id=?5 OR (decision_id IS NULL AND shell_task_id IS NOT NULL))
+                   AND revision=?6 AND state='pending' AND stop_reason IS NULL
                    AND task_id IS NULL AND EXISTS(SELECT 1 FROM runs r
                        WHERE r.id=wake_intents.source_run_id AND r.project_id IS wake_intents.project_id AND r.seat_id=wake_intents.target_seat
                          AND r.source_task_id IS NULL AND r.state IN ('interrupted','failed','cancelled'))",
-                params![wake.id.to_string(), project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), wake.decision.map(|id| id.to_string()), if shell_completion { 1 } else { 0 }, revision],
+                params![wake.id.to_string(), project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), wake.decision.map(|id| id.to_string()), revision],
             )?;
             if changed != 1 {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
