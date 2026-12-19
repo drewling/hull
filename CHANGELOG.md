@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.26 (2026-12-18) — More Room
+
+### Improved
+
+- Seats can continue productive tool work without an artificial turn limit. Hull warns if saved automations used a limit in an older version.
+- Starting a fresh task no longer loads the seat’s old conversation.
+
+### Fixed
+
+- Hull counts the request it actually sends when deciding whether to compact context, and can recover from separate context-limit errors in a long turn.
+- A PreToolUse hook that blocks a tool with exit 2 shows the block on the tool call instead of reporting a hook failure. Its reason is included when it passes Hull’s sensitive-text filter.
+
 ## v0.1.1-beta.25 (2026-12-18) — Clear Signals
 
 ### Improved
