@@ -25,7 +25,7 @@ pub(crate) enum CheckoutKind {
 }
 
 pub(crate) struct Git<'a> {
-    pub(crate) environment: &'a [(OsString, OsString)],
+    pub(crate) environment: Vec<(OsString, OsString)>,
     pub(crate) context: &'a RunContext,
 }
 
@@ -260,7 +260,7 @@ impl Git<'_> {
         };
         let child = spawn_sanitized_process(
             command,
-            self.environment.to_vec(),
+            self.environment.clone(),
             ProcessScope::Run {
                 authority,
                 context: self.context,

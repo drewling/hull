@@ -3,8 +3,8 @@ use super::{
     ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
     ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
     QueuedSeatMessages, Route, RouteId, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
-    SeatId, SeatKey, ShellEnvironment, ShellEnvironmentState, Store, ToolBackend, ToolRegistration,
-    ask_user, hooks, project_edit, project_root, shell, todo, tool_activity,
+    SeatId, SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
+    project_edit, project_root, shell, todo, tool_activity,
 };
 use hull_providers::ProviderRateLimitWindow;
 use std::{
@@ -85,6 +85,23 @@ pub(super) struct RuntimeInner {
 }
 
 impl Runtime {
+    /// Publishes a captured login-shell environment without guessing process settings.
+    ///
+    /// Host MCP startup may already have observed that local servers could not start without an
+    /// environment. Make its existing deferred-start path try again on the next run.
+    pub(crate) fn replace_shell_environment(&self, environment: crate::ShellEnvironment) {
+        // Keep this lock order aligned with the final refresh check, so a refresh that began
+        // without an environment cannot clear the pending bit after a successful capture.
+        let mut host_mcp = self
+            .inner
+            .host_mcp
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.inner.shell_environment.replace(environment) {
+            host_mcp.start_pending = true;
+        }
+    }
+
     /// Opens local data without initializing providers, MCP servers or tools.
     /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
     ///

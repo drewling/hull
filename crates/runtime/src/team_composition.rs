@@ -332,7 +332,7 @@ async fn seat_git<'a>(
         .map_err(|error| tool_error("project_root_unavailable", error.to_string()))?;
     Ok((
         Git {
-            environment: environment.values(),
+            environment: environment.values().to_vec(),
             context,
         },
         root,

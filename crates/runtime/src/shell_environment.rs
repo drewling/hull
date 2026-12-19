@@ -68,10 +68,14 @@ impl ShellEnvironmentState {
             .and_then(|environment| environment.clone())
     }
 
-    pub fn replace(&self, environment: ShellEnvironment) {
+    /// Returns whether this makes a previously unavailable environment available.
+    pub fn replace(&self, environment: ShellEnvironment) -> bool {
         if let Ok(mut current) = self.0.write() {
+            let was_unavailable = current.is_none();
             *current = Some(environment);
+            return was_unavailable;
         }
+        false
     }
 }
 

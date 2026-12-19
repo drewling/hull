@@ -321,7 +321,7 @@ impl RuntimeHostData {
     pub(crate) fn terminal_environment(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        self.shell_capture.start(&self.executor);
+        self.shell_capture.start(&self.executor, &self.runtime);
         let environment = self.shell_capture.state.current().ok_or(
             "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
         )?;
@@ -334,7 +334,7 @@ impl RuntimeHostData {
 
     /// Retries the login-shell capture after the user repaired the shell configuration.
     pub(crate) fn retry_shell_environment(&self) {
-        self.shell_capture.start(&self.executor);
+        self.shell_capture.start(&self.executor, &self.runtime);
     }
 
     pub(crate) async fn seat_working_directory(

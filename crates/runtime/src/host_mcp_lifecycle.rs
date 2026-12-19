@@ -163,7 +163,11 @@ impl Runtime {
                 .filter(|session| idle_server_keys.contains(session.key()))
                 .cloned()
                 .collect();
-            context.start_pending = false;
+            // Keep a retry pending if a login-shell capture completed while this deferred
+            // refresh was trying without an environment. This lock deliberately precedes the
+            // shell-state read, matching `Runtime::replace_shell_environment`.
+            context.start_pending =
+                environment.is_none() && self.inner.shell_environment.current().is_some();
         }
         drop(
             self.inner

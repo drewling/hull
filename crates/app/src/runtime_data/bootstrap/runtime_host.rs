@@ -77,16 +77,16 @@ impl ShellEnvironmentCapture {
         }
     }
 
-    pub(super) fn start(&self, executor: &tokio::runtime::Handle) {
+    pub(super) fn start(&self, executor: &tokio::runtime::Handle, runtime: &Runtime) {
         let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
         if task.as_ref().is_some_and(|task| !task.is_finished()) || self.cancellation.is_cancelled()
         {
             return;
         }
-        let state = self.state.clone();
         let shell_path = self.shell_path.clone();
         let inherited_environment = self.inherited_environment.clone();
         let cancellation = self.cancellation.clone();
+        let runtime = runtime.clone();
         *task = Some(executor.spawn(async move {
             match hull_runtime::capture_login_shell_environment(
                 &shell_path,
@@ -95,7 +95,7 @@ impl ShellEnvironmentCapture {
             )
             .await
             {
-                Ok(environment) => state.replace(environment),
+                Ok(environment) => runtime.replace_shell_environment(environment),
                 Err(error) => tracing::warn!(%error, "login shell environment is unavailable; repair it, then retry the action"),
             }
         }));
@@ -196,7 +196,7 @@ impl RuntimeHost {
                     composer_attachments: ComposerAttachments::default(),
                 };
                 let cli_stop = tokio_util::sync::CancellationToken::new();
-                shell_capture.start(tokio.handle());
+                shell_capture.start(tokio.handle(), &runtime);
                 let cli_server = tokio.spawn({
                     let (runtime, contexts, root, stop) = (
                         runtime.clone(),

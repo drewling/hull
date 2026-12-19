@@ -116,6 +116,53 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
 }
 
 #[tokio::test]
+async fn repaired_shell_environment_requeues_deferred_host_mcp() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let project_root = directory.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_root).unwrap();
+    let start_marker = directory.path().join("mcp-started");
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcp/tests/fixtures/server.py");
+    fs::write(
+        data_dir.join("mcp.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "mcpServers": {
+                "fixture": {
+                    "command": "python3", "cwd": project_root,
+                    "args": [fixture.to_string_lossy(), "stdio"],
+                    "env": { "MCP_START_MARKER": start_marker }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let shell_environment = crate::ShellEnvironmentState::default();
+    let runtime = super::open_project_free_host_runtime(&data_dir, shell_environment)
+        .await
+        .unwrap()
+        .runtime;
+
+    runtime.start_host_mcp().await.unwrap();
+    assert!(
+        !start_marker.exists(),
+        "missing shell must not start stdio MCP"
+    );
+
+    runtime.replace_shell_environment(environment(directory.path()).await);
+    runtime.start_host_mcp().await.unwrap();
+    assert!(
+        runtime
+            .scope_tools(None)
+            .unwrap()
+            .contains_key("mcp__fixture__echo")
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
