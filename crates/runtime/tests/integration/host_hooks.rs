@@ -115,7 +115,7 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         assert!(
             messages
                 .iter()
-                .filter(|message| message.role() == Role::Assistant)
+                .filter(|message| matches!(message.role(), Role::Assistant | Role::User))
                 .all(|message| message
                     .path_context()
                     .is_some_and(|context| context.working_directory == root.path().join("home")))

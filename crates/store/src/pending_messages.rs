@@ -329,6 +329,7 @@ impl Store {
             for row in pending {
                 let (mut text, sender) = framed_pending_text(&transaction, &row)?;
                 let mut display = row.display_text;
+                let mut path_context = None;
                 if let Some((_, task)) = row.work {
                     // The saved input may also carry a new seat's first brief.
                     let input: Option<String> = transaction.query_row(
@@ -338,10 +339,11 @@ impl Store {
                     )?;
                     let input: Vec<Message> =
                         serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-                    if let [saved] = input.as_slice()
-                        && let [ContentBlock::Text { text: saved }] = saved.content()
-                    {
-                        text.clone_from(saved);
+                    if let [saved] = input.as_slice() {
+                        path_context = saved.path_context().cloned();
+                        if let [ContentBlock::Text { text: saved }] = saved.content() {
+                            text.clone_from(saved);
+                        }
                     }
                     display.get_or_insert_with(|| text.clone());
                     text.push_str(STEERED_NOTE);
@@ -351,6 +353,9 @@ impl Store {
                         .with_sender_label(sender);
                 if let Some(display) = display {
                     message = message.with_display_text(display);
+                }
+                if let Some(path_context) = path_context {
+                    message = message.with_path_context(path_context);
                 }
                 transaction.execute(
                     "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2",
@@ -619,6 +624,10 @@ impl Store {
                     Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
                 if let Some(display) = &message.display_text {
                     framed = framed.with_display_text(display.clone());
+                }
+                // The folder its links resolve against is the recipient's, which Runtime reads.
+                if let Some(context) = work.input.first().and_then(Message::path_context) {
+                    framed = framed.with_path_context(context.clone());
                 }
                 if work.input != [framed.with_sender_label(sender)] {
                     return Err(StoreError::Work(

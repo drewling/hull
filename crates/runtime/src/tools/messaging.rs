@@ -559,6 +559,9 @@ impl Runtime {
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }
+            if let Some(context) = self.message_path_context(Some(project), seat).await {
+                framed = framed.with_path_context(context);
+            }
             let title = match &settles {
                 Settle::Request { title, .. } | Settle::Continue { title, .. } => title.clone(),
                 _ => hull_core::work::work_title(&message.text),
