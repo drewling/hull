@@ -552,6 +552,20 @@ impl ShellTasks {
         }
     }
 
+    /// A store write owns a completion claim until it reports success or failure. Shutdown must
+    /// not mistake such a write for an already durable wake: stealing it can race the writer and
+    /// produce a duplicate wake, while dropping it loses the retained result.
+    pub(super) fn has_delivery_claims(&self) -> bool {
+        let Ok(tasks) = self.tasks.lock() else {
+            // A poisoned task registry is not evidence that it is safe to destroy retained
+            // output. Keep the runtime alive so the user can retry instead.
+            return true;
+        };
+        tasks
+            .values()
+            .any(|task| task.state.lock().is_ok_and(|state| state.saving.is_some()))
+    }
+
     /// Records that a run ended. A stopped run's waking commands never announce themselves.
     pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> Vec<String> {
         let Ok(tasks) = self.tasks.lock() else {
@@ -570,8 +584,8 @@ impl ShellTasks {
         stopped_wakes
     }
 
-    /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears
-    /// about several of them in one message.
+    /// Finished waking commands, one claim at a time. Persistence happens when the worker exits;
+    /// the store separately defers dispatch until its source run has ended.
     /// Claims only the retained completions owned by one retry chain when IDs are supplied.
     pub(super) fn take_completions_for(
         &self,
@@ -588,7 +602,6 @@ impl ShellTasks {
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
                 if !state.wake
-                    || !state.run_over
                     || state.announced
                     || state.saving.is_some()
                     || state.retained_since.is_none()

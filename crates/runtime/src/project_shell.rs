@@ -341,7 +341,11 @@ impl Runtime {
                                 .await
                             {
                                 tracing::warn!(%error, "shell wake cleanup after source read could not be recorded");
-                                return Err(shell::ShellTaskAccessError::Unavailable);
+                                return ToolOutcome::Error {
+                                    code: "shell_wake_cleanup_failed".into(),
+                                    message: "shell result was read but its completion wake could not be cleared"
+                                        .into(),
+                                };
                             }
                             Ok(view)
                         }
@@ -456,6 +460,13 @@ impl Runtime {
     pub(super) async fn flush_shell_completion_persistence(
         &self,
     ) -> Result<(), crate::RuntimeError> {
+        // A claim can be backed by a store write that is still in flight. Do not reclaim it here:
+        // the original writer could commit after the replacement, creating two durable wakes.
+        // Returning an error preserves both the runtime and the retained output for a retry.
+        if self.inner.shell_tasks.has_delivery_claims() {
+            tracing::error!("finished background command results are still being saved");
+            return Err(crate::RuntimeError::ShellCompletionPersistenceLost);
+        }
         let mut unsaved = false;
         for (project, owner) in self.inner.shell_tasks.outstanding_seats() {
             let delivery = self
