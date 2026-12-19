@@ -730,9 +730,7 @@ mod tests {
             }),
         );
         let schema = schema(&[tool]);
-        let description = schema.schema["description"]
-            .as_str()
-            .unwrap_or_default();
+        let description = schema.schema["description"].as_str().unwrap_or_default();
         assert!(description.contains("mcp__fixture__nested: Creates a nested fixture"));
         assert!(!description.contains("required:"));
         assert!(!description.contains("computer use"));
@@ -745,9 +743,7 @@ mod tests {
             serde_json::json!({"type": "object", "description": "Reads a window."}),
         );
         let schema = schema(&[tool]);
-        let description = schema.schema["description"]
-            .as_str()
-            .unwrap_or_default();
+        let description = schema.schema["description"].as_str().unwrap_or_default();
         assert!(description.contains("refresh window state"));
     }
 

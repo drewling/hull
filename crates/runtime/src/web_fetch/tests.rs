@@ -25,7 +25,11 @@ fn conversion_failures_explain_the_cause_without_exposing_content() {
     assert!(!deep.message.contains("secret"));
     let empty = super::render_content("text/html", b"<html></html>", &url).unwrap_err();
     assert!(empty.message.contains("readable article"));
-    assert!(FetchFailure::render_worker_failed().message.contains("worker failed"));
+    assert!(
+        FetchFailure::render_worker_failed()
+            .message
+            .contains("worker failed")
+    );
 }
 
 struct RecordingResolver {

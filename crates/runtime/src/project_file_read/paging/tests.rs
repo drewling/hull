@@ -114,7 +114,9 @@ fn pages_reject_invalid_utf8_offsets_and_malformed_file_content() {
     ));
     fs::write(root.path().join("design.figcraft"), b"fig-kiwi\xff\0").unwrap();
     let error = page(root.path(), "design.figcraft", &json!({"max_bytes":4})).unwrap_err();
-    assert!(matches!(error.outcome("design.figcraft"), ToolOutcome::Error { code, message } if code == "file_not_utf8" && message.contains("format-aware reader") && message.contains("only the path")));
+    assert!(
+        matches!(error.outcome("design.figcraft"), ToolOutcome::Error { code, message } if code == "file_not_utf8" && message.contains("format-aware reader") && message.contains("only the path"))
+    );
     malformed.pop();
     malformed.pop();
     fs::write(&path, &malformed).unwrap();

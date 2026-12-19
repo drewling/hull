@@ -224,7 +224,8 @@ impl Runtime {
             chat_only.get(name).or_else(|| everywhere.get(name))
         } else {
             everywhere.get(name).filter(|_| name != "send_message")
-        };
+        }
+        .cloned();
         if let Some(host_mcp) = self
             .inner
             .host_mcp
@@ -233,14 +234,14 @@ impl Runtime {
             .tools
             .get(name)
         {
-            registration = Some(host_mcp);
+            registration = Some(host_mcp.clone());
         }
         if let Some(host) = self.inner.tools.get(&key(None)) {
-            registration = Some(host);
+            registration = Some(host.clone());
         }
         if let Some(project) = project {
             if let Some(project_tool) = self.inner.tools.get(&key(Some(project))) {
-                registration = Some(project_tool);
+                registration = Some(project_tool.clone());
             }
             if let Some(project_host) = self
                 .inner
@@ -250,10 +251,10 @@ impl Runtime {
                 .get(&project)
                 .and_then(|context| context.tools.get(name))
             {
-                registration = Some(project_host);
+                registration = Some(project_host.clone());
             }
         }
-        Ok(registration.cloned())
+        Ok(registration)
     }
 
     /// Every tool a run in this scope can execute, by name. A run's tool list reads this and
