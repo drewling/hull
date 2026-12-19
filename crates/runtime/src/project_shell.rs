@@ -148,7 +148,7 @@ impl Runtime {
                         })
                         .await;
                     if let Err(error) = reserved {
-                        handle.cancellation.cancel();
+                        manager.discard_unstarted(&id);
                         return tool_error(
                             "shell_wake_unavailable",
                             &format!("background command was not started: {error}"),

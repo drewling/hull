@@ -158,6 +158,23 @@ impl ShellTaskView {
 }
 
 impl ShellTasks {
+    /// Removes a task that failed before its worker was spawned.
+    pub(super) fn discard_unstarted(&self, id: &str) {
+        let Ok(mut tasks) = self.tasks.lock() else {
+            return;
+        };
+        let Some(task) = tasks.get(id) else { return };
+        let unstarted = task.join.try_lock().is_ok()
+            && task
+                .state
+                .lock()
+                .is_ok_and(|state| state.status == "queued");
+        if unstarted {
+            task.cancellation.cancel();
+            tasks.remove(id);
+        }
+    }
+
     pub(super) async fn acquire_active_slot(
         &self,
         cancellation: &CancellationToken,
