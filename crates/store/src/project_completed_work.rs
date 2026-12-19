@@ -706,6 +706,10 @@ mod tests {
                     "UPDATE tasks SET origin_task=?1 WHERE id=?2",
                     params![lead_delegation.to_string(), delegated.to_string()],
                 )?;
+                connection.execute(
+                    "UPDATE tasks SET delivery_requested=1 WHERE id IN (?1,?2)",
+                    params![lead_delegation.to_string(), delegated.to_string()],
+                )?;
                 Ok(())
             })
             .unwrap();
