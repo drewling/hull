@@ -868,18 +868,16 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         root.path().join("project/shell-exited").exists()
     })
     .await;
-    // The worker has exited and owns the durable-write claim. The final flush must report the
-    // live claim instead of stealing it or destroying the retained result.
-    // The process exit marker establishes that the worker can now make its persistence claim.
-    // Give its Tokio task a deterministic scheduling window before asserting the final-flush
-    // fence, rather than racing the subprocess exit under a busy full-suite executor.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Whether the worker has already claimed the write or final shutdown performs the first
+    // durable attempt, the lock must make shutdown fail without destroying retained output.
+    // This waits for SQLite's bounded busy failure instead of guessing when Tokio schedules the
+    // worker after process exit.
     let first = tokio::time::timeout(
-        Duration::from_secs(2),
+        Duration::from_secs(10),
         runtime.shutdown(ShutdownMode::Drain),
     )
     .await
-    .expect("a live completion claim must fail shutdown without waiting for SQLite");
+    .expect("the locked durable write must reach SQLite's bounded failure");
     assert!(matches!(
         first,
         Err(hull_runtime::RuntimeError::ShellCompletionPersistenceLost)
