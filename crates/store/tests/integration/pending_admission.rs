@@ -303,6 +303,139 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
 }
 
 #[test]
+fn a_notice_already_visible_in_history_is_not_admitted_as_new_prompt_input() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let (sender, recipient, task) = (SeatId::new(), SeatId::new(), TaskId::new());
+    store
+        .create_project(project, "Notices", directory.path())
+        .unwrap();
+    for (seat, name) in [(sender, "Sender"), (recipient, "Recipient")] {
+        store.create_seat(project, seat, name, "worker").unwrap();
+    }
+    store
+        .create_task(project, task, "Receive notice", recipient)
+        .unwrap();
+    let active = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project { project, task },
+        seat: recipient,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&active).unwrap();
+    let notice = PendingMessage {
+        id: MessageId::new(),
+        seat: recipient,
+        work: None,
+        from_seat: sender,
+        text: "This is already in your history.".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    assert_eq!(
+        store
+            .insert_notice(&notice, Some(project), None, &[])
+            .unwrap(),
+        Some(active.id)
+    );
+    assert_eq!(store.transcripts_for_run(active.id).unwrap().len(), 1);
+    store
+        .finish_run(active.id, RunState::Completed, recipient, None)
+        .unwrap();
+
+    let next = NewRun {
+        id: RunId::new(),
+        ..active
+    };
+    let (_context, notices) = store
+        .admit_generate_with_notices(&next, GenerateAdmissionOptions::default())
+        .unwrap();
+
+    assert!(
+        notices.is_empty(),
+        "history must not be sent to the model twice"
+    );
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert!(store.transcripts_for_run(next.id).unwrap().is_empty());
+}
+
+#[test]
+fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let (sender, recipient, first_task, second_task) =
+        (SeatId::new(), SeatId::new(), TaskId::new(), TaskId::new());
+    store
+        .create_project(project, "Notices", directory.path())
+        .unwrap();
+    for (seat, name) in [(sender, "Sender"), (recipient, "Recipient")] {
+        store.create_seat(project, seat, name, "worker").unwrap();
+    }
+    store
+        .create_task(project, first_task, "First", recipient)
+        .unwrap();
+    store
+        .create_task(project, second_task, "Second", recipient)
+        .unwrap();
+    let first = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project {
+            project,
+            task: first_task,
+        },
+        seat: recipient,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&first).unwrap();
+    let notice = PendingMessage {
+        id: MessageId::new(),
+        seat: recipient,
+        work: None,
+        from_seat: sender,
+        text: "Urgent only for the first task.".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    store
+        .insert_interrupt_notice(&notice, project, None, first.id)
+        .unwrap();
+    store
+        .finish_run(first.id, RunState::Completed, recipient, None)
+        .unwrap();
+
+    let second = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project {
+            project,
+            task: second_task,
+        },
+        seat: recipient,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    let (_context, notices) = store
+        .admit_generate_with_notices(&second, GenerateAdmissionOptions::default())
+        .unwrap();
+
+    assert!(notices.is_empty());
+    let database = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    let bound_task: String = database
+        .query_row(
+            "SELECT task_id FROM pending_messages WHERE id=?1",
+            [notice.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(bound_task, first_task.to_string());
+}
+
+#[test]
 fn concurrent_final_replies_settle_a_request_once() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -479,9 +612,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             model: "model".into(),
         })
         .unwrap();
-    store
-        .insert_final_reply_message_for_run(&slow, None, (sender, None), &[b])
-        .unwrap();
+    store.insert_final_reply_message(&slow, None, &[b]).unwrap();
     let reply = framed(&store, &slow);
     let next = NewRun {
         id: RunId::new(),
@@ -561,7 +692,8 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     for (seat, name) in [(asker, "Asker"), (worker, "Worker")] {
         store.create_seat(project, seat, name, "worker").unwrap();
     }
-    let send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
+    let mut historical_reply_markers = Vec::new();
+    let mut send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
         let task = TaskId::new();
         let pending = PendingMessage {
             id: MessageId::new(),
@@ -594,6 +726,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             (_, None) => store
                 .insert_pending_message(&pending, Some((&work, None)))
                 .unwrap(),
+        }
+        if settles.is_some() {
+            // Before `needs_no_answer`, reply work used its own input message as the settled
+            // marker. Preserve that old persisted shape for this v114 migration fixture.
+            historical_reply_markers.push((task, pending.id));
         }
         (task, to, from.map(|_| pending), input)
     };
@@ -678,10 +815,20 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let routine_task = routine_task.unwrap();
     let database = directory.path().join("hull.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
+    for (task, message) in historical_reply_markers {
+        connection
+            .execute(
+                "UPDATE tasks SET reply_message_id=?1 WHERE id=?2",
+                rusqlite::params![message.to_string(), task.to_string()],
+            )
+            .unwrap();
+    }
     connection
         .execute_batch(&format!(
             "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks DROP COLUMN outcome_audience;
              ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context;
+             ALTER TABLE tasks DROP COLUMN needs_no_answer;
+             ALTER TABLE pending_messages DROP COLUMN is_notice;
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;
              INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');

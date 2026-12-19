@@ -67,6 +67,7 @@ struct SendMessageArguments {
     interrupt: bool,
     #[serde(default)]
     no_reply: bool,
+    requires_work: Option<bool>,
 }
 
 pub(crate) struct SendSeatMessageInput<'a> {
@@ -88,12 +89,12 @@ pub(crate) enum Settle {
     /// A question or other message that needs immediate delivery. The sender's final answer still
     /// goes back automatically.
     No,
-    /// A non-final status update. A reply to Hull waits for the final result it belongs to.
-    Progress,
     /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
     Revision(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
+    /// Work the recipient performs without returning an answer to its sender.
+    OneWay,
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
     /// The seat's own message, read by the turn that answers this open request of its own. Its task
@@ -107,6 +108,7 @@ pub(crate) enum Settle {
 pub(crate) enum Answer {
     Owed,
     NotOwed,
+    OneWay,
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -124,8 +126,9 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission and slice are inherited and any explicit scope must match."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
-                "no_reply": {"type": "boolean", "description": "Set true for information or an urgent stop that needs no answer. Can be combined with interrupt."},
-                "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
+                "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
+                "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
+                "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for updates, which are delivered separately."},
             },
             "required": ["text"],
             "additionalProperties": false
@@ -194,6 +197,18 @@ pub(crate) async fn send_message(
         return tool_error(
             "invalid_message",
             "Interrupt is for urgent instructions to project seats only.",
+        );
+    }
+    if arguments.no_reply && arguments.requires_work.is_none() {
+        return tool_error(
+            "invalid_message",
+            "Set requires_work to true for a one-way assignment or false for information when no_reply is true.",
+        );
+    }
+    if arguments.requires_work == Some(false) && !arguments.no_reply {
+        return tool_error(
+            "invalid_message",
+            "requires_work=false is only valid with no_reply.",
         );
     }
     if arguments.no_reply && arguments.wait_for_reply {
@@ -271,19 +286,25 @@ pub(crate) async fn send_message(
             mission: arguments.mission_id,
             slice: arguments.slice_id,
             settles: if arguments.interrupt {
-                Settle::Interrupt(if arguments.no_reply {
-                    Answer::NotOwed
-                } else {
-                    Answer::Owed
-                })
+                Settle::Interrupt(
+                    if arguments.no_reply && arguments.requires_work == Some(true) {
+                        Answer::OneWay
+                    } else if arguments.no_reply {
+                        Answer::NotOwed
+                    } else {
+                        Answer::Owed
+                    },
+                )
             } else if arguments.no_reply {
-                Settle::Inform
+                if arguments.requires_work == Some(true) {
+                    Settle::OneWay
+                } else {
+                    Settle::Inform
+                }
             } else if let Some(task) = arguments.revises_task_id {
                 Settle::Revision(task)
-            } else if arguments.wait_for_reply {
-                Settle::No
             } else {
-                Settle::Progress
+                Settle::No
             },
         })
         .await
@@ -329,12 +350,13 @@ pub(crate) async fn send_message(
             } else {
                 String::new()
             };
+            let reported_work = (!arguments.no_reply).then_some(work).flatten();
             crate::tools::tool_success(
                 serde_json::json!({
                     "recipient": recipient,
                     "seat": seat,
-                    "project": work.map(|(project, _)| project),
-                    "task": work.map(|(_, task)| task),
+                    "project": reported_work.map(|(project, _)| project),
+                    "task": reported_work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
                     "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
                 })
@@ -529,17 +551,77 @@ impl Runtime {
             self.prepare_seat_project(project).await?;
         }
         let text = text + &self.worktree_note(from_seat).await?;
+        let continuation = match &settles {
+            Settle::Request { tasks, .. } if project.is_some() => {
+                let request = tasks.first().copied();
+                match request {
+                    Some(request) => {
+                        self.store_call(move |store| store.reply_continuation_task(request, seat))
+                            .await?
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        let creates_work = project.is_some()
+            && matches!(
+                settles,
+                Settle::No
+                    | Settle::OneWay
+                    | Settle::Revision(_)
+                    | Settle::Continue { .. }
+                    | Settle::Interrupt(Answer::Owed | Answer::OneWay)
+            );
+        let is_notice = matches!(settles, Settle::Inform)
+            || matches!(settles, Settle::Interrupt(Answer::NotOwed))
+            || (project.is_some()
+                && matches!(settles, Settle::Request { .. })
+                && continuation.is_none());
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
-            work: project.map(|project| (project, TaskId::new())),
+            work: if creates_work {
+                project.map(|project| (project, TaskId::new()))
+            } else {
+                continuation
+            },
             from_seat,
             text,
             display_text,
             created_at: Timestamp::now(),
             user_message: None,
         };
-        let work = if let Some((project, _)) = message.work {
+        if is_notice && !matches!(settles, Settle::Interrupt(_)) {
+            let changes = self.inner.changes.clone();
+            self.store_change(project, None, move |store| {
+                let settles = match &settles {
+                    Settle::Request { tasks, .. } => tasks.as_slice(),
+                    _ => &[],
+                };
+                let visible = store.insert_notice(
+                    &message,
+                    project,
+                    sender_run
+                        .as_ref()
+                        .map(|(run, name)| (*run, name.as_deref())),
+                    settles,
+                )?;
+                if let Some(run) = visible {
+                    drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                        project,
+                        owner: message.seat,
+                        run,
+                        state: None,
+                    })));
+                }
+                Ok(())
+            })
+            .await?;
+            return Ok(None);
+        }
+        let work = if creates_work {
+            let (project, _) = message.work.expect("new work has a task");
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let mut framed = Message::new(
                 message.id,
@@ -592,7 +674,93 @@ impl Runtime {
                 break Some(gate);
             }
         };
-        let no_reply = matches!(settles, Settle::Inform | Settle::Interrupt(Answer::NotOwed));
+        let no_reply = matches!(
+            settles,
+            Settle::Inform | Settle::OneWay | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
+        );
+        if is_notice
+            && let (Some(project), Some((active_run, active)), Some(gate)) =
+                (project, &recipient, &boundary)
+            && **gate
+        {
+            let active_run = *active_run;
+            let id = message.id;
+            let changes = self.inner.changes.clone();
+            let queued = self
+                .store_change(Some(project), None, move |store| {
+                    let visible = store.insert_interrupt_notice(
+                        &message,
+                        project,
+                        sender_run
+                            .as_ref()
+                            .map(|(run, name)| (*run, name.as_deref())),
+                        active_run,
+                    )?;
+                    if let Some(run) = visible {
+                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                            project: Some(project),
+                            owner: message.seat,
+                            run,
+                            state: None,
+                        })));
+                    }
+                    store
+                        .pending_messages(Some(project))?
+                        .into_iter()
+                        .find(|pending| pending.id == id)
+                        .ok_or(hull_store::StoreError::Run(
+                            hull_store::RunErrorKind::InvalidTransition,
+                        ))
+                })
+                .await?;
+            let started = self.start_delivery(queued).await?;
+            self.observe_delivery(started);
+            let mut queues = self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_err(|_| SendMessageFailure::Failed)?;
+            if let Some(queue) = queues.get_mut(&(Some(project), seat))
+                && let Some(index) = queue
+                    .messages
+                    .iter()
+                    .position(|queued| queued.input.message.id() == id)
+                && let Some(urgent) = queue.messages.remove(index)
+            {
+                queue.messages.push_front(urgent);
+                active.cancellation.cancel();
+            }
+            return Ok(None);
+        }
+        if is_notice {
+            let changes = self.inner.changes.clone();
+            self.store_change(project, None, move |store| {
+                let visible = store.insert_notice(
+                    &message,
+                    project,
+                    sender_run
+                        .as_ref()
+                        .map(|(run, name)| (*run, name.as_deref())),
+                    &[],
+                )?;
+                if let Some(run) = visible {
+                    drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                        project,
+                        owner: message.seat,
+                        run,
+                        state: None,
+                    })));
+                }
+                Ok(())
+            })
+            .await?;
+            if let (Some((_, active)), Some(gate)) = (&recipient, boundary)
+                && *gate
+            {
+                active.cancellation.cancel();
+            }
+            return Ok(None);
+        }
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
@@ -600,27 +768,9 @@ impl Runtime {
                     Some((run, _)) => store.open_requests(*run, from_seat)?,
                     None => Vec::new(),
                 };
-                let mut asked_by_recipient = Vec::new();
-                for (task, requester, _) in &owed {
-                    if *requester == seat {
-                        asked_by_recipient.push(*task);
-                    }
-                }
-                if project.is_none()
-                    && matches!(settles, Settle::Progress | Settle::Inform)
-                    && let Some((run, expected_name)) = &sender_run
-                    && let Some(request) = asked_by_recipient.first()
-                {
-                    store.insert_deferred_hull_progress_for_run(
-                        &stored,
-                        (*run, expected_name.as_deref()),
-                        *request,
-                    )?;
-                    return Ok(None);
-                }
                 let settles_requests = match &settles {
                     Settle::No
-                    | Settle::Progress
+                    | Settle::OneWay
                     | Settle::Revision(_)
                     | Settle::Inform
                     | Settle::Interrupt(_)
@@ -848,13 +998,18 @@ impl Runtime {
                     .await?;
                 // A queued user follow-up has its own message, separate from the original task input.
                 let initial = match (&message.user_message, input.as_deref()) {
-                    (Some(user), _) => user,
+                    (Some(user), _) => user.clone(),
                     (None, Some([saved])) if saved.id() == id && saved.role() == Role::User => {
-                        saved
+                        saved.clone()
                     }
-                    _ => return Err(RuntimeError::InvalidWorkExecutionInput),
+                    // A completed worker's answer resumes the requester's existing task. It is
+                    // not that task's original input, so frame the durable reply at delivery.
+                    (None, _) => {
+                        self.store_call(move |store| store.pending_seat_message(project, id))
+                            .await?
+                    }
                 };
-                (initial.clone(), Some((scope, task)))
+                (initial, Some((scope, task)))
             } else if let Some(user) = &message.user_message {
                 (user.clone(), None)
             } else {

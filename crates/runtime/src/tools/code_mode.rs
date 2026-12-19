@@ -29,10 +29,9 @@ const OUTPUT_EXPIRY: Duration = Duration::from_secs(10 * 60);
 const MAX_NESTED_IMAGES: usize = 4;
 
 /// Tools the model must call directly, never from code.
-const DIRECT_ONLY: [&str; 5] = [
+const DIRECT_ONLY: [&str; 4] = [
     "code_mode",
     "project.ask_user",
-    "project.complete_work",
     "answer_decision",
     "send_message",
 ];

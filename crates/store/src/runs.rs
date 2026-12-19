@@ -185,7 +185,7 @@ pub(crate) fn close_ended_task(
      WHERE id=?1 AND state='pending' AND blocked_reason IS NULL
          AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
              WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
-             ELSE reply_message_id IS NOT NULL OR requester_seat=owner END
+             ELSE reply_message_id IS NOT NULL OR needs_no_answer=1 OR requester_seat=owner END
          AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
          AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
          AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
@@ -336,8 +336,12 @@ impl Store {
         &self,
         run: RunId,
         owner: SeatId,
+        attempt: AttemptId,
         task: TaskId,
+        result: String,
         evidence: &[hull_core::ArtifactRef],
+        audience: Option<hull_core::WorkOutcomeAudience>,
+        path_context: Option<hull_core::MessagePathContext>,
     ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -351,7 +355,26 @@ impl Store {
                     owner,
                 )?
             {
-                crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+                if result.trim().is_empty() {
+                    crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+                } else {
+                    crate::work_outcome::validate_result(&result, evidence)?;
+                    let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+                        task,
+                        run,
+                        attempt,
+                        owner,
+                        result,
+                        evidence: evidence.to_vec(),
+                    };
+                    crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
+                    crate::work_outcome::persist_declaration(
+                        &transaction,
+                        &declaration,
+                        audience,
+                        path_context.as_ref(),
+                    )?;
+                }
             }
             let released = end_run(&transaction, &context, RunState::Completed, None)?;
             transaction.commit()?;

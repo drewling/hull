@@ -65,7 +65,13 @@ pub(super) async fn persist_terminal_state(
     context: &RunContext,
     state: RunState,
     error: Option<String>,
-    completing: Option<(TaskId, ArtifactRef)>,
+    completing: Option<(
+        TaskId,
+        ArtifactRef,
+        String,
+        AttemptId,
+        Option<hull_core::MessagePathContext>,
+    )>,
 ) -> Result<Vec<hull_store::PendingMessage>, RuntimeError> {
     let run = context.run;
     let owner = context.owner;
@@ -74,13 +80,20 @@ pub(super) async fn persist_terminal_state(
     runtime
         .store_call(move |store| {
             let released = match &completing {
-                Some((task, evidence)) if state == RunState::Completed => store
-                    .finish_run_completing_work(
+                Some((task, evidence, result, attempt, path_context))
+                    if state == RunState::Completed =>
+                {
+                    store.finish_run_completing_work(
                         run,
                         owner,
+                        *attempt,
                         *task,
+                        result.clone(),
                         std::slice::from_ref(evidence),
-                    )?,
+                        None,
+                        path_context.clone(),
+                    )?
+                }
                 _ => store.finish_run(run, state, owner, error.as_deref())?,
             };
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {

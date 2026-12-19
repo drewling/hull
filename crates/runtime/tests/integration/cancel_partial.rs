@@ -668,10 +668,13 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
         .unwrap();
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_partial BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'injected transcript failure'); END;").unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(run))
+    let cancel = tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(run))
         .await
-        .expect("cancellation must not hang when transcript storage fails")
-        .unwrap();
+        .expect("cancellation must not hang when transcript storage fails");
+    assert!(
+        cancel.is_ok() || matches!(cancel, Err(hull_runtime::RuntimeError::RunNotActive)),
+        "the failed final save may end the run before Stop reaches it: {cancel:?}"
+    );
     let error = generation
         .await
         .unwrap()
@@ -682,7 +685,7 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
     ));
     assert_eq!(
         runtime.run_record(None, run).await.unwrap().unwrap().state,
-        RunState::Cancelled
+        RunState::Failed
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

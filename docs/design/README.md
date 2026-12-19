@@ -13,7 +13,7 @@ When a state changes only timing, focus or a transition, describe it in [the int
 | Composer > Effort menu | [Light mode](previews/effort-menu-levels-light.png) · [Dark mode](previews/effort-menu-levels-dark.png) |
 | Away is on (floating badge) | [Light mode](previews/away-on-light.png) · [Dark mode](previews/away-on-dark.png) · Narrow: [Light](previews/away-on-narrow-light.png) · [Dark](previews/away-on-narrow-dark.png) |
 | Several attached files | [Light mode](previews/several-attachments-light.png) · [Dark mode](previews/several-attachments-dark.png) · [Narrow, wrapping](previews/several-attachments-narrow.png) |
-| Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
+| Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png); list only tools Hull currently provides. |
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |
 | Settings > Input > Busy seat messages (Steer is default; ⌘↩ sends once with the other choice) | [Light mode](previews/settings-voice-busy-light.png) · [Dark mode](previews/settings-voice-busy-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |

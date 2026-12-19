@@ -524,14 +524,7 @@ impl ContinuationConflictFixture {
                 }
             })
             .collect();
-        let provider = ScriptedProvider::new(vec![
-            tool_calls_turn(&[(
-                "complete",
-                "project.complete_work",
-                serde_json::json!({"result": "Recorded work", "evidence": evidence}),
-            )]),
-            text_turn("Result recorded"),
-        ]);
+        let provider = ScriptedProvider::new(vec![text_turn("Recorded work")]);
         let route = RouteId::from("continuation-conflict");
         let provider_id = ProviderId::from("continuation-conflict");
         let runtime = Runtime::open_with_tools(
@@ -548,7 +541,7 @@ impl ContinuationConflictFixture {
                 name: "Continuation conflict fixture".into(),
                 adapter: Arc::new(provider),
             }],
-            vec![ToolRegistration::project_complete_work(project)],
+            Vec::new(),
             None,
         )
         .await

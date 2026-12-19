@@ -712,7 +712,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         // `Object.keys(tools)` lists what code can call, not tools that need a direct call.
         assert!(text.contains(&format!(r#""{ECHO}""#)), "{text}");
         assert!(text.contains(r#""project.read_file""#), "{text}");
-        for direct in ["code_mode", "project.ask_user", "project.complete_work"] {
+        for direct in ["code_mode", "project.ask_user"] {
             assert!(!text.contains(&format!(r#""{direct}""#)), "{text}");
         }
     });

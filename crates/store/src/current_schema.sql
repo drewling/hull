@@ -55,7 +55,8 @@ CREATE TABLE pending_messages(
     display_text TEXT,
     created_at TEXT NOT NULL,
     -- The user's own message with its files, for one typed while its seat was busy.
-    message_json TEXT
+    message_json TEXT,
+    is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))
 );
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
@@ -228,6 +229,7 @@ CREATE TABLE tasks(
     revision_root TEXT REFERENCES tasks(id),
     -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
+    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,

@@ -784,7 +784,17 @@ impl Runtime {
                             .write_work_evidence_artifact(project, run, &message)
                             .await
                         {
-                            Ok(evidence) => source_work_evidence = Some((task, evidence)),
+                            Ok(evidence) => {
+                                let path_context =
+                                    self.message_path_context(Some(project), owner).await;
+                                source_work_evidence = Some((
+                                    task,
+                                    evidence,
+                                    final_text.clone(),
+                                    attempt,
+                                    path_context,
+                                ));
+                            }
                             Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                         }
                     }
@@ -793,8 +803,10 @@ impl Runtime {
                 }
             }
 
-            // Stop wins if it arrives while the answer or its evidence is being saved.
-            if cancellation.is_cancelled() {
+            // Stop wins after a successful save; a failed save must remain visible and retryable.
+            if cancellation.is_cancelled()
+                && !matches!(outcome, generation_finalization::Outcome::Failed(_))
+            {
                 outcome = generation_finalization::Outcome::Cancelled;
             }
             let mut joined_tasks = Vec::new();
@@ -804,7 +816,9 @@ impl Runtime {
                     Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
-            if cancellation.is_cancelled() {
+            if cancellation.is_cancelled()
+                && !matches!(outcome, generation_finalization::Outcome::Failed(_))
+            {
                 outcome = generation_finalization::Outcome::Cancelled;
             }
             let mut terminal_state = Some(outcome.state());

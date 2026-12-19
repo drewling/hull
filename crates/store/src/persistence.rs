@@ -172,6 +172,7 @@ impl Store {
             };
             let hull_seat = parse_id(&id)?;
             crate::restart_interrupt::interrupt_unfinished(&transaction)?;
+            crate::pending_messages::restore_legacy_progress(&transaction, hull_seat)?;
             transaction.commit()?;
             Ok(hull_seat)
         })();
@@ -419,6 +420,8 @@ CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
     "ALTER TABLE tasks ADD COLUMN revision_root TEXT REFERENCES tasks(id)",
     // Message JSON and work outcomes now carry optional originating path context.
     "ALTER TABLE tasks ADD COLUMN outcome_path_context TEXT",
+    "ALTER TABLE pending_messages ADD COLUMN is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))",
+    "ALTER TABLE tasks ADD COLUMN needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1))",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

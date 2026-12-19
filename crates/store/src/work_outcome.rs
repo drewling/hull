@@ -11,16 +11,16 @@ use super::{
 use hull_core::WorkOutcomeAudience;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-struct WorkOutcomeDeclaration {
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-    result: String,
-    evidence: Vec<ArtifactRef>,
+pub(crate) struct WorkOutcomeDeclaration {
+    pub(crate) task: TaskId,
+    pub(crate) run: RunId,
+    pub(crate) attempt: AttemptId,
+    pub(crate) owner: SeatId,
+    pub(crate) result: String,
+    pub(crate) evidence: Vec<ArtifactRef>,
 }
 
-fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
+pub(crate) fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
     if result.trim().is_empty() || result.contains('\0') {
         return Err(StoreError::Work(crate::WorkErrorKind::InvalidOutcome));
     }
@@ -82,7 +82,7 @@ impl Store {
     }
 }
 
-fn validate_declaration(
+pub(crate) fn validate_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
     project: ProjectId,
@@ -135,7 +135,7 @@ fn validate_active_declaration(
     Ok((completed, cancelled))
 }
 
-fn persist_declaration(
+pub(crate) fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
     audience: Option<WorkOutcomeAudience>,
