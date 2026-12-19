@@ -302,9 +302,13 @@ impl Runtime {
             runtime.inner.shell_tasks.finish_run(run, stopped).await;
             let stopped_wakes = runtime.inner.shell_tasks.run_ended(run, stopped);
             for shell_task in stopped_wakes {
-                runtime
-                    .store_call(move |store| store.stop_shell_completion_wake(&shell_task))
-                    .await?;
+                let cleanup_task = shell_task.clone();
+                if let Err(error) = runtime
+                    .store_call(move |store| store.stop_shell_completion_wake(&cleanup_task))
+                    .await
+                {
+                    tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
+                }
             }
             // Completion wakes are admitted only after this run releases the seat. Dropping the
             // guard before announcing them makes the existing scheduler notification deterministic.
