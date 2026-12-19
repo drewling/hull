@@ -419,7 +419,7 @@ fn run_serves_requested_delivery(
              SELECT task.id, task.origin_task
              FROM runs JOIN tasks task ON task.id=runs.source_task_id
              WHERE runs.id=?1
-             UNION ALL
+             UNION
              SELECT parent.id, parent.origin_task
              FROM tasks parent JOIN lineage ON lineage.origin_task=parent.id
          )
