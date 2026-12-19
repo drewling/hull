@@ -269,6 +269,12 @@ impl Runtime {
                         .await
                     {
                         tracing::warn!(%error, %id, "shell wake cleanup after foreground read could not be recorded");
+                        return ToolOutcome::Error {
+                            code: "shell_wake_cleanup_failed".into(),
+                            message:
+                                "shell result was read but its completion wake could not be cleared"
+                                    .into(),
+                        };
                     }
                 }
                 shell_task_outcome(Ok(view))
@@ -334,6 +340,7 @@ impl Runtime {
                                 .await
                             {
                                 tracing::warn!(%error, "shell wake cleanup after source read could not be recorded");
+                                return Err(shell::ShellTaskAccessError::Unavailable);
                             }
                             Ok(view)
                         }
