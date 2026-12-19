@@ -16,6 +16,51 @@ struct ReadProjectWorkOutcomeArguments {
     result_cursor: Option<TaskResultCursor>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadHostWorkOutcomeArguments {
+    project_id: ProjectId,
+    task_id: TaskId,
+    cursor: Option<WorkOutcomeCursor>,
+}
+
+pub(crate) async fn read_host_work_outcome(
+    runtime: &Runtime,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<ReadHostWorkOutcomeArguments>(call.arguments().clone())
+    else {
+        return tool_error(
+            "invalid_arguments",
+            "Pass a project_id and task_id from an active project.",
+        );
+    };
+    if arguments.cursor.as_ref().is_some_and(|cursor| {
+        cursor.project != arguments.project_id || cursor.task != arguments.task_id
+    }) {
+        return tool_error(
+            "invalid_cursor",
+            "Use the work outcome cursor with its original project and task.",
+        );
+    }
+    match runtime
+        .work_outcome_page(arguments.project_id, arguments.task_id, arguments.cursor)
+        .await
+    {
+        Ok(Some(page)) => page_response(&page),
+        Ok(None) => tool_error(
+            "work_outcome_unavailable",
+            "The task has no recorded canonical work outcome.",
+        ),
+        Err(error) => read_failure(&error),
+    }
+}
+
 pub(crate) async fn read_project_work_outcome(
     runtime: &Runtime,
     project: ProjectId,

@@ -45,3 +45,17 @@ pub(crate) fn project_read_work_outcome_schema() -> hull_core::ToolSchema {
         }),
     )
 }
+
+pub(super) fn host_work_outcome_schema() -> hull_core::ToolSchema {
+    let base = project_read_work_outcome_schema();
+    let mut value = base.schema;
+    value["properties"]["project_id"] = serde_json::json!({
+        "type": "string",
+        "description": "ID of the project containing the task, from list_projects."
+    });
+    value["required"]
+        .as_array_mut()
+        .unwrap()
+        .push("project_id".into());
+    schema(&base.name, value)
+}

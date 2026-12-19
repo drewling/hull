@@ -84,6 +84,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::project::host_active_work_schema(),
+        super::project::work_outcome::host_work_outcome_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
         super::mcp_servers::schema(),
@@ -336,6 +337,9 @@ async fn execute(
                 cancellation,
             )
             .await
+        }
+        "project.read_work_outcome" => {
+            crate::team_composition::read_host_work_outcome(runtime, call, cancellation).await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "mcp_servers" => tokio::select! {
