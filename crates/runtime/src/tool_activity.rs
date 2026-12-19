@@ -148,7 +148,6 @@ pub(crate) fn description(name: &str) -> Option<&'static str> {
         "project.remove_team_object" => Some("Removing a team object"),
         "project.list_active_work" => Some("Checking active work"),
         "project.list_retained_worktrees" => Some("Checking retained worktrees"),
-        "project.read_task_result" => Some("Reading a task result"),
         "project.read_work_outcome" => Some("Reading a work outcome"),
         "send_message" => Some("Sending a message"),
         "project.ask_user" => Some("Asking a question"),

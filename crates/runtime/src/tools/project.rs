@@ -91,23 +91,6 @@ pub(super) fn active_work_schema() -> hull_core::ToolSchema {
     )
 }
 
-pub(super) fn host_task_result_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.read_task_result",
-        serde_json::json!({
-            "type": "object",
-            "description": "Read the latest worker result for one task in an active project. Pass next_cursor unchanged to read the rest of a long result.",
-            "properties": {
-                "project_id": {"type": "string", "minLength": 1, "description": "ID of an active project."},
-                "task_id": {"type": "string", "minLength": 1, "description": "ID of a task in that project."},
-                "cursor": task_result_cursor_schema()
-            },
-            "required": ["project_id", "task_id"],
-            "additionalProperties": false
-        }),
-    )
-}
-
 pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
     schema(
         "project.rename_seat",

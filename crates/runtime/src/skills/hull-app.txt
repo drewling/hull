@@ -16,7 +16,7 @@ Questions from any seat land in the Inbox (sidebar, Cmd-I) with requester and bl
 
 ## Getting another seat's answer back
 - Send the request once with send_message. The result can arrive during your turn or in a later one. See hull-team for urgent changes.
-- To check progress without interrupting, use project.list_active_work and project.read_task_result.
+- To check progress without interrupting, use project.list_active_work and project.read_work_outcome.
 - If the recipient is waiting on the user, tell the user to answer it in the Inbox.
 
 ## Team shape

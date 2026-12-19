@@ -258,11 +258,6 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "See what each seat is working on.",
             ),
             (
-                "project.read_task_result",
-                "Read task result",
-                "Read the latest result of a task.",
-            ),
-            (
                 "project.read_work_outcome",
                 "Read work outcome",
                 "Read how a piece of work ended.",

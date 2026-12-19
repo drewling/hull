@@ -84,7 +84,6 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::project::host_active_work_schema(),
-        super::project::host_task_result_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
         super::mcp_servers::schema(),
