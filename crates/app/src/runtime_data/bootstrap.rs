@@ -884,10 +884,6 @@ impl RuntimeProjectData {
                 "The work request is invalid. Review it and try again.",
             ));
         }
-        // Hook commands use the login-shell environment. Hull startup remains responsive while
-        // it is captured, but a user-submitted run must not skip configured hooks or run them
-        // under a guessed environment.
-        self.shell_capture.wait_for_current_capture().await;
         let project = self.project;
         self.project_runtime_context(project).await.map_err(|_| {
             String::from("The project runtime is unavailable. Reopen the project and try again.")

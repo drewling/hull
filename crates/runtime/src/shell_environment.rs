@@ -44,12 +44,27 @@ impl ShellEnvironment {
 ///
 /// Runtime starts without guessing an environment. A later successful capture replaces the
 /// missing value so every shell-backed feature observes the same environment.
-#[derive(Clone, Default)]
-pub struct ShellEnvironmentState(Arc<RwLock<Option<ShellEnvironment>>>);
+#[derive(Clone)]
+pub struct ShellEnvironmentState(Arc<ShellEnvironmentStateInner>);
+
+struct ShellEnvironmentStateInner {
+    current: RwLock<Option<ShellEnvironment>>,
+    capture_complete: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for ShellEnvironmentState {
+    fn default() -> Self {
+        Self::from(None)
+    }
+}
 
 impl From<Option<ShellEnvironment>> for ShellEnvironmentState {
     fn from(environment: Option<ShellEnvironment>) -> Self {
-        Self(Arc::new(RwLock::new(environment)))
+        let (capture_complete, _) = tokio::sync::watch::channel(true);
+        Self(Arc::new(ShellEnvironmentStateInner {
+            current: RwLock::new(environment),
+            capture_complete,
+        }))
     }
 }
 
@@ -63,6 +78,7 @@ impl ShellEnvironmentState {
     #[must_use]
     pub fn current(&self) -> Option<ShellEnvironment> {
         self.0
+            .current
             .read()
             .ok()
             .and_then(|environment| environment.clone())
@@ -70,12 +86,30 @@ impl ShellEnvironmentState {
 
     /// Returns whether this makes a previously unavailable environment available.
     pub fn replace(&self, environment: ShellEnvironment) -> bool {
-        if let Ok(mut current) = self.0.write() {
+        if let Ok(mut current) = self.0.current.write() {
             let was_unavailable = current.is_none();
             *current = Some(environment);
             return was_unavailable;
         }
         false
+    }
+
+    /// Marks a bounded login-shell capture as in progress.
+    pub fn capture_started(&self) {
+        self.0.capture_complete.send_replace(false);
+    }
+
+    /// Marks the current login-shell capture as finished, whether it succeeded or failed.
+    pub fn capture_finished(&self) {
+        self.0.capture_complete.send_replace(true);
+    }
+
+    /// Waits for an in-progress login-shell capture without creating one.
+    pub async fn wait_for_capture(&self) {
+        let mut complete = self.0.capture_complete.subscribe();
+        if !*complete.borrow_and_update() {
+            let _ = complete.changed().await;
+        }
     }
 }
 
