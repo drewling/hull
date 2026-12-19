@@ -409,31 +409,6 @@ impl ToolRegistration {
         }))
     }
 
-    /// Registers a read-only lookup of a task's latest run result.
-    #[must_use]
-    pub fn project_read_task_result(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.read_task_result",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "task_id": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "ID of a task in the current project. Returns its latest run state and assistant text in bounded pages. If next_cursor is present, pass it unchanged in the next call to read the rest of the result."
-                    },
-                    "cursor": task_result_cursor_schema()
-                },
-                "required": ["task_id"],
-                "additionalProperties": false
-            }),
-        );
-        Self::new(std::sync::Arc::new(super::ReadTaskResultTool {
-            project,
-            schema,
-        }))
-    }
-
     /// Registers the current project's mission and slice tree.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
