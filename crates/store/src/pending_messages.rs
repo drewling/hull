@@ -1460,7 +1460,8 @@ impl Store {
 }
 
 /// Whether a host run was started from a direct user turn, rather than a wake or a teammate
-/// message. The initial turn is persisted at sequence one by generation admission.
+/// message. Wakes can persist synthetic user context, so they are excluded by durable wake
+/// admission; a direct initial turn is persisted at sequence one.
 fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
     let message: Option<String> = transaction
         .query_row(
@@ -1469,6 +1470,8 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
              JOIN transcripts transcript ON transcript.run_id=runs.id
              WHERE runs.id=?1 AND runs.project_id IS NULL
                AND transcript.sequence=1 AND transcript.attempt=1 AND NOT transcript.rewound
+               AND NOT EXISTS(SELECT 1 FROM wake_intents wake
+                              WHERE wake.delivered_run_id=runs.id)
              ORDER BY transcript.id LIMIT 1",
             [run.to_string()],
             |row| row.get(0),
@@ -1628,13 +1631,35 @@ mod tests {
             .unwrap();
 
         let wake_run = RunId::new();
+        let synthetic_wake_turn = Message::from_text(Role::User, "Continue internal work.");
         store
-            .begin_run(&NewRun {
-                id: wake_run,
-                target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".into(),
-                model: "model".into(),
+            .admit_generate(
+                &NewRun {
+                    id: wake_run,
+                    target: RunTarget::Host,
+                    seat: SeatId::HULL_LEAD,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                },
+                crate::GenerateAdmissionOptions {
+                    initial_user_turn: Some(&synthetic_wake_turn),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO wake_intents(id,target_seat,source_run_id,delivered_run_id,state,shell_task_id)
+                     VALUES(?1,?2,?3,?3,'delivered',?4)",
+                    params![
+                        hull_core::WakeId::new().to_string(),
+                        SeatId::HULL_LEAD.to_string(),
+                        wake_run.to_string(),
+                        "synthetic-host-turn",
+                    ],
+                )?;
+                Ok(())
             })
             .unwrap();
         let internal = TaskId::new();
