@@ -444,32 +444,12 @@ impl ShellTasks {
             .find(|task| task.run == run && task.call == call)
             .cloned()?;
         let state = task.state.lock().ok()?;
-        if state.output_failed {
-            return None;
-        }
-        let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
-        let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
-        state.output.read_exact_at(&mut tail, start).ok()?;
+        let (output, truncated) = output_tail(&state)?;
         drop(state);
-        // The page may begin inside a character; drop its continuation bytes.
-        let first = tail
-            .iter()
-            .position(|byte| byte & 0xC0 != 0x80)
-            .unwrap_or(tail.len());
-        let tail = &tail[first..];
-        // A bounded read can begin inside a line, including inside a credential. Show only
-        // complete lines rather than handing a partial token to the display redactor.
-        let tail = if start > 0 {
-            tail.iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(&[][..], |newline| &tail[newline + 1..])
-        } else {
-            tail
-        };
         Some(LiveShellOutput {
             elapsed: task.started.elapsed(),
-            output: String::from_utf8_lossy(tail).into_owned(),
-            truncated: start > 0,
+            output,
+            truncated,
         })
     }
 
@@ -784,24 +764,38 @@ impl ShellTasks {
     }
 }
 
-/// A bounded final page for a wake. Output has already passed through the task's streaming
-/// redactor before it reaches this file.
-fn completion_output(state: &ShellTaskState) -> (String, bool, bool) {
+/// The last page of retained output and whether earlier output was left out. Output has
+/// already passed through the task's streaming redactor before it reaches this file.
+fn output_tail(state: &ShellTaskState) -> Option<(String, bool)> {
     if state.output_failed {
-        return (String::new(), false, true);
+        return None;
     }
-    let length = usize::try_from(state.next_offset.min(MAX_READ_BYTES as u64)).unwrap_or(0);
-    let mut bytes = vec![0; length];
-    if state.output.read_exact_at(&mut bytes, 0).is_err() {
-        return (String::new(), false, true);
-    }
-    let end = utf8_boundary_before(&bytes, bytes.len());
-    bytes.truncate(end);
-    (
-        String::from_utf8_lossy(&bytes).into_owned(),
-        state.next_offset > MAX_READ_BYTES as u64,
-        false,
-    )
+    let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
+    let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
+    state.output.read_exact_at(&mut tail, start).ok()?;
+    // The page may begin inside a character; drop its continuation bytes.
+    let first = tail
+        .iter()
+        .position(|byte| byte & 0xC0 != 0x80)
+        .unwrap_or(tail.len());
+    let tail = &tail[first..];
+    // A bounded read can begin inside a line, including inside a credential. Show only
+    // complete lines rather than handing a partial token to the display redactor.
+    let tail = if start > 0 {
+        tail.iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(&[][..], |newline| &tail[newline + 1..])
+    } else {
+        tail
+    };
+    Some((String::from_utf8_lossy(tail).into_owned(), start > 0))
+}
+
+/// The final page a wake reports: the output's tail, where errors and summaries end up.
+fn completion_output(state: &ShellTaskState) -> (String, bool, bool) {
+    output_tail(state).map_or((String::new(), false, true), |(output, truncated)| {
+        (output, truncated, false)
+    })
 }
 
 impl ShellTaskOutput {

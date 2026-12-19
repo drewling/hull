@@ -568,6 +568,11 @@ async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
                 vec![],
             )
             .unwrap();
+        tasks.mark_running(&handle.id, None).unwrap();
+        handle
+            .output
+            .append("stdout", "x".repeat(MAX_READ_BYTES).as_bytes());
+        handle.output.append("stdout", b"\nexit summary\n");
         tasks.run_ended(run, false);
         tasks.finish(
             &handle.id,
@@ -581,6 +586,10 @@ async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
     }
     let claims = tasks.take_completions_for(owner, None);
     assert_eq!(claims.len(), 2);
+    // A wake reports the end of long output, where the result and any error appear.
+    assert!(claims.iter().all(|completion| {
+        completion.output_truncated && completion.output.ends_with("exit summary\n")
+    }));
     assert!(tasks.take_completions_for(owner, None).is_empty());
     tasks.finish_delivery(&claims[0].id, true);
     tasks.finish_delivery(&claims[1].id, false);
@@ -679,7 +688,7 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
 }
 
 #[test]
-fn bounded_completion_output_drops_only_an_incomplete_utf8_suffix() {
+fn bounded_read_drops_only_an_incomplete_utf8_suffix() {
     assert_eq!(
         utf8_boundary_before("ok🦀".as_bytes(), "ok🦀".len()),
         "ok🦀".len()
