@@ -287,11 +287,9 @@ impl ProjectRuntimeContexts {
         true
     }
 
-    pub async fn shutdown(&self, mode: ShutdownMode) {
+    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), crate::RuntimeError> {
         self.closed.store(true, Ordering::SeqCst);
-        if self.root_runtime.shutdown(mode).await.is_err() {
-            tracing::warn!("Could not drain the root runtime during shutdown");
-        }
+        self.root_runtime.shutdown(mode).await
     }
 }
 

@@ -558,8 +558,13 @@ fn begin_graceful_quit(cx: &mut App) {
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
         if let Some(host) = host {
-            host.shutdown(hull_runtime::ShutdownMode::CancelActive)
-                .await;
+            if host
+                .shutdown(hull_runtime::ShutdownMode::CancelActive)
+                .await
+                .is_err()
+            {
+                return;
+            }
         }
         save_drafts_and_quit(cx).await;
     })

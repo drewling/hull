@@ -50,7 +50,8 @@ pub struct RuntimeHost {
     data_reset: Option<String>,
     stop: Mutex<Option<oneshot::Sender<ShutdownMode>>>,
     driver: Option<thread::JoinHandle<()>>,
-    shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
+    shutdown_retry: tokio::sync::mpsc::UnboundedSender<ShutdownMode>,
+    shutdown_complete: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<(), String>>>,
 }
 
 #[derive(Clone)]
@@ -159,7 +160,8 @@ impl RuntimeHost {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
-        let (shutdown_complete_tx, shutdown_complete_rx) = oneshot::channel();
+        let (shutdown_retry_tx, mut shutdown_retry_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (shutdown_complete_tx, shutdown_complete_rx) = tokio::sync::mpsc::unbounded_channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -232,16 +234,25 @@ impl RuntimeHost {
                         stop_cli_server(&cli_stop, cli_server).await;
                         shell_capture.shutdown().await;
                         tracker.close_and_drain().await;
-                        project_contexts.shutdown(ShutdownMode::Drain).await;
+                        let _ = project_contexts.shutdown(ShutdownMode::Drain).await;
                     });
                     return;
                 }
                 tokio.block_on(async move {
                     let mode = stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
                     shell_capture.shutdown().await;
-                    project_contexts.shutdown(mode).await;
-                    if shutdown_complete_tx.send(()).is_err() {
-                        tracing::debug!("Runtime shutdown completion receiver was dropped");
+                    let mut mode = mode;
+                    loop {
+                        let result = project_contexts.shutdown(mode).await.map_err(|error| error.to_string());
+                        let retryable = result.is_err();
+                        if shutdown_complete_tx.send(result).is_err() {
+                            break;
+                        }
+                        if !retryable {
+                            break;
+                        }
+                        let Some(next) = shutdown_retry_rx.recv().await else { break };
+                        mode = next;
                     }
                 });
             })
@@ -255,7 +266,8 @@ impl RuntimeHost {
             data_reset,
             stop: Mutex::new(Some(stop_tx)),
             driver: Some(driver),
-            shutdown_complete: Mutex::new(Some(shutdown_complete_rx)),
+            shutdown_retry: shutdown_retry_tx,
+            shutdown_complete: tokio::sync::Mutex::new(shutdown_complete_rx),
         })
     }
 
@@ -267,34 +279,35 @@ impl RuntimeHost {
         self.data.clone()
     }
 
-    fn request_stop(&self, mode: ShutdownMode) {
-        if let Some(stop) = self
+    fn request_stop(&self, mode: ShutdownMode) -> bool {
+        let Some(stop) = self
             .stop
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
-            && stop.send(mode).is_err()
-        {
-            tracing::debug!("Runtime driver already stopped");
-        }
+        else {
+            return false;
+        };
+        let _ = stop.send(mode);
+        true
     }
 
     /// Stops admission and waits for the host driver to drain admitted work.
     ///
     /// This is intentionally separate from GPUI's app-quit hook: native app-quit hooks have a
     /// short platform timeout and cannot safely wait for a provider response.
-    pub(crate) async fn shutdown(&self, mode: ShutdownMode) {
-        self.request_stop(mode);
-        let complete = self
-            .shutdown_complete
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(complete) = complete
-            && complete.await.is_err()
-        {
-            tracing::warn!("Runtime driver stopped before completing shutdown");
+    pub(crate) async fn shutdown(&self, mode: ShutdownMode) -> Result<(), String> {
+        if !self.request_stop(mode) {
+            self.shutdown_retry
+                .send(mode)
+                .map_err(|_| "Runtime driver stopped before retrying shutdown.".to_owned())?;
         }
+        self.shutdown_complete
+            .lock()
+            .await
+            .recv()
+            .await
+            .ok_or_else(|| "Runtime driver stopped before completing shutdown.".to_owned())?
     }
 
     #[cfg(test)]

@@ -255,7 +255,10 @@ async fn install_and_restart(
         return Err(error.to_string());
     }
     let install = async {
-        runtime_host.shutdown(ShutdownMode::Drain).await;
+        runtime_host
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .map_err(|error| error.to_string())?;
         cx.background_spawn(async move { update::install_update(staged) })
             .await
             .map_err(|error| error.to_string())
