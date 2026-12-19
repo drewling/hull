@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.29 (2026-12-19) — Clear Returns
+
+### Improved
+
+- Open files attached to Delivered results in the same viewer used throughout Hull, including images and PDFs.
+- Agents can create routines for their own work or delegate them, and requested routine results appear in Delivered.
+- Finished missions can be removed, and removing a pod keeps its seats in the team.
+
+### Fixed
+
+- Messages sent to a busy seat stay with the right task, and requested results remain visible when work is delegated.
+- Quitting Hull interrupts active work with a clear confirmation. Updates wait for active work to finish.
+- Hull restores the selected project without opening unrelated projects, and can start even when the login shell is unavailable.
+- Pending messages recover independently across projects, and stopped wake-ups no longer appear as pending work.
+
 ## v0.1.1-beta.28 (2026-12-19) — Clearer Work
 
 ### New
