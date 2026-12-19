@@ -72,7 +72,10 @@ fn load_completed_work_page(
                    FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
              JOIN tasks label ON label.rowid=t.rowid
              WHERE (t.accepted_at IS NOT NULL OR (
-                   t.delivery_requested=1 AND NOT t.reply
+                   (t.delivery_requested=1 OR EXISTS(
+                       SELECT 1 FROM tasks request
+                        WHERE request.id=t.origin_task AND request.delivery_requested=1
+                   )) AND NOT t.reply
                ))
              ), visible AS (
              SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
