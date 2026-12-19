@@ -398,9 +398,6 @@ impl super::RuntimeHostData {
             .prepare_tool_activity(run)
             .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
             .ok();
-        if let Some(activity) = &tool_activity {
-            activity.expect_skill_install_presenter();
-        }
         let (queued_tx, queued) = oneshot::channel();
         let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
         let (completion_tx, completion) = oneshot::channel();

@@ -27,6 +27,12 @@ pub(super) struct RuntimeInner {
     pub(super) route_registry: RwLock<RouteRegistry>,
     pub(super) provider_config_writes: Mutex<()>,
     pub(super) skill_config_lock: Arc<Mutex<()>>,
+    pub(super) discovered_github_skills: RwLock<
+        HashMap<
+            crate::skills::discovery::GitHubSkillCandidateIdentity,
+            crate::skills::discovery::GitHubSkillCandidate,
+        >,
+    >,
     pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     /// The latest usage reading per seat and the run it came from.
     pub(super) context_usage: Mutex<HashMap<SeatId, (RunId, crate::ContextUsageState)>>,
@@ -458,6 +464,7 @@ impl Runtime {
                 }),
                 provider_config_writes: Mutex::new(()),
                 skill_config_lock: Arc::new(Mutex::new(())),
+                discovered_github_skills: RwLock::new(HashMap::new()),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 context_usage: Mutex::new(HashMap::new()),
                 code_outputs: Mutex::default(),

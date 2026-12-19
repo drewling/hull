@@ -4,8 +4,8 @@ use crate::{
     skills::{
         SkillSourceId,
         discovery::{
-            GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallOutcome,
-            GitHubSkillInstallPreviewOutcome,
+            GitHubSkillCandidate, GitHubSkillCandidateIdentity, GitHubSkillDestination,
+            GitHubSkillInstallOutcome, GitHubSkillInstallPreviewOutcome,
         },
     },
 };
@@ -17,7 +17,7 @@ const TOOL_NAME: &str = "github_skill_install";
 
 #[derive(Deserialize)]
 struct InstallArguments {
-    candidate: GitHubSkillCandidate,
+    candidate: GitHubSkillCandidateIdentity,
     destination_scope: String,
     source_id: String,
 }
@@ -27,7 +27,7 @@ pub(crate) fn schema() -> hull_core::ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. Shows the pinned destination before installing. It never executes downloaded content.",
+            "description": "Request installation of a previously discovered pinned candidate from a public GitHub repository the user added. Supply its repository, commit and skill path plus an existing User or current Project skill source. Hull resolves the rest of the verified candidate. Shows the pinned destination before installing. It never executes downloaded content.",
             "properties": {
                 "candidate": {
                     "type": "object",
@@ -42,16 +42,9 @@ pub(crate) fn schema() -> hull_core::ToolSchema {
                             "additionalProperties": false
                         },
                         "commit_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "directory_tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
                         "skill_path": {"type": "string", "minLength": 1, "maxLength": 1024},
-                        "skill_blob_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "name": {"type": "string", "minLength": 1, "maxLength": 64},
-                        "description": {"type": "string", "maxLength": 1048576},
-                        "file_count": {"type": "integer"},
-                        "total_bytes": {"type": "integer"}
                     },
-                    "required": ["repository", "commit_sha", "tree_sha", "directory_tree_sha", "skill_path", "skill_blob_sha", "name", "description", "file_count", "total_bytes"],
+                    "required": ["repository", "commit_sha", "skill_path"],
                     "additionalProperties": false
                 },
                 "destination_scope": {
@@ -80,9 +73,15 @@ pub(crate) async fn dispatch(
     if let Err(outcome) = require_enabled(runtime).await {
         return outcome;
     }
-    let (candidate, destination) = match install_arguments(context, call) {
+    let (identity, destination) = match install_arguments(context, call) {
         Ok(arguments) => arguments,
         Err(outcome) => return outcome,
+    };
+    let Some(candidate) = runtime.discovered_github_skill_candidate(&identity) else {
+        return tool_error(
+            "github_skill_install_rejected",
+            "The pinned candidate is no longer available; scan the repository again. No files were written.",
+        );
     };
     match preview(runtime, candidate, destination).await {
         Ok(preview) => {
@@ -95,20 +94,16 @@ pub(crate) async fn dispatch(
                 );
             };
             let notice = format!("Installing skill to {path}");
-            if !runtime
-                .inner
-                .tool_activity
-                .present_skill_install(context.run, path.to_owned(), &cancellation)
-                .await
-            {
-                return if cancellation.is_cancelled() {
-                    ToolOutcome::Cancelled
-                } else {
-                    tool_error(
-                        "github_skill_install_unavailable",
-                        "The destination could not be shown; no files were written.",
-                    )
-                };
+            let Some(_activity) = runtime.inner.tool_activity.begin(
+                context.run,
+                attempt,
+                call.id(),
+                Some(notice.clone()),
+            ) else {
+                return tool_error(
+                    "github_skill_install_unavailable",
+                    "The destination could not be shown; no files were written.",
+                );
             };
             let message = Message::from_text(Role::HookNote, notice.clone());
             if runtime
@@ -121,11 +116,6 @@ pub(crate) async fn dispatch(
                     "The destination could not be recorded; no files were written.",
                 );
             }
-            let _activity =
-                runtime
-                    .inner
-                    .tool_activity
-                    .begin(context.run, attempt, call.id(), Some(notice));
             if cancellation.is_cancelled() {
                 return ToolOutcome::Cancelled;
             }
@@ -158,7 +148,7 @@ async fn require_enabled(runtime: &Runtime) -> Result<(), ToolOutcome> {
 fn install_arguments(
     context: &RunContext,
     call: &ToolCall,
-) -> Result<(GitHubSkillCandidate, GitHubSkillDestination), ToolOutcome> {
+) -> Result<(GitHubSkillCandidateIdentity, GitHubSkillDestination), ToolOutcome> {
     let Ok(arguments) = serde_json::from_value::<InstallArguments>(call.arguments().clone()) else {
         return Err(tool_error(
             "invalid_tool_arguments",

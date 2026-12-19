@@ -929,9 +929,6 @@ impl RuntimeProjectData {
             .prepare_tool_activity(run)
             .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
             .ok();
-        if let Some(activity) = &tool_activity {
-            activity.expect_skill_install_presenter();
-        }
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
         self.executor.spawn(async move {
