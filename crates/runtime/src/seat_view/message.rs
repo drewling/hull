@@ -372,7 +372,7 @@ impl Runtime {
     }
 
     /// Resolves once something a busy seat would read at its next model call is waiting.
-    pub(crate) async fn message_waiting(&self, (project, owner): crate::SeatKey) {
+    pub(crate) async fn message_waiting(&self, run: RunId, (project, owner): crate::SeatKey) {
         let mut changes = self.inner.changes.subscribe();
         loop {
             let steered = self.inner.queued_seat_messages.lock().is_ok_and(|queues| {
@@ -384,7 +384,7 @@ impl Runtime {
                 return;
             }
             match self
-                .store_call(move |store| store.has_waiting_messages(project, owner))
+                .store_call(move |store| store.has_waiting_messages(run))
                 .await
             {
                 Ok(true) => return,

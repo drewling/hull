@@ -59,7 +59,7 @@ impl Store {
             }
             let initial_already_visible = if let Some(pending) = pending_message.filter(|_| initial_notice) {
                 transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2 AND NOT r.rewound AND (?3<0 OR t.id>=?3) AND (?3>=0 OR r.rowid>=-?3))",
+                    "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2 AND NOT r.rewound AND NOT t.rewound AND (?3<0 OR t.id>=?3) AND (?3>=0 OR r.rowid>=-?3))",
                     params![pending.id.to_string(), run.seat.to_string(), crate::chat_reset::shown_from(&transaction, run.seat)?], |row| row.get::<_, bool>(0),
                 )?
             } else {
@@ -114,7 +114,7 @@ impl Store {
             for (id, json) in notices {
                 let message: Message = serde_json::from_str(&json)?;
                 let visible: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2 AND NOT r.rewound AND (?3<0 OR t.id>=?3) AND (?3>=0 OR r.rowid>=-?3))",
+                    "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2 AND NOT r.rewound AND NOT t.rewound AND (?3<0 OR t.id>=?3) AND (?3>=0 OR r.rowid>=-?3))",
                     params![id, run.seat.to_string(), crate::chat_reset::shown_from(&transaction, run.seat)?], |row| row.get(0),
                 )?;
                 if !visible {

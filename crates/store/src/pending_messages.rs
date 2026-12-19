@@ -352,6 +352,34 @@ pub(crate) fn restore_legacy_progress(
     Ok(())
 }
 
+fn waiting_requester(
+    connection: &rusqlite::Connection,
+    context: &crate::RunContext,
+) -> Result<Option<SeatId>, StoreError> {
+    let Some(task) = context.task() else {
+        return Ok(None);
+    };
+    let requester: Option<String> = connection.query_row(
+        "SELECT requester_seat FROM tasks WHERE id=?1",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    requester.as_deref().map(parse_id).transpose()
+}
+
+fn joins_running_turn(
+    row: &PendingMessage,
+    context: &crate::RunContext,
+    requester: Option<SeatId>,
+) -> bool {
+    row.user_message.is_some()
+        || row.work.is_none()
+        || row
+            .work
+            .is_some_and(|(_, task)| Some(task) == context.task())
+        || requester == Some(row.from_seat)
+}
+
 impl Store {
     /// Frames one saved seat message for its recipient without starting a run.
     ///
@@ -559,13 +587,24 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error when the waiting messages cannot be read.
-    pub fn has_waiting_messages(
-        &self,
-        project: Option<ProjectId>,
-        seat: SeatId,
-    ) -> Result<bool, StoreError> {
+    pub fn has_waiting_messages(&self, run: RunId) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
-            Ok(!Self::read_pending(connection, project, Some(seat), None, false)?.is_empty())
+            let record = crate::runs::load_run(connection, run)?;
+            if record.state != RunState::Running {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            let context = record.context;
+            let pending = Self::read_pending(
+                connection,
+                context.project(),
+                Some(context.owner),
+                None,
+                false,
+            )?;
+            let requester = waiting_requester(connection, &context)?;
+            Ok(pending
+                .iter()
+                .any(|row| joins_running_turn(row, &context, requester)))
         })
     }
 
@@ -587,20 +626,7 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let requester = context
-                .task()
-                .map(|task| {
-                    let requester: Option<String> = transaction
-                        .query_row(
-                            "SELECT requester_seat FROM tasks WHERE id=?1",
-                            [task.to_string()],
-                            |row| row.get(0),
-                        )
-                        ?;
-                    requester.as_deref().map(parse_id).transpose()
-                })
-                .transpose()?
-                .flatten();
+            let requester = waiting_requester(&transaction, &context)?;
             let pending = Self::read_pending(
                 &transaction,
                 context.project(),
@@ -610,10 +636,7 @@ impl Store {
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
-                let joins_current_work = row.work.is_none()
-                    || row.work.is_some_and(|(_, task)| Some(task) == context.task())
-                    || requester == Some(row.from_seat);
-                if row.user_message.is_none() && !joins_current_work {
+                if !joins_running_turn(&row, &context, requester) {
                     continue;
                 }
                 if let Some(message) = &row.user_message {
@@ -1817,6 +1840,235 @@ mod tests {
         assert!(!unanswered.contains(&(first, project, from_hull, lead)));
         // The turn that passed the work on must not answer once a later one has the result.
         assert!(outcome(first, from_teammate).handed_off);
+    }
+
+    #[test]
+    fn notice_rewound_within_a_run_is_delivered_on_next_admission() {
+        let (_directory, store) = open_store();
+        let seat = SeatId::HULL_LEAD;
+        let first = RunId::new();
+        let run = |id| NewRun {
+            id,
+            target: RunTarget::Host,
+            seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        };
+        store.begin_run(&run(first)).unwrap();
+        let anchor = Message::from_text(Role::Assistant, "Earlier answer");
+        store
+            .append_transcript(first, crate::AttemptId::FIRST, &anchor)
+            .unwrap();
+        store
+            .finish_run(first, RunState::Completed, seat, None)
+            .unwrap();
+        let notice = PendingMessage {
+            id: MessageId::new(),
+            seat,
+            work: None,
+            from_seat: seat,
+            text: "Remember this".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        assert_eq!(
+            store.insert_notice(&notice, None, None, &[]).unwrap(),
+            Some(first)
+        );
+        store.rewind_chat(None, seat, anchor.id()).unwrap();
+        let next = RunId::new();
+        let initial = Message::from_text(Role::User, "Continue");
+        let (_, notices) = store
+            .admit_generate_with_notices(
+                &run(next),
+                crate::GenerateAdmissionOptions {
+                    initial_user_turn: Some(&initial),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            notices.iter().map(Message::id).collect::<Vec<_>>(),
+            [notice.id]
+        );
+        assert_eq!(
+            store
+                .transcripts_for_run(next)
+                .unwrap()
+                .iter()
+                .filter(|entry| entry.message.id() == notice.id)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn rewound_urgent_notice_is_inserted_when_its_continuation_is_admitted() {
+        let (_directory, store) = open_store();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        store.create_seat(project, seat, "Worker", "role").unwrap();
+        store
+            .create_task_with_input(crate::CreateTaskWithInput {
+                project,
+                task,
+                title: "Work".into(),
+                owner: seat,
+                input: vec![Message::from_text(Role::User, "start")],
+            })
+            .unwrap();
+        let run = |id| NewRun {
+            id,
+            target: RunTarget::Project { project, task },
+            seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        };
+        let first = RunId::new();
+        store.begin_run(&run(first)).unwrap();
+        let anchor = Message::from_text(Role::Assistant, "Earlier answer");
+        store
+            .append_transcript(first, crate::AttemptId::FIRST, &anchor)
+            .unwrap();
+        let notice = PendingMessage {
+            id: MessageId::new(),
+            seat,
+            work: None,
+            from_seat: SeatId::HULL_LEAD,
+            text: "Stop now".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        store
+            .insert_interrupt_notice(&notice, project, None, first)
+            .unwrap();
+        store
+            .finish_run(first, RunState::Cancelled, seat, None)
+            .unwrap();
+        store.rewind_chat(Some(project), seat, anchor.id()).unwrap();
+        let pending = store
+            .pending_messages(Some(project))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let initial = pending.user_message.as_ref().unwrap();
+        let next = RunId::new();
+        store
+            .admit_generate_with_notices(
+                &run(next),
+                crate::GenerateAdmissionOptions {
+                    initial_user_turn: Some(initial),
+                    pending_message: Some(&pending),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .transcripts_for_run(next)
+                .unwrap()
+                .iter()
+                .filter(|entry| entry.message.id() == notice.id)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn waiting_messages_match_what_the_active_run_can_claim() {
+        let (_directory, store) = open_store();
+        let project = ProjectId::new();
+        let [owner, requester, other] = [SeatId::new(), SeatId::new(), SeatId::new()];
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        for seat in [owner, requester, other] {
+            store
+                .create_seat(project, seat, &seat.to_string(), "role")
+                .unwrap();
+        }
+        let make_task = || {
+            let task = TaskId::new();
+            store
+                .create_task_with_input(crate::CreateTaskWithInput {
+                    project,
+                    task,
+                    title: "Work".into(),
+                    owner,
+                    input: vec![Message::from_text(Role::User, "work")],
+                })
+                .unwrap();
+            task
+        };
+        let task = make_task();
+        store
+            .with_connection(|db| {
+                db.execute(
+                    "UPDATE tasks SET requester_seat=?2 WHERE id=?1",
+                    params![task.to_string(), requester.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project { project, task },
+                seat: owner,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        let pending = |from_seat, work| PendingMessage {
+            id: MessageId::new(),
+            seat: owner,
+            work,
+            from_seat,
+            text: "message".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let unrelated = pending(other, Some((project, make_task())));
+        store.insert_pending_message(&unrelated, None).unwrap();
+        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(
+            store
+                .claim_waiting_messages(run, crate::AttemptId::FIRST)
+                .unwrap()
+                .is_empty()
+        );
+        let notice = pending(other, None);
+        store
+            .insert_notice(&notice, Some(project), None, &[])
+            .unwrap();
+        assert!(store.has_waiting_messages(run).unwrap());
+        assert_eq!(
+            store
+                .claim_waiting_messages(run, crate::AttemptId::FIRST)
+                .unwrap()[0]
+                .id(),
+            notice.id
+        );
+        assert!(!store.has_waiting_messages(run).unwrap());
+        let same_requester = pending(requester, Some((project, make_task())));
+        store.insert_pending_message(&same_requester, None).unwrap();
+        assert!(store.has_waiting_messages(run).unwrap());
+        assert_eq!(
+            store
+                .claim_waiting_messages(run, crate::AttemptId::FIRST)
+                .unwrap()[0]
+                .id(),
+            same_requester.id
+        );
+        assert!(!store.has_waiting_messages(run).unwrap());
     }
 
     #[test]

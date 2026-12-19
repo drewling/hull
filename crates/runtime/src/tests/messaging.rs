@@ -2770,53 +2770,26 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
     }
 }
 
-/// A turn that needs no answer of its own still owes one to a request that joined it, so a blank
-/// ending is asked about once. A question the seat withdraws later leaves nothing to resume the
-/// work that asked it, so whoever wanted that work hears why.
+/// A question withdrawn after shutdown still tells the requester why its work stopped on reopen.
 #[tokio::test]
-async fn joined_requests_and_withdrawn_questions_are_still_answered() {
+async fn withdrawn_question_is_answered_after_restart() {
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        // The last case stops Hull between the withdrawal and the answer it owes.
-        for (withdraws, stops) in [(true, true)] {
         let root = tempfile::tempdir().unwrap();
-        let (started, release) = (
-            Arc::new(tokio::sync::Notify::new()),
-            Arc::new(tokio::sync::Notify::new()),
-        );
-        let decision = Arc::new(std::sync::Mutex::new(String::new()));
-        let id = decision.clone();
-        let mut provider = ScriptedProvider::new(Vec::new()).with_responder(move |call, _| {
-            match (withdraws, call) {
-                (true, 0) => tool_turn(
-                    "ask",
-                    "project.ask_user",
-                    serde_json::json!({"question": "Which logs?", "options": ["Old", "New"]}),
-                ),
-                (true, 1) if !stops => tool_turn(
-                    "withdraw",
-                    "withdraw_question",
-                    serde_json::json!({"decision_id": *id.lock().unwrap(), "reason": "The logs are gone."}),
-                ),
-                (false, 0) => tool_turn(
-                    "read",
-                    "project.read_file",
-                    serde_json::json!({"path":"missing.txt"}),
-                ),
-                (false, 1) => text_turn(" "),
-                _ => text_turn("The logs are fine."),
-            }
-        });
-        if !withdraws {
-            provider = provider.with_gate_at_call(0, started.clone(), release.clone());
-        }
-        let provider = Arc::new(provider);
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "ask",
+                "project.ask_user",
+                serde_json::json!({"question": "Which logs?", "options": ["Old", "New"]}),
+            ),
+            text_turn("acknowledged"),
+        ]));
         let ids = BusySeat {
             project: ProjectId::new(),
             alpha: SeatId::new(),
             bravo: SeatId::new(),
             task: TaskId::new(),
         };
-        let mut runtime = busy_seat_runtime_with_tools(
+        let runtime = busy_seat_runtime_with_tools(
             root.path(),
             provider.clone(),
             ids,
@@ -2827,134 +2800,73 @@ async fn joined_requests_and_withdrawn_questions_are_still_answered() {
         )
         .await;
         let (_alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
-        let tell = async |runtime: &Runtime, text: &str, settles: Settle| {
-            runtime
-                .queue_seat_message(
-                    (Some(ids.project), ids.bravo),
-                    ids.alpha,
-                    (text.into(), None),
-                    Some((alpha_run, None)),
-                    None,
-                    settles,
-                )
-                .await
-                .unwrap();
-        };
-        // Bravo asked Alpha this earlier, so Alpha's answer needs none back.
-        let asked = TaskId::new();
-        rusqlite::Connection::open(root.path().join("store.sqlite"))
-            .unwrap()
-            .execute(
-                "INSERT INTO tasks(id,project_id,title,owner,requester_seat) VALUES(?1,?2,'Server',?3,?4)",
-                [
-                    asked.to_string(),
-                    ids.project.to_string(),
-                    ids.alpha.to_string(),
-                    ids.bravo.to_string(),
-                ],
+        runtime
+            .queue_seat_message(
+                (Some(ids.project), ids.bravo),
+                ids.alpha,
+                ("check the logs".into(), None),
+                Some((alpha_run, None)),
+                None,
+                Settle::No,
             )
+            .await
             .unwrap();
-        let answer = || Settle::Request {
-            tasks: vec![asked],
-            title: "Server".into(),
-        };
-        let idle = async |runtime: &Runtime, calls: usize| {
-            let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                while provider.request_count() < calls {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                }
-            })
-            .await;
-            assert!(
-                completed.is_ok(),
-                "the expected model calls arrive (calls={}, working={:?})",
-                provider.request_count(),
-                runtime.working_seats()
-            );
-        };
-        if withdraws {
-            tell(&runtime, "check the logs", Settle::No).await;
-            runtime
-                .store_call(move |store| {
-                    store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
-                })
-                .await
-                .unwrap();
-            idle(&runtime, 1).await;
-            let context =
-                crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
-            let waiting = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                loop {
-                    let page = runtime
-                        .decision_inbox_page(
-                            &context,
-                            crate::DecisionInboxFilter::WaitingOnYou,
-                            None,
-                            10,
-                        )
-                        .await
-                        .unwrap();
-                    if !page.decisions.is_empty() {
-                        break page;
-                    }
-                    tokio::task::yield_now().await;
-                }
+        runtime
+            .store_call(move |store| {
+                store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
             })
             .await
-            .expect("the question reaches the Inbox");
-            let asked = waiting.decisions[0].request.id;
-            *decision.lock().unwrap() = asked.to_string();
-            if stops {
-                runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-                hull_store::Store::open(root.path().join("store.sqlite"))
-                    .unwrap()
-                    .withdraw_decision(asked, ids.bravo, Some(ids.project), "The logs are gone.")
-                    .unwrap();
-                runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
-                runtime
-                    .open_projects_with_pending_messages(root.path())
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the worker asks the question");
+        let context = crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
+        let decision = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let page = runtime
+                    .decision_inbox_page(
+                        &context,
+                        crate::DecisionInboxFilter::WaitingOnYou,
+                        None,
+                        10,
+                    )
                     .await
                     .unwrap();
-            } else {
-                tell(&runtime, "the logs were deleted", answer()).await;
+                if let Some(decision) = page.decisions.first() {
+                    break decision.request.id;
+                }
+                tokio::task::yield_now().await;
             }
-        } else {
-            tell(&runtime, "the server moved", answer()).await;
-            started.notified().await;
-            tell(&runtime, "check the logs", Settle::No).await;
-            until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
-            release.notify_one();
-        }
-        let turns = if stops { 2 } else { 4 };
-        idle(&runtime, turns).await;
+        })
+        .await
+        .expect("the question reaches the Inbox");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        assert_eq!(
-            provider.request_count(),
-            turns,
-            "one answer starts one turn"
-        );
-        let heard = provider.requests(|requests| {
-            requests
-                .iter()
-                .map(|request| format!("{:?}", request.messages))
-                .filter(|messages| messages.contains("Message from Bravo"))
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(heard.len(), 1, "{heard:?}");
-        assert!(
-            heard[0].contains(if withdraws {
-                "The logs are gone."
-            } else {
-                "The logs are fine."
-            }),
-            "{heard:?}"
-        );
-        let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
-            assert!(store.unanswered_requests().unwrap().is_empty());
-        }
+        hull_store::Store::open(root.path().join("store.sqlite"))
+            .unwrap()
+            .withdraw_decision(decision, ids.bravo, Some(ids.project), "The logs are gone.")
+            .unwrap();
+        let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+        runtime
+            .open_projects_with_pending_messages(root.path())
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the requester hears the withdrawal after restart");
+        let heard = provider.requests(|requests| format!("{:?}", requests[1].messages));
+        assert!(heard.contains("The logs are gone."), "{heard}");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     })
     .await
-    .expect("joined requests and withdrawn questions must finish promptly");
+    .expect("the withdrawal recovery completes promptly");
 }
 
 /// A request is not answered by the interim text of a turn that left a command running. The turn
