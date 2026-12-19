@@ -227,9 +227,11 @@ pub(crate) async fn checked_response(
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
             ProviderError::InvalidRequest
         }
-        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
-            ProviderError::Transient
-        }
+        StatusCode::SERVICE_UNAVAILABLE => retry_after
+            .map_or(ProviderError::Transient, |retry_after| {
+                ProviderError::ServiceUnavailable { retry_after }
+            }),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT => ProviderError::Transient,
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
     };

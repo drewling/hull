@@ -25,6 +25,7 @@ pub(super) struct AnthropicStreamState {
     tool_names: WireToolNames,
     stop_reason: Option<&'static str>,
     stop_seen: bool,
+    activity_seen: bool,
     http_status: u16,
     max_output_tokens: u32,
     /// The request credential, so an error event that echoes it is dropped.
@@ -58,6 +59,7 @@ impl AnthropicStreamState {
             max_output_tokens,
             stop_reason: None,
             stop_seen: false,
+            activity_seen: false,
             http_status,
             secret,
             usage: TokenUsage::default(),
@@ -78,6 +80,14 @@ impl AnthropicStreamState {
                 return Some((Err(ProviderError::Cancelled), self));
             }
             if let Some(event) = self.pending.pop_front() {
+                if matches!(
+                    &event,
+                    Ok(ProviderEvent::TextDelta(_)
+                        | ProviderEvent::ReasoningSummaryDelta(_)
+                        | ProviderEvent::ToolCallStarted { .. })
+                ) {
+                    self.activity_seen = true;
+                }
                 return Some((event, self));
             }
             if self.done {
@@ -94,7 +104,13 @@ impl AnthropicStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.stop_seen || !self.tools.is_empty() {
-                        self.pending.push_back(Err(ProviderError::Protocol));
+                        self.pending.push_back(Err(if self.tools.is_empty() {
+                            ProviderError::StreamEnded {
+                                after_activity: self.activity_seen,
+                            }
+                        } else {
+                            ProviderError::UnfinishedToolCall
+                        }));
                     }
                 }
                 Err(error) => {

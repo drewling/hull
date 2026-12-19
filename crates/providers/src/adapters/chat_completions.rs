@@ -215,6 +215,7 @@ impl Provider for ChatCompletionsAdapter {
                 usage: TokenUsage::default(),
                 max_output_tokens: request.max_output_tokens(),
                 finish_reason: None,
+                activity_seen: false,
                 done: false,
             };
             Ok(
@@ -388,6 +389,7 @@ struct StreamState {
     usage: TokenUsage,
     max_output_tokens: Option<u32>,
     finish_reason: Option<String>,
+    activity_seen: bool,
     done: bool,
 }
 
@@ -395,6 +397,14 @@ impl StreamState {
     async fn next_event(mut self) -> Option<(Result<ProviderEvent, ProviderError>, Self)> {
         loop {
             if let Some(event) = self.pending.pop_front() {
+                if matches!(
+                    &event,
+                    Ok(ProviderEvent::TextDelta(_)
+                        | ProviderEvent::ReasoningSummaryDelta(_)
+                        | ProviderEvent::ToolCallStarted { .. })
+                ) {
+                    self.activity_seen = true;
+                }
                 return Some((event, self));
             }
             if self.done {
@@ -406,6 +416,13 @@ impl StreamState {
             }
             let outcome = match self.events.next_data().await {
                 // Some servers close the stream without the `[DONE]` sentinel.
+                Ok(None) if self.finish_reason.is_none() => Err(if self.tools.is_empty() {
+                    ProviderError::StreamEnded {
+                        after_activity: self.activity_seen,
+                    }
+                } else {
+                    ProviderError::UnfinishedToolCall
+                }),
                 Ok(None) => self.finish(),
                 Ok(Some(data)) if data.trim() == "[DONE]" => self.finish(),
                 Ok(Some(data)) => self.consume(&data),

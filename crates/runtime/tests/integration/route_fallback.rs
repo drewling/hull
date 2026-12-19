@@ -138,13 +138,7 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
 
 #[tokio::test(start_paused = true)]
 async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
-    // Retries that fit the recovery budget come first; a Retry-After beyond it switches at once.
-    let long_wait = ProviderError::RateLimited {
-        retry_after: Some(Duration::from_secs(300)),
-    };
-    for (failures, primary_requests) in
-        [(vec![ProviderError::Transient; 5], 5), (vec![long_wait], 1)]
-    {
+    for (failures, primary_requests) in [(vec![ProviderError::Transient; 5], 5)] {
         let root = tempfile::tempdir().unwrap();
         let (runtime, primary, fallback) = runtime(
             root.path(),
@@ -425,4 +419,72 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
         })
     }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn server_waits_are_cancellable_and_long_waits_stop_without_fallback() {
+    for (error, seconds) in [
+        (
+            ProviderError::RateLimited {
+                retry_after: Some(Duration::from_secs(60)),
+            },
+            60,
+        ),
+        (
+            ProviderError::ServiceUnavailable {
+                retry_after: Duration::from_secs(60),
+            },
+            60,
+        ),
+        (
+            ProviderError::RateLimited {
+                retry_after: Some(Duration::from_secs(300)),
+            },
+            300,
+        ),
+        (
+            ProviderError::ServiceUnavailable {
+                retry_after: Duration::from_secs(300),
+            },
+            300,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            0,
+            vec![vec![Err(error)]],
+            vec![text_turn("should not run")],
+        )
+        .await;
+        let run = RunId::new();
+        let mut activity = runtime.prepare_tool_activity(run).unwrap();
+        let delivery = runtime
+            .send_to_seat_with_cancellation(
+                message(run, runtime.hull_seat_id()),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        if seconds == 60 {
+            let retry = activity
+                .receiver_mut()
+                .wait_for(|snapshot| snapshot.description.is_some())
+                .await
+                .unwrap()
+                .clone();
+            assert_eq!(retry.description.as_deref(), Some("Retry 1 after 60s"));
+            runtime.cancel(run).await.unwrap();
+            assert!(delivery.wait_for_completion().await.is_err());
+        } else {
+            assert!(delivery.wait_for_completion().await.is_err());
+            let transcript = runtime
+                .transcript_page(None, run, None, 100, 65536)
+                .await
+                .unwrap();
+            assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("300"))));
+        }
+        assert_eq!((primary.request_count(), fallback.request_count()), (1, 0));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }

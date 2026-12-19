@@ -52,6 +52,14 @@ impl RouteRecovery {
                     delay,
                 };
             }
+            if matches!(
+                error.response_cause(),
+                ProviderError::RateLimited {
+                    retry_after: Some(_)
+                } | ProviderError::ServiceUnavailable { .. }
+            ) {
+                return Recovery::Fail;
+            }
         }
         let out_of_tokens = matches!(error, ProviderError::MaxTokens { .. });
         if !(out_of_tokens
@@ -98,6 +106,7 @@ fn connection_retry_delay(error: &ProviderError, retry: u8) -> Option<Duration> 
     }
     let delay = Duration::from_secs(5_u64 << retry);
     match error.response_cause() {
+        ProviderError::ServiceUnavailable { retry_after } => Some((*retry_after).max(delay)),
         error if error.failure_kind() == FailureKind::Transient => Some(delay),
         ProviderError::RateLimited { retry_after } => Some(retry_after.unwrap_or(delay).max(delay)),
         _ => None,
@@ -174,6 +183,13 @@ mod tests {
         };
         assert_eq!(
             connection_retry_delay(&error, 0),
+            Some(Duration::from_secs(60))
+        );
+        let unavailable = ProviderError::ServiceUnavailable {
+            retry_after: Duration::from_secs(60),
+        };
+        assert_eq!(
+            connection_retry_delay(&unavailable, 0),
             Some(Duration::from_secs(60))
         );
     }
