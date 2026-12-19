@@ -331,6 +331,30 @@ fn schema_shape(connection: &Connection) -> Vec<String> {
 }
 
 #[test]
+fn migration_rolls_back_foreign_key_violations() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(parent_id INTEGER REFERENCES parent(id));").unwrap();
+    let error = migrate(
+        &mut connection,
+        &["INSERT INTO child VALUES (1)"],
+        BASELINE_SCHEMA_VERSION,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        StoreError::Persistence(PersistenceError::MigrationForeignKeyViolation)
+    ));
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    let enabled: bool = connection
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    assert!(enabled);
+}
+
+#[test]
 fn current_version_is_the_baseline_plus_one_per_migration() {
     assert_eq!(
         CURRENT_SCHEMA_VERSION,

@@ -24,6 +24,7 @@ pub enum PersistenceError {
     Serialization(serde_json::Error),
     Poisoned,
     MalformedRecord,
+    MigrationForeignKeyViolation,
 }
 
 impl std::fmt::Display for PersistenceError {
@@ -39,6 +40,9 @@ impl std::fmt::Display for PersistenceError {
             Self::MalformedRecord => {
                 "Hull could not read some saved project data. Check that the data folder is available, then try again."
             }
+            Self::MigrationForeignKeyViolation => {
+                "Hull could not upgrade its local data because it contains invalid references."
+            }
         })
     }
 }
@@ -49,7 +53,7 @@ impl std::error::Error for PersistenceError {
             Self::Sqlite(source) => Some(source),
             Self::Io(source) => Some(source),
             Self::Serialization(source) => Some(source),
-            Self::Poisoned | Self::MalformedRecord => None,
+            Self::Poisoned | Self::MalformedRecord | Self::MigrationForeignKeyViolation => None,
         }
     }
 }
@@ -521,10 +525,6 @@ CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);",
 ];
 
-/// The task-table rebuild must run with foreign-key enforcement disabled before its transaction
-/// starts: SQLite retains a deferred violation for a dropped referenced table even after rename.
-const TASK_REBUILD_MIGRATION_INDEX: usize = 12;
-
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == CURRENT_SCHEMA_VERSION {
@@ -548,32 +548,27 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), Sto
 fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<(), StoreError> {
     let first = usize::try_from(version - BASELINE_SCHEMA_VERSION).unwrap_or(steps.len());
     for (index, sql) in steps.iter().enumerate().skip(first) {
-        let rebuilds_task_table = index == TASK_REBUILD_MIGRATION_INDEX;
-        if rebuilds_task_table {
-            connection.pragma_update(None, "foreign_keys", false)?;
-        }
+        connection.pragma_update(None, "foreign_keys", false)?;
         let result = (|| -> Result<(), StoreError> {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
             transaction.execute_batch(sql)?;
-            if rebuilds_task_table {
-                let has_violation: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if has_violation {
-                    return Err(StoreError::Persistence(PersistenceError::MalformedRecord));
-                }
+            let has_violation: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                [],
+                |row| row.get(0),
+            )?;
+            if has_violation {
+                return Err(StoreError::Persistence(
+                    PersistenceError::MigrationForeignKeyViolation,
+                ));
             }
             let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
             transaction.pragma_update(None, "user_version", next)?;
             transaction.commit()?;
             Ok(())
         })();
-        if rebuilds_task_table {
-            connection.pragma_update(None, "foreign_keys", true)?;
-        }
+        connection.pragma_update(None, "foreign_keys", true)?;
         result?;
     }
     Ok(())
