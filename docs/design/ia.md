@@ -17,6 +17,8 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 
 ## Shared patterns
 
+- **Context usage** (composer): show the latest known usage and window in a solid popup on hover or keyboard focus. Keep it open while the pointer is over the trigger or popup; Escape closes it. Unknown values are explicit. If the last reading precedes the current response, label it as a previous response; clear it when the seat, conversation or model changes. On narrow windows keep the ring and place the details in the popup, constrained to the window.
+
 Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-component widget when one exists.
 
 - **Header:** title, optional status pill, one primary action, overflow. Muted metadata below; omit unknowns.
