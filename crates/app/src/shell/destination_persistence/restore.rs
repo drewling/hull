@@ -13,17 +13,6 @@ pub(super) async fn validate_destination(
     host: &RuntimeHostData,
     mut saved: SavedDestination,
 ) -> Result<RestoredDestination, String> {
-    let mut projects = Vec::new();
-    let mut offset = 0;
-    loop {
-        let page = host
-            .load_projects(offset, 500)
-            .await
-            .map_err(|_| "The last screen could not be restored.".to_owned())?;
-        projects.extend(page.projects);
-        let Some(next) = page.next_offset else { break };
-        offset = next;
-    }
     let project_id = match saved.destination {
         AppDestination::ProjectInbox(project) => Some(project),
         AppDestination::ProjectScope(scope) => Some(scope.project()),
@@ -32,11 +21,15 @@ pub(super) async fn validate_destination(
         }
         _ => None,
     };
-    let project = project_id.and_then(|id| {
-        projects
-            .iter()
-            .find(|item| item.id == id && item.archived_at.is_none())
-    });
+    let project = match project_id {
+        Some(project) if host.runtime.project_is_archived(project).await == Ok(false) => host
+            .runtime
+            .project_roster(project, 1)
+            .await
+            .ok()
+            .map(|roster| (project, roster.project.name)),
+        None => None,
+    };
     let project_required = matches!(
         saved.destination,
         AppDestination::Seats
@@ -50,7 +43,7 @@ pub(super) async fn validate_destination(
         saved.project = None;
         saved.seat = None;
     }
-    let data = project.map(|project| host.for_project(project.id, project.name.clone()));
+    let data = project.map(|(project, name)| host.for_project(project, name));
     let seats = if let Some(data) = &data {
         Some(validate_project_screen(data, &mut saved).await?)
     } else {

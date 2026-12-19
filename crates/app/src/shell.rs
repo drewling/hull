@@ -295,7 +295,6 @@ impl AppShell {
         self.runtime_startup_error = None;
         self.startup_retry_allowed = true;
         self.runtime_startup_toast_dismissed = None;
-        self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
         if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
             self.start_destination_storage(root, cx);

@@ -1,16 +1,15 @@
 use super::ProjectRuntimeContexts;
 use super::{
-    Arc, ComposerAttachments, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime,
-    RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
+    Arc, ComposerAttachments, HostProviderRouteSettings, PathBuf, ReadTracker, Runtime,
+    RuntimeHostData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use hull_runtime::ShutdownMode;
 use std::{
     fs,
     path::Path,
     sync::{Mutex, PoisonError},
-    thread,
 };
-use uuid::Uuid;
+use std::thread;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HostStartupIssue {
@@ -49,7 +48,6 @@ impl From<HostStartupIssue> for HostStartupError {
 
 pub struct RuntimeHost {
     data: RuntimeHostData,
-    selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
     data_reset: Option<String>,
     stop: Mutex<Option<oneshot::Sender<ShutdownMode>>>,
@@ -61,7 +59,6 @@ struct InitializedRuntime {
     runtime: Runtime,
     project_contexts: Arc<ProjectRuntimeContexts>,
     route_settings: HostProviderRouteSettings,
-    selected_project: Option<(ProjectId, String)>,
     data_reset: Option<String>,
     user_root: Option<PathBuf>,
     shell_environment: hull_runtime::ShellEnvironment,
@@ -111,7 +108,6 @@ impl RuntimeHost {
                     runtime,
                     project_contexts,
                     route_settings,
-                    selected_project,
                     data_reset,
                     user_root,
                     shell_environment,
@@ -131,8 +127,6 @@ impl RuntimeHost {
                     }
                 };
                 let tracker = Arc::new(ReadTracker::new());
-                eprintln!("hull: recovering selected project lead");
-                recover_selected_project(&tokio, &runtime, selected_project.as_ref());
                 let data = RuntimeHostData {
                     runtime: runtime.clone(),
                     project_contexts: project_contexts.clone(),
@@ -159,7 +153,7 @@ impl RuntimeHost {
                 });
                 eprintln!("hull: publishing runtime host");
                 if ready_tx
-                    .send(Ok((data, selected_project, data_reset)))
+                    .send(Ok((data, data_reset)))
                     .is_err()
                 {
                     tokio.block_on(async {
@@ -178,12 +172,11 @@ impl RuntimeHost {
                 });
             })
             .map_err(|_| HostStartupIssue::DriverStart)?;
-        let (data, selected_project, data_reset) = ready_rx
+        let (data, data_reset) = ready_rx
             .recv()
             .map_err(|_| HostStartupIssue::DriverStopped)??;
         Ok(Self {
             data,
-            selected_project,
             root: host_root,
             data_reset,
             stop: Mutex::new(Some(stop_tx)),
@@ -198,12 +191,6 @@ impl RuntimeHost {
 
     pub fn data(&self) -> RuntimeHostData {
         self.data.clone()
-    }
-
-    pub fn selected_project_data(&self) -> Option<RuntimeProjectData> {
-        self.selected_project
-            .as_ref()
-            .map(|(project, name)| self.data.for_project(*project, name.clone()))
     }
 
     fn request_stop(&self, mode: ShutdownMode) {
@@ -360,15 +347,9 @@ fn initialize_runtime(
     };
     #[cfg(not(feature = "offscreen-capture"))]
     let opened = open_host()?;
-    eprintln!("hull: host runtime opened; restoring project context");
+    eprintln!("hull: host runtime opened");
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
-    let selected_project = load_saved_project_id(root).and_then(|project| {
-        tokio
-            .block_on(runtime.project_roster(project, 1))
-            .ok()
-            .map(|roster| (project, roster.project.name))
-    });
     let project_contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.to_owned()),
         runtime.clone(),
@@ -392,51 +373,13 @@ fn initialize_runtime(
         runtime,
         project_contexts,
         route_settings,
-        selected_project,
         data_reset: opened.data_reset,
         user_root,
         shell_environment: terminal_environment,
     })
 }
 
-fn recover_selected_project(
-    tokio: &tokio::runtime::Runtime,
-    runtime: &Runtime,
-    selected_project: Option<&(ProjectId, String)>,
-) {
-    let Some((project, _)) = selected_project else {
-        return;
-    };
-    let project = *project;
-    tokio.block_on(async {
-        if let Err(error) = runtime.ensure_default_project_lead(project).await {
-            tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
-        }
-    });
-}
-
 fn app_data_dir() -> Result<PathBuf, HostStartupError> {
     let home = std::env::var_os("HOME").ok_or(HostStartupIssue::HomeDirectoryUnavailable)?;
     Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
-}
-
-fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
-    let path = root.join("project-id");
-    match fs::read_to_string(path) {
-        Ok(value) => {
-            if let Ok(id) = Uuid::parse_str(value.trim()) {
-                Some(ProjectId::from_uuid(id))
-            } else {
-                tracing::warn!(
-                    "saved project selection is invalid; opening host without a project"
-                );
-                None
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => {
-            tracing::warn!("saved project selection is unreadable; opening host without a project");
-            None
-        }
-    }
 }
