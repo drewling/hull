@@ -568,7 +568,7 @@ impl ShellTasks {
             .filter(|task| task.owner_project == project && task.owner == owner)
             .any(|task| {
                 let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.undelivered && !state.announced
+                state.undelivered
             })
     }
 
@@ -644,10 +644,6 @@ impl ShellTasks {
 
     /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears
     /// about several of them in one message.
-    pub(super) fn take_completions(&self, owner: SeatId) -> Vec<ShellCompletion> {
-        self.take_completions_for(owner, None)
-    }
-
     /// Claims only the retained completions owned by one retry chain when IDs are supplied.
     pub(super) fn take_completions_for(
         &self,

@@ -3038,6 +3038,10 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .filter(|item| item.owner == Some(ids.bravo))
             .map(|item| item.title.as_str())
             .collect();
-        assert_eq!(titles, ["build it"; 2], "named after the request it serves");
+        assert_eq!(
+            titles,
+            ["build it"],
+            "the completion resumes the original request"
+        );
     }
 }
