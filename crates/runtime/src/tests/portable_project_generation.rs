@@ -160,3 +160,73 @@ async fn assert_imported_source_unavailable(
         ));
     }
 }
+
+#[tokio::test]
+async fn imported_instruction_is_sent_once_on_first_turn_followup_and_retry() {
+    for filename in ["lead.md", "AGENTS.md"] {
+        let data = tempfile::tempdir().unwrap();
+        let project_root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let lead = SeatId::new();
+        std::fs::create_dir(project_root.path().join(".hull")).unwrap();
+        std::fs::write(
+            project_root.path().join(filename),
+            "UNIQUE_INSTRUCTION_MARKER",
+        )
+        .unwrap();
+        let manifest = serde_json::json!({"version":1,"project":{"id":project,"name":"Portable"},"project_lead_seat_id":lead,"seats":[{"id":lead,"name":"Lead","role":"lead","instructions":filename}]});
+        std::fs::write(
+            project_root.path().join(".hull/project.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn("list", "project.list_seats", serde_json::json!({})),
+            vec![Err(hull_providers::ProviderError::RateLimited {
+                retry_after: Some(std::time::Duration::ZERO),
+            })],
+            durable_answer(),
+            durable_answer(),
+        ]));
+        let runtime = test_runtime_with(data.path(), provider.clone());
+        runtime
+            .import_project_folder(project_root.path().to_path_buf())
+            .await
+            .unwrap()
+            .unwrap();
+        let preview = runtime
+            .prompt_context(project, lead, crate::PromptContextOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            preview
+                .combined_prompt
+                .matches("UNIQUE_INSTRUCTION_MARKER")
+                .count(),
+            1,
+            "{filename}"
+        );
+        for _ in 0..2 {
+            let task = TaskId::new();
+            runtime
+                .create_task(project, task, "Test".into(), lead)
+                .await
+                .unwrap();
+            run_task(&runtime, RunId::new(), project, task, lead, "Start", 32)
+                .await
+                .unwrap();
+        }
+        provider.requests(|requests| {
+            assert_eq!(requests.len(), 4);
+            for request in requests {
+                let text = format!("{:?}", request.messages);
+                assert_eq!(
+                    text.matches("UNIQUE_INSTRUCTION_MARKER").count(),
+                    1,
+                    "{filename}: {text}"
+                );
+            }
+        });
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+}

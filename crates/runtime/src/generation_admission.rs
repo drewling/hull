@@ -44,7 +44,7 @@ async fn add_operator_instructions(
     Ok(())
 }
 
-async fn add_portable_instructions(
+async fn add_seat_role_instructions(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
 ) -> Result<(), RuntimeError> {
@@ -61,28 +61,6 @@ async fn add_portable_instructions(
                 stable_synthetic_message_id("seat-role-prompt", &identity),
                 Role::System,
                 vec![ContentBlock::Text { text }],
-            ),
-        );
-    }
-    let Some(project) = project else {
-        return Ok(());
-    };
-    if let Some((source, text)) = runtime
-        .portable_seat_instructions(project, input.owner)
-        .await?
-    {
-        let identity = format!(
-            "{}:{}:{}:{}:{}",
-            project, input.owner, input.run, source.path, source.content_hash,
-        );
-        input.messages.insert(
-            0,
-            Message::new(
-                stable_synthetic_message_id("portable-seat-instructions", &identity),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: format!("Portable seat instructions ({}):\n{}", source.path, text),
-                }],
             ),
         );
     }
@@ -109,7 +87,7 @@ pub(super) async fn prepare(
         return Err(RuntimeError::ProviderConfigurationUnavailable);
     }
 
-    add_portable_instructions(runtime, &mut input).await?;
+    add_seat_role_instructions(runtime, &mut input).await?;
 
     if input.use_seat_model_selection && !route_resolved {
         prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;

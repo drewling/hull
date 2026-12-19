@@ -238,6 +238,7 @@ pub(super) async fn create_seat(
         project,
         arguments.pod.as_ref(),
         arguments.instructions_path.is_some(),
+        context,
     )
     .await
     {
@@ -420,7 +421,8 @@ async fn project_root_for_seat_creation(
     project: ProjectId,
     pod: Option<&PodId>,
     instructions_path: bool,
-) -> Result<Option<std::path::PathBuf>, ToolOutcome> {
+    context: &RunContext,
+) -> Result<Option<(hull_core::ProjectFolders, std::path::PathBuf)>, ToolOutcome> {
     if pod.is_none() && !instructions_path {
         return Ok(None);
     }
@@ -443,13 +445,31 @@ async fn project_root_for_seat_creation(
             "the requested pod was not found in this project",
         ));
     }
-    Ok(Some(roster.project.root))
+    if instructions_path && context.project() == Some(project) {
+        let (folders, folder) = runtime
+            .resolved_seat_working_directory(project, context.owner)
+            .await
+            .map_err(|_| {
+                tool_error(
+                    "working_folder_unavailable",
+                    "the current working folder is unavailable",
+                )
+            })?;
+        return Ok(Some((folders, folder)));
+    }
+    let folders = runtime.project_folders(project).await.map_err(|_| {
+        tool_error(
+            "project_root_unavailable",
+            "the current project folders are unavailable",
+        )
+    })?;
+    Ok(Some((folders, roster.project.root)))
 }
 
 async fn resolve_seat_instructions(
     instructions: Option<String>,
     instructions_path: Option<String>,
-    project_root: Option<std::path::PathBuf>,
+    project_root: Option<(hull_core::ProjectFolders, std::path::PathBuf)>,
 ) -> Result<String, ToolOutcome> {
     let instructions = match (instructions, instructions_path) {
         (Some(instructions), None) => instructions,
@@ -457,11 +477,25 @@ async fn resolve_seat_instructions(
             let Ok(relative) = ProjectRelativePath::new(path) else {
                 return Err(invalid_seat_arguments());
             };
-            let Some(root) = project_root else {
+            let Some((folders, mut root)) = project_root else {
                 return Err(tool_error(
                     "project_root_unavailable",
                     "the current project root is unavailable for seat instructions",
                 ));
+            };
+            let relative = if let Some((folder, rest)) =
+                folders.named(std::path::Path::new(relative.as_str()))
+            {
+                root = folder.root.clone();
+                let Some(rest) = rest.to_str() else {
+                    return Err(invalid_seat_arguments());
+                };
+                let Ok(relative) = ProjectRelativePath::new(rest) else {
+                    return Err(invalid_seat_arguments());
+                };
+                relative
+            } else {
+                relative
             };
             match tokio::task::spawn_blocking(move || {
                 crate::project_file_read::read_project_text(&root, &relative)

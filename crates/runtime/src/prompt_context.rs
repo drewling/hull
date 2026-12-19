@@ -203,7 +203,7 @@ impl Runtime {
 
     /// The project's folders and the folder a seat works in: its saved working directory, else
     /// the registered root.
-    pub(crate) async fn resolved_seat_working_directory(
+    pub async fn resolved_seat_working_directory(
         &self,
         project: ProjectId,
         seat: SeatId,
@@ -310,7 +310,10 @@ pub(crate) async fn load_prompt_instructions(
             let boundary = tokio::fs::canonicalize(data_dir)
                 .await
                 .map_err(context_source_error)?;
-            if let Some(loaded) = load_instruction_path(&path, &boundary, &mut byte_budget).await? {
+            if !instruction_already_loaded(&path, &boundary, &layers).await?
+                && let Some(loaded) =
+                    load_instruction_path(&path, &boundary, &mut byte_budget).await?
+            {
                 if loaded.truncated {
                     diagnostics.push(truncation_diagnostic(&loaded.path));
                 }
@@ -395,6 +398,7 @@ async fn append_project_instruction_layers(
             None
         };
         if let Some(path) = selected
+            && !instruction_already_loaded(&path, root, layers).await?
             && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
         {
             if loaded.truncated {
@@ -488,6 +492,32 @@ async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(context_source_error(error)),
     }
+}
+
+async fn instruction_already_loaded(
+    path: &Path,
+    boundary: &Path,
+    layers: &[PromptContextLayer],
+) -> Result<bool, RuntimeError> {
+    let canonical = tokio::fs::canonicalize(path)
+        .await
+        .map_err(context_source_error)?;
+    if !canonical.starts_with(boundary) {
+        return Err(RuntimeError::ContextSourceUnavailable);
+    }
+    use std::os::unix::fs::MetadataExt;
+    let metadata = tokio::fs::metadata(&canonical)
+        .await
+        .map_err(context_source_error)?;
+    for source in layers.iter().filter_map(|layer| layer.source.as_deref()) {
+        let previous = tokio::fs::metadata(source)
+            .await
+            .map_err(context_source_error)?;
+        if (metadata.dev(), metadata.ino()) == (previous.dev(), previous.ino()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 async fn load_instruction_path(

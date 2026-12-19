@@ -213,3 +213,87 @@ async fn working_directory_resolution_rejects_invalid_saved_paths() {
         Err(RuntimeError::ContextSourceUnavailable)
     ));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn same_physical_instruction_is_loaded_once_across_ancestors() {
+    let root = tempfile::tempdir().unwrap();
+    let root = tokio::fs::canonicalize(root.path()).await.unwrap();
+    tokio::fs::create_dir(root.join("sub")).await.unwrap();
+    tokio::fs::write(root.join("AGENTS.md"), "unique rule")
+        .await
+        .unwrap();
+    std::os::unix::fs::symlink(root.join("AGENTS.md"), root.join("sub/AGENTS.md")).unwrap();
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root.join("sub"))), None, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "unique rule")
+            .count(),
+        1
+    );
+    std::fs::remove_file(root.join("sub/AGENTS.md")).unwrap();
+    std::fs::hard_link(root.join("AGENTS.md"), root.join("sub/AGENTS.md")).unwrap();
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root.join("sub"))), None, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "unique rule")
+            .count(),
+        1
+    );
+    std::fs::remove_file(root.join("sub/AGENTS.md")).unwrap();
+    std::fs::write(root.join("sub/AGENTS.md"), "unique rule").unwrap();
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root.join("sub"))), None, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "unique rule")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn pinned_instruction_is_verified_and_not_loaded_twice() {
+    let root = tempfile::tempdir().unwrap();
+    let root = tokio::fs::canonicalize(root.path()).await.unwrap();
+    tokio::fs::write(root.join("AGENTS.md"), "pinned rule")
+        .await
+        .unwrap();
+    let source = SourceRevision::new(
+        hull_core::ProjectRelativePath::new("AGENTS.md").unwrap(),
+        ContentHash::sha256(b"pinned rule"),
+    );
+    let loaded = load_prompt_instructions(Some(&root), Some((&root, &root)), None, Some(&source))
+        .await
+        .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "pinned rule")
+            .count(),
+        1
+    );
+    tokio::fs::write(root.join("AGENTS.md"), "changed")
+        .await
+        .unwrap();
+    assert!(
+        load_prompt_instructions(Some(&root), Some((&root, &root)), None, Some(&source))
+            .await
+            .is_err()
+    );
+}
