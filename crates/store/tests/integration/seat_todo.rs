@@ -490,7 +490,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
             .is_none()
     );
 
-    // A host plan continues only in the run a wake from its source run admits.
+    // A completed host turn's shell wake resumes its plan only in the run it admits.
     let hull = store.hull_seat_id();
     let source_run = RunId::new();
     crate::begin_run(&store, source_run, RunTarget::Host, hull);
@@ -501,7 +501,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
         .reserve_shell_completion_wake(None, None, hull, source_run, "build")
         .unwrap();
     store
-        .finish_run(source_run, RunState::Interrupted, hull, None)
+        .finish_run(source_run, RunState::Completed, hull, None)
         .unwrap();
     let context = r#"{"kind":"shell_completion","results":[]}"#;
     store
