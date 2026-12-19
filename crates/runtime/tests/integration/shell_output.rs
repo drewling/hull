@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -75,7 +75,7 @@ async fn scripted_runtime(
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
     let project_root = root.join("project");
-    std::fs::create_dir(&project_root).unwrap();
+    std::fs::create_dir_all(&project_root).unwrap();
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -658,6 +658,23 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     let seen = seen.lock().unwrap();
     assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
     assert_eq!(provider.request_count(), 3, "the wake arrives once");
+    drop(seen);
+
+    let restarted = scripted_runtime(root.path(), project, provider.clone()).await;
+    assert!(
+        restarted
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a delivered shell completion must not wake again after restart"
+    );
+    assert_eq!(
+        provider.request_count(),
+        3,
+        "restart does not redeliver completion"
+    );
+    restarted.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

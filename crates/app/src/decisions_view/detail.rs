@@ -20,6 +20,31 @@ const INBOX_CHOICE_HEIGHT: f32 = 48.0;
 const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
+fn continuation_failure_message(
+    stop: hull_core::WakeStopReason,
+    failure: hull_core::WakeFailure,
+) -> &'static str {
+    match (stop, failure) {
+        (hull_core::WakeStopReason::Cancelled, _)
+        | (hull_core::WakeStopReason::AttemptsExhausted, hull_core::WakeFailure::Cancelled) => {
+            "This question’s continuation was cancelled."
+        }
+        (
+            hull_core::WakeStopReason::AttemptsExhausted,
+            hull_core::WakeFailure::TargetUnavailable,
+        ) => "This question’s continuation could not reach its seat after every retry.",
+        (hull_core::WakeStopReason::AttemptsExhausted, hull_core::WakeFailure::StaleOwner) => {
+            "This question’s continuation no longer has its original owner."
+        }
+        (hull_core::WakeStopReason::AttemptsExhausted, hull_core::WakeFailure::Transient) => {
+            "This question’s continuation failed after every retry."
+        }
+        (hull_core::WakeStopReason::SourceInterrupted, _) => {
+            "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
+        }
+    }
+}
+
 mod list;
 mod review_links;
 
@@ -251,30 +276,7 @@ impl DecisionsView {
                 "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
             ));
         } else if let Some((stop, failure)) = self.continuation_failures.get(&request.id) {
-            let reason = match (stop, failure) {
-                (hull_core::WakeStopReason::Cancelled, _) => {
-                    "This question’s continuation was cancelled."
-                }
-                (
-                    hull_core::WakeStopReason::AttemptsExhausted,
-                    hull_core::WakeFailure::TargetUnavailable,
-                ) => "This question’s continuation could not reach its seat after every retry.",
-                (
-                    hull_core::WakeStopReason::AttemptsExhausted,
-                    hull_core::WakeFailure::StaleOwner,
-                ) => "This question’s continuation no longer has its original owner.",
-                (
-                    hull_core::WakeStopReason::AttemptsExhausted,
-                    hull_core::WakeFailure::Transient,
-                ) => "This question’s continuation failed after every retry.",
-                (
-                    hull_core::WakeStopReason::AttemptsExhausted,
-                    hull_core::WakeFailure::Cancelled,
-                ) => "This question’s continuation was cancelled.",
-                (hull_core::WakeStopReason::SourceInterrupted, _) => {
-                    "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
-                }
-            };
+            let reason = continuation_failure_message(*stop, *failure);
             content = content.child(
                 div()
                     .id("question-continuation-failed")
@@ -1152,4 +1154,36 @@ pub(super) fn answer_choices(
                 })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::continuation_failure_message;
+    use hull_core::{WakeFailure, WakeStopReason};
+
+    #[test]
+    fn continuation_failure_copy_distinguishes_terminal_reasons() {
+        assert_eq!(
+            continuation_failure_message(WakeStopReason::Cancelled, WakeFailure::Transient),
+            "This question’s continuation was cancelled."
+        );
+        assert_eq!(
+            continuation_failure_message(
+                WakeStopReason::AttemptsExhausted,
+                WakeFailure::TargetUnavailable,
+            ),
+            "This question’s continuation could not reach its seat after every retry."
+        );
+        assert_eq!(
+            continuation_failure_message(
+                WakeStopReason::AttemptsExhausted,
+                WakeFailure::StaleOwner
+            ),
+            "This question’s continuation no longer has its original owner."
+        );
+        assert_eq!(
+            continuation_failure_message(WakeStopReason::SourceInterrupted, WakeFailure::Transient),
+            "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
+        );
+    }
 }

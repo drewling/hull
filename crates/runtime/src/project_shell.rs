@@ -13,6 +13,7 @@ const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to
 #[derive(Default)]
 struct ShellCompletionDelivery {
     saved: bool,
+    retry: Vec<String>,
 }
 
 impl Runtime {
@@ -408,9 +409,52 @@ impl Runtime {
         let delivery = self
             .deliver_shell_completions(project, owner, ending_run, None)
             .await;
+        if !delivery.retry.is_empty() {
+            self.retry_shell_completion_persistence(project, owner, delivery.retry);
+        }
         if delivery.saved {
             self.start_shell_completion_scheduler();
         }
+    }
+
+    /// Retries only the pre-dispatch durable write. Once the wake is stored, the scheduler owns
+    /// every delivery retry and busy-seat decision.
+    fn retry_shell_completion_persistence(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        owner: hull_core::SeatId,
+        task_ids: Vec<String>,
+    ) {
+        let Ok(operation) = self.begin_public_operation() else {
+            return;
+        };
+        let runtime = self.clone();
+        let shutdown = self.inner.shutdown.clone();
+        drop(tokio::spawn(async move {
+            let _operation = operation;
+            let mut delay = std::time::Duration::from_secs(1);
+            for _ in 0..5 {
+                tokio::select! {
+                    () = shutdown.cancelled() => return,
+                    () = tokio::time::sleep(delay) => {},
+                }
+                let delivery = runtime
+                    .deliver_shell_completions(project, owner, None, Some(&task_ids))
+                    .await;
+                if delivery.saved {
+                    runtime.start_shell_completion_scheduler();
+                    return;
+                }
+                if delivery.retry.is_empty() {
+                    return;
+                }
+                delay = (delay * 2).min(std::time::Duration::from_secs(60));
+            }
+            tracing::error!(
+                ?task_ids,
+                "shell completion wake could not be made durable after retries"
+            );
+        }));
     }
 
     /// Starts wake dispatch only after a shell completion has been stored. Finalizing unrelated
@@ -421,24 +465,20 @@ impl Runtime {
         }
     }
 
-    /// Returns whether a completion wake was made durable.
+    /// Returns whether a completion wake was made durable and the task IDs whose durable write
+    /// should be retried. The worker always persists a completed result; scheduler dispatch is
+    /// deliberately separate so busy seats do not lose output on process exit.
     /// Once stored, the normal wake dispatcher owns busy-seat backoff and delivery.
     async fn deliver_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
-        ending_run: Option<hull_core::RunId>,
+        _ending_run: Option<hull_core::RunId>,
         _only: Option<&[String]>,
     ) -> ShellCompletionDelivery {
-        let busy = self.inner.active.lock().is_ok_and(|runs| {
-            runs.iter()
-                .any(|(run, active)| active.owner == owner && Some(*run) != ending_run)
-        });
-        if busy {
-            return ShellCompletionDelivery::default();
-        }
         let mut completions = self.inner.shell_tasks.take_completions_for(owner, _only);
         let mut saved_any = false;
+        let mut retry = Vec::new();
         while let Some(completion) = completions.pop() {
             let run = completion.run;
             let mut batch = vec![completion];
@@ -514,10 +554,14 @@ impl Runtime {
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
+                    retry.extend(task_ids);
                 }
             }
         }
-        ShellCompletionDelivery { saved: saved_any }
+        ShellCompletionDelivery {
+            saved: saved_any,
+            retry,
+        }
     }
 }
 
