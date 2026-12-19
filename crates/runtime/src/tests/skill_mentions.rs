@@ -95,10 +95,6 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
         .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
-    runtime
-        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
-        .await
-        .unwrap();
     let artifact = runtime
         .write_file_attachment(b"attachment".to_vec())
         .await
@@ -129,11 +125,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
             None,
         )
         .await;
-    // A one-round seat ends with its usual text-only summary after the actual tool call.
-    assert!(
-        matches!(result, Err(RuntimeError::ToolRoundLimit)),
-        "{result:?}"
-    );
+    result.unwrap();
 
     provider.requests(|requests| {
         assert_eq!(requests.len(), 3);
@@ -144,7 +136,12 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
                 .iter()
                 .any(|tool| tool.name == "project.read_file")
         );
-        assert!(requests[2].tools.is_empty());
+        assert!(
+            requests[2]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "project.read_file")
+        );
         let read = requests[2]
             .messages
             .iter()
@@ -161,7 +158,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
                     _ => None,
                 })
             });
-        assert!(read.is_some(), "the landing request includes the file read");
+        assert!(read.is_some(), "the next request includes the file read");
 
         for request in requests {
             assert!(system_text(request).contains("release-notes"));

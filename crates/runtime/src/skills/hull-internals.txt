@@ -11,7 +11,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 
 ## Runs
 - A run is one turn of one seat. It starts when a message is delivered, a routine fires, a background command with wake_on_exit exits, or the user's Inbox answer resumes work you asked about with project.ask_user (that ends your turn; the resumed run continues the same task and answers the original sender).
-- A run ends Completed, Failed (provider error), Cancelled (Stop or Stop team) or Interrupted. Interrupted means Hull quit or crashed while it ran, or an unattended tool-round limit stopped it (the user gets an urgent Inbox item). An interrupted run never resumes itself; only a new message, routine or answer starts another. A crash loses only the turn in flight: messages, transcripts, questions and finished work stay. If you find your earlier turn was interrupted, check the files before redoing its steps.
+- A run ends Completed, Failed (provider error), Cancelled (Stop or Stop team) or Interrupted. Interrupted means Hull quit or crashed while it ran. An interrupted run never resumes itself; only a new message, routine or answer starts another. A crash loses only the turn in flight: messages, transcripts, questions and finished work stay. If you find your earlier turn was interrupted, check the files before redoing its steps.
 
 ## Shared state
 - Hull chat, leads and seats share one store and agent loop, but each seat has its own transcript. A seat cannot see another seat's conversation, so put what the recipient needs in the message or a project file.

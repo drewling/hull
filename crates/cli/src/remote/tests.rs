@@ -75,16 +75,6 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
         .unwrap()
         .unwrap();
     assert_eq!(status["seats"], 1 + 1); // the seat plus the project lead
-    let set = words(&["seat", &seat.to_string(), "turn-limit", "7"]);
-    execute_in_app(&data_dir, &set).await.unwrap().unwrap();
-    assert_eq!(
-        runtime.seat_turn_limit(seat).await.unwrap(),
-        Some(hull_core::SeatTurnLimit::Limited(7))
-    );
-    let error = execute_in_app(&data_dir, &words(&["seat", "bogus", "turn-limit", "7"]))
-        .await
-        .unwrap_err();
-    assert_eq!(error.to_string(), "invalid seat ID");
     let local = execute_in_app(&data_dir, &words(&["run"]))
         .await
         .unwrap_err();
@@ -149,7 +139,13 @@ async fn a_request_finishes_after_its_client_disconnects() {
 
     let mut stream = UnixStream::connect(socket_path(&data_dir)).await.unwrap();
     let mut request = serde_json::to_vec(&Request {
-        args: words(&["seat", &seat.to_string(), "turn-limit", "9"]),
+        args: words(&[
+            "work",
+            "create",
+            "--seat",
+            &seat.to_string(),
+            "disconnect test",
+        ]),
         cwd: data_dir.clone(),
         prompt: None,
     })
@@ -158,9 +154,14 @@ async fn a_request_finishes_after_its_client_disconnects() {
     stream.write_all(&request).await.unwrap();
     drop(stream);
     tokio::time::timeout(Duration::from_secs(10), async {
-        while runtime.seat_turn_limit(seat).await.unwrap()
-            != Some(hull_core::SeatTurnLimit::Limited(9))
-        {
+        loop {
+            let status = execute_in_app(&data_dir, &words(&["status"]))
+                .await
+                .unwrap()
+                .unwrap();
+            if status["tasks"] == 1 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

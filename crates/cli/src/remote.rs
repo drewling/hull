@@ -41,6 +41,8 @@ struct Request {
 struct Response {
     ok: Option<Value>,
     error: Option<String>,
+    #[serde(default)]
+    warning: Option<String>,
 }
 
 fn socket_path(data_dir: &Path) -> PathBuf {
@@ -116,6 +118,9 @@ async fn request_in_app(
         .map_err(io_error)?;
     let response: Response = serde_json::from_str(&line)
         .map_err(|_| CliError("the Hull app closed the connection without answering".into()))?;
+    if let Some(warning) = response.warning {
+        eprintln!("{warning}");
+    }
     match (response.ok, response.error) {
         (Some(value), None) => Ok(Some(value)),
         (_, error) => {
@@ -198,6 +203,11 @@ async fn handle(
         }
     }
     let read = reader.into_inner().into_inner();
+    let warning = runtime
+        .has_legacy_turn_limits()
+        .await
+        .map_err(std::io::Error::other)?
+        .then_some(hull_runtime::LEGACY_TURN_LIMIT_WARNING);
     let response = respond(
         &line,
         read,
@@ -209,8 +219,8 @@ async fn handle(
     .await;
 
     let response = match response {
-        Ok(value) => json!({ "ok": value }),
-        Err(error) => json!({ "error": error.to_string() }),
+        Ok(value) => json!({ "ok": value, "warning": warning }),
+        Err(error) => json!({ "error": error.to_string(), "warning": warning }),
     };
     tokio::select! {
         () = cancellation.cancelled() => Err(std::io::Error::new(

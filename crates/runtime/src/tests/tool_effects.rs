@@ -301,3 +301,48 @@ async fn output_limit_on_the_recovery_reply_surfaces_the_failure() {
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     assert_eq!(provider.request_count(), 3);
 }
+
+#[tokio::test]
+async fn legacy_seat_limit_warns_but_does_not_stop_productive_work() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("notes.txt"), "evidence").unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let mut turns: Vec<_> = (0..12)
+        .map(|round| {
+            tool_turn(
+                &format!("read-{round}"),
+                "project.read_file",
+                serde_json::json!({"path": "notes.txt"}),
+            )
+        })
+        .collect();
+    turns.push(text_turn("Done"));
+    let provider = Arc::new(ScriptedProvider::new(turns));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::project_file_read(project, root.path())],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+    let db = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    db.execute(
+        "UPDATE seats SET max_rounds=1 WHERE id=?1",
+        [seat.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    assert!(runtime.has_legacy_turn_limits().await.unwrap());
+    run_task(&runtime, run, project, task, seat, "Read the evidence", 64)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 13);
+        assert!(requests.iter().all(|request| {
+            request
+                .tools
+                .iter()
+                .any(|tool| tool.name == "project.read_file")
+        }));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

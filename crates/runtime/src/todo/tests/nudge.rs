@@ -1,4 +1,4 @@
-//! Open-plan nudge tests: continuation, reinjection and turn-limit behavior.
+//! Open-plan nudge tests: continuation and reinjection.
 use super::*;
 
 async fn run_unfinished_plan_fixture() -> (
@@ -248,43 +248,6 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
     assert!(
         *messages.lock().unwrap() == requests_at_cancel,
         "cancellation must not dispatch a later provider request or nudge"
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn open_todo_nudge_cannot_exceed_the_seat_turn_limit() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let provider = todo_provider(
-        vec![TodoItem {
-            id: hull_core::TodoItemId::new(),
-            title: "Continue only within budget".into(),
-            status: TodoStatus::InProgress,
-            blocked_reason: None,
-        }],
-        outcomes,
-        messages.clone(),
-        None,
-    );
-    let (runtime, route) = todo_runtime(root.path(), provider.clone());
-    create_todo_work(&runtime, project, seat, task).await;
-    runtime
-        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
-        .await
-        .unwrap();
-    assert!(matches!(
-        generate_todo_run(&runtime, route, project, seat, task, RunId::new()).await,
-        Err(RuntimeError::ToolRoundLimit)
-    ));
-    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
-    assert!(
-        !has_nudge_for_titles(&messages.lock().unwrap(), &["Continue only within budget"]),
-        "the nudge cannot trigger another model call beyond the configured turn limit"
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

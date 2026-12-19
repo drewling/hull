@@ -188,8 +188,8 @@ fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
 }
 
 #[test]
-fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
+fn decision_without_successful_tool_hook_stays_manual() {
+    let (_directory, store, project, requester, task, item, _owner) = setup();
     let run = hull_core::RunId::new();
     crate::begin_run(
         &store,
@@ -201,12 +201,14 @@ fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
     question.origin.task = None;
     let decision = question.id;
     store
-        .stop_run_with_decision(hull_store::StopRunWithDecisionInput {
-            run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner,
-            decision: question,
+        .create_decision(hull_core::CreateDecisionInput {
+            actor: Actor::Seat(requester),
+            owner: requester,
+            request: question,
         })
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Interrupted, requester, None)
         .unwrap();
     away(&store);
     let snapshot = store

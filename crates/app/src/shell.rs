@@ -304,6 +304,12 @@ impl AppShell {
         if host.data_reset().is_some() {
             self.pending_data_reset_notice = Some("Previous data saved as backup.".to_owned());
         }
+        if host.has_legacy_turn_limits() {
+            self.pending_data_reset_notice = Some(match self.pending_data_reset_notice.take() {
+                Some(message) => format!("{message} {}", hull_runtime::LEGACY_TURN_LIMIT_WARNING),
+                None => hull_runtime::LEGACY_TURN_LIMIT_WARNING.to_owned(),
+            });
+        }
         self.runtime_host = Some(host);
         #[cfg(feature = "offscreen-capture")]
         if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()

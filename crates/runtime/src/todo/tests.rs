@@ -1,6 +1,6 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
+use crate::{ProviderRegistration, Runtime};
 use futures_util::stream;
 use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoStatus};
 use hull_providers::{

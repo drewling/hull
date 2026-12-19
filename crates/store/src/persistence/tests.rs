@@ -19,6 +19,32 @@ fn reopening_after_reset_keeps_the_preserved_data_notice() {
 }
 
 #[test]
+fn legacy_limit_warning_survives_reopen_without_changing_saved_limits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&path).unwrap();
+    assert!(!store.has_legacy_turn_limits().unwrap());
+    drop(store);
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute("UPDATE seats SET max_rounds=7 WHERE project_id IS NULL", [])
+        .unwrap();
+    drop(connection);
+    let store = Store::open(&path).unwrap();
+    assert!(store.has_legacy_turn_limits().unwrap());
+    drop(store);
+    let connection = Connection::open(&path).unwrap();
+    let saved: i64 = connection
+        .query_row(
+            "SELECT max_rounds FROM seats WHERE project_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, 7);
+}
+
+#[test]
 fn fresh_store_provisions_one_stable_project_free_hull_lead() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");

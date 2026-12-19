@@ -194,6 +194,20 @@ impl Store {
         })
     }
 
+    /// Whether any legacy seat had a configured positive tool-round limit.
+    ///
+    /// # Errors
+    /// Returns an error if the saved seats cannot be read.
+    pub fn has_legacy_turn_limits(&self) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE max_rounds > 0)",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// The unique project-free Hull seat identified when this Store was opened.
     #[must_use]
     pub fn hull_seat_id(&self) -> SeatId {

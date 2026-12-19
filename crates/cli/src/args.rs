@@ -2,7 +2,6 @@
 
 use super::{AuthCommand, CliCommand, CliError, CliRequest, PipeOutputFormat};
 use clap::{Parser, Subcommand, error::ErrorKind};
-use hull_core::SeatTurnLimit;
 use hull_runtime::auth::AuthProvider;
 
 /// Why arguments did not become a request.
@@ -133,15 +132,7 @@ enum SeatCommand {
         max_output_tokens: Option<String>,
         text: String,
     },
-    /// Cap tool rounds per unattended run: N, `unlimited` or `default`.
-    TurnLimit {
-        #[arg(value_parser = parse_turn_limit)]
-        limit: TurnLimitValue,
-    },
 }
-
-#[derive(Clone)]
-struct TurnLimitValue(Option<SeatTurnLimit>);
 
 #[derive(Subcommand)]
 enum WorkCommand {
@@ -223,21 +214,6 @@ enum VoiceCommand {
     },
 }
 
-fn parse_turn_limit(value: &str) -> Result<TurnLimitValue, String> {
-    match value {
-        "unlimited" => Ok(TurnLimitValue(Some(SeatTurnLimit::Unlimited))),
-        "default" => Ok(TurnLimitValue(None)),
-        rounds => rounds
-            .parse::<usize>()
-            .ok()
-            .filter(|rounds| *rounds > 0)
-            .map(|rounds| TurnLimitValue(Some(SeatTurnLimit::Limited(rounds))))
-            .ok_or_else(|| {
-                "turn-limit must be a positive integer, `unlimited`, or `default`".to_owned()
-            }),
-    }
-}
-
 /// Parses the command line (without the program name) into a request.
 ///
 /// # Errors
@@ -317,10 +293,6 @@ fn seat_request(seat: String, command: SeatCommand) -> Result<CliCommand, ParseE
                 .map(|cursor| serde_json::from_str(&cursor))
                 .transpose()
                 .map_err(|_| CliError("invalid transcript continuation JSON".into()))?,
-        },
-        SeatCommand::TurnLimit { limit } => CliCommand::SeatTurnLimit {
-            seat,
-            limit: limit.0,
         },
         SeatCommand::Send {
             route,

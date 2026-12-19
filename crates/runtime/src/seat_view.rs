@@ -1,7 +1,7 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit, SeatViewSnapshot, TaskId,
-    TranscriptCursor, TranscriptPage,
+    Message, ProjectId, Role, RunId, RunState, SeatId, SeatViewSnapshot, TaskId, TranscriptCursor,
+    TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 
@@ -40,38 +40,6 @@ pub struct SeatTranscriptRun {
 }
 
 impl Runtime {
-    /// Sets the tool-round limit used for unattended work dispatched to this seat.
-    ///
-    /// A missing configuration leaves unattended work unlimited. Interactive user-to-seat messages
-    /// remain unlimited regardless of this setting. `SeatTurnLimit::Limited` opts this seat into a
-    /// tool-round cap, while `SeatTurnLimit::Unlimited` explicitly clears that cap.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::InvalidSeatTurnLimit`] for a zero-round limit, or
-    /// [`RuntimeError::StoreWorkerFailed`] if Runtime configuration is poisoned.
-    pub async fn set_seat_turn_limit(
-        &self,
-        seat: SeatId,
-        limit: SeatTurnLimit,
-    ) -> Result<(), RuntimeError> {
-        if matches!(limit, SeatTurnLimit::Limited(0)) {
-            return Err(RuntimeError::InvalidSeatTurnLimit);
-        }
-        self.store_change(None, None, move |store| {
-            store.set_seat_turn_limit(seat, limit)
-        })
-        .await
-    }
-
-    /// Clears a seat's explicit unattended turn limit so unattended work is unlimited again.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
-    pub async fn clear_seat_turn_limit(&self, seat: SeatId) -> Result<(), RuntimeError> {
-        self.store_change(None, None, move |store| store.clear_seat_turn_limit(seat))
-            .await
-    }
-
     /// Sets a seat's persistent role prompt, or clears it with `None` so the seat inherits only
     /// Hull and project instructions. Takes effect on the seat's next run.
     ///
@@ -100,18 +68,6 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<Option<String>, RuntimeError> {
         self.store_call(move |store| store.seat_role_prompt(Some(project), seat))
-            .await
-    }
-
-    /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::Store`] if reading the setting fails.
-    pub async fn seat_turn_limit(
-        &self,
-        seat: SeatId,
-    ) -> Result<Option<SeatTurnLimit>, RuntimeError> {
-        self.store_call(move |store| store.seat_turn_limit(seat))
             .await
     }
 

@@ -50,6 +50,9 @@ pub async fn open_command_runtime(
     if let Some(backup) = runtime.data_reset().await? {
         eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
     }
+    if runtime.has_legacy_turn_limits().await? {
+        eprintln!("{}", hull_runtime::LEGACY_TURN_LIMIT_WARNING);
+    }
     let project = command_project(&runtime, data_dir, saved, command, folder).await?;
     if ProjectUse::of(command) == ProjectUse::Read {
         return Ok((runtime, project));
