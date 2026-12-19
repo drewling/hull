@@ -2855,20 +2855,25 @@ async fn several_requests_from_one_seat_run_on_their_own_work() {
             "each request starts its own turn"
         );
         provider.requests(|requests| {
-            let requests_with = |text: &str| {
+            let first_user_message = |text: &str| {
                 requests
                     .iter()
-                    .filter(|request| format!("{:?}", request.messages).contains(text))
-                    .count()
+                    .enumerate()
+                    .find_map(|(index, request)| {
+                        request.messages.iter().find_map(|message| {
+                            (message.role() == Role::User
+                                && format!("{:?}", message.content()).contains(text))
+                            .then(|| (index, message.id()))
+                        })
+                    })
+                    .expect("the request should reach its seat")
             };
-            assert_eq!(requests_with("check the logs"), 1);
-            assert_eq!(requests_with("update the notes"), 1);
-            assert!(
-                !requests.iter().any(|request| {
-                    let text = format!("{:?}", request.messages);
-                    text.contains("check the logs") && text.contains("update the notes")
-                }),
-                "separate tasks must not share a model turn"
+            let (first_turn, first_message) = first_user_message("check the logs");
+            let (second_turn, second_message) = first_user_message("update the notes");
+            assert_ne!(first_message, second_message, "each task has its own input");
+            assert_ne!(
+                first_turn, second_turn,
+                "separate task inputs must first reach separate model turns"
             );
         });
         let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();

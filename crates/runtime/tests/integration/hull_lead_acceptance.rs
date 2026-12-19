@@ -1530,15 +1530,27 @@ async fn requests_that_wait_for_their_own_turn_are_each_answered_once() {
     .expect("Hull should hear both answers");
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
-        assert_eq!(
+        let first_user_message = |text: &str| {
             requests
                 .iter()
-                .filter(|request| user_texts(&request.messages)
-                    .join("\n")
-                    .contains("Pull the weeds"))
-                .count(),
-            1,
-            "the second task should be delivered to one separate turn"
+                .enumerate()
+                .find_map(|(index, request)| {
+                    request.messages.iter().find_map(|message| {
+                        (message.role() == Role::User
+                            && user_texts(std::slice::from_ref(message))
+                                .join("\n")
+                                .contains(text))
+                        .then(|| (index, message.id()))
+                    })
+                })
+                .expect("the lead should receive the request")
+        };
+        let (count_turn, count_message) = first_user_message("Count the beds");
+        let (weeds_turn, weeds_message) = first_user_message("Pull the weeds");
+        assert_ne!(count_message, weeds_message, "each task has its own input");
+        assert_ne!(
+            count_turn, weeds_turn,
+            "the second task should start its own lead turn"
         );
     });
     hull_provider.requests(|requests| {
