@@ -2191,7 +2191,7 @@ async fn urgent_notice_continues_existing_work_once_without_a_delivery_task() {
         .await
         .unwrap();
     tell_hull(&garden.runtime, "Send the urgent update").await;
-    let _ = delivery.wait_for_completion().await;
+    assert!(delivery.wait_for_completion().await.is_err());
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while lead.request_count() < 2 || !garden.runtime.working_seats().is_empty() {
             tokio::task::yield_now().await;

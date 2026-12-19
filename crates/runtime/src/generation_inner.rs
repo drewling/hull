@@ -184,15 +184,9 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    // A finished answer goes out as it is. Anything waiting gets the next turn at once.
-                    if finishing
+                    let answers_requests = finishing
                         && task.is_some()
-                        && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty()
-                        && !self.store_call(move |store| store.has_waiting_messages(run)).await?
-                    {
-                        *steering = false;
-                        break;
-                    }
+                        && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty();
                     let incoming = match self.store_call(move |store| {
                         if finishing {
                             store.claim_finalizing_messages(run, attempt)
@@ -206,6 +200,12 @@ impl Runtime {
                             break;
                         }
                     };
+                    // A finished answer goes out as it is unless something for this work supersedes
+                    // it. Anything else waiting gets the next turn at once.
+                    if answers_requests && incoming.is_empty() {
+                        *steering = false;
+                        break;
+                    }
                     claimed_updates |= !incoming.is_empty();
                     let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
@@ -227,8 +227,6 @@ impl Runtime {
                         compaction_history.push(draft);
                         final_reasoning.clear();
                         finishing = false;
-                    }
-                    if !incoming.is_empty() || !steered.is_empty() {
                     }
                     for message in steered.into_iter().chain(incoming) {
                         current_transcript_ids.insert(message.id());
