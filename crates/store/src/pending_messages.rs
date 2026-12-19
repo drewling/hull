@@ -1508,7 +1508,7 @@ mod tests {
             scope: hull_core::Scope::of_project(project),
             title: "Work".into(),
             outcome: pending.text.clone(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: recipient,
             input: vec![input],
         };
@@ -1606,7 +1606,7 @@ mod tests {
             scope: hull_core::Scope::of_project(project),
             title: "Work".into(),
             outcome: "Finish".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: recipient,
             input: vec![initial.clone()],
         };
@@ -1851,7 +1851,7 @@ mod tests {
                 scope: hull_core::Scope::of_project(project),
                 title: "Title".into(),
                 outcome: "text".into(),
-                done_condition: "Done".into(),
+                done_condition: Some("Done".into()),
                 owner: to,
                 input: vec![
                     Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])

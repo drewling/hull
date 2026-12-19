@@ -63,7 +63,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Result".into(),
             outcome: "Complete".into(),
-            done_condition: "Recorded".into(),
+            done_condition: Some("Recorded".into()),
             owner,
             input: crate::work_input(),
         })
@@ -205,7 +205,7 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             scope: Scope::new(project, None, None).unwrap(),
             title: "Result".into(),
             outcome: "Complete".into(),
-            done_condition: "Result is recorded".into(),
+            done_condition: Some("Result is recorded".into()),
             owner,
             input: crate::work_input(),
         })
@@ -301,7 +301,7 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
                 scope: Scope::new(project, None, None).unwrap(),
                 title: title.into(),
                 outcome: "Done".into(),
-                done_condition: "Recorded".into(),
+                done_condition: Some("Recorded".into()),
                 owner,
                 input: crate::work_input(),
             })
@@ -314,7 +314,7 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Reader task".into(),
             outcome: "Read".into(),
-            done_condition: "Outcome is read".into(),
+            done_condition: Some("Outcome is read".into()),
             owner: reader,
             input: crate::work_input(),
         })
@@ -416,7 +416,7 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
                 scope: Scope::new(project_id, None, None).unwrap(),
                 title: title.into(),
                 outcome: "Done".into(),
-                done_condition: "Recorded".into(),
+                done_condition: Some("Recorded".into()),
                 owner: seat,
                 input: crate::work_input(),
             })

@@ -47,7 +47,7 @@ fn cancellation_activity_after_away_start_preserves_the_carry_in_blocker() {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Blocked work".into(),
             outcome: "Complete the work".into(),
-            done_condition: "The work is no longer needed".into(),
+            done_condition: Some("The work is no longer needed".into()),
             owner,
             input: crate::work_input(),
         })
@@ -215,7 +215,7 @@ fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
                 scope: hull_core::Scope::new(project, None, None).unwrap(),
                 title: format!("Task {index}"),
                 outcome: "Completed outcome".into(),
-                done_condition: "Done".into(),
+                done_condition: Some("Done".into()),
                 owner,
                 input: crate::work_input(),
             })

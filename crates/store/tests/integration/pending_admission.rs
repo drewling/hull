@@ -48,7 +48,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         scope: Scope::of_project(project),
         title: "One message".into(),
         outcome: "do work once".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner,
         // The task starts from the framed message the Store derives from the pending message.
         input: vec![framed(&store, &pending)],
@@ -505,7 +505,7 @@ fn concurrent_final_replies_settle_a_request_once() {
         scope: Scope::of_project(project),
         title: "One reply".into(),
         outcome: "finish this once".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner,
         input: vec![framed(&store, &request_message)],
     };
@@ -603,7 +603,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             scope: Scope::of_project(project),
             title: format!("Read {name}.csv"),
             outcome: "Answer".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner,
             input: vec![framed(&store, &request)],
         };
@@ -774,7 +774,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             scope: Scope::of_project(project),
             title: "Title".into(),
             outcome: "text".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: to,
             input: vec![input.clone()],
         };

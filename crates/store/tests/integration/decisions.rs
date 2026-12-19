@@ -34,7 +34,7 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Work".to_owned(),
             outcome: "Outcome".to_owned(),
-            done_condition: "Done".to_owned(),
+            done_condition: Some("Done".to_owned()),
             owner: requester,
             input: crate::work_input(),
         })

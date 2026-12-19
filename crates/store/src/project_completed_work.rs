@@ -371,7 +371,7 @@ mod tests {
                 },
                 title: if notice { "Private check" } else { "Research" }.into(),
                 outcome: "Research".into(),
-                done_condition: "Reported".into(),
+                done_condition: Some("Reported".into()),
                 owner,
                 input: vec![
                     Message::new(message.id, Role::User, vec![ContentBlock::Text { text }])

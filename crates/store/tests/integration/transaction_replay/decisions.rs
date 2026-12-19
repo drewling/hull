@@ -609,7 +609,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Unrelated same-scope task".into(),
             outcome: "Complete unrelated work".into(),
-            done_condition: "The unrelated task is complete".into(),
+            done_condition: Some("The unrelated task is complete".into()),
             owner,
             input: crate::work_input(),
         })
