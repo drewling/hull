@@ -405,14 +405,6 @@ impl super::RuntimeHostData {
         });
     }
 
-    async fn dispatch_seat_message(
-        &self,
-        input: DeliverSeatMessageInput,
-    ) -> Result<SeatMessageResult, String> {
-        self.dispatch_seat_message_with_busy_delivery(input, false)
-            .await
-    }
-
     async fn dispatch_seat_message_with_busy_delivery(
         &self,
         input: DeliverSeatMessageInput,

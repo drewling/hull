@@ -16,7 +16,6 @@ pub(crate) enum HostStartupIssue {
     HomeDirectoryUnavailable,
     DataDirectoryUnavailable,
     LoginShellUnknown,
-    LoginShellFailed,
     RuntimePreparation,
     DriverStart,
     DriverStopped,
@@ -28,7 +27,6 @@ pub(crate) enum HostStartupIssue {
     ProjectRoot,
     Runtime,
     Scheduler,
-    PendingMessages,
 }
 
 #[derive(Debug, Eq, PartialEq)]

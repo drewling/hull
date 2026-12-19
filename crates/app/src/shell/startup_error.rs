@@ -8,7 +8,7 @@ pub(super) fn startup_error_copy(error: HostStartupError) -> String {
         HostStartupIssue::DataDirectoryUnavailable => {
             "Hull couldn’t open its data folder. Check that it is available, then retry."
         }
-        HostStartupIssue::LoginShellUnknown | HostStartupIssue::LoginShellFailed => {
+        HostStartupIssue::LoginShellUnknown => {
             "Hull couldn’t prepare your environment. Check your account settings, then retry."
         }
         HostStartupIssue::RuntimePreparation
@@ -36,9 +36,6 @@ pub(super) fn startup_error_copy(error: HostStartupError) -> String {
         }
         HostStartupIssue::Runtime | HostStartupIssue::Scheduler => {
             "Hull couldn’t finish starting. Quit and reopen Hull, then retry."
-        }
-        HostStartupIssue::PendingMessages => {
-            "Hull couldn’t deliver saved messages. Quit and reopen Hull, then retry."
         }
     };
     match error.backup {
