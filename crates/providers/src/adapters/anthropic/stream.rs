@@ -1,5 +1,5 @@
 use crate::adapters::Secret;
-use crate::adapters::shared::WireToolNames;
+use crate::adapters::shared::{self, WireToolNames};
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -80,14 +80,7 @@ impl AnthropicStreamState {
                 return Some((Err(ProviderError::Cancelled), self));
             }
             if let Some(event) = self.pending.pop_front() {
-                if matches!(
-                    &event,
-                    Ok(ProviderEvent::TextDelta(_)
-                        | ProviderEvent::ReasoningSummaryDelta(_)
-                        | ProviderEvent::ToolCallStarted { .. })
-                ) {
-                    self.activity_seen = true;
-                }
+                self.activity_seen |= shared::is_answer_activity(&event);
                 return Some((event, self));
             }
             if self.done {
@@ -104,13 +97,10 @@ impl AnthropicStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.stop_seen || !self.tools.is_empty() {
-                        self.pending.push_back(Err(if self.tools.is_empty() {
-                            ProviderError::StreamEnded {
-                                after_activity: self.activity_seen,
-                            }
-                        } else {
-                            ProviderError::UnfinishedToolCall
-                        }));
+                        self.pending.push_back(Err(shared::unfinished_stream_error(
+                            !self.tools.is_empty(),
+                            self.activity_seen,
+                        )));
                     }
                 }
                 Err(error) => {

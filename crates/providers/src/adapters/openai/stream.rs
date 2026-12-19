@@ -1,5 +1,5 @@
 use crate::adapters::Secret;
-use crate::adapters::shared::WireToolNames;
+use crate::adapters::shared::{self, WireToolNames};
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -133,6 +133,7 @@ impl OpenAiStreamState {
                 return Some((Err(ProviderError::Cancelled), self));
             }
             if let Some(event) = self.pending.pop_front() {
+                self.activity_seen |= shared::is_answer_activity(&event);
                 return Some((event, self));
             }
             if self.done {
@@ -150,14 +151,10 @@ impl OpenAiStreamState {
                     self.done = true;
                     if !self.completed || !self.tools.is_empty() {
                         self.log_protocol_error("stream_end");
-                        let error = if self.tools.is_empty() {
-                            ProviderError::StreamEnded {
-                                after_activity: self.activity_seen,
-                            }
-                        } else {
-                            ProviderError::UnfinishedToolCall
-                        };
-                        self.pending.push_back(Err(error));
+                        self.pending.push_back(Err(shared::unfinished_stream_error(
+                            !self.tools.is_empty(),
+                            self.activity_seen,
+                        )));
                     }
                 }
                 Err(error) => {
@@ -194,7 +191,6 @@ impl OpenAiStreamState {
                         .ok_or(ProviderError::Protocol)?;
                     self.pending
                         .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
-                    self.activity_seen = true;
                 }
                 Some("response.reasoning_summary_part.added") => {
                     if std::mem::replace(&mut self.summary_started, true) {
@@ -210,7 +206,6 @@ impl OpenAiStreamState {
                     self.summary_started = true;
                     self.pending
                         .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(delta.to_owned())));
-                    self.activity_seen = true;
                 }
                 Some("response.output_item.added") => self.output_item_added(&event)?,
                 Some("response.function_call_arguments.delta") => {
@@ -352,7 +347,6 @@ impl OpenAiStreamState {
             provider_call_id: call_id.clone(),
             name: name.clone(),
         }));
-        self.activity_seen = true;
         self.tools.insert(
             index,
             ActiveTool {

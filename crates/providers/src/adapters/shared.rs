@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::{FailureKind, ProviderError, SseDecoder};
+use crate::{FailureKind, ProviderError, ProviderEvent, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
@@ -291,6 +291,25 @@ pub(super) fn unsafe_character(character: char) -> bool {
 fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
     scrub_message(value.pointer("/error/message")?.as_str()?, secret)
+}
+
+/// Whether a streamed event shows the model has started answering.
+pub(super) fn is_answer_activity(event: &Result<ProviderEvent, ProviderError>) -> bool {
+    matches!(
+        event,
+        Ok(ProviderEvent::TextDelta(_)
+            | ProviderEvent::ReasoningSummaryDelta(_)
+            | ProviderEvent::ToolCallStarted { .. })
+    )
+}
+
+/// The error for a stream that closed before its finish event.
+pub(super) fn unfinished_stream_error(tool_call_open: bool, after_activity: bool) -> ProviderError {
+    if tool_call_open {
+        ProviderError::UnfinishedToolCall
+    } else {
+        ProviderError::StreamEnded { after_activity }
+    }
 }
 
 /// Attaches the provider's scrubbed message from a stream error event to its category.
