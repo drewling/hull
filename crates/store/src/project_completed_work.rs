@@ -1,7 +1,7 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
 use hull_core::{
     Actor, PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    ProjectCompletedWorkItem, ProjectCompletedWorkPage, Scope, SeatId, TaskId,
+    ProjectCompletedWorkItem, ProjectCompletedWorkPage, Scope, TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
 
@@ -304,7 +304,7 @@ pub(crate) fn read_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
+    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId, SeatId};
 
     #[test]
     fn delivered_shows_requests_and_what_continues_them() {
@@ -327,7 +327,7 @@ mod tests {
                 mission,
                 name: "Dispatch".into(),
                 goal: None,
-                done_condition: None,
+                done_condition: Some("Done".into()),
             })
             .unwrap();
         let scoped = Scope::new(project, Some(mission), None).unwrap();
@@ -664,7 +664,7 @@ mod tests {
                 scope: Scope::of_project(project),
                 title: "Work".into(),
                 outcome: "Work".into(),
-                done_condition: None,
+                done_condition: Some("Done".into()),
                 owner,
                 input: vec![Message::from_text(Role::User, "Do work")],
             };

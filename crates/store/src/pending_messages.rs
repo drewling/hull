@@ -1485,7 +1485,7 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
 mod tests {
     use super::*;
     use crate::NewRun;
-    use hull_core::{RunTarget, TaskId};
+    use hull_core::{RunTarget, SeatId, TaskId};
 
     use tempfile::TempDir;
 
@@ -1610,7 +1610,7 @@ mod tests {
             scope: hull_core::Scope::of_project(project),
             title: "Requested report".into(),
             outcome: pending.text.clone(),
-            done_condition: None,
+            done_condition: Some("Done".into()),
             owner: recipient,
             input: vec![input],
         };
@@ -1658,7 +1658,7 @@ mod tests {
             scope: hull_core::Scope::of_project(project),
             title: "Housekeeping".into(),
             outcome: internal_pending.text.clone(),
-            done_condition: None,
+            done_condition: Some("Done".into()),
             owner: recipient,
             input: vec![
                 Message::new(
