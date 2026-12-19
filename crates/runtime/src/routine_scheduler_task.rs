@@ -232,29 +232,17 @@ async fn scan_and_fire(
         project_offset = next;
     }
 
-    let fallback_route = runtime
-        .active_host_provider_route_settings()?
-        .and_then(|settings| settings.default_route);
     for project in active_projects {
         if stop.is_cancelled() {
             return Ok(None);
         }
-        if let Some(retry_at) = dispatch_due_wakes(
-            runtime,
-            contexts,
-            Some(project),
-            fallback_route.clone(),
-            now,
-            stop,
-        )
-        .await?
+        if let Some(retry_at) =
+            dispatch_due_wakes(runtime, contexts, Some(project), now, stop).await?
         {
             earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
         }
     }
-    if let Some(retry_at) =
-        dispatch_due_wakes(runtime, contexts, None, fallback_route, now, stop).await?
-    {
+    if let Some(retry_at) = dispatch_due_wakes(runtime, contexts, None, now, stop).await? {
         earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
     }
 
@@ -270,7 +258,6 @@ async fn dispatch_due_wakes(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
     project: Option<ProjectId>,
-    route: Option<crate::RouteId>,
     now: Timestamp,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
@@ -298,8 +285,7 @@ async fn dispatch_due_wakes(
             if stop.is_cancelled() {
                 return Ok(earliest_retry);
             }
-            if let Some(retry_at) = dispatch_due_wake(runtime, project, route.clone(), wake).await?
-            {
+            if let Some(retry_at) = dispatch_due_wake(runtime, project, wake).await? {
                 earliest_retry =
                     Some(earliest_retry.map_or(retry_at, |current| current.min(retry_at)));
             }
@@ -315,7 +301,6 @@ async fn dispatch_due_wakes(
 async fn dispatch_due_wake(
     runtime: &crate::Runtime,
     project: Option<ProjectId>,
-    route: Option<crate::RouteId>,
     wake: crate::WakeIntent,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if let Some(project) = project {
@@ -332,7 +317,6 @@ async fn dispatch_due_wake(
         .dispatch_wake_until_admitted(crate::WakeDispatchInput {
             project,
             wake: wake.clone(),
-            route,
             effort: None,
             max_output_tokens: None,
         })

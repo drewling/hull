@@ -131,7 +131,6 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         WakeDispatchInput {
             project: None,
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("host-away")),
             effort: None,
             max_output_tokens: None,
         },
@@ -194,7 +193,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
-        route: Some(RouteId::from("host-away")),
         effort: None,
         max_output_tokens: None,
     };
@@ -321,7 +319,6 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
         WakeDispatchInput {
             project: None,
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("host-away-alternate")),
             effort: None,
             max_output_tokens: None,
         },
@@ -485,7 +482,6 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
         .dispatch_wake(WakeDispatchInput {
             project: None,
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("host-away")),
             effort: None,
             max_output_tokens: None,
         })

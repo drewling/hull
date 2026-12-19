@@ -290,7 +290,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .block_on(runtime.dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake: wakes[0].clone(),
-                route: Some(route.clone()),
                 effort: None,
                 max_output_tokens: None,
             }))
@@ -398,7 +397,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .block_on(runtime.dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake: wakes[0].clone(),
-                route: Some(route),
                 effort: None,
                 max_output_tokens: Some(32),
             }))
@@ -545,7 +543,6 @@ async fn interrupted_inbox(
         .block_on(runtime.dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            route: Some(route),
             effort: None,
             max_output_tokens: None,
         }))

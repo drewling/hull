@@ -332,7 +332,6 @@ async fn check_worktree_cleanup(before: Before) {
             .dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake,
-                route: Some(RouteId::from("team")),
                 effort: None,
                 max_output_tokens: None,
             })

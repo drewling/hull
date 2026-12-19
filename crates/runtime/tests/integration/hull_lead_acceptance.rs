@@ -668,7 +668,6 @@ async fn lead_question_answered(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("lead-route")),
             effort: None,
             max_output_tokens: None,
         })
@@ -888,7 +887,6 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            route: Some(RouteId::from("extra-route")),
             effort: None,
             max_output_tokens: None,
         })

@@ -139,7 +139,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wake.clone(),
-            route: Some(route_id),
             effort: None,
             max_output_tokens: Some(64),
         })

@@ -123,7 +123,6 @@ async fn pending_dispatch(garden: &Garden, wake: WakeId) -> WakeDispatchInput {
     WakeDispatchInput {
         project: Some(garden.project),
         wake: wakes[0].clone(),
-        route: Some(RouteId::from("lead-route")),
         effort: None,
         max_output_tokens: None,
     }

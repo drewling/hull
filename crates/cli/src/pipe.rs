@@ -235,7 +235,6 @@ pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
 pub(super) async fn process_foreground_tick(
     runtime: &Runtime,
     project: ProjectId,
-    host_routes: &hull_runtime::HostProviderRoutes,
 ) -> Result<bool, CliError> {
     let now = hull_core::Timestamp::now();
     let mut after = None;
@@ -245,7 +244,7 @@ pub(super) async fn process_foreground_tick(
             .pending_wakes_due_page(project, now, after, hull_runtime::MAX_DUE_WAKE_PAGE_SIZE)
             .await?;
         had_foreground_activity |= !page.wakes.is_empty();
-        dispatch_due_foreground_wakes(runtime, project, host_routes, page.wakes).await?;
+        dispatch_due_foreground_wakes(runtime, project, page.wakes).await?;
         after = page.next_cursor;
         if after.is_none() {
             break;
@@ -257,7 +256,6 @@ pub(super) async fn process_foreground_tick(
 async fn dispatch_due_foreground_wakes(
     runtime: &Runtime,
     project: ProjectId,
-    host_routes: &hull_runtime::HostProviderRoutes,
     due_wakes: Vec<hull_runtime::WakeIntent>,
 ) -> Result<(), CliError> {
     for wake in due_wakes {
@@ -265,7 +263,6 @@ async fn dispatch_due_foreground_wakes(
             .dispatch_wake(hull_runtime::WakeDispatchInput {
                 project: Some(project),
                 wake,
-                route: host_routes.default_route.clone(),
                 effort: None,
                 max_output_tokens: None,
             })
@@ -302,7 +299,6 @@ pub async fn run_foreground(
     data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
-    let host_routes = super::load_host_routes(data_dir).await?;
     runtime
         .register_host_project_context(data_dir, project)
         .await
@@ -327,7 +323,7 @@ pub async fn run_foreground(
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
-        match process_foreground_tick(runtime, project, &host_routes).await {
+        match process_foreground_tick(runtime, project).await {
             Ok(true) => idle_since = tokio::time::Instant::now(),
             Ok(false) => {}
             Err(error) => break Err(error),
