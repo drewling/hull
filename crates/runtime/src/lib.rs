@@ -197,7 +197,9 @@ pub use seat_view::{
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use team_composition::seat_route::SeatPreference;
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
-pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
+pub use tool_activity::{
+    SkillInstallPresentation, ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription,
+};
 mod tools;
 #[doc(hidden)]
 pub mod wake_diagnostics;

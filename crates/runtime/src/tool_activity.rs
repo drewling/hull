@@ -3,7 +3,8 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToolActivityPhase {
@@ -182,6 +183,23 @@ pub struct ToolActivitySubscription {
     registry: Weak<ToolActivityRegistry>,
 }
 
+/// A destination that the active Hull window must render before installation writes files.
+pub struct SkillInstallPresentation {
+    destination: String,
+    acknowledged: oneshot::Sender<()>,
+}
+
+impl SkillInstallPresentation {
+    #[must_use]
+    pub fn destination(&self) -> &str {
+        &self.destination
+    }
+
+    pub fn acknowledge(self) {
+        let _result = self.acknowledged.send(());
+    }
+}
+
 impl ToolActivitySubscription {
     #[must_use]
     pub fn receiver_mut(&mut self) -> &mut watch::Receiver<ToolActivitySnapshot> {
@@ -205,9 +223,55 @@ impl Drop for ToolActivitySubscription {
 #[derive(Default)]
 pub(crate) struct ToolActivityRegistry {
     sessions: Mutex<HashMap<RunId, Arc<ActivitySession>>>,
+    skill_install_surface: Mutex<Option<mpsc::Sender<SkillInstallPresentation>>>,
+}
+
+impl crate::Runtime {
+    pub fn register_skill_install_surface(&self) -> mpsc::Receiver<SkillInstallPresentation> {
+        self.inner.tool_activity.register_skill_install_surface()
+    }
 }
 
 impl ToolActivityRegistry {
+    pub(crate) fn register_skill_install_surface(
+        &self,
+    ) -> mpsc::Receiver<SkillInstallPresentation> {
+        let (sender, receiver) = mpsc::channel(1);
+        *self
+            .skill_install_surface
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+        receiver
+    }
+
+    pub(crate) async fn present_skill_install(
+        &self,
+        destination: String,
+        cancellation: &CancellationToken,
+    ) -> bool {
+        let sender = self
+            .skill_install_surface
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(sender) = sender else {
+            return false;
+        };
+        let (acknowledged, result) = oneshot::channel();
+        if sender
+            .try_send(SkillInstallPresentation {
+                destination,
+                acknowledged,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        tokio::select! {
+            _ = cancellation.cancelled() => false,
+            result = result => result.is_ok() && !cancellation.is_cancelled(),
+        }
+    }
     fn session(&self, run: RunId) -> Option<Arc<ActivitySession>> {
         self.sessions
             .lock()

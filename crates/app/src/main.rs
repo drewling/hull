@@ -46,6 +46,7 @@ mod seat_view;
 mod settings_view;
 mod shell;
 mod sidebar;
+mod skill_install_notice;
 mod startup_trace;
 #[cfg(test)]
 mod test_wait;

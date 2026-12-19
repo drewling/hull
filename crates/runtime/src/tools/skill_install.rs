@@ -94,6 +94,21 @@ pub(crate) async fn dispatch(
                 );
             };
             let notice = format!("Installing skill to {path}");
+            if !runtime
+                .inner
+                .tool_activity
+                .present_skill_install(path.to_owned(), &cancellation)
+                .await
+            {
+                return if cancellation.is_cancelled() {
+                    ToolOutcome::Cancelled
+                } else {
+                    tool_error(
+                        "github_skill_install_unavailable",
+                        "The destination could not be shown; no files were written.",
+                    )
+                };
+            }
             let Some(_activity) = runtime.inner.tool_activity.begin(
                 context.run,
                 attempt,

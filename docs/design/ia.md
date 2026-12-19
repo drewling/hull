@@ -42,6 +42,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 - **Buttons:** one high-contrast primary per screen, bordered secondary, ghost icons with tooltips, danger style for destructive.
 - **Radius:** `CONTROL_RADIUS` for controls, `SURFACE_RADIUS` for cards and dialogs, `COMPOSER_RADIUS` (12) for the composer only, square full-width interactive rows, full round pills. No one-off radii or raw colours.
 - **Upgrade notice:** reuse the shared startup toast to tell the user when a removed seat turn limit affects saved work.
+- **Skill install notice:** reuse the shared active-window toast to show the exact destination before Hull writes a verified GitHub skill. It stays with the window when a seat selection changes; a hidden or closed window cancels the install before writing.
 - **Portable import notice:** the shared toast with the result; a failed import adds "Choose another folder".
 - **Wording:** the user's work and next action. No scheduler, store or runtime internals in labels. The only nouns are project, seat, work, question and model: never route, scope, queue, driver or executor.
 

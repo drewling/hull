@@ -395,6 +395,7 @@ impl AppShell {
             }
             None => {
                 cx.set_global(RuntimeHostGlobal(host.clone()));
+                crate::skill_install_notice::install(host.data().runtime.clone(), cx);
                 Ok(host)
             }
         }
