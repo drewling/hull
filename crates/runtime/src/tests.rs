@@ -268,7 +268,7 @@ fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
     Runtime::new(store, root.join("artifacts"), vec![route], vec![provider]).unwrap()
 }
 
-fn test_runtime_with_tools(
+pub(crate) fn test_runtime_with_tools(
     root: &Path,
     adapter: Arc<dyn Provider>,
     tools: Vec<ToolRegistration>,
