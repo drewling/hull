@@ -135,13 +135,13 @@ fn idle_mcp_provider() -> Arc<ScriptedProvider> {
     ]))
 }
 
-/// MCP tools are offered as signatures in the `code_mode` description, not as direct tools.
+/// MCP tools are listed in the `code_mode` description, not as direct tools.
 fn offers_in_code_mode(request: &RecordedRequest, tool: &str) -> bool {
     request.tools.iter().any(|schema| {
         schema.name == "code_mode"
             && schema.schema["description"]
                 .as_str()
-                .is_some_and(|text| text.contains(&format!("tools[\"{tool}\"]")))
+                .is_some_and(|text| text.contains(&format!("\n- {tool}:")))
     })
 }
 
