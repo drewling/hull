@@ -120,6 +120,37 @@ async fn due_wake_in_an_unopened_project_starts_once() {
 }
 
 #[tokio::test]
+async fn contextful_start_upgrades_an_existing_contextless_scheduler() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
+    let runtime = scripted_host_runtime(root.path(), provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(host_route_settings())
+        .unwrap();
+    let (project, _) = seed_project_wake(&runtime, root.path(), &project_root).await;
+    runtime.pin_project_roots().await.unwrap();
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        Some(root.path().to_owned()),
+        runtime.clone(),
+    ));
+
+    // A host shell completion can start the scheduler before the app restores projects.
+    runtime.start_routine_scheduler(None).unwrap();
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(pending_project_wakes(&runtime, project).await, 1);
+
+    runtime.start_routine_scheduler(Some(&contexts)).unwrap();
+    wait_until(|| provider.request_count() == 1).await;
+
+    assert!(contexts.is_open(project));
+    wait_until_no_pending(&runtime, project).await;
+    contexts.shutdown().await;
+    assert_eq!(provider.request_count(), 1, "the wake starts only once");
+}
+
+#[tokio::test]
 async fn project_with_a_moved_folder_stays_paused_until_recovered() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

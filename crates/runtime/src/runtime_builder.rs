@@ -71,6 +71,10 @@ pub(super) struct RuntimeInner {
     pub(super) run_registered: tokio::sync::Notify,
     pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
     pub(super) routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The host contexts supplied by the app. Shell completions may start the scheduler before
+    /// the app has restored its projects, so a later app start upgrades this slot in place.
+    pub(super) routine_scheduler_contexts:
+        Mutex<Option<std::sync::Weak<crate::ProjectRuntimeContexts>>>,
     /// Cancelled once by shutdown; the routine scheduler, its profile rewrite and shell result
     /// retries stop on it.
     pub(super) shutdown: CancellationToken,
@@ -481,6 +485,7 @@ impl Runtime {
                 run_registered: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
+                routine_scheduler_contexts: Mutex::new(None),
                 shutdown: tokio_util::sync::CancellationToken::new(),
                 shutting_down: Mutex::new(false),
                 operations: tokio_util::task::TaskTracker::new(),
