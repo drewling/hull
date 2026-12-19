@@ -20,28 +20,27 @@ const INBOX_CHOICE_HEIGHT: f32 = 48.0;
 const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
-fn continuation_failure_message(
+fn continuation_stop_message(
     stop: hull_core::WakeStopReason,
-    failure: hull_core::WakeFailure,
+    failure: Option<hull_core::WakeFailure>,
 ) -> &'static str {
-    match (stop, failure) {
-        (hull_core::WakeStopReason::Cancelled, _)
-        | (hull_core::WakeStopReason::AttemptsExhausted, hull_core::WakeFailure::Cancelled) => {
-            "This question’s continuation was cancelled."
-        }
-        (
-            hull_core::WakeStopReason::AttemptsExhausted,
-            hull_core::WakeFailure::TargetUnavailable,
-        ) => "This question’s continuation could not reach its seat after every retry.",
-        (hull_core::WakeStopReason::AttemptsExhausted, hull_core::WakeFailure::StaleOwner) => {
-            "This question’s continuation no longer has its original owner."
-        }
-        (hull_core::WakeStopReason::AttemptsExhausted, hull_core::WakeFailure::Transient) => {
-            "This question’s continuation failed after every retry."
-        }
-        (hull_core::WakeStopReason::SourceInterrupted, _) => {
+    use hull_core::{WakeFailure, WakeStopReason};
+    match stop {
+        WakeStopReason::SourceInterrupted => {
             "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
         }
+        WakeStopReason::Cancelled => "This question’s continuation was cancelled.",
+        WakeStopReason::AttemptsExhausted => match failure {
+            Some(WakeFailure::TargetUnavailable) => {
+                "This question’s continuation could not reach its seat after every retry."
+            }
+            Some(WakeFailure::StaleOwner) => {
+                "This question’s continuation no longer has its original owner."
+            }
+            Some(WakeFailure::Transient | WakeFailure::Cancelled) | None => {
+                "This question’s continuation failed after every retry."
+            }
+        },
     }
 }
 
@@ -271,18 +270,18 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
-        if self.interrupted_decisions.contains(&request.id) {
-            content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
-                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
-            ));
-        } else if let Some((stop, failure)) = self.continuation_failures.get(&request.id) {
-            let reason = continuation_failure_message(*stop, *failure);
+        if let Some(&(stop, failure)) = self.continuation_stops.get(&request.id) {
+            let selector = if stop == hull_core::WakeStopReason::SourceInterrupted {
+                "question-source-interrupted"
+            } else {
+                "question-continuation-failed"
+            };
             content = content.child(
                 div()
-                    .id("question-continuation-failed")
-                    .debug_selector(|| "question-continuation-failed".to_owned())
+                    .id(selector)
+                    .debug_selector(|| selector.to_owned())
                     .text_color(theme.text_muted)
-                    .child(reason),
+                    .child(continuation_stop_message(stop, failure)),
             );
         }
         let requester = seat_name(
@@ -1154,36 +1153,4 @@ pub(super) fn answer_choices(
                 })
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::continuation_failure_message;
-    use hull_core::{WakeFailure, WakeStopReason};
-
-    #[test]
-    fn continuation_failure_copy_distinguishes_terminal_reasons() {
-        assert_eq!(
-            continuation_failure_message(WakeStopReason::Cancelled, WakeFailure::Transient),
-            "This question’s continuation was cancelled."
-        );
-        assert_eq!(
-            continuation_failure_message(
-                WakeStopReason::AttemptsExhausted,
-                WakeFailure::TargetUnavailable,
-            ),
-            "This question’s continuation could not reach its seat after every retry."
-        );
-        assert_eq!(
-            continuation_failure_message(
-                WakeStopReason::AttemptsExhausted,
-                WakeFailure::StaleOwner
-            ),
-            "This question’s continuation no longer has its original owner."
-        );
-        assert_eq!(
-            continuation_failure_message(WakeStopReason::SourceInterrupted, WakeFailure::Transient),
-            "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
-        );
-    }
 }

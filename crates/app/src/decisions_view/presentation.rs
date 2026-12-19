@@ -300,7 +300,7 @@ impl Render for DecisionsView {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .when(self.submitted_decisions.keys().any(|decision| self.interrupted_decisions.contains(decision)) && self.state.selected.is_none_or(|selected| !self.interrupted_decisions.contains(&selected)), |root| {
+            .when(self.submitted_decisions.keys().any(|decision| self.source_interrupted(*decision)) && self.state.selected.is_none_or(|selected| !self.source_interrupted(selected)), |root| {
                 root.child(div().id("inbox-source-interrupted").debug_selector(|| "inbox-source-interrupted".to_owned()).w_full().px_4().text_color(theme.text_muted).child("An earlier question could not resume. See Answered, then send a message to continue."))
             })
             .child(content);

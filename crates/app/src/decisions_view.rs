@@ -173,8 +173,9 @@ pub(crate) struct DecisionsView {
         hull_core::ToolCallId,
     )>,
     inline_refresh_pending: bool,
-    interrupted_decisions: HashSet<DecisionId>,
-    continuation_failures: HashMap<DecisionId, (hull_core::WakeStopReason, hull_core::WakeFailure)>,
+    /// Why each loaded question's continuation stopped, when it did.
+    continuation_stops:
+        HashMap<DecisionId, (hull_core::WakeStopReason, Option<hull_core::WakeFailure>)>,
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
@@ -452,8 +453,7 @@ impl DecisionsView {
             inline: false,
             inline_source: None,
             inline_refresh_pending: false,
-            interrupted_decisions: HashSet::new(),
-            continuation_failures: HashMap::new(),
+            continuation_stops: HashMap::new(),
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
