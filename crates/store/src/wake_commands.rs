@@ -425,11 +425,11 @@ mod tests {
         let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite")).unwrap();
         let live: i64 = connection.query_row("SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
         assert_eq!(live, 1);
-        store.stop_shell_completion_wake("a").unwrap();
-        let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
-        assert!(!context.contains("\"a\""));
-        assert!(context.contains("\"b\""));
         store.stop_shell_completion_wake("b").unwrap();
+        let context: String = connection.query_row("SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL", [run.to_string()], |row| row.get(0)).unwrap();
+        assert!(context.contains("\"a\""));
+        assert!(!context.contains("\"b\""));
+        store.stop_shell_completion_wake("a").unwrap();
         let live: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND state='pending' AND stop_reason IS NULL",
