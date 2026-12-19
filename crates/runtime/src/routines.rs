@@ -11,13 +11,13 @@ use hull_core::{
 const MAX_SCHEDULED_CATCH_UP_KEYS: usize = 128;
 
 /// Advances past every due time and starts only the latest one that resolved, fell outside a
-/// pause and is at most 24 hours old. Times that do not run leave no record.
-fn prepare_scheduled_input(
+/// pause and is at most 24 hours old. Times that do not run leave no record. The Store rechecks
+/// the definition's revision and due time when it admits the input.
+pub(crate) fn prepare_scheduled_input(
     definition: &RoutineDefinition,
-    routine: RoutineId,
-    expected_due: NextDue,
     now: Timestamp,
 ) -> Option<AdmitScheduledOccurrenceInput> {
+    let expected_due = definition.next_due.clone()?;
     let cutoff = now
         .as_utc()
         .checked_sub(jiff::SignedDuration::from_hours(24))
@@ -63,7 +63,7 @@ fn prepare_scheduled_input(
     let occurrence = latest.map(|(nominal, resolution)| Occurrence {
         id: OccurrenceId::new(),
         key: OccurrenceKey::Scheduled(nominal),
-        routine,
+        routine: definition.id,
         routine_revision: definition.revision,
         timing: OccurrenceTiming::Scheduled { resolution },
         disposition: OccurrenceDisposition::Pending,
@@ -112,26 +112,11 @@ impl Runtime {
         routine: RoutineId,
         now: Timestamp,
     ) -> Result<Option<AdmitScheduledOccurrenceInput>, RuntimeError> {
-        let Some(item) = self
+        Ok(self
             .store_call(move |store| store.routine(project, routine))
             .await?
-        else {
-            return Ok(None);
-        };
-        Ok(self.prepare_scheduled_occurrence_from_definition(&item.definition, now))
-    }
-
-    /// The Store rechecks the definition's revision and due time when it admits the input.
-    pub(crate) fn prepare_scheduled_occurrence_from_definition(
-        &self,
-        definition: &RoutineDefinition,
-        now: Timestamp,
-    ) -> Option<AdmitScheduledOccurrenceInput> {
-        if !definition.enabled {
-            return None;
-        }
-        let expected_due = definition.next_due.clone()?;
-        prepare_scheduled_input(definition, definition.id, expected_due, now)
+            .filter(|item| item.deleted_at.is_none() && item.definition.enabled)
+            .and_then(|item| prepare_scheduled_input(&item.definition, now)))
     }
 
     /// Atomically advances the schedule and starts the frozen run, if any. Returns the started run,

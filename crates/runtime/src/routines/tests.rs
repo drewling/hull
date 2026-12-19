@@ -35,13 +35,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
 }
 
 fn prepare(definition: &RoutineDefinition, now: Timestamp) -> AdmitScheduledOccurrenceInput {
-    prepare_scheduled_input(
-        definition,
-        definition.id,
-        definition.next_due.clone().unwrap(),
-        now,
-    )
-    .unwrap()
+    prepare_scheduled_input(definition, now).unwrap()
 }
 
 fn scheduled_for(input: &AdmitScheduledOccurrenceInput) -> Option<Timestamp> {
@@ -102,21 +96,9 @@ fn delayed_one_off_waits_until_its_due_time() {
         crate::routine_scheduler::next_due(&definition, at("2026-01-01T09:00:00Z"));
 
     assert!(
-        prepare_scheduled_input(
-            &definition,
-            definition.id,
-            definition.next_due.clone().unwrap(),
-            at("2026-01-01T09:04:59Z"),
-        )
-        .is_none()
+        prepare_scheduled_input(&definition, at("2026-01-01T09:04:59Z")).is_none()
     );
 
-    let input = prepare_scheduled_input(
-        &definition,
-        definition.id,
-        definition.next_due.clone().unwrap(),
-        due,
-    )
-    .unwrap();
+    let input = prepare_scheduled_input(&definition, due).unwrap();
     assert_eq!(scheduled_for(&input), Some(due));
 }
