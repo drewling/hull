@@ -18,7 +18,7 @@ pub(crate) fn project_read_work_outcome_schema() -> hull_core::ToolSchema {
         "project.read_work_outcome",
         serde_json::json!({
             "type": "object",
-            "description": "Read a bounded page of a task's canonical completion or cancellation outcome. Pass next_cursor unchanged to continue; each request rechecks the current run owner and project scope.",
+            "description": "Read one task's latest attempt and its saved completion or cancellation outcome. Attempt result and outcome paging are independent: pass each returned cursor unchanged to continue it. Each request rechecks the current run owner and project scope.",
             "properties": {
                 "task_id": {"type": "string", "description": "Task UUID whose recorded outcome should be read."},
                 "cursor": {
@@ -34,6 +34,10 @@ pub(crate) fn project_read_work_outcome_schema() -> hull_core::ToolSchema {
                     "required": ["project", "task", "kind", "outcome_revision", "text_offset", "evidence_offset"],
                     "additionalProperties": false,
                     "description": "Pass the previous page's next_cursor unchanged. It binds the task, outcome kind and revision, text byte offset, and evidence offset."
+                },
+                "result_cursor": {
+                    "type": ["string", "null"],
+                    "description": "Pass attempt.next_cursor unchanged to continue a long latest-attempt result."
                 }
             },
             "required": ["task_id"],

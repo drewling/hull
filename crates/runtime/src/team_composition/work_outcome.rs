@@ -4,6 +4,7 @@ use crate::{
     ToolOutcome,
 };
 use hull_core::{WorkOutcomeCursor, WorkOutcomePage};
+use hull_store::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -12,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 struct ReadProjectWorkOutcomeArguments {
     task_id: TaskId,
     cursor: Option<WorkOutcomeCursor>,
+    result_cursor: Option<TaskResultCursor>,
 }
 
 pub(crate) async fn read_project_work_outcome(
@@ -43,16 +45,19 @@ pub(crate) async fn read_project_work_outcome(
         );
     }
     let page = load_page(runtime, &context, arguments.task_id, arguments.cursor).await;
+    let result = load_result(
+        runtime,
+        &context,
+        arguments.task_id,
+        arguments.result_cursor,
+    )
+    .await;
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    match page {
-        Ok(Some(page)) => page_response(&page),
-        Ok(None) => tool_error(
-            "work_outcome_unavailable",
-            "The task has no recorded canonical work outcome.",
-        ),
-        Err(outcome) => outcome,
+    match (page, result) {
+        (Ok(page), Ok(result)) => page_response(arguments.task_id, page.as_ref(), result.as_ref()),
+        (Err(outcome), _) | (_, Err(outcome)) => outcome,
     }
 }
 
@@ -72,8 +77,64 @@ async fn load_page(
     result.map_err(|error| read_failure(&error))
 }
 
-fn page_response(page: &WorkOutcomePage) -> ToolOutcome {
-    match serde_json::to_string(&page) {
+async fn load_result(
+    runtime: &Runtime,
+    context: &ToolExecutionContext,
+    task: TaskId,
+    cursor: Option<TaskResultCursor>,
+) -> Result<Option<TaskResultPage>, ToolOutcome> {
+    let Some(project) = context.run.project() else {
+        return Err(tool_error(
+            "not_authorized",
+            "The current run has no project.",
+        ));
+    };
+    let run = context.run.run;
+    let owner = context.run.owner;
+    let request = cursor.map_or(
+        TaskResultPageRequest::Start,
+        TaskResultPageRequest::Continue,
+    );
+    runtime
+        .store_call(move |store| {
+            store.latest_task_result_page_for_owner(run, owner, project, task, request)
+        })
+        .await
+        .map_err(|error| read_failure(&error))
+}
+
+fn page_response(
+    task: TaskId,
+    outcome: Option<&WorkOutcomePage>,
+    result: Option<&TaskResultPage>,
+) -> ToolOutcome {
+    let attempt = result.map(|page| match page {
+        TaskResultPage::Text {
+            run,
+            text,
+            next_cursor,
+            ..
+        } => serde_json::json!({
+            "run": run.context.run,
+            "state": run.state,
+            "failure_reason": run.error,
+            "result": text,
+            "next_cursor": next_cursor,
+        }),
+        TaskResultPage::NoResult { run } => serde_json::json!({
+            "run": run.context.run,
+            "state": run.state,
+            "failure_reason": run.error,
+            "result": serde_json::Value::Null,
+            "next_cursor": serde_json::Value::Null,
+        }),
+    });
+    let response = serde_json::json!({
+        "task": task,
+        "attempt": attempt,
+        "outcome": outcome,
+    });
+    match serde_json::to_string(&response) {
         Ok(text) => crate::tools::tool_success(text),
         Err(_) => tool_error(
             "work_outcome_read_failed",
