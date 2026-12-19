@@ -40,7 +40,6 @@ impl Store {
     pub fn create_shell_completion_wake_batch(
         &self,
         project: Option<ProjectId>,
-        task: Option<TaskId>,
         seat: SeatId,
         source_run: RunId,
         shell_tasks: &[String],
@@ -72,11 +71,7 @@ impl Store {
                 .and_then(serde_json::Value::as_array_mut)
             {
                 results.retain(|result| {
-                        result
-                            .get("result")
-                            .and_then(|result| result.get("task_id"))
-                        .and_then(serde_json::Value::as_str)
-                        .is_some_and(|id| active_tasks.iter().any(|task| *task == id))
+                    result_task_id(result).is_some_and(|id| active_tasks.iter().any(|task| *task == id))
                 });
             }
             let continuation_context = serde_json::to_string(&continuation)?;
@@ -117,13 +112,12 @@ impl Store {
                 transaction.commit()?;
                 return Ok(active_tasks.into_iter().cloned().collect());
             }
+            // The first command's reservation becomes the continuation.
             let primary = active_tasks[0];
             transaction.execute(
-                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,source_run_id,state,continuation_context,shell_task_id)
-                 VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
-                 ON CONFLICT(shell_task_id) DO UPDATE SET continuation_context=excluded.continuation_context,next_attempt_at=NULL
-                 WHERE wake_intents.state='pending' AND wake_intents.stop_reason IS NULL",
-                params![WakeId::new().to_string(), project.map(|id| id.to_string()), task.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), continuation_context, primary],
+                "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL
+                 WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
+                params![primary, continuation_context],
             )?;
             for sibling in &active_tasks[1..] {
                 transaction.execute(
@@ -313,55 +307,33 @@ pub(crate) fn stop_shell_completion_wake(
     transaction: &rusqlite::Transaction<'_>,
     shell_task: Option<&str>,
 ) -> Result<(), StoreError> {
-    if let Some(shell_task) = shell_task {
-        let identity = transaction
-            .query_row(
-                "SELECT project_id,source_run_id FROM wake_intents WHERE shell_task_id=?1 ORDER BY rowid LIMIT 1",
-                [shell_task],
-                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()?;
-        let aggregate = identity.and_then(|(project, source_run)| {
-            let mut statement = transaction.prepare(
-                "SELECT id,continuation_context FROM wake_intents WHERE project_id IS ?1 AND source_run_id=?2 AND state='pending' AND stop_reason IS NULL AND continuation_context IS NOT NULL ORDER BY rowid",
-            ).ok()?;
-            statement.query_map(params![project, source_run], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).ok()?
-                .filter_map(Result::ok)
-                .find(|(_, context)| serde_json::from_str::<serde_json::Value>(context).ok().and_then(|context| context.get("results")?.as_array().map(|results| results.iter().any(|result| result.get("result").and_then(|result| result.get("task_id")).and_then(serde_json::Value::as_str) == Some(shell_task)))).unwrap_or(false))
+    if let Some(shell_task) = shell_task
+        && let Some((aggregate, mut context)) = aggregate_containing(transaction, shell_task)?
+    {
+        let results = context
+            .get_mut("results")
+            .and_then(serde_json::Value::as_array_mut);
+        let empty = results.is_none_or(|results| {
+            results.retain(|result| result_task_id(result) != Some(shell_task));
+            results.is_empty()
         });
-        if let Some((aggregate, context)) = aggregate {
-            let mut context: serde_json::Value = serde_json::from_str(&context)?;
-            let mut results = context
-                .get_mut("results")
-                .and_then(serde_json::Value::as_array_mut);
-            if let Some(results) = results.as_deref_mut() {
-                results.retain(|result| {
-                    result
-                        .get("result")
-                        .and_then(|result| result.get("task_id"))
-                        .and_then(serde_json::Value::as_str)
-                        != Some(shell_task)
-                });
-            }
-            let empty = results.as_ref().is_none_or(|results| results.is_empty());
-            if empty {
-                transaction.execute(
-                    "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1 WHERE id=?1",
-                    [&aggregate],
-                )?;
-            } else {
-                transaction.execute(
-                    "UPDATE wake_intents SET continuation_context=?2 WHERE id=?1",
-                    params![aggregate, serde_json::to_string(&context)?],
-                )?;
-            }
+        if empty {
             transaction.execute(
-                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
-                 WHERE shell_task_id=?1 AND id!=?2 AND state='pending' AND stop_reason IS NULL",
-                params![shell_task, aggregate],
+                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1 WHERE id=?1",
+                [&aggregate],
             )?;
-            return Ok(());
+        } else {
+            transaction.execute(
+                "UPDATE wake_intents SET continuation_context=?2 WHERE id=?1",
+                params![aggregate, serde_json::to_string(&context)?],
+            )?;
         }
+        transaction.execute(
+            "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+             WHERE shell_task_id=?1 AND id!=?2 AND state='pending' AND stop_reason IS NULL",
+            params![shell_task, aggregate],
+        )?;
+        return Ok(());
     }
     let tasks = {
         let mut statement = transaction.prepare(
@@ -383,6 +355,51 @@ pub(crate) fn stop_shell_completion_wake(
         crate::runs::close_ended_task(transaction, parse_id::<TaskId>(&task)?)?;
     }
     Ok(())
+}
+
+/// The live continuation of `shell_task`'s source run that holds its result, if any.
+fn aggregate_containing(
+    transaction: &rusqlite::Transaction<'_>,
+    shell_task: &str,
+) -> Result<Option<(String, serde_json::Value)>, StoreError> {
+    let Some((project, source_run)) = transaction
+        .query_row(
+            "SELECT project_id,source_run_id FROM wake_intents WHERE shell_task_id=?1 ORDER BY rowid LIMIT 1",
+            [shell_task],
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let mut statement = transaction.prepare(
+        "SELECT id,continuation_context FROM wake_intents WHERE project_id IS ?1 AND source_run_id=?2 AND state='pending' AND stop_reason IS NULL AND continuation_context IS NOT NULL ORDER BY rowid",
+    )?;
+    let rows = statement
+        .query_map(params![project, source_run], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, context) in rows {
+        let context: serde_json::Value = serde_json::from_str(&context)?;
+        let holds_result = context
+            .get("results")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|results| {
+                results
+                    .iter()
+                    .any(|result| result_task_id(result) == Some(shell_task))
+            });
+        if holds_result {
+            return Ok(Some((id, context)));
+        }
+    }
+    Ok(None)
+}
+
+/// The shell task a continuation's `results[]` entry reports.
+fn result_task_id(result: &serde_json::Value) -> Option<&str> {
+    result.get("result")?.get("task_id")?.as_str()
 }
 
 pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
@@ -461,7 +478,6 @@ mod tests {
             store
                 .create_shell_completion_wake_batch(
                     None,
-                    None,
                     SeatId::HULL_LEAD,
                     run,
                     &[task.into()],
@@ -498,7 +514,6 @@ mod tests {
         store
             .create_shell_completion_wake_batch(
                 None,
-                None,
                 SeatId::HULL_LEAD,
                 run,
                 &["a".into()],
@@ -511,7 +526,6 @@ mod tests {
         store.stop_shell_completion_wake("b").unwrap();
         let retained = store
             .create_shell_completion_wake_batch(
-                None,
                 None,
                 SeatId::HULL_LEAD,
                 run,
@@ -554,7 +568,6 @@ mod tests {
         let retained = store
             .create_shell_completion_wake_batch(
                 None,
-                None,
                 SeatId::HULL_LEAD,
                 run,
                 &["a".into(), "b".into()],
@@ -574,7 +587,6 @@ mod tests {
             .unwrap();
         store
             .create_shell_completion_wake_batch(
-                None,
                 None,
                 SeatId::HULL_LEAD,
                 run,
@@ -608,7 +620,6 @@ mod tests {
         for task in ["a", "c", "b"] {
             store
                 .create_shell_completion_wake_batch(
-                    None,
                     None,
                     SeatId::HULL_LEAD,
                     run,

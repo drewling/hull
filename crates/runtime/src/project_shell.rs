@@ -572,13 +572,8 @@ impl Runtime {
                             hull_store::RunErrorKind::WakeNotEligible,
                         ));
                     }
-                    // A task run returns its answer through its task. A source-less project run
-                    // is Project Chat and a host run is Hull chat, both of which use their
-                    // existing source-run wake route.
-                    let task = record.source_task_id.and_then(|_| record.context.task());
                     store.create_shell_completion_wake_batch(
                         project,
-                        task,
                         owner,
                         run,
                         &persisted_task_ids,

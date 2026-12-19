@@ -728,33 +728,13 @@ impl Store {
         })
     }
 
-    /// Attaches notices and final answers for this work to a running seat. A fresh request stays
-    /// queued for its own turn so its work and outcome keep the request's task.
+    /// Attaches notices and final answers for this work to a running seat, including delivery that
+    /// supersedes a finished draft. A fresh request stays queued for its own turn so its work and
+    /// outcome keep the request's task, and a finished answer is not discarded for it.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
     pub fn claim_waiting_messages(
-        &self,
-        run: RunId,
-        attempt: crate::AttemptId,
-    ) -> Result<Vec<Message>, StoreError> {
-        self.claim_waiting_messages_inner(run, attempt)
-    }
-
-    /// Attaches delivery that can supersede a completed draft. New requests from the same
-    /// requester remain queued for their own run, so the completed answer is not discarded.
-    ///
-    /// # Errors
-    /// Rolls back the whole batch if the attempt changed or a transcript write failed.
-    pub fn claim_finalizing_messages(
-        &self,
-        run: RunId,
-        attempt: crate::AttemptId,
-    ) -> Result<Vec<Message>, StoreError> {
-        self.claim_waiting_messages_inner(run, attempt)
-    }
-
-    fn claim_waiting_messages_inner(
         &self,
         run: RunId,
         attempt: crate::AttemptId,
@@ -1631,7 +1611,6 @@ mod tests {
         let context = r#"{"kind":"shell_completion","results":[]}"#;
         store
             .create_shell_completion_wake_batch(
-                None,
                 None,
                 SeatId::HULL_LEAD,
                 user_run,

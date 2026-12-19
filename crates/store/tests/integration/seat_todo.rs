@@ -505,14 +505,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
         .unwrap();
     let context = r#"{"kind":"shell_completion","results":[]}"#;
     store
-        .create_shell_completion_wake_batch(
-            None,
-            None,
-            hull,
-            source_run,
-            &["build".into()],
-            context,
-        )
+        .create_shell_completion_wake_batch(None, hull, source_run, &["build".into()], context)
         .unwrap();
     let wake = store
         .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)

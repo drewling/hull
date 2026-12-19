@@ -4,7 +4,6 @@ mod held_progress;
 mod pending_admission;
 mod task_scope;
 mod user_profile_api;
-mod wake_commands;
 
 mod away;
 mod briefing_authorization;
