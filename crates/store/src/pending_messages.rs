@@ -1630,8 +1630,25 @@ mod tests {
             .finish_run(user_run, RunState::Completed, SeatId::HULL_LEAD, None)
             .unwrap();
 
+        // A shell completion wakes Hull with a user-role continuation that is not the user.
+        let context = r#"{"kind":"shell_completion","results":[]}"#;
+        store
+            .create_shell_completion_wake_batch(
+                None,
+                None,
+                SeatId::HULL_LEAD,
+                user_run,
+                &["build".into()],
+                context,
+            )
+            .unwrap();
+        let wake = store
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .unwrap()
+            .wakes[0]
+            .id;
         let wake_run = RunId::new();
-        let synthetic_wake_turn = Message::from_text(Role::User, "Continue internal work.");
+        let wake_turn = Message::from_text(Role::User, "Background command finished.");
         store
             .admit_generate(
                 &NewRun {
@@ -1642,25 +1659,11 @@ mod tests {
                     model: "model".into(),
                 },
                 crate::GenerateAdmissionOptions {
-                    initial_user_turn: Some(&synthetic_wake_turn),
+                    initial_user_turn: Some(&wake_turn),
+                    wake: Some((wake, Some(context))),
                     ..Default::default()
                 },
             )
-            .unwrap();
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "INSERT INTO wake_intents(id,target_seat,source_run_id,delivered_run_id,state,shell_task_id)
-                     VALUES(?1,?2,?3,?3,'delivered',?4)",
-                    params![
-                        hull_core::WakeId::new().to_string(),
-                        SeatId::HULL_LEAD.to_string(),
-                        wake_run.to_string(),
-                        "synthetic-host-turn",
-                    ],
-                )?;
-                Ok(())
-            })
             .unwrap();
         let internal = TaskId::new();
         let internal_pending = PendingMessage {
