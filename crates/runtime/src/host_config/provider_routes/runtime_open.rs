@@ -58,7 +58,6 @@ pub async fn open_project_free_host_runtime(
     let catalog_identities = host_routes.catalog_identities.clone();
     route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
-    let removed_turn_limit = store.removed_turn_limit();
     eprintln!("hull: initializing host runtime from store");
     async {
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
@@ -103,7 +102,6 @@ pub async fn open_project_free_host_runtime(
             runtime,
             route_settings,
             data_reset: data_reset.clone(),
-            removed_turn_limit,
         })
     }
     .await
@@ -139,7 +137,6 @@ pub async fn open_host_runtime(
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let data_reset = store.moved_aside_as().map(str::to_owned);
-    let removed_turn_limit = store.removed_turn_limit();
     let result = async {
         let project_root = project_root?;
         let runtime_data_dir = data_dir.to_path_buf();
@@ -217,7 +214,6 @@ pub async fn open_host_runtime(
             runtime,
             route_settings,
             data_reset: data_reset.clone(),
-            removed_turn_limit,
         })
     }
     .await;

@@ -183,11 +183,6 @@ impl Store {
             }),
             None => source,
         })?;
-        let removed_turn_limit: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM seats WHERE max_rounds > 0)",
-            [],
-            |row| row.get(0),
-        )?;
         let cursor_key_file = crate::cursor_signing::CursorKeyFile::open_for_database(path).ok();
         Ok(Self {
             inner: Arc::new(StoreInner {
@@ -195,7 +190,6 @@ impl Store {
                 cursor_key_file,
                 connection: Mutex::new(connection),
                 moved_aside_as,
-                removed_turn_limit,
                 _coordinator_lock: lock,
             }),
         })
@@ -205,12 +199,6 @@ impl Store {
     #[must_use]
     pub fn hull_seat_id(&self) -> SeatId {
         self.inner.hull_seat
-    }
-
-    /// Whether this database contains a seat with a removed positive turn limit.
-    #[must_use]
-    pub fn removed_turn_limit(&self) -> bool {
-        self.inner.removed_turn_limit
     }
 
     /// Preserved database backups, including a reset interrupted before its notice was shown.

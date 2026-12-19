@@ -607,7 +607,6 @@ struct StoreInner {
     cursor_key_file: Option<cursor_signing::CursorKeyFile>,
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
-    removed_turn_limit: bool,
     _coordinator_lock: File,
 }
 

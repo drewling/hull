@@ -427,15 +427,6 @@ impl Runtime {
             .await
     }
 
-    /// Whether any seat had an unattended turn limit before limits were removed.
-    ///
-    /// # Errors
-    /// Returns an error if the Store worker is unavailable.
-    pub async fn removed_turn_limit(&self) -> Result<bool, RuntimeError> {
-        self.store_call(|store| Ok(store.removed_turn_limit()))
-            .await
-    }
-
     /// File name an older database was moved to when Hull started with empty data.
     ///
     /// # Errors

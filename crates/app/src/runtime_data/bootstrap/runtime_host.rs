@@ -51,7 +51,6 @@ pub struct RuntimeHost {
     selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
     data_reset: Option<String>,
-    removed_turn_limit: bool,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     driver: Option<thread::JoinHandle<()>>,
     shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
@@ -63,7 +62,6 @@ struct InitializedRuntime {
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
     data_reset: Option<String>,
-    removed_turn_limit: bool,
     user_root: Option<PathBuf>,
     shell_environment: hull_runtime::ShellEnvironment,
 }
@@ -114,7 +112,6 @@ impl RuntimeHost {
                     route_settings,
                     selected_project,
                     data_reset,
-                    removed_turn_limit,
                     user_root,
                     shell_environment,
                 } = match initialize_runtime(
@@ -161,7 +158,7 @@ impl RuntimeHost {
                 });
                 eprintln!("hull: publishing runtime host");
                 if ready_tx
-                    .send(Ok((data, selected_project, data_reset, removed_turn_limit)))
+                    .send(Ok((data, selected_project, data_reset)))
                     .is_err()
                 {
                     tokio.block_on(async {
@@ -180,7 +177,7 @@ impl RuntimeHost {
                 });
             })
             .map_err(|_| HostStartupIssue::DriverStart)?;
-        let (data, selected_project, data_reset, removed_turn_limit) = ready_rx
+        let (data, selected_project, data_reset) = ready_rx
             .recv()
             .map_err(|_| HostStartupIssue::DriverStopped)??;
         Ok(Self {
@@ -188,7 +185,6 @@ impl RuntimeHost {
             selected_project,
             root: host_root,
             data_reset,
-            removed_turn_limit,
             stop: Mutex::new(Some(stop_tx)),
             driver: Some(driver),
             shutdown_complete: Mutex::new(Some(shutdown_complete_rx)),
@@ -197,10 +193,6 @@ impl RuntimeHost {
 
     pub(crate) fn data_reset(&self) -> Option<&str> {
         self.data_reset.as_deref()
-    }
-
-    pub(crate) fn removed_turn_limit(&self) -> bool {
-        self.removed_turn_limit
     }
 
     pub fn data(&self) -> RuntimeHostData {
@@ -381,11 +373,6 @@ fn initialize_runtime(
         Some(root.to_owned()),
         runtime.clone(),
     ));
-    if opened.removed_turn_limit {
-        eprintln!(
-            "hull: seat turn limits have been removed; previously limited work can now continue until it finishes or you stop it"
-        );
-    }
     eprintln!("hull: starting routine scheduler");
     tokio
         .block_on(async { runtime.start_routine_scheduler(Some(&project_contexts)) })
@@ -407,7 +394,6 @@ fn initialize_runtime(
         route_settings,
         selected_project,
         data_reset: opened.data_reset,
-        removed_turn_limit: opened.removed_turn_limit,
         user_root,
         shell_environment: terminal_environment,
     })

@@ -89,7 +89,6 @@ pub(crate) fn failed_image_runtime(
         runtime,
         route_settings: settings,
         data_reset: None,
-        removed_turn_limit: false,
     })
 }
 

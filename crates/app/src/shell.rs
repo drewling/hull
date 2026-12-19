@@ -301,15 +301,8 @@ impl AppShell {
             self.start_destination_storage(root, cx);
         }
         self.start_destination_restore(provider_data.clone(), cx);
-        if host.data_reset().is_some() || host.removed_turn_limit() {
-            let mut notice = String::new();
-            if host.data_reset().is_some() {
-                notice.push_str("Previous data saved as backup. ");
-            }
-            if host.removed_turn_limit() {
-                notice.push_str("Seat turn limits have been removed; previously limited work can now continue until it finishes or you stop it.");
-            }
-            self.pending_data_reset_notice = Some(notice);
+        if host.data_reset().is_some() {
+            self.pending_data_reset_notice = Some("Previous data saved as backup.".to_owned());
         }
         self.runtime_host = Some(host);
         #[cfg(feature = "offscreen-capture")]

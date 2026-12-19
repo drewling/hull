@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- Seats can keep working until they finish, need an answer, are stopped or encounter an error. Previously configured turn limits no longer cut their work short; Hull warns if an existing limit was removed.
+- Seats can keep working until they finish, need an answer, are stopped or encounter an error. Previously configured turn limits no longer cut their work short.
 - Teammates can send progress and one-way instructions without creating extra reply work. Urgent updates can interrupt the current task.
 
 ### Fixed
