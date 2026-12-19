@@ -254,15 +254,24 @@ impl Runtime {
                     }
                     return shell_task_outcome(result);
                 }
-                shell_task_outcome(result.map(|mut view| {
-                    if foreground && view.status == "running" {
-                        view.detail = Some(MOVED_NOTE.to_owned());
-                    } else if foreground && view.read_to_end() {
-                        // It finished after moving, and this call returns its result.
-                        manager.result_read(&id, run);
+                let mut view = match result {
+                    Ok(view) => view,
+                    Err(error) => return shell_task_outcome(Err(error)),
+                };
+                if foreground && view.status == "running" {
+                    view.detail = Some(MOVED_NOTE.to_owned());
+                } else if foreground && view.read_to_end() {
+                    // It finished after moving, and this call returns its result.
+                    manager.result_read(&id, run);
+                    let cleanup_task = id.clone();
+                    if let Err(error) = self
+                        .store_call(move |store| store.stop_shell_completion_wake(&cleanup_task))
+                        .await
+                    {
+                        tracing::warn!(%error, %id, "shell wake cleanup after foreground read could not be recorded");
                     }
-                    view
-                }))
+                }
+                shell_task_outcome(Ok(view))
             }
             "read" | "cancel" => {
                 let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
