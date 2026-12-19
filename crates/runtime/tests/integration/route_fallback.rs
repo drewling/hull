@@ -478,11 +478,13 @@ async fn server_waits_are_cancellable_and_long_waits_stop_without_fallback() {
             assert!(delivery.wait_for_completion().await.is_err());
         } else {
             assert!(delivery.wait_for_completion().await.is_err());
-            let transcript = runtime
-                .transcript_page(None, run, None, 100, 65536)
-                .await
-                .unwrap();
-            assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("300"))));
+            let record = runtime.run_record(None, run).await.unwrap().unwrap();
+            assert!(
+                record
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("300"))
+            );
         }
         assert_eq!((primary.request_count(), fallback.request_count()), (1, 0));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
