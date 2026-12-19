@@ -4,7 +4,9 @@ use super::{
     completed_results::{CompletedResults, CompletedResultsPage},
     spacing,
 };
-use crate::components::{ActionSize, ActionVariant, action_button, plain_text, section_heading};
+#[cfg(test)]
+use crate::components::plain_text;
+use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -274,6 +276,16 @@ fn cut_text(text: &str) -> String {
     format!("{}…", whole.trim_end())
 }
 
+fn result_preview_text(markdown: &str) -> String {
+    match gpui_kit::base::text::editor_host::parse_markdown(markdown, Default::default()) {
+        Ok(blocks) => blocks.iter().map(|block| block.text()).collect::<String>(),
+        Err(_) => {
+            tracing::warn!("could not parse delivered result preview");
+            "Result preview is unavailable.".into()
+        }
+    }
+}
+
 fn continuation_button(
     selector: &'static str,
     task: hull_core::TaskId,
@@ -363,7 +375,17 @@ fn render_result(
         && (item.result_preview_has_more || crate::components::needs_message_preview(&result_text));
     let incomplete = detail.is_some_and(|detail| detail.next.is_some())
         || (loaded.is_none() && item.result_preview_has_more);
-    let accessible = if incomplete {
+    let preview_text = collapsed.then(|| {
+        let text = result_preview_text(preview);
+        if item.result_preview_has_more {
+            cut_text(&text)
+        } else {
+            text
+        }
+    });
+    let accessible = if let Some(text) = &preview_text {
+        format!("Result preview: {text}")
+    } else if incomplete {
         format!("Result preview: {result_text}")
     } else {
         result_text.clone()
@@ -422,11 +444,7 @@ fn render_result(
                 summary
                     .line_clamp(3)
                     .text_ellipsis()
-                    .child(if item.result_preview_has_more {
-                        cut_text(&plain_text(preview))
-                    } else {
-                        plain_text(preview)
-                    })
+                    .child(preview_text.unwrap_or_default())
             } else {
                 summary.child(markdown)
             }
@@ -712,6 +730,13 @@ mod preview_tests {
 
     #[test]
     fn previews_are_plain_text_and_cut_text_ends_on_a_word_with_an_ellipsis() {
+        assert_eq!(
+            result_preview_text(
+                "Saved [plan](beds/plan.md).\n\n| Plant | Count |\n| --- | --- |\n| Mint | 2 | "
+            )
+            .trim(),
+            "Saved plan.\nPlant Count\nMint 2"
+        );
         assert_eq!(
             cut_text(&plain_text(
                 "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th"
