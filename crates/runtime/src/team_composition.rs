@@ -962,13 +962,16 @@ async fn resolve_pod(
                 "the current project roster is unavailable",
             )
         })?;
-    let id = serde_json::from_value::<PodId>(serde_json::Value::String(pod.to_owned())).ok();
-    roster
-        .pods
-        .iter()
-        .find(|candidate| Some(candidate.id) == id || candidate.name == pod)
-        .map(|candidate| Some(candidate.id))
+    pod_from_roster(&roster.pods, pod)
+        .map(Some)
         .ok_or_else(|| tool_error("pod_not_found", "the pod was not found in this project"))
+}
+
+fn pod_from_roster(pods: &[hull_store::ProjectTeamPod], pod: &str) -> Option<PodId> {
+    let id = serde_json::from_value::<PodId>(serde_json::Value::String(pod.to_owned())).ok();
+    id.and_then(|id| pods.iter().find(|candidate| candidate.id == id))
+        .or_else(|| pods.iter().find(|candidate| candidate.name == pod))
+        .map(|candidate| candidate.id)
 }
 
 fn parse_create_seat_arguments(
@@ -1071,7 +1074,27 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_create_seat_arguments, resolve_seat_instructions};
+    use super::{parse_create_seat_arguments, pod_from_roster, resolve_seat_instructions};
+    use hull_core::PodId;
+    use hull_store::ProjectTeamPod;
+
+    #[test]
+    fn pod_id_wins_when_another_pod_uses_it_as_its_name() {
+        let id = PodId::new();
+        let named_after_id = PodId::new();
+        let pods = [
+            ProjectTeamPod {
+                id: named_after_id,
+                name: id.to_string(),
+            },
+            ProjectTeamPod {
+                id,
+                name: "Platform".to_owned(),
+            },
+        ];
+
+        assert_eq!(pod_from_roster(&pods, &id.to_string()), Some(id));
+    }
 
     #[test]
     fn a_pod_name_is_accepted_for_seat_creation() {
