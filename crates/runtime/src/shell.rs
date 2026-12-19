@@ -55,6 +55,8 @@ struct ShellTaskState {
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
     announced: bool,
+    /// A durable completion wake still awaits dispatch after this source run ends.
+    persisted: bool,
     /// Its message is being saved, so the request it serves is still owed an answer. Cancelled
     /// once that save settles, saved or not.
     saving: Option<CancellationToken>,
@@ -230,6 +232,7 @@ impl ShellTasks {
                 moved: false,
                 run_over: false,
                 announced: false,
+                persisted: false,
                 saving: None,
                 status: "queued",
                 exit_code: None,
@@ -483,6 +486,7 @@ impl ShellTasks {
             && let Ok(mut state) = task.state.lock()
         {
             state.announced = true;
+            state.persisted = false;
             if let Some(claim) = state.saving.take() {
                 claim.cancel();
             }
@@ -544,6 +548,7 @@ impl ShellTasks {
             if saved {
                 // Give the queued message a full retention window even after a long wait.
                 state.announced = true;
+                state.persisted = true;
                 state.retained_since = Some(std::time::Instant::now());
             }
             if let Some(done) = state.saving.take() {
@@ -566,6 +571,18 @@ impl ShellTasks {
             .any(|task| task.state.lock().is_ok_and(|state| state.saving.is_some()))
     }
 
+    pub(super) fn has_persisted_completion_for(&self, run: RunId) -> bool {
+        self.tasks.lock().is_ok_and(|tasks| {
+            tasks.values().any(|task| {
+                task.run == run
+                    && task
+                        .state
+                        .lock()
+                        .is_ok_and(|state| state.wake && state.persisted)
+            })
+        })
+    }
+
     /// Records that a run ended. A stopped run's waking commands never announce themselves.
     pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> Vec<String> {
         let Ok(tasks) = self.tasks.lock() else {
@@ -576,6 +593,9 @@ impl ShellTasks {
             if let Ok(mut state) = task.state.lock() {
                 state.run_over = true;
                 state.announced |= stopped;
+                if stopped {
+                    state.persisted = false;
+                }
                 if stopped && state.wake {
                     stopped_wakes.push(id.clone());
                 }

@@ -461,7 +461,10 @@ impl Runtime {
         // A result may have become durable while its source turn was still active. It was
         // deliberately excluded from the due scan then, so the source turn ending must wake the
         // scheduler even though there is no longer a retained completion to save here.
-        if delivery.saved || ending_run.is_some() {
+        if delivery.saved
+            || ending_run
+                .is_some_and(|run| self.inner.shell_tasks.has_persisted_completion_for(run))
+        {
             self.start_shell_completion_scheduler();
         }
     }
