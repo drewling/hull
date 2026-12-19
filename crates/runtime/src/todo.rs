@@ -66,6 +66,7 @@ impl PlanWatch {
 impl Runtime {
     pub(super) async fn unfinished_todo_nudge(
         &self,
+        run: hull_core::RunId,
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
     ) -> Result<Option<Message>, RuntimeError> {
@@ -74,7 +75,15 @@ impl Runtime {
                 store.get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
             })
             .await?;
-        Ok(crate::todo_nudge::unfinished_plan_nudge(&plan))
+        let nudge = crate::todo_nudge::unfinished_plan_nudge(&plan);
+        if nudge.is_some() {
+            self.inner
+                .displayed_todo_revisions
+                .lock()
+                .unwrap()
+                .insert((run, seat), plan.revision);
+        }
+        Ok(nudge)
     }
 
     /// Reads one authorized page of a seat's saved todo plan.
@@ -256,11 +265,19 @@ async fn execute_todo_action(
                 ));
             }
             let cursor = arguments.cursor;
+            let displayed_revisions = runtime.inner.clone();
             let saved = runtime
                 .cancellable_store_call(&cancellation, move |store| {
                     store
                         .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, cursor)
-                        .map(TodoToolResult::Page)
+                        .map(|page| {
+                            displayed_revisions
+                                .displayed_todo_revisions
+                                .lock()
+                                .unwrap()
+                                .insert((run, seat), page.revision);
+                            TodoToolResult::Page(page)
+                        })
                 })
                 .await;
             if matches!(
@@ -269,11 +286,19 @@ async fn execute_todo_action(
                     StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)
                 )))
             ) {
+                let displayed_revisions = runtime.inner.clone();
                 runtime
                     .cancellable_store_call(&cancellation, move |store| {
                         store
                             .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, None)
-                            .map(TodoToolResult::Conflict)
+                            .map(|page| {
+                                displayed_revisions
+                                    .displayed_todo_revisions
+                                    .lock()
+                                    .unwrap()
+                                    .insert((run, seat), page.revision);
+                                TodoToolResult::Conflict(page)
+                            })
                     })
                     .await
             } else {
@@ -310,18 +335,14 @@ async fn execute_todo_action(
                     }
                 })
                 .collect::<Vec<_>>();
-            let expected_revision = match runtime
-                .cancellable_store_call(&cancellation, move |store| {
-                    store
-                        .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, None)
-                        .map(|page| page.revision)
-                })
-                .await
-            {
-                Ok(Some(revision)) => revision,
-                Ok(None) => return Ok(ToolOutcome::Cancelled),
-                Err(error) => return todo_store_outcome(Err(error)),
-            };
+            let expected_revision = runtime
+                .inner
+                .displayed_todo_revisions
+                .lock()
+                .unwrap()
+                .get(&(run, seat))
+                .copied()
+                .unwrap_or(0);
             let Ok(total_items) = u64::try_from(items.len()) else {
                 return Err(ToolFailure);
             };
@@ -335,9 +356,15 @@ async fn execute_todo_action(
                 content: TodoPlanContent { items },
             };
             let changes = runtime.inner.changes.clone();
+            let displayed_revisions = runtime.inner.clone();
             let saved = runtime
                 .cancellable_store_call(&cancellation, move |store| {
                     let plan = store.replace_seat_todo_plan(input)?;
+                    displayed_revisions
+                        .displayed_todo_revisions
+                        .lock()
+                        .unwrap()
+                        .insert((run, seat), plan.revision);
                     drop(changes.send(crate::RuntimeChange::Todo {
                         project: plan.project,
                         seat: plan.seat,
@@ -358,11 +385,19 @@ async fn execute_todo_action(
                     StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)
                 )))
             ) {
+                let displayed_revisions = runtime.inner.clone();
                 runtime
                     .cancellable_store_call(&cancellation, move |store| {
                         store
                             .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, None)
-                            .map(TodoToolResult::Conflict)
+                            .map(|page| {
+                                displayed_revisions
+                                    .displayed_todo_revisions
+                                    .lock()
+                                    .unwrap()
+                                    .insert((run, seat), page.revision);
+                                TodoToolResult::Conflict(page)
+                            })
                     })
                     .await
             } else {

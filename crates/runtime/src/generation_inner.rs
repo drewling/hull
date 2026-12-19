@@ -247,7 +247,7 @@ impl Runtime {
                         && !cancellation.is_cancelled()
                         && plan_watch.take_stale()
                     {
-                        match self.unfinished_todo_nudge(project, owner).await {
+                        match self.unfinished_todo_nudge(run, project, owner).await {
                             Ok(nudge) if !cancellation.is_cancelled() => {
                                 let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or(last_anchor);
                                 todo_nudge = nudge.zip(anchor);
