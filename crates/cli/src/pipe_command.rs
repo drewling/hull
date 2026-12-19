@@ -88,12 +88,10 @@ async fn run_prompt(data_dir: &Path, prompt: &str) -> Result<serde_json::Value, 
         .await
         .map_err(fail)?;
     let project = cli::require_project(project).map_err(fail)?;
-    let artifact_root = data_dir.join("artifacts");
     let result = cli::run_pipe_prompt(
         &runtime,
         project,
         data_dir,
-        &artifact_root,
         prompt,
         &tokio_util::sync::CancellationToken::new(),
     )
