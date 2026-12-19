@@ -761,6 +761,67 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
 }
 
 #[tokio::test]
+async fn shell_completion_retries_a_real_sqlite_lock_while_source_turn_is_held() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let gate = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo retry-result"}),
+                ),
+                _ => text_turn("held"),
+            })
+            .with_gate_at_call(1, gate.clone(), release.clone()),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
+    crate::eventually(Duration::from_secs(30), "source turn is held", || {
+        provider.request_count() == 2
+    })
+    .await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::write(root.path().join("project/go"), "").unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    connection.execute_batch("COMMIT").unwrap();
+    crate::eventually(
+        Duration::from_secs(30),
+        "completion retries after database lock",
+        || {
+            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            database
+                .query_row(
+                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap_or(None)
+                .is_some_and(|context| context.contains("retry-result"))
+        },
+    )
+    .await;
+    runtime.cancel(run).await.unwrap();
+    release.notify_waiters();
+    handle.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn stopping_a_waking_command_cancels_its_wake() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
