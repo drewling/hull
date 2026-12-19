@@ -7,7 +7,7 @@ use crate::{
 };
 use hull_core::RunContext;
 use hull_core::TeamObject;
-use hull_core::{MissionId, ProjectRelativePath, Scope};
+use hull_core::{MissionId, ProjectRelativePath};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -15,14 +15,12 @@ const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
 pub(crate) mod seat_route;
-mod task_result;
 mod work_outcome;
 pub(crate) use reads::MissionListTool;
 pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_seats,
     list_seats_of_project, seat_model_and_effort,
 };
-pub(super) use task_result::{read_host_task_result, read_project_task_result};
 pub(super) use work_outcome::read_project_work_outcome;
 
 pub(super) async fn list_retained_worktrees(

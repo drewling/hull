@@ -232,8 +232,8 @@ use hull_core::{
     ToolOutcome, ToolResult, WakeId,
 };
 use hull_core::{
-    CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
-    ProjectRoster, ProjectSeatCursor, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
+    CreateMissionInput, CreatePodInput, ProjectListPage, ProjectMissionSnapshot, ProjectRoster,
+    ProjectSeatCursor, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
 };
 use hull_core::{PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord};
 use hull_mcp::{McpError, McpSession};
