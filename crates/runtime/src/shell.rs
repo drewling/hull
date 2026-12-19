@@ -41,6 +41,7 @@ pub(super) struct ShellCompletion {
     pub output_bytes: u64,
     pub output: String,
     pub output_truncated: bool,
+    pub output_unavailable: bool,
     pub detail: Option<String>,
 }
 
@@ -616,7 +617,7 @@ impl ShellTasks {
                 }
                 state.saving = Some(CancellationToken::new());
                 state.undelivered = false;
-                let (output, output_truncated) = completion_output(&state);
+                let (output, output_truncated, output_unavailable) = completion_output(&state);
                 Some((
                     state.retained_since,
                     ShellCompletion {
@@ -629,6 +630,7 @@ impl ShellTasks {
                         output_bytes: state.next_offset,
                         output,
                         output_truncated,
+                        output_unavailable,
                         detail: state.detail.clone(),
                     },
                 ))
@@ -732,23 +734,21 @@ impl ShellTasks {
 
 /// A bounded final page for a wake. Output has already passed through the task's streaming
 /// redactor before it reaches this file.
-fn completion_output(state: &ShellTaskState) -> (String, bool) {
+fn completion_output(state: &ShellTaskState) -> (String, bool, bool) {
     if state.output_failed {
-        return (String::new(), false);
+        return (String::new(), false, true);
     }
     let length = usize::try_from(state.next_offset.min(MAX_READ_BYTES as u64)).unwrap_or(0);
     let mut bytes = vec![0; length];
     if state.output.read_exact_at(&mut bytes, 0).is_err() {
-        return (String::new(), false);
+        return (String::new(), false, true);
     }
-    let end = bytes
-        .iter()
-        .rposition(|byte| *byte & 0xC0 != 0x80)
-        .map_or(0, |index| index + 1);
+    let end = utf8_boundary_before(&bytes, bytes.len());
     bytes.truncate(end);
     (
         String::from_utf8_lossy(&bytes).into_owned(),
         state.next_offset > MAX_READ_BYTES as u64,
+        false,
     )
 }
 

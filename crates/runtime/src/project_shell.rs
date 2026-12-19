@@ -417,6 +417,7 @@ impl Runtime {
                     "detail": completion.detail,
                     "output": completion.output,
                     "truncated": completion.output_truncated,
+                    "output_unavailable": completion.output_unavailable,
                 }
             })
             .to_string();

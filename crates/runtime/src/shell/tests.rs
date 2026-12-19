@@ -673,3 +673,12 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
     assert!(registry.contains_key(&pending));
     assert!(!registry.contains_key(&second));
 }
+
+#[test]
+fn bounded_completion_output_drops_only_an_incomplete_utf8_suffix() {
+    assert_eq!(
+        utf8_boundary_before("ok🦀".as_bytes(), "ok🦀".len()),
+        "ok🦀".len()
+    );
+    assert_eq!(utf8_boundary_before(&[b'o', b'k', 0xF0, 0x9F], 4), 2);
+}
