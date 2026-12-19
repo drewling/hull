@@ -92,3 +92,31 @@ fn times_older_than_a_day_or_inside_a_pause_only_advance_the_schedule() {
         Some(at("2026-01-05T09:00:00Z"))
     );
 }
+
+#[test]
+fn delayed_one_off_waits_until_its_due_time() {
+    let due = at("2026-01-01T09:05:00Z");
+    let mut definition = daily_at_nine_utc(Vec::new());
+    definition.recurrence = Recurrence::OneOff { at: due };
+    definition.next_due =
+        crate::routine_scheduler::next_due(&definition, at("2026-01-01T09:00:00Z"));
+
+    assert!(
+        prepare_scheduled_input(
+            &definition,
+            definition.id,
+            definition.next_due.clone().unwrap(),
+            at("2026-01-01T09:04:59Z"),
+        )
+        .is_none()
+    );
+
+    let input = prepare_scheduled_input(
+        &definition,
+        definition.id,
+        definition.next_due.clone().unwrap(),
+        due,
+    )
+    .unwrap();
+    assert_eq!(scheduled_for(&input), Some(due));
+}

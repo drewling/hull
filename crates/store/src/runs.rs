@@ -285,7 +285,8 @@ fn persist_requested_routine_terminal_outcome(
     let result = match state {
         RunState::Failed => "The routine failed before it completed.",
         RunState::Cancelled => "The routine was cancelled before it completed.",
-        RunState::Running | RunState::Interrupted | RunState::Completed => return Ok(()),
+        RunState::Interrupted => "The routine was interrupted before it completed.",
+        RunState::Running | RunState::Completed => return Ok(()),
     };
     let Some(task) = context.task() else {
         return Ok(());

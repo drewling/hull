@@ -184,7 +184,7 @@ fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
 
 #[test]
 fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
-    let fixture = fixture();
+    let fixture = fixture_with_report_requested(true);
     let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
         .store
@@ -213,12 +213,35 @@ fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
     );
     assert!(stored_run_now.started_at.is_some());
     assert!(stored_run_now.finished_at.is_none());
+    let delivered = reopened
+        .project_completed_work(
+            Scope::of_project(fixture.project),
+            0,
+            &hull_core::ClearedResults::default(),
+        )
+        .unwrap();
+    assert_eq!(delivered.items.len(), 1);
+    assert_eq!(delivered.items[0].task, task);
+    assert_eq!(
+        delivered.items[0].result_preview.as_deref(),
+        Some("The routine was interrupted before it completed.")
+    );
+    assert_eq!(
+        persisted_count(
+            &reopened,
+            "routine_occurrences",
+            "routine_id",
+            &fixture.input.routine.to_string(),
+        ),
+        1
+    );
 
     let admitted = reopened
         .admit_scheduled_occurrence(scheduled, fixture.project)
         .unwrap()
         .unwrap();
     assert_eq!(admitted.routine, fixture.input.routine);
+    assert_ne!(admitted.task, Some(task));
     assert_eq!(
         persisted_count(&reopened, "tasks", "id", &task.to_string()),
         1
@@ -244,7 +267,7 @@ fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
             occurrence: stored_run_now.id,
             seat,
             task,
-            has_declared_result: false,
+            has_declared_result: true,
             state: RoutineLastRunState::Interrupted,
             at: stored_run_now.started_at.unwrap(),
         })
