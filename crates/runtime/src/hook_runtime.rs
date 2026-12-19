@@ -1,4 +1,4 @@
-use super::bounded_process::{ProcessRunConfig, run_bounded_process_capturing};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
     AttemptId, CancellationToken, ContentBlock, Message, MessageId, PathBuf, PreToolUseSpec,
     ProjectId, ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
@@ -358,8 +358,7 @@ impl Runtime {
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
         let max_input_bytes = invocation.stdin.len();
-        let mut output = None;
-        let outcome = run_bounded_process_capturing(
+        let (outcome, output) = run_bounded_process(
             ProcessRunConfig {
                 authority,
                 root: paths.cwd().to_path_buf(),
@@ -370,17 +369,14 @@ impl Runtime {
                 environment,
                 max_input_bytes,
                 max_output_bytes: 64 * 1024,
-                capture_error_output: true,
             },
             context,
             cancellation,
             None,
-            Some(&mut output),
         )
         .await;
         let mut outcome = hooks::HookResult { outcome, output };
         let parsed_output = before_redaction(&outcome);
-        outcome.outcome = hooks::redact_hook_outcome(outcome.outcome);
         if let Some(output) = &mut outcome.output {
             let text = format!("stdout:\n{}\nstderr:\n{}", output.stdout, output.stderr);
             if hooks::redact_sensitive_text(&text) != text {

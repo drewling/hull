@@ -1,5 +1,5 @@
 use crate::bounded_process::ProcessOutput;
-use hull_core::{ContentBlock, ToolOutcome};
+use hull_core::ToolOutcome;
 
 pub(crate) struct HookResult {
     pub(crate) outcome: ToolOutcome,
@@ -729,21 +729,6 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
 
 pub(crate) fn session_start_context(result: &HookResult) -> Result<Option<String>, &'static str> {
     parse_additional_context(parse_event_output(result, HookEvent::SessionStart)?)
-}
-
-pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
-    match &mut outcome {
-        ToolOutcome::Success { content } => {
-            for block in content {
-                if let ContentBlock::Text { text } = block {
-                    *text = redact_sensitive_text(text);
-                }
-            }
-        }
-        ToolOutcome::Error { message, .. } => *message = redact_sensitive_text(message),
-        ToolOutcome::Denied { .. } | ToolOutcome::Cancelled => {}
-    }
-    outcome
 }
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {

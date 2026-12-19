@@ -1,7 +1,6 @@
 use super::{
     BeforeDispatchDecision, HookResult, post_tool_use_feedback, pre_tool_use_decision,
-    redact_hook_outcome, redact_sensitive_text, session_start_context, stop_decision,
-    user_prompt_submit_decision,
+    redact_sensitive_text, session_start_context, stop_decision, user_prompt_submit_decision,
 };
 use crate::bounded_process::ProcessOutput;
 use hull_core::ToolOutcome;
@@ -108,13 +107,6 @@ fn hook_decisions_use_structured_output_and_validate_event() {
     assert_eq!(
         redact_sensitive_text("safe output\nOPENAI_API_KEY=secret-value"),
         "[redacted sensitive hook output]"
-    );
-    let redacted = redact_hook_outcome(ToolOutcome::Error {
-        code: "process_exit_2".into(),
-        message: "blocked\nAPI_KEY=private".into(),
-    });
-    assert!(
-        matches!(redacted, ToolOutcome::Error { message, .. } if message.contains("[redacted sensitive hook output]"))
     );
 }
 
