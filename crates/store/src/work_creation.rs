@@ -73,18 +73,20 @@ fn first_task_input(
 pub(super) fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
+    delivery_requested: bool,
 ) -> Result<(), StoreError> {
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     let task_input = first_task_input(transaction, input.owner, &input.input)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,delivery_requested,owner,mission_id,slice_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
             input.title,
             None::<String>,
+            delivery_requested,
             input.owner.to_string(),
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
@@ -269,7 +271,17 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            persist_create_work(&transaction, &input)?;
+            persist_create_work(&transaction, &input, false)?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Creates work directly requested by the user, making its result eligible for Delivered.
+    pub fn create_user_requested_work(&self, input: CreateWorkInput) -> Result<(), StoreError> {
+        self.with_connection(move |connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            persist_create_work(&transaction, &input, true)?;
             transaction.commit()?;
             Ok(())
         })

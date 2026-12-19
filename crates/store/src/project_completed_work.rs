@@ -70,16 +70,9 @@ fn load_completed_work_page(
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
                    FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
-             LEFT JOIN tasks request
-               ON request.id=t.origin_task AND request.project_id=?1
-              AND request.owner=t.owner AND request.requester_seat=?8 AND request.outcome_revision IS NULL
-             JOIN tasks label ON label.rowid=COALESCE(CASE WHEN t.reply THEN request.rowid END,t.rowid)
+             JOIN tasks label ON label.rowid=t.rowid
              WHERE (t.accepted_at IS NOT NULL OR (
-                   t.outcome_audience IS NOT 'team' AND (
-                     request.rowid IS NOT NULL
-                     OR ((t.requester_seat IS NULL OR t.requester_seat=?8 OR t.outcome_audience='user')
-                       AND NOT t.reply)
-                   )
+                   t.delivery_requested=1 AND NOT t.reply
                ))
              ), visible AS (
              SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
@@ -112,7 +105,6 @@ fn load_completed_work_page(
                     serde_json::json!(&cleared.tasks).to_string(),
                     scope.mission().map(|id| id.to_string()),
                     scope.slice().map(|id| id.to_string()),
-                    SeatId::HULL_LEAD.to_string(),
                 ],
                 |row| {
                     Ok((
@@ -459,6 +451,15 @@ mod tests {
             };
         use hull_core::WorkOutcomeAudience::{Team, User};
         let request = deliver(lead, SeatId::HULL_LEAD, None, false, None);
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
+                    [request.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
         let part = deliver(worker, lead, Some(request), false, Some(User));
         foreign_task.set(Some(part));
         let internal = deliver(worker, lead, Some(request), false, None);

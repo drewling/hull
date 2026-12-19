@@ -909,7 +909,7 @@ impl RuntimeProjectData {
             "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
             async move {
-                runtime_for_work.create_work(create).await?;
+                runtime_for_work.create_user_requested_work(create).await?;
                 runtime_for_work.task_input(project, task).await
             },
         )

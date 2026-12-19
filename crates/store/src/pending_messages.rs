@@ -1006,7 +1006,7 @@ impl Store {
                 } else {
                     None
                 };
-                persist_create_work(&transaction, &work)?;
+                persist_create_work(&transaction, &work, false)?;
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,
                      revision_root=?5,needs_no_answer=?6 WHERE id=?1",

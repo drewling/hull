@@ -435,6 +435,7 @@ INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_ru
  SELECT id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context FROM wake_intents_before_shell_wakes;
 DROP TABLE wake_intents_before_shell_wakes;
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
+    "ALTER TABLE tasks ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1))",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

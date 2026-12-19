@@ -218,6 +218,7 @@ CREATE TABLE tasks(
     project_id TEXT NOT NULL REFERENCES projects(id),
     title TEXT NOT NULL,
     accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
     owner TEXT,
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,

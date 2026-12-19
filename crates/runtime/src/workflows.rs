@@ -40,6 +40,17 @@ impl Runtime {
         Ok(())
     }
 
+    /// Creates work directly requested by the user.
+    pub async fn create_user_requested_work(
+        &self,
+        input: hull_core::CreateWorkInput,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let project = input.scope.project();
+        self.store_change(Some(project), None, move |store| store.create_user_requested_work(input))
+            .await
+    }
+
     /// Blocks pending work with the reason its owner cannot continue, shown wherever the work is.
     ///
     /// # Errors
