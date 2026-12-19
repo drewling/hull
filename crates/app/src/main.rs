@@ -565,28 +565,26 @@ fn begin_graceful_quit(cx: &mut App) {
                 let _ = cx.update(|cx| {
                     cx.global::<QuitWarningState>().cancel_shutdown();
                 });
-                let response = cx
-                    .update(|cx| {
-                        let window = cx
-                            .active_window()
-                            .or_else(|| cx.windows().first().copied())?;
-                        window
-                            .update(cx, |_, window, cx| {
-                                window.prompt(
-                                    PromptLevel::Warning,
-                                    "Finished background command results couldn’t be saved.",
-                                    Some(&error),
-                                    &[
-                                        PromptButton::cancel("Cancel quit"),
-                                        PromptButton::new("Retry saving results"),
-                                        PromptButton::new("Quit and lose results"),
-                                    ],
-                                    cx,
-                                )
-                            })
-                            .ok()
-                    })
-                    .flatten();
+                let response = cx.update(|cx| {
+                    let window = cx
+                        .active_window()
+                        .or_else(|| cx.windows().first().copied())?;
+                    window
+                        .update(cx, |_, window, cx| {
+                            window.prompt(
+                                PromptLevel::Warning,
+                                "Finished background command results couldn’t be saved.",
+                                Some(&error),
+                                &[
+                                    PromptButton::cancel("Cancel quit"),
+                                    PromptButton::new("Retry saving results"),
+                                    PromptButton::new("Quit and lose results"),
+                                ],
+                                cx,
+                            )
+                        })
+                        .ok()
+                });
                 if let Some(response) = response {
                     match response.await {
                         Ok(1) => {
