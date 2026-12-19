@@ -182,71 +182,45 @@ impl FilePreview {
         cx: &mut Context<Self>,
     ) {
         self.clear_open_file_state();
-        let placeholder = PathBuf::from(format!("saved-evidence-{}", selection.evidence_index));
         self.file_viewer = Some(FileViewer {
-            path: placeholder.clone(),
+            path: PathBuf::from("Saved evidence"),
             saved_evidence: true,
             lines: None,
             content: FileContent::Loading,
         });
         self.focus_file_preview(window, cx);
+        // Replacing or clearing `file_viewer_task` cancels this load.
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.work_evidence_file(selection).await;
-            let result = match result {
+            let result = match data.work_evidence_file(selection).await {
                 Ok((path, artifact, bytes)) => {
                     let display_path = evidence_display_path(&path, artifact.media_type.as_deref());
-                    let (bytes, pdf) = if is_pdf(&display_path) {
-                        let pdf = cx.background_spawn(async move {
-                            let document = pdf::PdfDocument::open(&bytes)?;
-                            let image = document.render(1);
-                            Some(PdfPages {
-                                document: Arc::new(document),
-                                page: 1,
-                                image,
-                            })
-                        });
-                        (None, Some(pdf.await))
-                    } else {
-                        (Some(bytes), None)
-                    };
-                    Ok((path, display_path, bytes, pdf))
+                    let file = ReadFile::parse(&display_path, bytes, cx.background_executor()).await;
+                    Some((path, display_path, file))
                 }
-                Err(error) => Err(error),
+                Err(_) => None,
             };
             this.update_in(cx, |this, window, cx| {
-                if !this
-                    .file_viewer
-                    .as_ref()
-                    .is_some_and(|viewer| viewer.path == placeholder)
-                {
+                // The panel may have closed, or shown the file tree, while this loaded.
+                if !this.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.saved_evidence && matches!(viewer.content, FileContent::Loading)
+                }) {
                     return;
                 }
-                match result {
-                    Ok((path, display_path, bytes, pdf)) => {
-                        if let Some(viewer) = &mut this.file_viewer {
-                            viewer.path = path.clone();
-                            viewer.content = match pdf {
-                                Some(Some(pages)) => FileContent::Pdf(pages),
-                                Some(None) => FileContent::Error(
-                                    "The saved PDF could not be rendered.".into(),
-                                ),
-                                None => match bytes {
-                                    Some(bytes) => {
-                                        file_content(&display_path, bytes, None, window, cx)
-                                    }
-                                    None => FileContent::Error(
-                                        "The saved evidence is unavailable.".into(),
-                                    ),
-                                },
-                            };
-                        }
+                let (path, content) = match result {
+                    Some((path, display_path, file)) => {
+                        let content = file.content(&display_path, None, window, cx);
+                        (Some(path), content)
                     }
-                    Err(_) => {
-                        if let Some(viewer) = &mut this.file_viewer {
-                            viewer.content =
-                                FileContent::Error("The saved evidence is unavailable.".into());
-                        }
+                    None => (
+                        None,
+                        FileContent::Error("The saved evidence is unavailable.".into()),
+                    ),
+                };
+                if let Some(viewer) = &mut this.file_viewer {
+                    if let Some(path) = path {
+                        viewer.path = path;
                     }
+                    viewer.content = content;
                 }
                 cx.notify();
             })
@@ -481,21 +455,9 @@ impl FilePreview {
                 }
                 ok => ok,
             };
-            // A PDF is parsed once here; an unreadable one fails the whole file.
-            let (result, pdf) = match result {
-                Ok(bytes) if is_pdf(&path) => {
-                    let pages = cx.background_spawn(async move {
-                        let document = pdf::PdfDocument::open(&bytes)?;
-                        let image = document.render(1);
-                        Some(PdfPages {
-                            document: Arc::new(document),
-                            page: 1,
-                            image,
-                        })
-                    });
-                    (None, Some(pages.await))
-                }
-                result => (Some(result), None),
+            let result = match result {
+                Ok(bytes) => Ok(ReadFile::parse(&path, bytes, cx.background_executor()).await),
+                Err(reason) => Err(reason),
             };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
@@ -503,11 +465,9 @@ impl FilePreview {
                     viewer.path == path && matches!(viewer.content, FileContent::Loading)
                 }) {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
-                    let content = match (result, pdf) {
-                        (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
-                        (Some(Err(reason)), _) => FileContent::Error(reason.into()),
-                        _ => FileContent::Error("the PDF could not be rendered".into()),
+                    let content = match result {
+                        Ok(file) => file.content(&path, lines, window, cx),
+                        Err(reason) => FileContent::Error(reason.into()),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
@@ -1739,6 +1699,52 @@ fn file_viewer_error(
         }))
         .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
         .into_any_element()
+}
+
+/// A file's bytes as read, with a PDF parsed once off the UI thread and its first page drawn.
+enum ReadFile {
+    Bytes(Vec<u8>),
+    /// `None` when the PDF could not be parsed, which fails the whole file.
+    Pdf(Option<PdfPages>),
+}
+
+impl ReadFile {
+    async fn parse(
+        path: &std::path::Path,
+        bytes: Vec<u8>,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Self {
+        if !is_pdf(path) {
+            return Self::Bytes(bytes);
+        }
+        Self::Pdf(
+            executor
+                .spawn(async move {
+                    let document = pdf::PdfDocument::open(&bytes)?;
+                    let image = document.render(1);
+                    Some(PdfPages {
+                        document: Arc::new(document),
+                        page: 1,
+                        image,
+                    })
+                })
+                .await,
+        )
+    }
+
+    fn content(
+        self,
+        path: &std::path::Path,
+        lines: Option<CitedLines>,
+        window: &mut Window,
+        cx: &mut Context<FilePreview>,
+    ) -> FileContent {
+        match self {
+            Self::Bytes(bytes) => file_content(path, bytes, lines, window, cx),
+            Self::Pdf(Some(pages)) => FileContent::Pdf(pages),
+            Self::Pdf(None) => FileContent::Error("the PDF could not be rendered".into()),
+        }
+    }
 }
 
 fn is_pdf(path: &std::path::Path) -> bool {
