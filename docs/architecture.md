@@ -29,10 +29,10 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
 
 ## Busy seats
 
-A busy seat reads everything waiting for it before its next model request, after the current
-generation or tool batch: user messages, teammate updates, new requests from Hull or a
-teammate, and results coming back, whichever work they belong to. Hull chat reads each saved
-answer once. It keeps the original request and later corrections attached so it can report
+A busy seat reads user messages, teammate updates and answers for its current work before its
+next model request, after the current generation or tool batch. A new request keeps its own task
+and waits for its own turn, so its question, outcome and Delivered card stay together. Hull chat
+reads each saved answer once. It keeps the original request and later corrections attached so it can report
 incomplete work honestly and incorporate later answers without polling teammates.
 
 A foreground shell command does not hold a message back. Once something is waiting, the command

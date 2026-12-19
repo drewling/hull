@@ -17,6 +17,7 @@ impl RuntimeProjectData {
         text: String,
         message: Message,
         run: RunId,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
         let has_attachment = message.content().iter().any(|block| {
@@ -45,7 +46,8 @@ impl RuntimeProjectData {
             return self.start_seat_work(seat, text, message, run).await;
         }
 
-        self.send_active_task_message(seat, message, run).await
+        self.send_active_task_message(seat, message, run, steer_busy)
+            .await
     }
 
     async fn send_active_task_message(
@@ -53,6 +55,7 @@ impl RuntimeProjectData {
         seat: hull_core::SeatView,
         message: Message,
         run: RunId,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let Ok(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
@@ -80,7 +83,9 @@ impl RuntimeProjectData {
                 max_output_tokens: None,
             },
         };
-        self.host_data().dispatch_seat_message(input).await
+        self.host_data()
+            .dispatch_seat_message_with_busy_delivery(input, steer_busy)
+            .await
     }
 }
 
@@ -174,6 +179,26 @@ impl super::RuntimeHostData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
+        self.send_seat_message_with_busy_delivery(
+            target,
+            project_seat,
+            text,
+            run,
+            attachments,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn send_seat_message_with_busy_delivery(
+        &self,
+        target: crate::seat_view::SeatViewTarget,
+        project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
+        text: String,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
+    ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
                 if target.seat != self.hull_seat_id()
@@ -181,7 +206,8 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message(seat, text, run, attachments).await
+                data.send_seat_message_with_busy_delivery(seat, text, run, attachments, steer_busy)
+                    .await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
@@ -204,28 +230,22 @@ impl super::RuntimeHostData {
                     message_blocks(None, text)
                 };
                 blocks.extend(attachments);
-                self.dispatch_seat_message(DeliverSeatMessageInput {
-                    seat: target.seat,
-                    message: Message::new(MessageId::new(), Role::User, blocks),
-                    execution: SeatMessageExecution {
-                        run,
-                        work: None,
-                        route: route.route,
-                        max_output_tokens: None,
+                self.dispatch_seat_message_with_busy_delivery(
+                    DeliverSeatMessageInput {
+                        seat: target.seat,
+                        message: Message::new(MessageId::new(), Role::User, blocks),
+                        execution: SeatMessageExecution {
+                            run,
+                            work: None,
+                            route: route.route,
+                            max_output_tokens: None,
+                        },
                     },
-                })
+                    steer_busy,
+                )
                 .await
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
-        }
-    }
-
-    pub(crate) fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
-        if let Ok(SeatMessageResult::Queued(queued)) = result
-            && let Err(error) = self.steer_queued_seat_message(queued.run)
-        {
-            // The message is already saved. Reporting a failed send would invite a duplicate.
-            tracing::warn!(%error, "Message queued but steering failed");
         }
     }
 
@@ -332,6 +352,7 @@ impl super::RuntimeHostData {
             oneshot::Sender<StartedSeatMessage>,
             oneshot::Sender<SeatMessageCompletion>,
         ),
+        steer_busy: bool,
     ) {
         let (queued_tx, started_tx, completion_tx) = channels;
         let runtime = self.runtime.clone();
@@ -339,7 +360,11 @@ impl super::RuntimeHostData {
             let _guard = guard;
             let delivery = async {
                 let handle = runtime
-                    .send_to_seat_with_cancellation(input, cancellation)
+                    .send_to_seat_with_cancellation_and_busy_delivery(
+                        input,
+                        cancellation,
+                        steer_busy,
+                    )
                     .await;
                 let (started_receipt, run_completion, provisional) = match handle {
                     Ok(handle) => {
@@ -384,6 +409,15 @@ impl super::RuntimeHostData {
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageResult, String> {
+        self.dispatch_seat_message_with_busy_delivery(input, false)
+            .await
+    }
+
+    async fn dispatch_seat_message_with_busy_delivery(
+        &self,
+        input: DeliverSeatMessageInput,
+        steer_busy: bool,
+    ) -> Result<SeatMessageResult, String> {
         let cancellation = tokio_util::sync::CancellationToken::new();
         let guard = self
             .tracker
@@ -406,6 +440,7 @@ impl super::RuntimeHostData {
             cancellation,
             guard,
             (queued_tx, started_tx, completion_tx),
+            steer_busy,
         );
         receive_seat_message(
             (project, task, owner, run),

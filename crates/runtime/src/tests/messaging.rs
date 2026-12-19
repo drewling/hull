@@ -1,6 +1,15 @@
 use super::*;
 use crate::tools::messaging::{SendMessageFailure, SendSeatMessageInput, Settle};
 
+#[test]
+fn send_message_explains_how_a_seat_reports_requested_progress_to_hull() {
+    let schema = crate::tools::messaging::tool_schema();
+    let description = schema.schema["description"].as_str().unwrap();
+    assert!(description.contains("progress update to Hull"));
+    assert!(description.contains("no_reply: true"));
+    assert!(description.contains("requires_work: false"));
+}
+
 fn assignment_text_blocks<'a>(
     request: &'a hull_providers::testing::RecordedRequest,
     assignment: &str,

@@ -379,6 +379,46 @@ fn baseline_plus_migrations_equals_the_fresh_install_schema() {
 }
 
 #[test]
+fn delivery_inheritance_backfill_marks_existing_descendants() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    for step in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute_batch(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('project','Project','now','/project');
+             INSERT INTO tasks(id,project_id,title,delivery_requested) VALUES('root','project','Root',1);
+             INSERT INTO tasks(id,project_id,title,delivery_requested,origin_task) VALUES
+                ('child','project','Child',0,'root'),
+                ('grandchild','project','Grandchild',0,'child');",
+        )
+        .unwrap();
+
+    connection
+        .execute_batch(MIGRATIONS.last().unwrap())
+        .unwrap();
+
+    let flags: Vec<(String, bool)> = connection
+        .prepare("SELECT id,delivery_requested FROM tasks ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("child".to_owned(), true),
+            ("grandchild".to_owned(), true),
+            ("root".to_owned(), true),
+        ]
+    );
+}
+
+#[test]
 fn task_rebuild_migration_preserves_preexisting_task_fields() {
     let mut connection = Connection::open_in_memory().unwrap();
     connection
@@ -413,7 +453,7 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
             )
             .unwrap();
     }
-    for step in &MIGRATIONS[delivery_step..MIGRATIONS.len() - 1] {
+    for step in &MIGRATIONS[delivery_step..MIGRATIONS.len() - 2] {
         connection.execute_batch(step).unwrap();
     }
     connection
@@ -442,13 +482,13 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .pragma_update(
             None,
             "user_version",
-            BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+            BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 2,
         )
         .unwrap();
     migrate(
         &mut connection,
         MIGRATIONS,
-        BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 1,
+        BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64 - 2,
     )
     .unwrap();
 

@@ -466,27 +466,10 @@ fn steered_delivery(
     Ok(message)
 }
 
-fn waiting_requester(
-    connection: &rusqlite::Connection,
-    context: &crate::RunContext,
-) -> Result<Option<SeatId>, StoreError> {
-    let Some(task) = context.task() else {
-        return Ok(None);
-    };
-    let requester: Option<String> = connection.query_row(
-        "SELECT requester_seat FROM tasks WHERE id=?1",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    requester.as_deref().map(parse_id).transpose()
-}
-
 fn joins_running_turn(
     connection: &rusqlite::Connection,
     row: &PendingMessage,
     context: &crate::RunContext,
-    requester: Option<SeatId>,
-    include_requester: bool,
 ) -> Result<bool, StoreError> {
     if row.user_message.is_some()
         || row.work.is_none()
@@ -736,9 +719,8 @@ impl Store {
                 None,
                 false,
             )?;
-            let requester = waiting_requester(connection, &context)?;
             for row in &pending {
-                if joins_running_turn(connection, row, &context, requester, true)? {
+                if joins_running_turn(connection, row, &context)? {
                     return Ok(true);
                 }
             }
@@ -756,7 +738,7 @@ impl Store {
         run: RunId,
         attempt: crate::AttemptId,
     ) -> Result<Vec<Message>, StoreError> {
-        self.claim_waiting_messages_inner(run, attempt, true)
+        self.claim_waiting_messages_inner(run, attempt)
     }
 
     /// Attaches delivery that can supersede a completed draft. New requests from the same
@@ -769,14 +751,13 @@ impl Store {
         run: RunId,
         attempt: crate::AttemptId,
     ) -> Result<Vec<Message>, StoreError> {
-        self.claim_waiting_messages_inner(run, attempt, false)
+        self.claim_waiting_messages_inner(run, attempt)
     }
 
     fn claim_waiting_messages_inner(
         &self,
         run: RunId,
         attempt: crate::AttemptId,
-        include_requester: bool,
     ) -> Result<Vec<Message>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -786,7 +767,6 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let requester = waiting_requester(&transaction, &context)?;
             let pending = Self::read_pending(
                 &transaction,
                 context.project(),
@@ -796,8 +776,7 @@ impl Store {
             )?;
             let mut claimed = Vec::with_capacity(pending.len());
             for mut row in pending {
-                if !joins_running_turn(&transaction, &row, &context, requester, include_requester)?
-                {
+                if !joins_running_turn(&transaction, &row, &context)? {
                     continue;
                 }
                 let message = match row.user_message.take() {

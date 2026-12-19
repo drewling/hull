@@ -85,6 +85,17 @@ impl Runtime {
         input: DeliverSeatMessageInput,
         cancellation: CancellationToken,
     ) -> Result<RunHandle, RuntimeError> {
+        self.send_to_seat_with_cancellation_and_busy_delivery(input, cancellation, false)
+            .await
+    }
+
+    /// Sends a user message, optionally joining the busy seat's next model call.
+    pub async fn send_to_seat_with_cancellation_and_busy_delivery(
+        &self,
+        input: DeliverSeatMessageInput,
+        cancellation: CancellationToken,
+        steer_busy: bool,
+    ) -> Result<RunHandle, RuntimeError> {
         if cancellation.is_cancelled() {
             return Err(hull_providers::ProviderError::Cancelled.into());
         }
@@ -92,7 +103,8 @@ impl Runtime {
             cancellation,
             finished: CancellationToken::new(),
         };
-        self.send_to_seat(input, None, Some(watch)).await
+        self.send_to_seat_inner(input, None, Some(watch), steer_busy)
+            .await
     }
 
     pub(crate) async fn send_to_seat(
@@ -100,6 +112,17 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
+    ) -> Result<RunHandle, RuntimeError> {
+        self.send_to_seat_inner(input, pending_message, cancellation, false)
+            .await
+    }
+
+    async fn send_to_seat_inner(
+        &self,
+        mut input: DeliverSeatMessageInput,
+        pending_message: Option<hull_store::PendingMessage>,
+        cancellation: Option<SeatMessageCancellation>,
+        steer_busy: bool,
     ) -> Result<RunHandle, RuntimeError> {
         let project = input.project();
         if project.is_none() != (input.seat == self.hull_seat_id())
@@ -134,7 +157,7 @@ impl Runtime {
         }
         let owner = input.seat;
         let result = self
-            .deliver_seat_message_inner(input, pending_message.clone(), cancellation)
+            .deliver_seat_message_inner(input, pending_message.clone(), cancellation, steer_busy)
             .await;
         if result.is_ok() && pending_message.is_none() {
             self.inner.shell_tasks.reclaim_undelivered(owner);
@@ -569,6 +592,7 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
+        steer_busy: bool,
     ) -> Result<RunHandle, RuntimeError> {
         let operation = self.begin_public_operation()?;
         let _submission = self.inner.seat_submission_gate.lock().await;
@@ -614,6 +638,7 @@ impl Runtime {
             &mut pending_message,
             &mut cancellation,
             &operation,
+            steer_busy,
         )? {
             return Ok(queued);
         }
@@ -693,6 +718,7 @@ impl Runtime {
         pending_message: &mut Option<hull_store::PendingMessage>,
         cancellation: &mut Option<SeatMessageCancellation>,
         operation: &tokio_util::task::task_tracker::TaskTrackerToken,
+        steer_busy: bool,
     ) -> Result<Option<RunHandle>, RuntimeError> {
         let input_ref = input.as_ref().ok_or(RuntimeError::StoreWorkerFailed)?;
         let run = input_ref.execution.run;
@@ -733,7 +759,7 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
-            steer: false,
+            steer: steer_busy,
         });
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);

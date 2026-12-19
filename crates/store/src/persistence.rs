@@ -527,6 +527,15 @@ CREATE INDEX tasks_by_project_id ON tasks(project_id,id);",
     // preserving every remaining task field in SQLite's native column-drop migration.
     "ALTER TABLE tasks DROP COLUMN source_revision_json;
 ALTER TABLE tasks DROP COLUMN outcome_audience;",
+    // Readers now use the stored delivery flag, so preserve visibility for descendants that
+    // were created before task creation inherited it.
+    "WITH RECURSIVE descendants(id) AS (
+         SELECT child.id FROM tasks child JOIN tasks parent ON parent.id=child.origin_task
+          WHERE parent.delivery_requested=1
+         UNION
+         SELECT child.id FROM tasks child JOIN descendants parent ON parent.id=child.origin_task
+     )
+     UPDATE tasks SET delivery_requested=1 WHERE id IN descendants",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

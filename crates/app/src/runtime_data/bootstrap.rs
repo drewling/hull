@@ -508,12 +508,13 @@ impl RuntimeHostData {
 }
 
 impl RuntimeProjectData {
-    pub(crate) async fn send_seat_message(
+    pub(crate) async fn send_seat_message_with_busy_delivery(
         &self,
         seat: RuntimeSeatView,
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let has_attachments = !attachments.is_empty();
         let expanded = if text.trim_start().starts_with('/') {
@@ -548,7 +549,18 @@ impl RuntimeProjectData {
             blocks.extend(attachments);
             Message::new(MessageId::new(), Role::User, blocks)
         };
-        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
+            .await
+    }
+
+    pub(crate) async fn send_seat_message(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+    ) -> Result<SeatMessageResult, String> {
+        self.send_seat_message_with_busy_delivery(seat, text, run, attachments, false)
             .await
     }
 
@@ -561,6 +573,18 @@ impl RuntimeProjectData {
     ) -> Result<SeatMessageResult, String> {
         let (lead, _) = self.current_lead(None, None).await?;
         self.send_seat_message(lead, text, run, attachments).await
+    }
+
+    pub(crate) async fn send_to_lead_with_busy_delivery(
+        &self,
+        text: String,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
+    ) -> Result<SeatMessageResult, String> {
+        let (lead, _) = self.current_lead(None, None).await?;
+        self.send_seat_message_with_busy_delivery(lead, text, run, attachments, steer_busy)
+            .await
     }
 
     pub(crate) async fn send_routine_intent_to_lead(
@@ -582,7 +606,7 @@ impl RuntimeProjectData {
             attachments,
         );
         let result = self
-            .send_seat_message_with_instruction_inner(seat, text, message, run)
+            .send_seat_message_with_instruction_inner(seat, text, message, run, false)
             .await?;
         Ok((lead, result))
     }
@@ -603,7 +627,7 @@ impl RuntimeProjectData {
             Some(display_text),
             attachments,
         );
-        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, false)
             .await
     }
 
