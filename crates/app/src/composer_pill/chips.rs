@@ -154,11 +154,9 @@ impl Composer {
     }
 
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = self.status.context_usage?;
         let presentation = super::status::context_usage_presentation(
-            state.state,
+            self.status.context_usage?,
             self.status.context_window_tokens,
-            state.previous,
         );
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
@@ -171,7 +169,7 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let detail = presentation.tooltip.clone();
+        let detail = presentation.detail;
         let accessibility_label = detail.replace('\n', " · ");
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();

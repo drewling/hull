@@ -35,27 +35,31 @@ pub(super) fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> boo
 
 pub(super) struct ContextUsagePresentation {
     pub(super) percent: Option<u8>,
-    pub(super) tooltip: String,
+    pub(super) detail: String,
 }
 
 /// `catalog_window` is the selected model's limit, shown while no response has reported usage.
 pub(super) fn context_usage_presentation(
-    state: hull_runtime::ContextUsageState,
+    usage: crate::transcript::ContextUsage,
     catalog_window: Option<u32>,
-    previous: bool,
 ) -> ContextUsagePresentation {
+    use crate::transcript::ContextUsage;
     let count = crate::format::grouped_count;
-    let hull_runtime::ContextUsageState::Reported(snapshot) = state else {
-        return ContextUsagePresentation {
-            percent: None,
-            tooltip: format!(
-                "Used: Unknown\nWindow: {}\nAwaiting a reported response",
-                catalog_window.filter(|window| *window > 0).map_or_else(
-                    || "Unknown".to_owned(),
-                    |window| format!("{} tokens", count(u64::from(window)))
-                )
-            ),
-        };
+    let (snapshot, previous) = match usage {
+        ContextUsage::Latest(snapshot) => (snapshot, false),
+        ContextUsage::Previous(snapshot) => (snapshot, true),
+        ContextUsage::Unknown => {
+            return ContextUsagePresentation {
+                percent: None,
+                detail: format!(
+                    "Used: Unknown\nWindow: {}\nAwaiting a reported response",
+                    catalog_window.filter(|window| *window > 0).map_or_else(
+                        || "Unknown".to_owned(),
+                        |window| format!("{} tokens", count(u64::from(window)))
+                    )
+                ),
+            };
+        }
     };
     let tokens = snapshot.tokens;
     let used = crate::transcript::context_used_tokens(snapshot);
@@ -115,7 +119,7 @@ pub(super) fn context_usage_presentation(
     }
     ContextUsagePresentation {
         percent,
-        tooltip: lines.join("\n"),
+        detail: lines.join("\n"),
     }
 }
 

@@ -112,24 +112,18 @@ async fn streamed_response_stays_visible_until_durable_completion(
         .await;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            let reading =
-                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
-                    tokens: hull_core::TokenUsage {
-                        input: 10,
-                        cache_read: Some(0),
-                        cache_write: Some(0),
-                        ..Default::default()
-                    },
-                    context_window_tokens: Some(100),
-                });
+            let snapshot = hull_runtime::ContextUsageSnapshot {
+                tokens: hull_core::TokenUsage {
+                    input: 10,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
+                    ..Default::default()
+                },
+                context_window_tokens: Some(100),
+            };
+            let reading = hull_runtime::ContextUsageState::Reported(snapshot);
             view.update_context_usage(reading, cx);
-            assert_eq!(
-                view.context_usage(),
-                ContextUsage {
-                    state: reading,
-                    previous: false
-                }
-            );
+            assert_eq!(view.context_usage(), ContextUsage::Latest(snapshot));
             let partial =
                 hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
                     tokens: hull_core::TokenUsage {
@@ -139,26 +133,14 @@ async fn streamed_response_stays_visible_until_durable_completion(
                     context_window_tokens: Some(100),
                 });
             view.update_context_usage(partial, cx);
-            assert_eq!(
-                view.context_usage(),
-                ContextUsage {
-                    state: reading,
-                    previous: true
-                }
-            );
+            assert_eq!(view.context_usage(), ContextUsage::Previous(snapshot));
             view.update_context_usage(reading, cx);
             view.update_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
-            assert_eq!(
-                view.context_usage(),
-                ContextUsage {
-                    state: reading,
-                    previous: true
-                }
-            );
+            assert_eq!(view.context_usage(), ContextUsage::Previous(snapshot));
             view.update_context_usage(reading, cx);
-            assert!(!view.context_usage().previous);
+            assert_eq!(view.context_usage(), ContextUsage::Latest(snapshot));
             view.clear_context_usage(cx);
-            assert_eq!(view.context_usage(), ContextUsage::default());
+            assert_eq!(view.context_usage(), ContextUsage::Unknown);
             view.provisional_text.clear();
             view.recover_after_stream_lag(target, run, cx);
             assert_eq!(view.provisional_text, "streamed answer");
@@ -244,13 +226,13 @@ async fn streamed_response_stays_visible_until_durable_completion(
             view.set_target(data.clone(), other, "Other".into(), None, cx);
             assert_eq!(
                 view.context_usage(),
-                ContextUsage::default(),
-                "switching seats clears the reading"
+                ContextUsage::Unknown,
+                "a seat without a reading shows none"
             );
             view.set_target(data.clone(), target, "Hull".into(), None, cx);
             assert_eq!(
                 view.context_usage(),
-                ContextUsage::default(),
+                ContextUsage::Unknown,
                 "returning to history does not restore another seat's reading"
             );
         });

@@ -23,7 +23,7 @@ use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
     ToolResult, TranscriptCursor, TranscriptMessageBlock, TranscriptPage, ViewError,
 };
-use hull_runtime::{RuntimeError, SeatTranscriptRun};
+use hull_runtime::{ContextUsageSnapshot, ContextUsageState, RuntimeError, SeatTranscriptRun};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -168,22 +168,48 @@ pub(crate) fn context_used_tokens(snapshot: hull_runtime::ContextUsageSnapshot) 
         .and_then(|(read, write)| snapshot.tokens.input.checked_add(read)?.checked_add(write))
 }
 
-fn complete_context_usage(state: hull_runtime::ContextUsageState) -> bool {
-    match state {
-        hull_runtime::ContextUsageState::Reported(snapshot) => {
-            context_used_tokens(snapshot).is_some()
-                && snapshot
-                    .context_window_tokens
-                    .is_some_and(|window| window > 0)
-        }
-        hull_runtime::ContextUsageState::Unknown => false,
-    }
+fn complete_context_usage(snapshot: ContextUsageSnapshot) -> bool {
+    context_used_tokens(snapshot).is_some()
+        && snapshot
+            .context_window_tokens
+            .is_some_and(|window| window > 0)
 }
 
+/// What the context meter shows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ContextUsage {
-    pub state: hull_runtime::ContextUsageState,
-    pub previous: bool,
+pub(crate) enum ContextUsage {
+    /// Nothing has been reported for this seat since Hull started.
+    #[default]
+    Unknown,
+    /// The reading of the latest response.
+    Latest(ContextUsageSnapshot),
+    /// An earlier reading, kept while the current one is unknown or incomplete.
+    Previous(ContextUsageSnapshot),
+}
+
+impl ContextUsage {
+    fn snapshot(self) -> Option<ContextUsageSnapshot> {
+        match self {
+            Self::Unknown => None,
+            Self::Latest(snapshot) | Self::Previous(snapshot) => Some(snapshot),
+        }
+    }
+
+    /// The same reading, labelled as previous.
+    fn previous(self) -> Self {
+        self.snapshot().map_or(Self::Unknown, Self::Previous)
+    }
+
+    /// The seat's last reading in Runtime: latest for `run`, otherwise previous.
+    fn of_seat(data: &RuntimeHostData, seat: hull_core::SeatId, run: Option<RunId>) -> Self {
+        match data.runtime.context_usage(seat) {
+            Some((reported, ContextUsageState::Reported(snapshot))) if Some(reported) == run => {
+                Self::Latest(snapshot)
+            }
+            Some((_, ContextUsageState::Reported(snapshot))) => Self::Previous(snapshot),
+            Some((_, ContextUsageState::Unknown)) | None => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -764,6 +790,7 @@ impl TranscriptView {
     ) -> Self {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
+        let context_usage = ContextUsage::of_seat(&data, target.seat, run);
         let mut view = Self {
             window: window.window_handle(),
             question_answers: HashMap::new(),
@@ -817,7 +844,7 @@ impl TranscriptView {
             provisional_reasoning: String::new(),
             live_thinking: Disclosures::default(),
             expanded_thinking: Disclosures::default(),
-            context_usage: ContextUsage::default(),
+            context_usage,
             provisional_attempt: None,
             provisional_sequence: 0,
             stream_task: None,
@@ -886,9 +913,9 @@ impl TranscriptView {
             return;
         }
 
-        if self.target != target {
+        let target_changed = self.target != target;
+        if target_changed {
             self.initial_history = InitialHistory::Pending;
-            self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         }
         self.data = data;
         self.target = target;
@@ -897,13 +924,16 @@ impl TranscriptView {
         self.history_lookup_allowed = selection_matches;
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
+        if target_changed {
+            self.publish_context_usage(ContextUsage::of_seat(&self.data, target.seat, run), cx);
+        }
         self.reset_history(cx);
     }
 
     /// Drops what is shown and reloads, so a cleared chat starts empty.
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.run = None;
-        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
+        self.clear_context_usage(cx);
         self.reset_history(cx);
     }
 
@@ -1014,7 +1044,7 @@ impl TranscriptView {
             }
         }
         self.run = Some(started.run);
-        self.mark_context_usage_previous(cx);
+        self.publish_context_usage(self.context_usage.previous(), cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refreshes.retain(|run| *run != started.run);
         self.follow_tail_run = None;
@@ -1252,7 +1282,7 @@ impl TranscriptView {
             self.refresh_run_content(run, cx);
             return;
         }
-        self.mark_context_usage_previous(cx);
+        self.publish_context_usage(self.context_usage.previous(), cx);
         self.provisional_text.clear();
         self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
@@ -1341,52 +1371,37 @@ impl TranscriptView {
 
     /// Shows a finished run's last reading, including when the stream ended early.
     pub(crate) fn settle_context_usage(&mut self, run: RunId, cx: &mut Context<Self>) {
-        let usage = self.data.runtime.context_usage(self.target.seat, run);
+        let usage = self
+            .data
+            .runtime
+            .context_usage(self.target.seat)
+            .filter(|(reported, _)| *reported == run)
+            .map_or(ContextUsageState::Unknown, |(_, usage)| usage);
         self.update_context_usage(usage, cx);
     }
 
-    fn update_context_usage(
-        &mut self,
-        usage: hull_runtime::ContextUsageState,
-        cx: &mut Context<Self>,
-    ) {
-        if usage == hull_runtime::ContextUsageState::Unknown
-            || (!complete_context_usage(usage) && complete_context_usage(self.context_usage.state))
-        {
-            self.mark_context_usage_previous(cx);
-        } else {
-            self.publish_context_usage(
-                ContextUsage {
-                    state: usage,
-                    previous: false,
-                },
-                cx,
-            );
-        }
-    }
-
-    fn mark_context_usage_previous(&mut self, cx: &mut Context<Self>) {
-        let mut usage = self.context_usage;
-        usage.previous = usage.state != hull_runtime::ContextUsageState::Unknown;
+    /// Shows a new reading, keeping a complete one as previous while the new one is unknown or
+    /// incomplete.
+    fn update_context_usage(&mut self, usage: ContextUsageState, cx: &mut Context<Self>) {
+        let usage = match usage {
+            ContextUsageState::Reported(snapshot)
+                if complete_context_usage(snapshot)
+                    || !self
+                        .context_usage
+                        .snapshot()
+                        .is_some_and(complete_context_usage) =>
+            {
+                ContextUsage::Latest(snapshot)
+            }
+            ContextUsageState::Reported(_) | ContextUsageState::Unknown => {
+                self.context_usage.previous()
+            }
+        };
         self.publish_context_usage(usage, cx);
     }
 
     pub(crate) fn clear_context_usage(&mut self, cx: &mut Context<Self>) {
-        self.publish_context_usage(ContextUsage::default(), cx);
-    }
-
-    fn set_context_usage(
-        &mut self,
-        usage: hull_runtime::ContextUsageState,
-        cx: &mut Context<Self>,
-    ) {
-        self.publish_context_usage(
-            ContextUsage {
-                state: usage,
-                previous: false,
-            },
-            cx,
-        );
+        self.publish_context_usage(ContextUsage::Unknown, cx);
     }
 
     fn publish_context_usage(&mut self, usage: ContextUsage, cx: &mut Context<Self>) {

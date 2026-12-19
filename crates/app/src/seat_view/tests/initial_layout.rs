@@ -71,7 +71,7 @@ async fn keyboard_send_waits_for_initial_history_even_when_a_provider_is_ready(
 }
 
 #[gpui::test]
-fn changing_model_clears_the_last_context_reading(cx: &mut gpui::TestAppContext) {
+fn opening_a_seat_shows_its_last_reading_until_the_model_changes(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -103,13 +103,24 @@ fn changing_model_clears_the_last_context_reading(cx: &mut gpui::TestAppContext)
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            // Runtime keeps the finished run's reading, so a seat opened later shows it as
+            // previous rather than unknown.
+            let crate::transcript::ContextUsage::Previous(reading) =
+                view.transcript.read(cx).context_usage()
+            else {
+                panic!("an idle seat shows its last reading as previous");
+            };
+            assert_eq!(
+                view.context_usage,
+                crate::transcript::ContextUsage::Previous(reading)
+            );
             view.transcript.update(cx, |transcript, cx| {
                 transcript.settle_context_usage(run, cx)
             });
-            assert!(matches!(
-                view.transcript.read(cx).context_usage().state,
-                hull_runtime::ContextUsageState::Reported(_)
-            ));
+            assert_eq!(
+                view.transcript.read(cx).context_usage(),
+                crate::transcript::ContextUsage::Latest(reading)
+            );
             let composer = view.composer.clone();
             let target = crate::composer_pill::ModelChoiceTarget::Configured(
                 hull_core::SeatModelRoute::new("alternate-route").unwrap(),
@@ -122,12 +133,9 @@ fn changing_model_clears_the_last_context_reading(cx: &mut gpui::TestAppContext)
             );
             assert_eq!(
                 view.transcript.read(cx).context_usage(),
-                crate::transcript::ContextUsage::default()
+                crate::transcript::ContextUsage::Unknown
             );
-            assert_eq!(
-                view.context_usage,
-                crate::transcript::ContextUsage::default()
-            );
+            assert_eq!(view.context_usage, crate::transcript::ContextUsage::Unknown);
         })
     });
     executor

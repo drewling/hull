@@ -916,7 +916,7 @@ impl SeatView {
             self.clear_effort_retry(window, cx);
             self.target = target;
             self.refresh_queued_messages(cx);
-            self.context_usage = crate::transcript::ContextUsage::default();
+            self.context_usage = self.transcript.read(cx).context_usage();
             self.message_task = None;
             self.attachment_task = None;
             self.command_task = None;
