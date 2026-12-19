@@ -415,44 +415,6 @@ impl RuntimeTool for ListSeatsTool {
     }
 }
 
-struct ReadTaskResultTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for ReadTaskResultTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(crate::team_composition::read_project_task_result(
-                &context.runtime,
-                self.project,
-                context.run.owner,
-                context.run.run,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
 struct ReadWorkOutcomeTool {
     project: ProjectId,
     schema: ToolSchema,

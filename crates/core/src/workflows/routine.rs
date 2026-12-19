@@ -23,7 +23,7 @@ pub struct RoutineDefinition {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PinnedRoutineWork {
     pub outcome: String,
-    pub done_condition: String,
+    pub done_condition: Option<String>,
     /// The text each due task gives its seat, copied into the task when it is created.
     pub instruction: String,
 }
@@ -208,7 +208,12 @@ impl RoutineDefinition {
         if self.work.outcome.trim().is_empty() {
             return Err(RoutineError::EmptyOutcome);
         }
-        if self.work.done_condition.trim().is_empty() {
+        if self
+            .work
+            .done_condition
+            .as_ref()
+            .is_some_and(|condition| condition.trim().is_empty())
+        {
             return Err(RoutineError::EmptyDoneCondition);
         }
         if self.work.instruction.trim().is_empty() {

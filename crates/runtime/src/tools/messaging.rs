@@ -1242,7 +1242,7 @@ fn message_work(
         .map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title,
         outcome: message.text.clone(),
-        done_condition: message.text.clone(),
+        done_condition: None,
         owner: message.seat,
         input: vec![framed],
     }))

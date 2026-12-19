@@ -740,7 +740,7 @@ impl RuntimeProjectData {
                         .take(96)
                         .collect(),
                     outcome: text,
-                    done_condition: text.clone(),
+                    done_condition: None,
                     owner: seat.seat,
                     input: vec![authored_message],
                 },

@@ -10,32 +10,13 @@ pub const MAX_DUE_WAKE_PAGE_SIZE: usize = 500;
 /// Number of completed results displayed per Project Home page.
 pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
 
-/// Whether a declared result belongs in Project Home's Delivered list.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkOutcomeAudience {
-    User,
-    Team,
-}
-
-impl WorkOutcomeAudience {
-    /// The stored and serialized name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Team => "team",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,
     pub scope: Scope,
     pub title: String,
     pub outcome: String,
-    pub done_condition: String,
+    pub done_condition: Option<String>,
     pub owner: SeatId,
     /// The exact messages the owner's seat starts from, saved with the task.
     pub input: Vec<Message>,
