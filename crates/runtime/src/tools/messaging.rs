@@ -836,10 +836,12 @@ impl Runtime {
         }
         let data_dir = data_dir.to_owned();
         for project in projects {
+            let operation = self.begin_public_operation()?;
             let runtime = self.clone();
             let project_answers = answers.remove(&project).unwrap_or_default();
             let data_dir = data_dir.clone();
             tokio::spawn(async move {
+                let _operation = operation;
                 if let Err(error) = runtime
                     .register_host_project_context(&data_dir, project)
                     .await
@@ -853,8 +855,10 @@ impl Runtime {
                 }
             });
         }
+        let operation = self.begin_public_operation()?;
         let runtime = self.clone();
         tokio::spawn(async move {
+            let _operation = operation;
             runtime.deliver_saved_messages(None).await;
             crate::ask_user::route_waiting_away_questions(&runtime).await;
         });
