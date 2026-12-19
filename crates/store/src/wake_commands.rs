@@ -107,7 +107,7 @@ impl Store {
                     "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL WHERE id=?1",
                     params![wake, serde_json::to_string(&previous)?],
                 )?;
-                for shell_task in active_tasks {
+                for shell_task in &active_tasks {
                     transaction.execute(
                         "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
                          WHERE shell_task_id=?1 AND id!=?2 AND state='pending' AND stop_reason IS NULL",
