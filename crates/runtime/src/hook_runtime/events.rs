@@ -47,7 +47,7 @@ impl Runtime {
                 )
                 .await?;
             transcript.append(&mut messages);
-            if cancellation.is_cancelled() || matches!(outcome, ToolOutcome::Cancelled) {
+            if cancellation.is_cancelled() || matches!(outcome.outcome, ToolOutcome::Cancelled) {
                 return Err(RuntimeError::Provider(
                     hull_providers::ProviderError::Cancelled,
                 ));

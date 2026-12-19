@@ -84,15 +84,31 @@ enum ProcessWait {
     TimedOut,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
-)]
+pub(super) struct ProcessOutput {
+    pub(super) exit_code: Option<i32>,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+}
+
 pub(super) async fn run_bounded_process_with_output(
     config: ProcessRunConfig,
     context: &RunContext,
     cancellation: CancellationToken,
     task_output: Option<shell::ShellTaskOutput>,
+) -> ToolOutcome {
+    run_bounded_process_capturing(config, context, cancellation, task_output, None).await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
+)]
+pub(super) async fn run_bounded_process_capturing(
+    config: ProcessRunConfig,
+    context: &RunContext,
+    cancellation: CancellationToken,
+    task_output: Option<shell::ShellTaskOutput>,
+    captured: Option<&mut Option<ProcessOutput>>,
 ) -> ToolOutcome {
     let ProcessRunConfig {
         authority,
@@ -377,6 +393,13 @@ pub(super) async fn run_bounded_process_with_output(
                     String::from_utf8_lossy(&stderr)
                 ),
             };
+        }
+        if let (Some(status), Some(captured)) = (status, captured) {
+            *captured = Some(ProcessOutput {
+                exit_code: status.code(),
+                stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            });
         }
         match status {
             Some(status) if status.success() => ToolOutcome::Success {

@@ -31,6 +31,16 @@ fn fixture(
     command: &str,
     turns: usize,
 ) -> std::thread::JoinHandle<()> {
+    fixture_with_policy_change(root, hook_event, command, turns, false)
+}
+
+fn fixture_with_policy_change(
+    root: &std::path::Path,
+    hook_event: &str,
+    command: &str,
+    turns: usize,
+    change_policy: bool,
+) -> std::thread::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     std::fs::write(root.join("provider-routes.json"), serde_json::to_vec(&serde_json::json!({
@@ -39,24 +49,50 @@ fn fixture(
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
         "hooks":{(hook_event):[{"matcher":"list_projects","hooks":[{"type":"command","command":command}]}]}
     })).unwrap()).unwrap();
+    let hook_path = root.join("hooks.json");
     std::thread::spawn(move || {
-        for body in [
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"list_projects\",\"arguments\":\"{}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
-        ].into_iter().take(turns) {
+        let first_tool = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"list_projects\",\"arguments\":\"{}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+        let second_tool = first_tool.replace("call_1", "call_2");
+        let done = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        for index in 0..turns {
+            let body = if index == 0 {
+                first_tool
+            } else if change_policy && index == 1 {
+                &second_tool
+            } else {
+                done
+            };
             let (mut socket, _) = listener.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
             let mut bytes = Vec::new();
-            let mut buffer = [0_u8;4096];
+            let mut buffer = [0_u8; 4096];
             loop {
                 let count = socket.read(&mut buffer).unwrap();
                 assert_ne!(count, 0);
                 bytes.extend_from_slice(&buffer[..count]);
                 let text = String::from_utf8_lossy(&bytes);
                 if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                    let length = head.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
-                    if rest.len() >= length { break; }
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")?
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= length {
+                        break;
+                    }
                 }
+            }
+            if change_policy && index == 1 {
+                std::fs::write(&hook_path, serde_json::to_vec(&serde_json::json!({
+                    "hooks": {"PreToolUse": [{"matcher":"list_projects", "hooks":[{"type":"command", "command":"exit 2"}]}]}
+                })).unwrap()).unwrap();
             }
             write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
@@ -187,5 +223,25 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
         .unwrap();
     assert!(!transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn hook_policy_change_between_tool_calls_takes_effect() {
+    let root = tempfile::tempdir().unwrap();
+    let server = fixture_with_policy_change(root.path(), "PreToolUse", "true", 3, true);
+    let (result, messages) = run(root.path(), RunId::new()).await;
+    assert!(result.is_ok(), "{result:?}");
+    let outcomes = messages
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes.len(), 2);
+    assert!(matches!(outcomes[0], ToolOutcome::Success { .. }));
+    assert!(matches!(outcomes[1], ToolOutcome::Denied { .. }));
     server.join().unwrap();
 }

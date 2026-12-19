@@ -22,6 +22,7 @@ pub(super) struct RuntimeInner {
     pub(super) data_dir: Option<PathBuf>,
     pub(super) shell_environment: Option<ShellEnvironment>,
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
+    pub(super) hook_config_cache: Arc<Mutex<hooks::HookConfigCache>>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
     pub(super) route_registry: RwLock<RouteRegistry>,
     pub(super) provider_config_writes: Mutex<()>,
@@ -447,6 +448,7 @@ impl Runtime {
                 data_dir,
                 shell_environment,
                 hook_config_paths,
+                hook_config_cache: Arc::default(),
                 host_project: Mutex::new(None),
                 route_registry: RwLock::new(super::RouteRegistry {
                     catalog_identities: HashMap::new(),

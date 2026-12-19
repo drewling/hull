@@ -1,4 +1,11 @@
+use crate::bounded_process::ProcessOutput;
 use hull_core::{ContentBlock, ToolOutcome};
+
+pub(crate) struct HookResult {
+    pub(crate) outcome: ToolOutcome,
+    pub(crate) output: Option<ProcessOutput>,
+}
+
 use serde_json::Value;
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -211,13 +218,64 @@ fn hook_files(paths: &HookConfigPaths) -> Vec<(HookSource, PathBuf)> {
     files
 }
 
-pub(crate) fn load_hook_config(paths: &HookConfigPaths) -> HookConfig {
-    load_hook_files(hook_files(paths))
+#[derive(Default)]
+pub(crate) struct HookConfigCache {
+    entries: HashMap<Vec<(HookSource, PathBuf)>, (Vec<Option<FileStamp>>, HookConfig)>,
 }
 
-pub(crate) fn project_hooks(paths: &HookConfigPaths) -> ProjectHooks {
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    mode: u32,
+}
+
+impl HookConfigCache {
+    pub(crate) fn load(&mut self, paths: &HookConfigPaths) -> HookConfig {
+        use std::os::unix::fs::MetadataExt;
+        let files = hook_files(paths);
+        let stamps: Option<Vec<_>> = files
+            .iter()
+            .map(|(_, path)| match fs::metadata(path) {
+                Ok(meta) => Some(Some(FileStamp {
+                    device: meta.dev(),
+                    inode: meta.ino(),
+                    size: meta.size(),
+                    modified: (meta.mtime(), meta.mtime_nsec()),
+                    changed: (meta.ctime(), meta.ctime_nsec()),
+                    mode: meta.mode(),
+                })),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+                Err(_) => None,
+            })
+            .collect();
+        let key = files.clone();
+        if let Some(stamps) = &stamps
+            && let Some((previous, config)) = self.entries.get(&key)
+            && previous == stamps
+        {
+            return config.clone();
+        }
+        let config = load_hook_files(files);
+        if let Some(stamps) = stamps
+            && !config
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.issue == HookIssue::Unreadable)
+        {
+            self.entries.insert(key, (stamps, config.clone()));
+        } else {
+            self.entries.remove(&key);
+        }
+        config
+    }
+}
+
+pub(crate) fn project_hooks(paths: &HookConfigPaths, mut config: HookConfig) -> ProjectHooks {
     let files = hook_files(paths);
-    let mut config = load_hook_files(files.clone());
     // A file can repeat one bad entry many times; Settings lists each problem once.
     let mut unique = Vec::new();
     config.diagnostics.retain(|diagnostic| {
@@ -448,16 +506,18 @@ impl BeforeDispatchDecision {
 }
 
 pub(crate) fn user_prompt_submit_decision(
-    outcome: &ToolOutcome,
+    result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if let ToolOutcome::Error { code, .. } = outcome
-        && code == "process_exit_2"
+    if result
+        .output
+        .as_ref()
+        .is_some_and(|output| output.exit_code == Some(2))
     {
         return Ok(BeforeDispatchDecision::Veto {
             reason: "prompt was blocked by a configured hook".to_owned(),
         });
     }
-    let document = parse_hook_document(outcome)?;
+    let document = parse_hook_document(result)?;
     let output = parse_event_output_value(&document, HookEvent::UserPromptSubmit)?;
     if let Some(decision) = document.get("decision") {
         let decision = decision
@@ -488,16 +548,18 @@ pub(crate) fn user_prompt_submit_decision(
 }
 
 pub(crate) fn pre_tool_use_decision(
-    outcome: &ToolOutcome,
+    result: &HookResult,
 ) -> Result<BeforeDispatchDecision, &'static str> {
-    if let ToolOutcome::Error { code, .. } = outcome
-        && code == "process_exit_2"
+    if result
+        .output
+        .as_ref()
+        .is_some_and(|output| output.exit_code == Some(2))
     {
         return Ok(BeforeDispatchDecision::Veto {
             reason: "tool use was blocked by a configured hook".to_owned(),
         });
     }
-    let output = parse_event_output(outcome, HookEvent::PreToolUse)?;
+    let output = parse_event_output(result, HookEvent::PreToolUse)?;
     let Some(output) = output else {
         return Ok(BeforeDispatchDecision::Continue {
             additional_context: None,
@@ -532,17 +594,15 @@ pub(crate) fn pre_tool_use_decision(
     })
 }
 
-pub(crate) fn post_tool_use_feedback(
-    outcome: &ToolOutcome,
-) -> Result<Option<String>, &'static str> {
-    let output = parse_event_output(outcome, HookEvent::PostToolUse)?;
+pub(crate) fn post_tool_use_feedback(result: &HookResult) -> Result<Option<String>, &'static str> {
+    let output = parse_event_output(result, HookEvent::PostToolUse)?;
     parse_additional_context(output)
 }
 
-pub(crate) fn pre_compact_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
+pub(crate) fn pre_compact_context(result: &HookResult) -> Result<Option<String>, &'static str> {
     // Unlike prompt and tool admission, compaction hooks cannot veto the operation.
     // Non-success and malformed output become diagnostics at the lifecycle boundary.
-    parse_additional_context(parse_event_output(outcome, HookEvent::PreCompact)?)
+    parse_additional_context(parse_event_output(result, HookEvent::PreCompact)?)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -551,25 +611,27 @@ pub(crate) enum StopDecision {
     Continue { reason: String },
 }
 
-pub(crate) fn stop_decision(outcome: &ToolOutcome) -> Result<StopDecision, &'static str> {
-    let output =
-        match outcome {
-            ToolOutcome::Success { .. } => parse_event_output(outcome, HookEvent::Stop)?,
-            ToolOutcome::Error { code, message } if code == "process_exit_2" => {
-                let (_, output) = message
-                    .split_once("\nstdout:\n")
-                    .ok_or("Stop hook output was unavailable")?;
-                let stdout = output
-                    .split_once("\nstderr:")
-                    .map_or(output, |(stdout, _)| stdout);
-                let value: Value = serde_json::from_str(stdout.trim())
-                    .map_err(|_| "Stop hook output was not valid JSON")?;
-                Some(value.get("hookSpecificOutput").cloned().ok_or(
-                    "Stop exit status 2 requires a hookSpecificOutput continuation reason",
-                )?)
-            }
-            _ => return Err("Stop hook process did not return a supported result"),
-        };
+pub(crate) fn stop_decision(result: &HookResult) -> Result<StopDecision, &'static str> {
+    let output = if result
+        .output
+        .as_ref()
+        .is_some_and(|output| output.exit_code == Some(2))
+    {
+        let output = result
+            .output
+            .as_ref()
+            .ok_or("Stop hook output was unavailable")?;
+        let value: Value = serde_json::from_str(output.stdout.trim())
+            .map_err(|_| "Stop hook output was not valid JSON")?;
+        Some(
+            value
+                .get("hookSpecificOutput")
+                .cloned()
+                .ok_or("Stop exit status 2 requires a hookSpecificOutput continuation reason")?,
+        )
+    } else {
+        parse_event_output(result, HookEvent::Stop)?
+    };
     let Some(output) = output else {
         return Ok(StopDecision::Complete);
     };
@@ -601,25 +663,22 @@ pub(crate) fn stop_decision(outcome: &ToolOutcome) -> Result<StopDecision, &'sta
 }
 
 fn parse_event_output(
-    outcome: &ToolOutcome,
+    result: &HookResult,
     expected_event: HookEvent,
 ) -> Result<Option<Value>, &'static str> {
-    let document = parse_hook_document(outcome)?;
+    let document = parse_hook_document(result)?;
     parse_event_output_value(&document, expected_event)
 }
 
-fn parse_hook_document(outcome: &ToolOutcome) -> Result<Value, &'static str> {
-    let ToolOutcome::Success { content } = outcome else {
+fn parse_hook_document(result: &HookResult) -> Result<Value, &'static str> {
+    if !matches!(result.outcome, ToolOutcome::Success { .. }) {
         return Err("hook process did not exit successfully");
-    };
-    let text = content
-        .iter()
-        .find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .ok_or("hook process returned no output")?;
-    let stdout = process_stdout(text)?;
+    }
+    let stdout = &result
+        .output
+        .as_ref()
+        .ok_or("hook process returned no output")?
+        .stdout;
     if stdout.trim().is_empty() {
         return Ok(Value::Object(serde_json::Map::new()));
     }
@@ -645,15 +704,6 @@ fn parse_event_output_value(
     Ok(Some(output.clone()))
 }
 
-fn process_stdout(text: &str) -> Result<&str, &'static str> {
-    let text = text
-        .strip_prefix("stdout:\n")
-        .ok_or("hook process output could not be read")?;
-    Ok(text
-        .split_once("\nstderr:")
-        .map_or(text, |(stdout, _)| stdout))
-}
-
 fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'static str> {
     let Some(context) = output.and_then(|value| value.get("additionalContext").cloned()) else {
         return Ok(None);
@@ -674,8 +724,8 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
     }))
 }
 
-pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
-    parse_additional_context(parse_event_output(outcome, HookEvent::SessionStart)?)
+pub(crate) fn session_start_context(result: &HookResult) -> Result<Option<String>, &'static str> {
+    parse_additional_context(parse_event_output(result, HookEvent::SessionStart)?)
 }
 
 pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
