@@ -2770,9 +2770,9 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
     });
 }
 
-/// A sender with several requests in one turn hears back once, and that reply settles them all.
+/// Separate requests from one sender stay with their own work, even while the first turn runs.
 #[tokio::test]
-async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
+async fn several_requests_from_one_seat_run_on_their_own_work() {
     for from_hull in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let (started, release) = (
@@ -2781,7 +2781,7 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
         );
         let provider = Arc::new(
             ScriptedProvider::new(vec![
-                // A second request joins only while the turn is still working.
+                // The first request is busy when the second arrives.
                 tool_turn(
                     "read",
                     "project.read_file",
@@ -2842,24 +2842,33 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
         }
         release.notify_one();
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while provider.request_count() < 3 {
+            while provider.request_count() < 4 {
                 tokio::task::yield_now().await;
             }
         })
         .await
         .unwrap();
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        assert_eq!(provider.request_count(), 3, "one reply starts one turn");
+        assert_eq!(
+            provider.request_count(),
+            4,
+            "each request starts its own turn"
+        );
         provider.requests(|requests| {
-            let reply = format!("{:?}", requests[2].messages);
-            assert_eq!(
-                reply.matches("Reply to your messages (").count(),
-                1,
-                "{reply}"
-            );
+            let requests_with = |text: &str| {
+                requests
+                    .iter()
+                    .filter(|request| format!("{:?}", request.messages).contains(text))
+                    .count()
+            };
+            assert_eq!(requests_with("check the logs"), 1);
+            assert_eq!(requests_with("update the notes"), 1);
             assert!(
-                reply.contains("check the logs") && reply.contains("update the notes"),
-                "{reply}"
+                !requests.iter().any(|request| {
+                    let text = format!("{:?}", request.messages);
+                    text.contains("check the logs") && text.contains("update the notes")
+                }),
+                "separate tasks must not share a model turn"
             );
         });
         let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();

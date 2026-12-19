@@ -2003,23 +2003,20 @@ mod tests {
         assert_eq!(store.pending_messages(None).unwrap(), replies);
     }
 
-    /// Two requests from the same teammate join one turn, which passes work on for the first. The result
-    /// comes back during a later chat with the user and still answers it.
+    /// Fresh requests from the same teammate wait for their own task turns, even while a chat for
+    /// that teammate is running.
     #[test]
-    fn requests_that_join_a_turn_are_owed_by_it_and_a_returning_result_by_the_turn_that_reads_it() {
+    fn fresh_requests_from_the_same_teammate_keep_their_own_turns() {
         let (_directory, store) = open_store();
         let project = ProjectId::new();
-        let [lead, teammate, worker] = [SeatId::new(), SeatId::new(), SeatId::new()];
+        let [lead, teammate] = [SeatId::new(), SeatId::new()];
         store
             .create_project(project, "Project", std::path::Path::new("/project"))
             .unwrap();
-        for (seat, name) in [(lead, "Lead"), (teammate, "Teammate"), (worker, "Worker")] {
+        for (seat, name) in [(lead, "Lead"), (teammate, "Teammate")] {
             store.create_seat(project, seat, name, "role").unwrap();
         }
-        let ask = |from: SeatId,
-                   to: SeatId,
-                   sender: Option<RunId>,
-                   (origin, settles): (Option<TaskId>, Option<TaskId>)| {
+        let ask = |from: SeatId, to: SeatId| {
             let task = TaskId::new();
             let pending = PendingMessage {
                 id: MessageId::new(),
@@ -2048,16 +2045,8 @@ mod tests {
                         .with_sender_label(label),
                 ],
             };
-            let authority = sender.map(|run| (run, None));
             store
-                .insert_pending_message_inner(
-                    &pending,
-                    Some((&work, origin)),
-                    authority,
-                    settles.as_slice(),
-                    settles.is_some(),
-                    None,
-                )
+                .insert_pending_message_inner(&pending, Some((&work, None)), None, &[], false, None)
                 .unwrap();
             task
         };
@@ -2079,14 +2068,6 @@ mod tests {
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
                 .unwrap()
         };
-        let owed = |run| {
-            store
-                .open_requests(run, lead)
-                .unwrap()
-                .into_iter()
-                .map(|(task, _, _)| task)
-                .collect::<Vec<_>>()
-        };
         let finish = |run, state| store.finish_run(run, state, lead, None).unwrap();
         let chat = || {
             let task = TaskId::new();
@@ -2107,39 +2088,17 @@ mod tests {
             connection.execute("UPDATE tasks SET requester_seat=?2 WHERE id=(SELECT task_id FROM runs WHERE id=?1)", params![first.to_string(), teammate.to_string()])?;
             Ok(())
         }).unwrap();
-        let from_teammate = ask(teammate, lead, None, (None, None));
-        let second_request = ask(teammate, lead, None, (None, None));
-        assert_eq!(claim(first).len(), 2);
-        assert_eq!(owed(first), [from_teammate, second_request]);
-        let passed_on = ask(lead, worker, Some(first), (Some(from_teammate), None));
+        let from_teammate = ask(teammate, lead);
+        let second_request = ask(teammate, lead);
+        assert!(claim(first).is_empty());
+        assert!(store.joined_tasks(first).unwrap().is_empty());
         finish(first, RunState::Completed);
-        let outcome = |run, request| store.run_outcome(run, request, request).unwrap();
-        assert!(outcome(first, from_teammate).handed_off);
-        assert!(!outcome(first, second_request).handed_off);
-        // A restart before the answers were saved still finds both.
-        let unanswered = store.unanswered_requests().unwrap();
-        for request in [from_teammate, second_request] {
-            assert!(unanswered.contains(&(first, project, request, lead)));
+        for task in [from_teammate, second_request] {
+            let run = start(task);
+            assert_eq!(claim(run).len(), 1);
+            assert_eq!(store.joined_tasks(run).unwrap(), [task]);
+            finish(run, RunState::Completed);
         }
-
-        let first_task = store
-            .run_record(Some(project), first)
-            .unwrap()
-            .unwrap()
-            .context
-            .task()
-            .unwrap();
-        let second = start(first_task);
-        let result = ask(worker, lead, None, (Some(from_teammate), Some(passed_on)));
-        assert_eq!(claim(second).len(), 1);
-        assert_eq!(owed(second), [from_teammate]);
-        finish(second, RunState::Completed);
-        assert!(!outcome(second, from_teammate).handed_off);
-        let unanswered = store.unanswered_requests().unwrap();
-        assert!(unanswered.contains(&(second, project, result, lead)));
-        assert!(!unanswered.contains(&(first, project, second_request, lead)));
-        // The turn that passed the work on must not answer once a later one has the result.
-        assert!(outcome(first, from_teammate).handed_off);
     }
 
     #[test]

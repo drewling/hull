@@ -1479,11 +1479,10 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the turn already working on the first, which passes that work on and
-/// asks to wait. The
-/// second is answered when the turn ends and the first when its result returns, each once.
+/// A second request waits for its own lead turn while the first delegates work. Both results still
+/// reach Hull once.
 #[tokio::test]
-async fn requests_that_share_a_turn_are_each_answered_once() {
+async fn requests_that_wait_for_their_own_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
@@ -1531,8 +1530,16 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
     .expect("Hull should hear both answers");
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
-        let heard = user_texts(&requests[1].messages).join("\n");
-        assert!(heard.contains("Pull the weeds"), "{heard}");
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| user_texts(&request.messages)
+                    .join("\n")
+                    .contains("Pull the weeds"))
+                .count(),
+            1,
+            "the second task should be delivered to one separate turn"
+        );
     });
     hull_provider.requests(|requests| {
         let heard = user_texts(&requests.last().unwrap().messages).join("\n");
