@@ -16,6 +16,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Quitting Hull interrupts active work with a clear confirmation. Updates wait for active work to finish.
 - Hull restores the selected project without opening unrelated projects, and can start even when the login shell is unavailable.
 - Pending messages recover independently across projects, and stopped wake-ups no longer appear as pending work.
+- Finished background commands keep their results while their seat is busy, including through a restart.
 
 ## v0.1.1-beta.28 (2026-12-19) — Clearer Work
 
