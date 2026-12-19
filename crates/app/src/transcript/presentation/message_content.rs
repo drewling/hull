@@ -159,6 +159,7 @@ pub(super) struct TranscriptRenderContext<'a> {
 
 pub(super) fn render_message_content(
     key: TranscriptMessageKey,
+    message: &hull_core::Message,
     body: &str,
     markdown: bool,
     display_role: &str,
@@ -185,19 +186,12 @@ pub(super) fn render_message_content(
                         crate::transcript::links::linkify_paths(&text).into_owned(),
                     )
                 };
-                message_content = message_content.child(
-                    div().w_full().child(assistant_text(
-                        rendered,
-                        context.weak,
-                        Some(
-                            context.rows[context.row_index]
-                                .message()
-                                .path_context()
-                                .cloned(),
-                        ),
-                        context.cx,
-                    )),
-                );
+                message_content = message_content.child(div().w_full().child(assistant_text(
+                    rendered,
+                    context.weak,
+                    Some(message),
+                    context.cx,
+                )));
                 text_index += 1;
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
@@ -227,10 +221,7 @@ pub(super) fn render_message_content(
                 highlights.extend(found);
                 highlights.sort_by_key(|(range, _)| range.start);
                 let weak = context.weak.clone();
-                let path_context = context.rows[context.row_index]
-                    .message()
-                    .path_context()
-                    .cloned();
+                let path_context = message.path_context().cloned();
                 let rendered = gpui::InteractiveText::new(
                     gpui::ElementId::Name(
                         format!("transcript-text-{key_suffix}-{segment_index}").into(),
@@ -238,7 +229,7 @@ pub(super) fn render_message_content(
                     gpui::StyledText::new(text).with_highlights(highlights),
                 )
                 .on_click(links, move |index, window, cx| {
-                    crate::transcript::links::open_saved_link(
+                    crate::transcript::links::open_link(
                         &weak,
                         &paths[index],
                         path_context.as_ref(),
@@ -536,24 +527,21 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
 fn assistant_text(
     view: gpui_kit::base::text::TextView,
     weak: &gpui::WeakEntity<TranscriptView>,
-    path_context: Option<Option<hull_core::MessagePathContext>>,
+    message: Option<&hull_core::Message>,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let weak = weak.clone();
+    let path_context = message.and_then(|message| message.path_context().cloned());
     view.image_source(crate::transcript::images::markdown_image(
         weak.clone(),
-        path_context.clone(),
+        message.cloned(),
     ))
     .image_element(crate::transcript::images::markdown_thumbnail(
         weak.clone(),
-        path_context.clone(),
+        message.cloned(),
     ))
     .on_link_click(move |url, _, window, cx| {
-        if let Some(context) = &path_context {
-            crate::transcript::links::open_saved_link(&weak, url, context.as_ref(), window, cx);
-        } else {
-            crate::transcript::links::open_link(&weak, url, None, window, cx);
-        }
+        crate::transcript::links::open_link(&weak, url, path_context.as_ref(), window, cx);
     })
     .selectable(true)
     .text_size(px(crate::theme::BODY_SIZE))

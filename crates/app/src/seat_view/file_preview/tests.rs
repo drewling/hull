@@ -122,7 +122,8 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
     let path = std::fs::canonicalize(root.path()).unwrap().join("later.md");
     window.update(|window, cx| {
         let transcript = view.read(cx).transcript.downgrade();
-        crate::transcript::links::open_link(&transcript, "later.md", None, window, cx);
+        let link = path.to_str().unwrap();
+        crate::transcript::links::open_link(&transcript, link, None, window, cx);
     });
     window
         .real_condition_for(
