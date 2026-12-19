@@ -330,16 +330,25 @@ impl Runtime {
                         )
                         .await?;
                     let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
+                    let count = context_compaction::CountRequest {
+                        adapter: provider.adapter.clone(),
+                        route: route.clone(),
+                        messages: outbound_messages,
+                        tools: call_tools.clone(),
+                        max_output_tokens,
+                        effort: effort.clone(),
+                        images: images.clone(),
+                    };
+                    // A recent provider-reported size far below the limit makes the count request
+                    // pure latency; a context-window failure still forces a compaction.
+                    if !context_window_retry_pending
+                        && last_context_tokens.is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
+                    {
+                        outbound_request = count.into_request(Some(owner.to_string()));
+                        break 'prepare_compaction;
+                    }
                     let (size, request) = context_compaction::count_outbound_request(
-                        context_compaction::CountRequest {
-                            adapter: provider.adapter.clone(),
-                            route: route.clone(),
-                            messages: outbound_messages,
-                            tools: call_tools.clone(),
-                            max_output_tokens,
-                            effort: effort.clone(),
-                            images: images.clone(),
-                        },
+                        count,
                         Some(owner.to_string()),
                         cancellation.clone(),
                     )

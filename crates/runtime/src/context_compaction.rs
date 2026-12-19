@@ -97,6 +97,12 @@ impl CompactionLimits {
         }
     }
 
+    /// Whether the last provider-reported context size leaves at least half of the input room
+    /// free, so the next request cannot plausibly overflow and needs no count round trip.
+    pub(super) fn clearly_fits(self, last_context_tokens: u64) -> bool {
+        last_context_tokens <= u64::from(self.input_limit() / 2)
+    }
+
     pub(super) fn input_limit(self) -> u32 {
         self.context_window
             .saturating_sub(headroom(self.context_window))
@@ -163,6 +169,24 @@ pub(super) async fn count_request_input(
     Ok(count_outbound_request(count, None, cancellation).await?.0)
 }
 
+impl CountRequest {
+    /// The provider request these parts make, as it is counted and sent.
+    pub(super) fn into_request(self, cache_key: Option<String>) -> ProviderRequest {
+        let request = ProviderRequest::new(
+            self.route,
+            self.messages,
+            self.tools,
+            self.max_output_tokens,
+        )
+        .with_effort(self.effort)
+        .with_images(self.images);
+        match cache_key {
+            Some(cache_key) => request.with_cache_key(cache_key),
+            None => request,
+        }
+    }
+}
+
 pub(super) async fn count_outbound_request(
     count: CountRequest,
     cache_key: Option<String>,
@@ -170,20 +194,11 @@ pub(super) async fn count_outbound_request(
 ) -> Result<(InputSize, ProviderRequest), RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
     let estimate = estimated_tokens(&count)?;
-    let mut request = ProviderRequest::new(
-        count.route,
-        count.messages,
-        count.tools,
-        count.max_output_tokens,
-    )
-    .with_effort(count.effort)
-    .with_images(count.images);
-    if let Some(cache_key) = cache_key {
-        request = request.with_cache_key(cache_key);
-    }
+    let adapter = count.adapter.clone();
+    let request = count.into_request(cache_key);
     let result = tokio::select! {
         () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
-        result = count.adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
+        result = adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
     };
     match result {
         Ok(tokens) => Ok((
