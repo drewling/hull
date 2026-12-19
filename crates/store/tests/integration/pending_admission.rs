@@ -897,6 +897,8 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              ALTER TABLE seats DROP COLUMN todo_source_task_id;
              ALTER TABLE pending_messages DROP COLUMN is_notice;
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;
+             INSERT INTO routines(project_id,routine_id,revision,definition_json,updated_at)
+                 VALUES('{project}','r',1,'{{}}','2026-01-01T00:00:00Z');
              INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,state,attempts,last_failure,stop_reason)

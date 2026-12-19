@@ -632,7 +632,7 @@ mod tests {
         let second_reply = deliver(lead, worker, Some(second_request), true, false);
         store.accept_task(second_reply, Actor::User).unwrap();
         let page = store
-            .project_completed_work(list, 0, &Default::default())
+            .project_completed_work(home, 0, &Default::default())
             .unwrap();
         assert!(page.items.iter().any(|item| item.task == second_reply));
         assert!(!page.items.iter().any(|item| item.task == first_reply));
@@ -640,7 +640,7 @@ mod tests {
             tasks: vec![second_reply],
             through: None,
         };
-        let page = store.project_completed_work(list, 0, &dismissed).unwrap();
+        let page = store.project_completed_work(home, 0, &dismissed).unwrap();
         assert!(!page.items.iter().any(|item| item.task == first_reply));
     }
 
