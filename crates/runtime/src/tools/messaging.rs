@@ -86,8 +86,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
 
 /// Whether a message answers the request its sender was asked. Only one answer settles a request.
 pub(crate) enum Settle {
-    /// A question or other message that needs immediate delivery. The sender's final answer still
-    /// goes back automatically.
+    /// An ordinary message, which asks its recipient for an answer. The sender's own final answer
+    /// still goes back automatically.
     No,
     /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
     Revision(TaskId),
@@ -128,7 +128,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
-                "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for updates, which are delivered separately."},
+                "wait_for_reply": {"type": "boolean", "description": "Set true on your last project assignment only when waiting for replies is all that remains. Messages to Hull never wait."},
             },
             "required": ["text"],
             "additionalProperties": false
@@ -738,9 +738,8 @@ impl Runtime {
                     | Settle::Continue { .. } => Vec::new(),
                     Settle::Request { tasks, .. } => tasks.clone(),
                 };
-                // A final answer continues the request its recipient was asked, as the
-                // automatic one does.
-                // A routine can deliver to Hull directly without a requesting seat.
+                // An automatic answer continues the request its recipient was asked. A routine can
+                // deliver to Hull directly without a requesting seat.
                 let origin = match (settles_requests.first(), &settles) {
                     (Some(request), _) => store.request_origin(*request)?,
                     (None, Settle::Continue { request, .. }) => Some(*request),
