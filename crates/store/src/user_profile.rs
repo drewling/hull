@@ -339,10 +339,13 @@ fn check_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Whether a rewrite of the largest allowed text still fits once the current text becomes the
-/// previous one.
+/// Whether a rewrite of the largest live profile text fits with its retained evidence.
+///
+/// Older stores may still carry a previous profile, but it is not active learning state and must
+/// not consume the rewrite budget.
 fn check_rewrite_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let mut profile = read_profile(transaction)?;
+    profile.previous_text = None;
     profile.text = "x".repeat(USER_PROFILE_MAX_TEXT_BYTES);
     if serde_json::to_vec(&profile)?.len() > PROFILE_BUDGET {
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));

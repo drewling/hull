@@ -54,6 +54,26 @@ fn oversized_rewrite_rolls_back_profile() {
 }
 
 #[test]
+fn a_legacy_previous_profile_remains_readable_without_using_the_rewrite_budget() {
+    use hull_core::USER_PROFILE_MAX_BYTES;
+
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let previous = "x".repeat(USER_PROFILE_MAX_BYTES);
+    rusqlite::Connection::open(directory.path().join("hull.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE user_profile SET previous_text=?1 WHERE singleton=1",
+            [&previous],
+        )
+        .unwrap();
+
+    let legacy = store.user_profile().unwrap();
+    assert_eq!(legacy.previous_text.as_deref(), Some(previous.as_str()));
+    assert!(store.prepare_profile_rewrite(legacy.revision).is_ok());
+}
+
+#[test]
 fn each_rewrite_frees_answer_evidence_for_the_largest_text() {
     use hull_core::{DecisionId, EventId, ProfileEvidenceSource, USER_PROFILE_MAX_TEXT_BYTES};
     let directory = TempDir::new().unwrap();
