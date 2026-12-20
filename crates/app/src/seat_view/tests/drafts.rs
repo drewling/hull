@@ -517,6 +517,14 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         })
     });
     window.update(|window, cx| {
+        reopened.update(cx, |view, cx| view.load_draft(target, window, cx));
+    });
+    window
+        .condition(&reopened, |view, cx| {
+            view.editor.read(cx).value().as_str() == "Run this tomorrow"
+        })
+        .await;
+    window.update(|window, cx| {
         reopened.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value().as_str(), "Run this tomorrow");
             assert!(view.schedule_selected);
@@ -675,6 +683,14 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             cx,
         )
     });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.load_draft(target, window, cx));
+    });
+    window
+        .condition(&view, |view, cx| {
+            view.editor.read(cx).value().as_str() == "draft for Hull"
+        })
+        .await;
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).editor.read(cx).value().as_str(),
