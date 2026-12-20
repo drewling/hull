@@ -102,6 +102,11 @@ pub(crate) fn transcript(view: &SeatView) -> Entity<crate::transcript::Transcrip
     view.transcript.clone()
 }
 
+/// The current composer text for behavioral tests that must await background draft hydration.
+pub(crate) fn composer_value(view: &SeatView, cx: &gpui::App) -> String {
+    view.editor.read(cx).value().to_string()
+}
+
 pub(super) struct SeatViewFocusHarness {
     pub(super) view: Entity<SeatView>,
 }
