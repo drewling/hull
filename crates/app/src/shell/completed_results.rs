@@ -432,7 +432,11 @@ impl CompletedResults {
             };
             this.update(cx, |view, cx| match result {
                 Ok(dismissals) => {
-                    view.undo = Some(view.cleared.clone());
+                    view.undo = if restore || undo {
+                        None
+                    } else {
+                        Some(view.cleared.clone())
+                    };
                     view.cleared = filter;
                     if restore {
                         view.dismissed.clear();
