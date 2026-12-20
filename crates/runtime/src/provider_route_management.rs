@@ -566,6 +566,7 @@ fn snapshot_from_file(file: RouteFile) -> Result<ProviderRouteSnapshot, HostProv
     let RouteFile {
         default_route,
         routes: entries,
+        ..
     } = file;
     let mut ordinals = BTreeMap::new();
     let routes = entries

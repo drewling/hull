@@ -466,6 +466,7 @@ impl Runtime {
                     routes: route_map,
                     providers: provider_map,
                     host_settings: None,
+                    seat_preference: Default::default(),
                 }),
                 provider_config_writes: Mutex::new(()),
                 skill_config_lock: Arc::new(Mutex::new(())),
