@@ -263,6 +263,8 @@ pub enum RuntimeError {
     PromptContextSeatUnavailable,
     #[error("instruction source must be a regular file no larger than 1048576 bytes: {0:?}")]
     PromptInstructionSourceLimit(std::path::PathBuf),
+    #[error("instruction file exceeds the 1 MiB limit: {0:?}")]
+    PromptInstructionSourceTooLarge(std::path::PathBuf),
     #[error("Hull instructions changed since you opened them. Reload and try again.")]
     HullInstructionsChanged,
     #[error("Hull instructions are longer than 1 MiB. Shorten them.")]

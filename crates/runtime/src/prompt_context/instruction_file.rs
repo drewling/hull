@@ -23,8 +23,13 @@ async fn open_regular_source(path: &Path) -> Result<tokio::fs::File, RuntimeErro
 }
 
 fn validate_source(path: &Path, metadata: &std::fs::Metadata) -> Result<(), RuntimeError> {
-    if !metadata.is_file() || metadata.len() > (crate::MAX_PROJECT_FILE_BYTES as u64) {
+    if !metadata.is_file() {
         return Err(RuntimeError::PromptInstructionSourceLimit(
+            path.to_path_buf(),
+        ));
+    }
+    if metadata.len() > (crate::MAX_PROJECT_FILE_BYTES as u64) {
+        return Err(RuntimeError::PromptInstructionSourceTooLarge(
             path.to_path_buf(),
         ));
     }
@@ -58,7 +63,7 @@ pub(super) async fn read_instruction_file(
         }
         total_read += read as u64;
         if total_read > (crate::MAX_PROJECT_FILE_BYTES as u64) {
-            return Err(RuntimeError::PromptInstructionSourceLimit(canonical));
+            return Err(RuntimeError::PromptInstructionSourceTooLarge(canonical));
         }
         if expected_hash.is_some() {
             hasher.update(&buffer[..read]);
@@ -119,7 +124,7 @@ mod tests {
         let expected = ContentHash::sha256(b"not consulted");
         assert!(matches!(
             read_instruction_file(path, Some(&expected), &mut 0).await,
-            Err(RuntimeError::PromptInstructionSourceLimit(_))
+            Err(RuntimeError::PromptInstructionSourceTooLarge(_))
         ));
     }
 

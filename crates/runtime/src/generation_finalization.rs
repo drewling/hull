@@ -50,6 +50,10 @@ pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
         RuntimeError::UserFileRead(_)
         | RuntimeError::PromptInstructionSourceLimit(_)
         | RuntimeError::ContextSourceUnavailableCause(_) => "Hull couldn't read a file this run needed. Check that it still exists, then try again.".to_owned(),
+        RuntimeError::PromptInstructionSourceTooLarge(path) => format!(
+            "{} is over Hull's 1 MiB instruction limit. Shorten it, then try again.",
+            path.display()
+        ),
         other => other.to_string(),
     };
     Some(
