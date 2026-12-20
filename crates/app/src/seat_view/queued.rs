@@ -150,10 +150,39 @@ impl SeatView {
                 .update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
                         if this.target == target {
+                            // A load started while this take-back was in flight may have read
+                            // the old Store draft. It must not put that older value back after
+                            // Runtime has atomically restored the returned message.
+                            if matches!(&taken_back, Ok(Some(_))) {
+                                this.draft_edit_generation =
+                                    this.draft_edit_generation.wrapping_add(1);
+                            }
                             this.finish_take_back(run, taken_back, window, cx);
-                        } else if let Ok(Some(taken)) = taken_back {
-                            this.restore_to_saved_draft(target, taken, window, cx);
+                        } else {
+                            // The receipt belongs to the origin view even when it is no longer
+                            // mounted. Clear its local receipt state before reporting the
+                            // outcome for the already-durable cross-seat restoration.
+                            this.taking_back.remove(&run);
+                            this.queued_sends.retain(|queued| queued.pending.run != run);
+                            this.pending_sent_drafts
+                                .retain(|pending| pending.run != run);
+                            match taken_back {
+                                Ok(Some(taken)) => {
+                                    this.restore_to_saved_draft(target, taken, window, cx);
+                                }
+                                Ok(None) => this.push_queue_notice(
+                                    format!("{} already picked this up.", this.seat_name()),
+                                    window,
+                                    cx,
+                                ),
+                                Err(error) => this.composer_error = Some(error.into()),
+                            }
+                            this.refresh_queued_messages(cx);
                         }
+                        // A failed background draft write leaves its newest value in the shared
+                        // queue. The Runtime transaction may succeed after that failure, so make
+                        // the merged value eligible for a single normal retry now.
+                        this.write_queued_drafts(cx);
                     })
                     .ok();
                 })

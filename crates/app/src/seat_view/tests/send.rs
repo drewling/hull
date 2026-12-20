@@ -331,6 +331,57 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         .unwrap();
 }
 
+/// Navigating while Send is still waiting to hand the message to Runtime keeps the submission in
+/// place. Only Runtime's queued acknowledgement makes a switched-away composer safe to clear.
+#[gpui::test]
+fn switching_before_runtime_acceptance_keeps_the_composer_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let run = RunId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("wait for Runtime", window, cx);
+            });
+            view.record_pending_sent_draft(target, run, "wait for Runtime".into(), Vec::new(), cx);
+            view.composer_sending = true;
+
+            // No Runtime request has been issued, so this is the switch-time branch that used
+            // to drop a draft solely because the UI was sending.
+            view.save_queued_submission_on_switch(window, cx);
+            assert_eq!(view.editor.read(cx).value(), "wait for Runtime");
+            assert!(
+                view.pending_sent_drafts
+                    .iter()
+                    .any(|pending| pending.run == run)
+            );
+        });
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 #[gpui::test]
 fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();

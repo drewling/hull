@@ -128,35 +128,6 @@ pub(crate) fn drafts_saved(data: &RuntimeHostData) -> bool {
         .is_none_or(|pending| pending.keys().all(|(path, _)| path != data_dir))
 }
 
-fn load_seat_composer_draft(
-    preferences_path: &Path,
-    data: &RuntimeHostData,
-    target: SeatViewTarget,
-) -> (crate::voice_preferences::SeatComposerDraft, Option<String>) {
-    let (mut draft, error) = match crate::voice_preferences::load_seat_composer_draft(
-        preferences_path,
-        data.data_dir(),
-        target.project,
-        target.seat,
-    ) {
-        Ok(draft) => (draft.unwrap_or_default(), None),
-        Err(error) => {
-            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
-            (
-                crate::voice_preferences::SeatComposerDraft::default(),
-                Some(DRAFT_LOAD_ERROR.to_owned()),
-            )
-        }
-    };
-    if let Some(schedule) = data
-        .composer_attachments()
-        .schedule(target.project, target.seat)
-    {
-        draft.schedule = schedule;
-    }
-    (draft, error)
-}
-
 pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
     ComposerConfig {
         id_prefix: "seat-chat",
