@@ -1,7 +1,7 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Message, ProjectId, Role, RunId, RunState, SeatId, SeatViewSnapshot, TaskId, TranscriptCursor,
-    TranscriptPage,
+    ComposerDraft, Message, ProjectId, Role, RunId, RunState, SeatId, SeatViewSnapshot, TaskId,
+    TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 
@@ -44,7 +44,7 @@ impl Runtime {
     pub async fn composer_draft(
         &self,
         seat: SeatId,
-    ) -> Result<Option<hull_store::ComposerDraft>, RuntimeError> {
+    ) -> Result<Option<ComposerDraft>, RuntimeError> {
         self.store_call(move |store| store.composer_draft(seat))
             .await
     }
@@ -53,7 +53,7 @@ impl Runtime {
     pub async fn save_composer_draft(
         &self,
         seat: SeatId,
-        draft: hull_store::ComposerDraft,
+        draft: ComposerDraft,
     ) -> Result<(), RuntimeError> {
         self.store_call(move |store| store.save_composer_draft(seat, &draft))
             .await
@@ -63,7 +63,7 @@ impl Runtime {
     pub async fn clear_composer_draft_if_matches(
         &self,
         seat: SeatId,
-        expected: hull_store::ComposerDraft,
+        expected: ComposerDraft,
     ) -> Result<bool, RuntimeError> {
         self.store_call(move |store| store.clear_composer_draft_if_matches(seat, &expected))
             .await
@@ -77,7 +77,7 @@ impl Runtime {
     pub async fn import_legacy_composer_draft(
         &self,
         seat: SeatId,
-        draft: hull_store::ComposerDraft,
+        draft: ComposerDraft,
     ) -> Result<bool, RuntimeError> {
         self.store_call(move |store| store.import_legacy_composer_draft(seat, &draft))
             .await

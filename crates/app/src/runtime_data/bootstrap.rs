@@ -360,7 +360,7 @@ impl RuntimeHostData {
     pub(crate) async fn composer_draft(
         &self,
         seat: SeatId,
-    ) -> Result<Option<hull_store::ComposerDraft>, String> {
+    ) -> Result<Option<hull_core::ComposerDraft>, String> {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.composer_draft(seat).await })
@@ -372,7 +372,7 @@ impl RuntimeHostData {
     pub(crate) async fn save_composer_draft(
         &self,
         seat: SeatId,
-        draft: hull_store::ComposerDraft,
+        draft: hull_core::ComposerDraft,
     ) -> Result<(), String> {
         let runtime = self.runtime.clone();
         self.executor
@@ -385,7 +385,7 @@ impl RuntimeHostData {
     pub(crate) async fn clear_composer_draft_if_matches(
         &self,
         seat: SeatId,
-        expected: hull_store::ComposerDraft,
+        expected: hull_core::ComposerDraft,
     ) -> Result<bool, String> {
         let runtime = self.runtime.clone();
         self.executor
@@ -414,7 +414,7 @@ impl RuntimeHostData {
     pub(crate) async fn import_legacy_composer_draft(
         &self,
         seat: SeatId,
-        draft: hull_store::ComposerDraft,
+        draft: hull_core::ComposerDraft,
     ) -> Result<bool, String> {
         let runtime = self.runtime.clone();
         self.executor

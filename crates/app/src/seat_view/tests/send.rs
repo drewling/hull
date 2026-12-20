@@ -442,7 +442,7 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
     executor
         .block_on(runtime.save_composer_draft(
             target.seat,
-            hull_store::ComposerDraft {
+            hull_core::ComposerDraft {
                 text: submitted.text.clone(),
                 schedule: submitted.schedule,
                 token: submitted.token,
@@ -452,7 +452,7 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
     executor
         .block_on(other_runtime.save_composer_draft(
             target.seat,
-            hull_store::ComposerDraft {
+            hull_core::ComposerDraft {
                 text: submitted.text.clone(),
                 schedule: submitted.schedule,
                 token: submitted.token,

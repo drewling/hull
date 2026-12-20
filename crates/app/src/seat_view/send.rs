@@ -142,7 +142,7 @@ impl SeatView {
                 let _write = super::draft_write_lock().lock().await;
                 data.save_composer_draft(
                     target.seat,
-                    hull_store::ComposerDraft {
+                    hull_core::ComposerDraft {
                         text: persisted_draft.text.clone(),
                         schedule: persisted_draft.schedule,
                         token: persisted_draft.token,
@@ -277,7 +277,7 @@ impl SeatView {
             if let Err(error) = data
                 .clear_composer_draft_if_matches(
                     target.seat,
-                    hull_store::ComposerDraft {
+                    hull_core::ComposerDraft {
                         text: submitted.text,
                         schedule: submitted.schedule,
                         token: submitted.token,

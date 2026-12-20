@@ -316,7 +316,7 @@ async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft
     tokio_runtime
         .block_on(data.runtime.save_composer_draft(
             origin.seat,
-            hull_store::ComposerDraft {
+            hull_core::ComposerDraft {
                 text: "the message\n\ntyped there since".into(),
                 schedule: false,
                 token: None,

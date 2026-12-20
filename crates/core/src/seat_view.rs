@@ -207,3 +207,10 @@ pub struct TranscriptPage {
     pub fragment: Option<TranscriptJsonFragment>,
     pub next_cursor: Option<TranscriptCursor>,
 }
+/// The unsent composer state owned by one durable seat.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ComposerDraft {
+    pub text: String,
+    pub schedule: bool,
+    pub token: Option<(usize, usize)>,
+}

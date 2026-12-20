@@ -1,13 +1,5 @@
 use super::{OptionalExtension, SeatId, Store, StoreError, params};
-use hull_core::MessageId;
-
-/// The unsent composer state owned by one durable seat.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ComposerDraft {
-    pub text: String,
-    pub schedule: bool,
-    pub token: Option<(usize, usize)>,
-}
+use hull_core::{ComposerDraft, MessageId};
 
 impl Store {
     /// Atomically returns a persisted queued message to its destination composer's draft.

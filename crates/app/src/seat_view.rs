@@ -94,7 +94,7 @@ pub(crate) async fn flush_queued_drafts(data: &RuntimeHostData) -> Result<(), St
         if let Err(error) = data
             .save_composer_draft(
                 key.1,
-                hull_store::ComposerDraft {
+                hull_core::ComposerDraft {
                     text: draft.text.clone(),
                     schedule: draft.schedule,
                     token: draft.token,
@@ -1414,7 +1414,7 @@ impl SeatView {
                         && let Err(error) = data
                             .import_legacy_composer_draft(
                                 target.seat,
-                                hull_store::ComposerDraft::default(),
+                                hull_core::ComposerDraft::default(),
                             )
                             .await
                     {
@@ -1429,7 +1429,7 @@ impl SeatView {
                     return;
                 }
                 Ok(None) => {
-                    let stored = hull_store::ComposerDraft {
+                    let stored = hull_core::ComposerDraft {
                         text: legacy.text.clone(),
                         schedule: legacy.schedule,
                         token: legacy.token,
@@ -1551,7 +1551,7 @@ impl SeatView {
             let result = data
                 .save_composer_draft(
                     target.seat,
-                    hull_store::ComposerDraft {
+                    hull_core::ComposerDraft {
                         text: draft.text.clone(),
                         schedule: draft.schedule,
                         token: draft.token,
@@ -1631,7 +1631,7 @@ impl SeatView {
                 let result = data
                     .save_composer_draft(
                         seat,
-                        hull_store::ComposerDraft {
+                        hull_core::ComposerDraft {
                             text: draft.text.clone(),
                             schedule: draft.schedule,
                             token: draft.token,
