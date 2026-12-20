@@ -64,14 +64,6 @@ impl Runtime {
             .await
     }
 
-    pub async fn mark_composer_draft_legacy_imported(
-        &self,
-        seat: SeatId,
-    ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.mark_composer_draft_legacy_imported(seat))
-            .await
-    }
-
     pub async fn import_legacy_composer_draft(
         &self,
         seat: SeatId,

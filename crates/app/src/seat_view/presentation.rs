@@ -337,7 +337,7 @@ impl SeatView {
                     *selected,
                 );
                 let text = self.editor.read(cx).value().to_string();
-                self.persist_draft(&text, cx);
+                self.queue_draft(&text, cx);
                 let lead = self.project_lead == Some(true);
                 self.composer.update(cx, |composer, cx| {
                     composer.set_schedule_available(lead, false, cx)
@@ -373,11 +373,10 @@ impl SeatView {
                             && self.can_retry_draft_save(cx) =>
                     {
                         let text = self.editor.read(cx).value().clone();
-                        if self.persist_draft(text.as_str(), cx) {
-                            self.composer_error = None;
-                            self.focus_composer(window, cx);
+                        self.persist_draft(text.as_str(), cx, |view, cx| {
+                            view.composer_error = None;
                             cx.notify();
-                        }
+                        });
                     }
                     _ => {}
                 }
@@ -465,7 +464,7 @@ impl SeatView {
                 self.editor.update(cx, |editor, cx| {
                     editor.set_value(failed.content, window, cx)
                 });
-                self.persist_draft(&text, cx);
+                self.queue_draft(&text, cx);
                 self.focus_composer(window, cx);
             }
             let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);

@@ -39,17 +39,6 @@ impl Store {
         })
     }
 
-    /// Marks the legacy import durable before the source file is cleaned up.
-    pub fn mark_composer_draft_legacy_imported(&self, seat: SeatId) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            connection.execute(
-                "INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)",
-                [seat.to_string()],
-            )?;
-            Ok(())
-        })
-    }
-
     /// Reads the durable unsent composer state for one seat.
     pub fn composer_draft(&self, seat: SeatId) -> Result<Option<ComposerDraft>, StoreError> {
         self.with_connection(|connection| {
@@ -81,27 +70,30 @@ impl Store {
         draft: &ComposerDraft,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            connection.execute(
+            let transaction = connection.transaction()?;
+            transaction.execute(
                 "INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)",
                 [seat.to_string()],
             )?;
             if draft.text.is_empty() {
-                connection.execute(
+                transaction.execute(
                     "DELETE FROM composer_drafts WHERE seat_id=?1",
                     [seat.to_string()],
                 )?;
+                transaction.commit()?;
                 return Ok(());
             }
             let (start, end) = draft.token.map_or((None, None), |(start, end)| {
                 (i64::try_from(start).ok(), i64::try_from(end).ok())
             });
-            connection.execute(
+            transaction.execute(
                 "INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end)
                  VALUES(?1,?2,?3,?4,?5)
                  ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,
                  token_start=excluded.token_start,token_end=excluded.token_end",
                 params![seat.to_string(), draft.text, draft.schedule, start, end],
             )?;
+            transaction.commit()?;
             Ok(())
         })
     }
@@ -142,6 +134,26 @@ mod tests {
         };
 
         assert!(store.import_legacy_composer_draft(seat, &legacy).unwrap());
+        store
+            .save_composer_draft(seat, &ComposerDraft::default())
+            .unwrap();
+        assert!(!store.import_legacy_composer_draft(seat, &legacy).unwrap());
+        assert_eq!(store.composer_draft(seat).unwrap(), None);
+    }
+
+    #[test]
+    fn user_clear_before_hydration_prevents_stale_legacy_import() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let seat = SeatId::HULL_LEAD;
+        let legacy = ComposerDraft {
+            text: "stale legacy text".into(),
+            ..ComposerDraft::default()
+        };
+
+        // A user can type and delete before background legacy hydration finishes. The empty
+        // save must still supersede the old preferences draft atomically enough that it cannot
+        // reappear when hydration reaches its import step.
         store
             .save_composer_draft(seat, &ComposerDraft::default())
             .unwrap();

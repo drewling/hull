@@ -394,18 +394,6 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) async fn mark_composer_draft_legacy_imported(
-        &self,
-        seat: SeatId,
-    ) -> Result<(), String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.mark_composer_draft_legacy_imported(seat).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
-    }
-
     pub(crate) async fn import_legacy_composer_draft(
         &self,
         seat: SeatId,

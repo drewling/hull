@@ -1416,10 +1416,65 @@ impl SeatView {
         }).detach();
     }
 
-    /// Saves the draft before returning, for a send, retry or restore that needs to know it landed.
-    fn persist_draft(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        self.queue_draft(text, cx);
-        true
+    /// Saves this exact draft before continuing. Typing uses `queue_draft`; actions that would
+    /// otherwise hide or send the text use this barrier so a failed write leaves it recoverable.
+    fn persist_draft(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+        on_saved: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let draft = self.current_draft(text, cx);
+        let target = self.target;
+        let data = self.data.clone();
+        let data_dir = data.data_dir().map(Path::to_path_buf);
+        let edit_generation = self.draft_edit_generation;
+        if let Some(data_dir) = &data_dir {
+            pending_drafts()
+                .get_or_insert_with(HashMap::new)
+                .insert((data_dir.clone(), target.seat), draft.clone());
+        }
+        cx.spawn(async move |this, cx| {
+            let _write = draft_write_lock().lock().await;
+            let still_current = this
+                .update(cx, |view, _| {
+                    view.target == target && view.draft_edit_generation == edit_generation
+                })
+                .unwrap_or(false);
+            if !still_current {
+                return;
+            }
+            let result = data
+                .save_composer_draft(
+                    target.seat,
+                    hull_store::ComposerDraft {
+                        text: draft.text.clone(),
+                        schedule: draft.schedule,
+                        token: draft.token,
+                    },
+                )
+                .await;
+            this.update(cx, |view, cx| match result {
+                Ok(()) => {
+                    if let Some(data_dir) = data_dir
+                        && pending_drafts()
+                            .as_ref()
+                            .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)))
+                            == Some(&draft)
+                    {
+                        pending_drafts()
+                            .as_mut()
+                            .expect("pending drafts was checked above")
+                            .remove(&(data_dir, target.seat));
+                    }
+                    on_saved(view, cx);
+                    view.write_queued_drafts(cx);
+                }
+                Err(error) => view.draft_save_failed(&error, cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Keeps typing off the disk: the newest draft is written in the background, one write at a
@@ -1442,52 +1497,63 @@ impl SeatView {
         let Some(data_dir) = self.data.data_dir().map(Path::to_path_buf) else {
             return;
         };
-        let Some(draft) = pending_drafts()
+        if !pending_drafts()
             .as_ref()
-            .and_then(|pending| pending.get(&(data_dir.clone(), self.target.seat)).cloned())
-        else {
+            .is_some_and(|pending| pending.keys().any(|(path, _)| path == &data_dir))
+        {
             return;
-        };
+        }
         self.draft_write_running = true;
         let data = self.data.clone();
-        let target = self.target;
         cx.spawn(async move |this, cx| {
-            let _write = draft_write_lock().lock().await;
-            let result = data
-                .save_composer_draft(
-                    target.seat,
-                    hull_store::ComposerDraft {
-                        text: draft.text.clone(),
-                        schedule: draft.schedule,
-                        token: draft.token,
-                    },
-                )
-                .await;
-            // The view may be gone; the draft is already on disk or reported at quit.
-            this.update(cx, |view, cx| {
-                view.draft_write_running = false;
+            loop {
+                let Some(((path, seat), draft)) = pending_drafts().as_ref().and_then(|pending| {
+                    pending
+                        .iter()
+                        .find(|((path, _), _)| path == &data_dir)
+                        .map(|((path, seat), draft)| ((path.clone(), *seat), draft.clone()))
+                }) else {
+                    // A dropped view must not stop a started worker from draining its profile.
+                    this.update(cx, |view, _| view.draft_write_running = false)
+                        .ok();
+                    return;
+                };
+                let _write = draft_write_lock().lock().await;
+                let result = data
+                    .save_composer_draft(
+                        seat,
+                        hull_store::ComposerDraft {
+                            text: draft.text.clone(),
+                            schedule: draft.schedule,
+                            token: draft.token,
+                        },
+                    )
+                    .await;
                 match result {
-                    // Keys typed during the write are written next; a failure waits for the next key.
                     Ok(()) => {
-                        if let Some(data_dir) = view.data.data_dir().map(Path::to_path_buf)
-                            && pending_drafts()
-                                .as_ref()
-                                .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)))
-                                == Some(&draft)
+                        if pending_drafts()
+                            .as_ref()
+                            .and_then(|pending| pending.get(&(path.clone(), seat)))
+                            == Some(&draft)
                         {
                             pending_drafts()
                                 .as_mut()
-                                .unwrap()
-                                .remove(&(data_dir, target.seat));
+                                .expect("pending drafts was checked above")
+                                .remove(&(path, seat));
                         }
-                        view.write_queued_drafts(cx)
                     }
                     Err(error) => {
-                        view.draft_save_failed(&error, cx);
+                        // Leave every pending row intact. A new edit, an explicit retry, or quit
+                        // may retry after the user fixes the underlying Store problem.
+                        this.update(cx, |view, cx| {
+                            view.draft_write_running = false;
+                            view.draft_save_failed(&error, cx);
+                        })
+                        .ok();
+                        return;
                     }
                 }
-            })
-            .ok();
+            }
         })
         .detach();
     }
