@@ -1,8 +1,7 @@
 use super::{
     MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot,
     Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock,
-    TranscriptPage, UsageBy, UsageSubject, UsageTotals, escape_c0_and_del, parse_id,
-    project_seat_view, seat_view_page_in_transaction,
+    TranscriptPage, escape_c0_and_del, parse_id, project_seat_view, seat_view_page_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -35,10 +34,7 @@ impl Store {
                 }),
                 _ => None,
             };
-            let usage = crate::usage::usage_totals_in(&transaction, project, UsageBy::Seat, None)?
-                .into_iter()
-                .find(|totals| totals.subject == UsageSubject::Seat(seat))
-                .unwrap_or(UsageTotals::empty(UsageSubject::Seat(seat)));
+            let usage = crate::usage::seat_usage_totals_in(&transaction, project, seat)?;
             let view = project_seat_view(&transaction, project, seat, (&name, icon), pod, usage)?;
             transaction.commit()?;
             Ok(view)
