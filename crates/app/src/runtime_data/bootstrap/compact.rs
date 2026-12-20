@@ -45,7 +45,9 @@ impl RuntimeProjectData {
         if seat.project != self.project {
             return Err("Select a seat in this project before compacting.".to_owned());
         }
-        let route = self.resolve_start_route()?;
+        let route = super::RuntimeModelData::new(self.host_data(), Some(self.project))
+            .resolve_seat_route(seat.seat)
+            .await?;
         self.host_data()
             .compact_context(Some(self.project), seat.seat, compact, route)
             .await
