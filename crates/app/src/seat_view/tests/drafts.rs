@@ -260,13 +260,15 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     });
     reopened_window
         .condition(&reopened_view, |view, cx| {
-            crate::transcript::tests::has_load_error(view.transcript.read(cx))
-                && view.editor.read(cx).value() == draft_text
+            view.editor.read(cx).value() == draft_text
         })
         .await;
     reopened_window.update(|_, cx| {
         let view = reopened_view.read(cx);
         assert_eq!(view.editor.read(cx).value(), draft_text);
+        assert!(crate::transcript::tests::has_load_error(
+            view.transcript.read(cx)
+        ));
     });
 }
 
