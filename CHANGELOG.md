@@ -9,6 +9,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Long conversations compact older context sooner while keeping the transcript available.
 - Hull shows when a conversation is being compacted, and `/compact` now works in Hull chat.
 - The context usage popup makes used and remaining space easier to scan.
+- Agents load only the skill references they need, and a skill loaded twice in one conversation is sent to the model once.
 
 ### Fixed
 
