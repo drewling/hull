@@ -176,6 +176,10 @@ pub fn delete_credentials(server: &str) -> Result<(), KeychainError> {
     );
     // SAFETY: The query maps Security attribute keys to CF values.
     let status = unsafe { SecItemDelete(query.as_opaque()) };
+    // An item that is already gone leaves the Keychain as the caller wants it.
+    if status == errSecItemNotFound {
+        return Ok(());
+    }
     check_status(KeychainOperation::Delete, status)
 }
 
