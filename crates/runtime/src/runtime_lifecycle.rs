@@ -108,8 +108,8 @@ impl Runtime {
         if let Some(reading) = self.context_usage(seat) {
             return Ok(Some(reading));
         }
-        let Some((run, route_id, model, tokens)) = self
-            .store_call(move |store| store.latest_context_usage(seat))
+        let Some(reading) = self
+            .store_call(move |store| store.latest_context_reading(seat))
             .await?
         else {
             return Ok(None);
@@ -123,7 +123,7 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        if selected.as_str() != route_id || selected_model != model {
+        if selected.as_str() != reading.route_id || selected_model != reading.model {
             return Ok(None);
         }
         let route = self
@@ -138,16 +138,10 @@ impl Runtime {
         } else {
             None
         };
-        if !self
-            .store_call(move |store| store.context_run_current(seat, run))
-            .await?
-        {
-            return Ok(None);
-        }
         let reading = (
-            run,
+            reading.run,
             crate::ContextUsageState::Reported(crate::ContextUsageSnapshot {
-                tokens,
+                tokens: reading.tokens,
                 context_window_tokens: window,
             }),
         );

@@ -5,19 +5,36 @@ use hull_core::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// A seat's latest trustworthy context size and the run and route that reported it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextReading {
+    pub run: RunId,
+    pub route_id: String,
+    pub model: String,
+    pub tokens: TokenUsage,
+}
+
+/// Leaves the seat's earlier readings out of its context, after the context changed.
+pub(crate) fn forget_context_readings(
+    connection: &Connection,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    connection.execute(
+        "UPDATE seats SET context_reading_after=(SELECT COALESCE(MAX(id),0) FROM usage) WHERE id=?1",
+        [seat.to_string()],
+    )?;
+    Ok(())
+}
+
 impl Store {
-    /// Writes one provider response's usage.
+    /// Writes one provider response's usage. A `context_total` makes the row a context reading.
     ///
     /// # Errors
     /// Returns a database error, such as an unknown run.
-    pub fn record_usage(
-        &self,
-        usage: &ResponseUsage,
-        context_reading: bool,
-    ) -> Result<(), StoreError> {
+    pub fn record_usage(&self, usage: &ResponseUsage) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             connection.execute(
-                "INSERT INTO usage(run_id,attempt,seat_id,project_id,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd,at,reported_cache_read,reported_cache_write,context_total,context_reading) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                "INSERT INTO usage(run_id,attempt,seat_id,project_id,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd,at,reported_cache_read,reported_cache_write,context_total) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
                 params![
                     usage.run.to_string(),
                     usage.attempt.get(),
@@ -34,53 +51,57 @@ impl Store {
                     usage.tokens.cache_read.map(to_sql).transpose()?,
                     usage.tokens.cache_write.map(to_sql).transpose()?,
                     usage.tokens.context_total.map(to_sql).transpose()?,
-                    context_reading,
                 ],
             )?;
             Ok(())
         })
     }
 
-    /// Whether this run still belongs to the seat's selected-model context.
-    ///
-    /// # Errors
-    /// Returns an error if the store cannot read the run.
-    pub fn context_run_current(&self, seat: SeatId, run: RunId) -> Result<bool, StoreError> {
-        self.with_connection(|connection| Ok(connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs JOIN seats ON seats.id=runs.seat_id WHERE runs.id=?1 AND seats.id=?2 AND runs.rewound=0 AND (seats.context_start_id>=0 OR runs.rowid>=-seats.context_start_id) AND runs.rowid > COALESCE((SELECT rowid FROM runs anchor WHERE anchor.id=seats.context_usage_after_run),0))",
-            params![run.to_string(), seat.to_string()], |row| row.get(0),
-        )?))
-    }
-
-    /// Returns the most recent trustworthy reading in the current conversation.
+    /// Returns the seat's latest context reading recorded since its context last changed.
     ///
     /// # Errors
     /// Returns an error if the stored reading cannot be decoded.
-    pub fn latest_context_usage(
+    pub fn latest_context_reading(
         &self,
         seat: SeatId,
-    ) -> Result<Option<(RunId, String, String, TokenUsage)>, StoreError> {
+    ) -> Result<Option<ContextReading>, StoreError> {
         self.with_connection(|connection| {
-            let row = connection.query_row(
-                "SELECT usage.run_id,runs.route_id,usage.model,usage.input_tokens,usage.output_tokens,usage.reported_cache_read,usage.reported_cache_write,usage.context_total
-                 FROM usage JOIN runs ON runs.id=usage.run_id
-                 WHERE usage.seat_id=?1 AND runs.rewound=0 AND usage.context_reading=1 AND usage.context_total IS NOT NULL
-                   AND runs.rowid >= COALESCE((SELECT CASE WHEN context_start_id<0 THEN -context_start_id ELSE 0 END FROM seats WHERE id=?1),0)
-                   AND runs.rowid > COALESCE((SELECT anchor.rowid FROM seats JOIN runs anchor ON anchor.id=seats.context_usage_after_run WHERE seats.id=?1),0)
-                   AND runs.rowid >= COALESCE((SELECT start.rowid FROM chat_resets reset JOIN runs start ON start.id=reset.first_run WHERE reset.seat_id=?1 ORDER BY reset.id DESC LIMIT 1),0)
-                 ORDER BY usage.id DESC LIMIT 1", [seat.to_string()], |row| Ok((
-                    row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?, row.get::<_, i64>(4)?, row.get::<_, Option<i64>>(5)?,
-                    row.get::<_, Option<i64>>(6)?, row.get::<_, i64>(7)?,
-                 )),
-            ).optional()?;
-            row.map(|(run, route, model, input, output, read, write, total)| Ok((
-                parse_id(&run)?, route, model, TokenUsage {
-                    input: from_sql(input)?, output: from_sql(output)?,
-                    cache_read: read.map(from_sql).transpose()?, cache_write: write.map(from_sql).transpose()?,
-                    context_total: Some(from_sql(total)?), cache_write_details: None,
-                },
-            ))).transpose()
+            let row = connection
+                .query_row(
+                    "SELECT usage.run_id,runs.route_id,usage.model,usage.input_tokens,usage.output_tokens,
+                            usage.reported_cache_read,usage.reported_cache_write,usage.context_total
+                     FROM usage JOIN runs ON runs.id=usage.run_id
+                     WHERE usage.seat_id=?1 AND usage.context_total IS NOT NULL
+                       AND usage.id > (SELECT context_reading_after FROM seats WHERE id=?1)
+                     ORDER BY usage.id DESC LIMIT 1",
+                    [seat.to_string()],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            [row.get::<_, i64>(3)?, row.get(4)?, row.get(7)?],
+                            [row.get::<_, Option<i64>>(5)?, row.get(6)?],
+                        ))
+                    },
+                )
+                .optional()?;
+            row.map(|(run, route_id, model, [input, output, total], [read, write])| {
+                Ok(ContextReading {
+                    run: parse_id(&run)?,
+                    route_id,
+                    model,
+                    tokens: TokenUsage {
+                        input: from_sql(input)?,
+                        output: from_sql(output)?,
+                        cache_read: read.map(from_sql).transpose()?,
+                        cache_write: write.map(from_sql).transpose()?,
+                        context_total: Some(from_sql(total)?),
+                        cache_write_details: None,
+                    },
+                })
+            })
+            .transpose()
         })
     }
 

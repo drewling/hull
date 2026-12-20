@@ -34,11 +34,11 @@ impl Store {
             }
             crate::chat_reset::drop_waiting_reset(&transaction, seat)?;
             transaction.execute(
-                "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs),
-                    context_usage_after_run=(SELECT id FROM runs WHERE seat_id=?1 ORDER BY rowid DESC LIMIT 1)
+                "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs)
                   WHERE id=?1",
                 [seat.to_string()],
             )?;
+            crate::usage::forget_context_readings(&transaction, seat)?;
             transaction.commit()?;
             Ok(())
         })
@@ -96,6 +96,7 @@ impl Store {
                     found.run,
                 ],
             )?;
+            crate::usage::forget_context_readings(&transaction, seat)?;
             if is_user {
                 // A task's saved input replays on its next run, so the rewound message and the
                 // input after it go too.

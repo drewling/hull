@@ -413,7 +413,7 @@ impl Runtime {
                                     let context_compaction::SummaryFailure { error, usage } =
                                         *failure;
                                     if usage.is_some() {
-                                        self.record_response_usage(usage_source, usage, false).await;
+                                        self.record_response_usage(usage_source, usage).await;
                                     }
                                     let retry_original = matches!(
                                         &error,
@@ -429,7 +429,7 @@ impl Runtime {
                                     break 'generation_turns;
                                 }
                             };
-                            self.record_response_usage(usage_source, summary_usage, false).await;
+                            self.record_response_usage(usage_source, summary_usage).await;
 
                             let covered_through = context_compaction::covered_through(&source_prefix)
                                 .ok_or(RuntimeError::ContextWindowExceeded)?;

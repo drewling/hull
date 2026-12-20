@@ -586,15 +586,23 @@ impl Runtime {
                 false,
             )
             .await;
-        let turn = match turn {
+        // A summary request's size is not the seat's context, so its usage is no reading.
+        let not_a_reading = |tokens: Option<TokenUsage>| {
+            tokens.map(|tokens| TokenUsage {
+                context_total: None,
+                ..tokens
+            })
+        };
+        let mut turn = match turn {
             Ok(turn) => turn,
             Err((error, partial)) => {
                 return Err(Box::new(SummaryFailure {
                     error,
-                    usage: partial.tokens,
+                    usage: not_a_reading(partial.tokens),
                 }));
             }
         };
+        turn.tokens = not_a_reading(turn.tokens);
         if !turn.tool_calls.is_empty() {
             return Err(Box::new(SummaryFailure {
                 error: RuntimeError::Provider(ProviderError::UnsupportedCapability),

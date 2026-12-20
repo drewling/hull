@@ -539,23 +539,7 @@ impl Runtime {
                         || usage.cache_write.is_some()
                         || usage.cache_write_details.is_some()
                 });
-                let current = if let Some(active) = &publication.active {
-                    let seat = active.owner;
-                    let run = publication.run;
-                    match self
-                        .store_call(move |store| store.context_run_current(seat, run))
-                        .await
-                    {
-                        Ok(current) => current,
-                        Err(error) => {
-                            tracing::warn!(%error, "could not check context reading");
-                            false
-                        }
-                    }
-                } else {
-                    false
-                };
-                let context_usage = match usage.filter(|_| current) {
+                let context_usage = match usage {
                     None => ContextUsageState::Unknown,
                     Some(tokens) => ContextUsageState::Reported(ContextUsageSnapshot {
                         tokens,

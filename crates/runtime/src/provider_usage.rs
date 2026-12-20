@@ -42,7 +42,6 @@ impl Runtime {
         &self,
         source: ResponseSource<'_>,
         tokens: Option<TokenUsage>,
-        context_reading: bool,
     ) {
         let cost_microusd = tokens
             .and_then(|tokens| calculate_usage_cost(source.provider, source.model, tokens))
@@ -58,7 +57,7 @@ impl Runtime {
             cost_microusd,
         };
         if let Err(error) = self
-            .store_call(move |store| store.record_usage(&usage, context_reading))
+            .store_call(move |store| store.record_usage(&usage))
             .await
         {
             tracing::warn!(error = %error, "could not record provider usage");

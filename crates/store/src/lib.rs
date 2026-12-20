@@ -54,6 +54,7 @@ mod team_definition;
 mod todo;
 mod transcript;
 mod usage;
+pub use usage::ContextReading;
 mod user_profile;
 mod wake_commands;
 mod wake_queries;

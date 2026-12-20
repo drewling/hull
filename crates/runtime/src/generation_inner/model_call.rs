@@ -79,7 +79,14 @@ pub(super) async fn run(
             *state.final_reasoning = partial.reasoning;
             if partial.tokens.is_some() {
                 runtime
-                    .record_response_usage(input.usage_source, partial.tokens, false)
+                    // A failed response's usage is no context reading.
+                    .record_response_usage(
+                        input.usage_source,
+                        partial.tokens.map(|tokens| hull_core::TokenUsage {
+                            context_total: None,
+                            ..tokens
+                        }),
+                    )
                     .await;
             }
             if retryable_context_error && !partial.activity_started {
@@ -102,7 +109,7 @@ pub(super) async fn run(
         }
     };
     runtime
-        .record_response_usage(input.usage_source, turn.tokens, true)
+        .record_response_usage(input.usage_source, turn.tokens)
         .await;
     ProviderCallOutcome::Turn(turn)
 }

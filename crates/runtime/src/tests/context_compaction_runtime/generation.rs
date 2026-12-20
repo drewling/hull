@@ -234,23 +234,20 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
                 model: "test-model".into(),
             })?;
             store.finish_run(previous, RunState::Completed, seat, None)?;
-            store.record_usage(
-                &hull_core::ResponseUsage {
-                    run: previous,
-                    attempt: AttemptId::FIRST,
-                    seat,
-                    project: Some(project),
-                    mission: None,
-                    model: "test-model".into(),
-                    tokens: TokenUsage {
-                        input: 100,
-                        context_total: Some(100),
-                        ..Default::default()
-                    },
-                    cost_microusd: None,
+            store.record_usage(&hull_core::ResponseUsage {
+                run: previous,
+                attempt: AttemptId::FIRST,
+                seat,
+                project: Some(project),
+                mission: None,
+                model: "test-model".into(),
+                tokens: TokenUsage {
+                    input: 100,
+                    context_total: Some(100),
+                    ..Default::default()
                 },
-                true,
-            )
+                cost_microusd: None,
+            })
         })
         .await
         .unwrap();

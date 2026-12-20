@@ -217,7 +217,6 @@ impl Runtime {
                 model: &prepared.route.model,
             },
             summary_usage,
-            false,
         )
         .await;
         Ok(covered_message_count)

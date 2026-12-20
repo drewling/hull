@@ -895,8 +895,8 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              ALTER TABLE seats DROP COLUMN todo_source_run_id;
              ALTER TABLE seats DROP COLUMN todo_source_task_id;
              ALTER TABLE pending_messages DROP COLUMN is_notice;
-             ALTER TABLE seats DROP COLUMN context_usage_after_run;
-             ALTER TABLE usage DROP COLUMN context_reading;
+             ALTER TABLE seats DROP COLUMN context_reading_after;
+             DROP INDEX usage_context_readings;
              ALTER TABLE usage DROP COLUMN context_total;
              ALTER TABLE usage DROP COLUMN reported_cache_write;
              ALTER TABLE usage DROP COLUMN reported_cache_read;

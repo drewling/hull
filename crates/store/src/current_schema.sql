@@ -190,7 +190,7 @@ CREATE TABLE seats(
     todo_items_json TEXT NOT NULL DEFAULT '[]',
     todo_source_task_id TEXT REFERENCES tasks(id),
     todo_source_run_id TEXT REFERENCES runs(id),
-    context_usage_after_run TEXT REFERENCES runs(id) ON DELETE SET NULL
+    context_reading_after INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE chat_resets(
@@ -308,10 +308,10 @@ CREATE TABLE usage(
     at TEXT NOT NULL,
     reported_cache_read INTEGER CHECK(reported_cache_read IS NULL OR reported_cache_read >= 0),
     reported_cache_write INTEGER CHECK(reported_cache_write IS NULL OR reported_cache_write >= 0),
-    context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0),
-    context_reading INTEGER NOT NULL DEFAULT 0 CHECK(context_reading IN (0,1))
+    context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0)
 );
 CREATE INDEX usage_by_project ON usage(project_id);
+CREATE INDEX usage_context_readings ON usage(seat_id,id) WHERE context_total IS NOT NULL;
 CREATE TABLE user_profile(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     text TEXT NOT NULL,

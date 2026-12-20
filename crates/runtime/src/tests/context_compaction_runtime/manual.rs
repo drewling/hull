@@ -146,23 +146,20 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
     runtime
         .store_call(move |store| {
-            store.record_usage(
-                &hull_core::ResponseUsage {
-                    run,
-                    attempt,
-                    seat,
-                    project: Some(project),
-                    mission: None,
-                    model: "test-model".into(),
-                    tokens: hull_core::TokenUsage {
-                        input: 100,
-                        context_total: Some(100),
-                        ..Default::default()
-                    },
-                    cost_microusd: None,
+            store.record_usage(&hull_core::ResponseUsage {
+                run,
+                attempt,
+                seat,
+                project: Some(project),
+                mission: None,
+                model: "test-model".into(),
+                tokens: hull_core::TokenUsage {
+                    input: 100,
+                    context_total: Some(100),
+                    ..Default::default()
                 },
-                true,
-            )
+                cost_microusd: None,
+            })
         })
         .await
         .unwrap();

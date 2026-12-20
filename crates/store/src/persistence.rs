@@ -579,12 +579,14 @@ UPDATE wake_intents SET stop_reason='cancelled'
      WHERE json_extract(message_json,'$.role')='system'
        AND json_extract(message_json,'$.content[0].type')='text'
        AND json_extract(message_json,'$.content[0].value.text') LIKE 'Hull instruction warning: % was truncated at the combined % instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content.'",
-    // Legacy cache columns cannot distinguish an omitted count from zero.
+    // cache_*_tokens store an omitted count as 0 so totals can sum them; reported_cache_* keep
+    // NULL, so a context reading can say a count is unknown. A row with context_total is a
+    // reading; context_reading_after is the last usage row from before the context changed.
     "ALTER TABLE usage ADD COLUMN reported_cache_read INTEGER CHECK(reported_cache_read IS NULL OR reported_cache_read >= 0);
 ALTER TABLE usage ADD COLUMN reported_cache_write INTEGER CHECK(reported_cache_write IS NULL OR reported_cache_write >= 0);
 ALTER TABLE usage ADD COLUMN context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0);
-ALTER TABLE usage ADD COLUMN context_reading INTEGER NOT NULL DEFAULT 0 CHECK(context_reading IN (0,1));
-ALTER TABLE seats ADD COLUMN context_usage_after_run TEXT REFERENCES runs(id) ON DELETE SET NULL;",
+CREATE INDEX usage_context_readings ON usage(seat_id,id) WHERE context_total IS NOT NULL;
+ALTER TABLE seats ADD COLUMN context_reading_after INTEGER NOT NULL DEFAULT 0;",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
