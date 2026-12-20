@@ -71,6 +71,16 @@ fn migrate_legacy_drafts(path: &Path, drafts_path: &Path) -> Result<bool, String
     Ok(true)
 }
 
+/// Dismissals written by versions before work records owned this state.
+///
+/// The values stay in preferences until the runtime has durably imported all of them. Keeping
+/// this separate makes a failed or interrupted import safe to retry on the next launch.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct LegacyWorkDismissals {
+    pub(crate) set_aside: std::collections::HashSet<hull_core::DecisionId>,
+    pub(crate) cleared_results: HashMap<hull_core::ProjectId, hull_core::ClearedResults>,
+}
+
 /// Serializes every read-modify-write of a preferences file, so a setting and a draft saved at the
 /// same moment cannot overwrite each other. Take it before `PENDING_DRAFTS`.
 static FILE_WRITE: Mutex<()> = Mutex::new(());
@@ -160,6 +170,27 @@ impl VoicePreferences {
                 .map_or(1., |zoom| zoom as f32),
             path,
         }
+    }
+
+    pub(crate) fn legacy_work_dismissals(&self) -> Option<LegacyWorkDismissals> {
+        let dismissals = LegacyWorkDismissals {
+            set_aside: self.set_aside.clone(),
+            cleared_results: self.cleared_results.clone(),
+        };
+        (!dismissals.set_aside.is_empty() || !dismissals.cleared_results.is_empty())
+            .then_some(dismissals)
+    }
+
+    /// Forgets the old copies only after every value has a durable work-record equivalent.
+    pub(crate) fn clear_legacy_work_dismissals(&mut self) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.remove("set_aside");
+            preferences.remove("cleared_results");
+            Ok(())
+        })?;
+        self.set_aside.clear();
+        self.cleared_results.clear();
+        Ok(())
     }
 
     /// Hides the briefing for this session even when saving it fails.
@@ -763,6 +794,52 @@ mod tests {
         fs::remove_dir(&path).unwrap();
         preferences.set_keep_awake(true).unwrap();
         assert!(preferences.keep_awake && preferences.keep_awake_error.is_none());
+    }
+
+    #[test]
+    fn legacy_work_dismissals_survive_an_interrupted_cleanup_and_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let decision = hull_core::DecisionId::new();
+        let project = hull_core::ProjectId::new();
+        let task = hull_core::TaskId::new();
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "unrelated": "keep",
+                "set_aside": [decision],
+                "cleared_results": {project.to_string(): {"through": null, "tasks": [task]}},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+        let legacy = preferences.legacy_work_dismissals().unwrap();
+        assert!(legacy.set_aside.contains(&decision));
+        assert_eq!(legacy.cleared_results[&project].tasks, [task]);
+
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(preferences.clear_legacy_work_dismissals().is_err());
+        assert_eq!(preferences.legacy_work_dismissals(), Some(legacy.clone()));
+
+        fs::remove_dir(&path).unwrap();
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "unrelated": "keep",
+                "set_aside": [decision],
+                "cleared_results": {project.to_string(): {"through": null, "tasks": [task]}},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        preferences.clear_legacy_work_dismissals().unwrap();
+        assert_eq!(preferences.legacy_work_dismissals(), None);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["unrelated"], "keep");
+        assert!(saved.get("set_aside").is_none());
+        assert!(saved.get("cleared_results").is_none());
     }
 
     #[test]
