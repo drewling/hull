@@ -89,7 +89,7 @@ pub use pull_request::{
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
-pub use runtime_read::{ProjectFileSuggestions, UserConfirmedFilePage};
+pub use runtime_read::{ProjectFileSuggestions, UserConfirmedFileIdentity, UserConfirmedFilePage};
 mod seat_checkout;
 mod seat_messages;
 pub mod seat_model;

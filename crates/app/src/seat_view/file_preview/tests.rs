@@ -5,6 +5,20 @@ use gpui::Modifiers;
 use hull_runtime::testing::ScriptedProvider;
 use std::sync::Arc;
 
+#[test]
+fn text_page_line_ranges_do_not_invent_a_trailing_line() {
+    assert_eq!(text_page_line_count(b"one"), 1);
+    assert_eq!(text_page_line_count(b"one\ntwo"), 2);
+    assert_eq!(text_page_line_count(b"one\ntwo\n"), 2);
+}
+
+#[test]
+fn cited_ranges_keep_their_visible_overlap_across_chunks() {
+    assert_eq!(cited_lines_in_page(&(3..=8), 1, 4), Some(3..=4));
+    assert_eq!(cited_lines_in_page(&(3..=8), 5, 7), Some(1..=3));
+    assert_eq!(cited_lines_in_page(&(3..=8), 9, 12), None);
+}
+
 fn preview(view: &gpui::Entity<SeatView>, cx: &gpui::App) -> gpui::Entity<FilePreview> {
     view.read(cx).file_preview.clone()
 }

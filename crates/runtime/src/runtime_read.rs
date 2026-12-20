@@ -18,9 +18,111 @@ pub struct UserConfirmedFilePage {
     pub bytes: Vec<u8>,
     pub offset: u64,
     pub next_offset: Option<u64>,
+    /// The one-based source line at the start of this page.
+    pub first_line: usize,
+    pub identity: UserConfirmedFileIdentity,
+}
+
+/// Metadata sufficient to avoid redrawing an unchanged visible file page.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserConfirmedFileIdentity {
+    length: u64,
+    modified: Option<std::time::SystemTime>,
 }
 
 const FILE_VIEWER_PAGE_BYTES: usize = 64 * 1024;
+
+fn open_user_file(path: std::path::PathBuf) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+fn file_offset_for_line(file: &mut std::fs::File, first_line: usize) -> std::io::Result<u64> {
+    use std::io::BufRead as _;
+    if first_line == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "line numbers start at one",
+        ));
+    }
+    let mut reader = std::io::BufReader::new(file);
+    let mut offset = 0_u64;
+    let mut line = 1;
+    while line < first_line {
+        let bytes = reader.fill_buf()?;
+        let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') else {
+            if bytes.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "the file ends before the cited line",
+                ));
+            }
+            offset += bytes.len() as u64;
+            let consumed = bytes.len();
+            reader.consume(consumed);
+            continue;
+        };
+        let consumed = newline + 1;
+        offset += consumed as u64;
+        reader.consume(consumed);
+        line += 1;
+    }
+    Ok(offset)
+}
+
+fn read_file_page(
+    path: std::path::PathBuf,
+    offset: u64,
+    first_line: usize,
+) -> std::io::Result<UserConfirmedFilePage> {
+    read_file_page_from_file(open_user_file(path)?, offset, first_line)
+}
+
+fn read_file_page_from_file(
+    mut file: std::fs::File,
+    offset: u64,
+    first_line: usize,
+) -> std::io::Result<UserConfirmedFilePage> {
+    use std::io::{Read as _, Seek as _};
+    let metadata = file.metadata()?;
+    let length = metadata.len();
+    if !metadata.is_file() || offset > length {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a readable file page",
+        ));
+    }
+    file.seek(std::io::SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; FILE_VIEWER_PAGE_BYTES + 4];
+    let read = file.read(&mut bytes)?;
+    bytes.truncate(read);
+    while std::str::from_utf8(&bytes).is_err_and(|error| error.error_len().is_none()) {
+        bytes.pop();
+    }
+    if std::str::from_utf8(&bytes).is_err() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not UTF-8 text",
+        ));
+    }
+    let end = offset + bytes.len() as u64;
+    Ok(UserConfirmedFilePage {
+        bytes,
+        offset,
+        next_offset: (end < length).then_some(end),
+        first_line,
+        identity: UserConfirmedFileIdentity {
+            length,
+            modified: metadata.modified().ok(),
+        },
+    })
+}
 
 impl ProjectFileSuggestions {
     /// Returns the path the receiving seat can resolve from its working directory.
@@ -42,38 +144,55 @@ impl Runtime {
     ) -> Result<UserConfirmedFilePage, RuntimeError> {
         let path = self.resolve_user_file_path(project, path).await?;
         self.blocking_call(move || {
-            use std::io::{Read as _, Seek as _};
-            let read = || -> std::io::Result<UserConfirmedFilePage> {
-                let mut file = std::fs::File::open(path)?;
+            read_file_page(path, offset, 1).map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+
+    /// Reads a bounded text page beginning at a requested one-based source line.
+    ///
+    /// The seek scans the file in buffered slices, so a citation into a large file is not kept
+    /// in memory merely to locate its line.
+    pub async fn read_user_confirmed_file_page_at_line(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+        first_line: usize,
+    ) -> Result<UserConfirmedFilePage, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            open_user_file(path)
+                .and_then(|mut file| {
+                    let offset = file_offset_for_line(&mut file, first_line)?;
+                    read_file_page_from_file(file, offset, first_line)
+                })
+                .map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+
+    /// Returns a regular file's lightweight refresh identity without reading its contents.
+    pub async fn user_confirmed_file_identity(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+    ) -> Result<UserConfirmedFileIdentity, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            let identity = open_user_file(path).and_then(|file| {
                 let metadata = file.metadata()?;
-                let length = metadata.len();
-                if !metadata.is_file() || offset > length {
+                if !metadata.is_file() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
-                        "not a readable file page",
+                        "not a regular file",
                     ));
                 }
-                file.seek(std::io::SeekFrom::Start(offset))?;
-                let mut bytes = vec![0; FILE_VIEWER_PAGE_BYTES + 4];
-                let read = file.read(&mut bytes)?;
-                bytes.truncate(read);
-                while std::str::from_utf8(&bytes).is_err_and(|error| error.error_len().is_none()) {
-                    bytes.pop();
-                }
-                if std::str::from_utf8(&bytes).is_err() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "not UTF-8 text",
-                    ));
-                }
-                let end = offset + bytes.len() as u64;
-                Ok(UserConfirmedFilePage {
-                    bytes,
-                    offset,
-                    next_offset: (end < length).then_some(end),
+                Ok(UserConfirmedFileIdentity {
+                    length: metadata.len(),
+                    modified: metadata.modified().ok(),
                 })
-            };
-            read().map_err(RuntimeError::UserFileRead)
+            });
+            identity.map_err(RuntimeError::UserFileRead)
         })
         .await
     }
@@ -635,5 +754,42 @@ impl Runtime {
     ) -> Result<ProjectMissionSnapshot, RuntimeError> {
         self.store_call(move |store| store.project_mission_snapshot(project))
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_identity_detects_replacement_and_missing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.txt");
+        std::fs::write(&path, "first").unwrap();
+        let first = read_file_page(path.clone(), 0, 1).unwrap();
+        std::fs::write(&path, "replacement is longer").unwrap();
+        let replacement = read_file_page(path.clone(), 0, 1).unwrap();
+        assert_ne!(first.identity, replacement.identity);
+        std::fs::remove_file(&path).unwrap();
+        assert!(read_file_page(path, 0, 1).is_err());
+    }
+
+    #[test]
+    fn cited_page_scans_without_retaining_the_prefix() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.txt");
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let mut file = open_user_file(path.clone()).unwrap();
+        assert_eq!(file_offset_for_line(&mut file, 3).unwrap(), 8);
+        let page = read_file_page_from_file(file, 8, 3).unwrap();
+        assert_eq!(page.first_line, 3);
+        assert_eq!(page.bytes, b"three\n");
+        assert!(read_file_page_at_missing_line(path).is_err());
+    }
+
+    fn read_file_page_at_missing_line(path: std::path::PathBuf) -> std::io::Result<()> {
+        let mut file = open_user_file(path)?;
+        let _ = file_offset_for_line(&mut file, 5)?;
+        Ok(())
     }
 }
