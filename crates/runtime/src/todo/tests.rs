@@ -25,6 +25,72 @@ fn test_runtime() -> (tempfile::TempDir, Runtime) {
     (root, runtime)
 }
 
+#[test]
+fn plan_watch_only_rereads_its_own_plan_and_recovers_after_lag() {
+    let (_root, runtime) = test_runtime();
+    let project = ProjectId::new();
+    let first = SeatId::new();
+    let second = SeatId::new();
+    let host = SeatId::new();
+    let mut first_watch = PlanWatch::new(&runtime, Some(project), first);
+    let mut host_watch = PlanWatch::new(&runtime, None, host);
+
+    assert!(
+        first_watch.take_stale(),
+        "a new run reads its own plan once"
+    );
+    assert!(
+        host_watch.take_stale(),
+        "a new host run reads its own plan once"
+    );
+    assert!(!first_watch.take_stale());
+    assert!(!host_watch.take_stale());
+
+    runtime
+        .inner
+        .changes
+        .send(crate::RuntimeChange::Todo {
+            project: Some(project),
+            seat: second,
+        })
+        .unwrap();
+    assert!(
+        !first_watch.take_stale(),
+        "a teammate edit does not reread this seat's plan"
+    );
+    assert!(
+        !host_watch.take_stale(),
+        "a project edit does not reread Hull chat's plan"
+    );
+
+    runtime
+        .inner
+        .changes
+        .send(crate::RuntimeChange::Todo {
+            project: Some(project),
+            seat: first,
+        })
+        .unwrap();
+    assert!(
+        first_watch.take_stale(),
+        "an external edit to this plan rereads it"
+    );
+
+    for _ in 0..64 {
+        runtime
+            .inner
+            .changes
+            .send(crate::RuntimeChange::Data {
+                project: Some(project),
+            })
+            .unwrap();
+    }
+    assert!(
+        first_watch.take_stale(),
+        "a lost notification rereads safely"
+    );
+}
+
 #[tokio::test]
 async fn cancelled_tool_waiter_owns_its_started_store_worker_until_it_finishes() {
     let (_root, runtime) = test_runtime();
