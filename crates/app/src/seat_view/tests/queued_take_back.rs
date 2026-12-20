@@ -2,7 +2,7 @@ use super::*;
 
 fn send_text(window: &mut gpui::VisualTestContext, view: &gpui::Entity<SeatView>, text: &str) {
     window.simulate_input(text);
-    window.update(|_, cx| {
+    window.update(|_, _cx| {
         let composer = view.read(cx).composer.clone();
         composer.update(cx, |_, cx| {
             cx.emit(crate::composer_pill::ComposerEvent::Send)
