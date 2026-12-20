@@ -292,13 +292,18 @@ impl Runtime {
             return Ok(None);
         };
         let text = message
-            .content()
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<String>();
+            .display_text()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                message
+                    .content()
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            });
         self.store_call(move |store| store.take_back_into_composer_draft(saved, seat, &text))
             .await?;
         let queued = self
