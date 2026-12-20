@@ -149,8 +149,9 @@ pub struct ProjectSeatCursor {
 /// One page of the project roster.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatPage {
-    /// Each seat's saved route, absent when it uses the host default.
-    pub seats: Vec<(SeatRecord, Option<crate::SeatModelRoute>)>,
+    /// Each seat's saved route, absent when it uses the host default, and whether it has
+    /// standing instructions (a non-blank role prompt).
+    pub seats: Vec<(SeatRecord, Option<crate::SeatModelRoute>, bool)>,
     pub next_cursor: Option<ProjectSeatCursor>,
 }
 

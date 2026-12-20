@@ -447,7 +447,7 @@ impl Store {
                 validate_project_exists(&transaction, project)?;
             }
             let mut statement = transaction.prepare(
-                "SELECT id,name,role,created_at,pod_id,model_route_current_json FROM seats
+                "SELECT id,name,role,created_at,pod_id,model_route_current_json,role_prompt FROM seats
                  WHERE project_id=?1
                  AND (?2 IS NULL OR created_at>?2 OR (created_at=?2 AND id>?3))
                  ORDER BY created_at,id LIMIT ?4",
@@ -470,6 +470,7 @@ impl Store {
                         row.get::<_, String>(3)?,
                         row.get::<_, Option<String>>(4)?,
                         row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
                     ))
                 },
             )?;
@@ -477,7 +478,7 @@ impl Store {
             let mut last_key = None;
             let mut has_more = false;
             for row in rows {
-                let (id, name, role, created_at, pod, route) = row?;
+                let (id, name, role, created_at, pod, route, role_prompt) = row?;
                 if seats.len() == limit {
                     has_more = true;
                     break;
@@ -497,6 +498,7 @@ impl Store {
                     route
                         .map(|route| serde_json::from_str(&route))
                         .transpose()?,
+                    role_prompt.is_some_and(|prompt| !prompt.trim().is_empty()),
                 ));
             }
             drop(statement);

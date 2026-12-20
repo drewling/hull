@@ -172,20 +172,10 @@ async fn seat_page_outcome(
             "the model settings are unavailable",
         );
     };
-    let seat_ids = page.seats.iter().map(|(seat, _)| seat.id).collect();
-    let Ok(role_prompts) = role_prompts(runtime, project, seat_ids).await else {
-        return crate::tools::tool_error(
-            "project_roster_unavailable",
-            "the current project roster is unavailable",
-        );
-    };
     let seats = page
         .seats
         .into_iter()
-        .map(|(seat, saved)| {
-            let has_role_prompt = role_prompts
-                .get(&seat.id)
-                .is_some_and(|prompt| !prompt.trim().is_empty());
+        .map(|(seat, saved, has_role_prompt)| {
             let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
             serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort, "has_role_prompt": has_role_prompt})
         })
@@ -227,24 +217,6 @@ async fn seat_page_outcome(
             text: result.to_string(),
         }],
     }
-}
-
-pub(super) async fn role_prompts(
-    runtime: &Runtime,
-    project: ProjectId,
-    seats: Vec<SeatId>,
-) -> Result<std::collections::HashMap<SeatId, String>, RuntimeError> {
-    runtime
-        .store_call(move |store| {
-            let mut prompts = std::collections::HashMap::with_capacity(seats.len());
-            for seat in seats {
-                if let Some(prompt) = store.seat_role_prompt(Some(project), seat)? {
-                    prompts.insert(seat, prompt);
-                }
-            }
-            Ok(prompts)
-        })
-        .await
 }
 
 pub(crate) fn seat_model_and_effort(
