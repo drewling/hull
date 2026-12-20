@@ -187,7 +187,7 @@ impl Composer {
         let warning_active = presentation.warning.is_some();
         let supporting = presentation.warning.map_or_else(
             || format!("{window_label} · {secondary}"),
-            |warning| format!("{window_label} · {warning}"),
+            |warning| format!("{window_label} · {secondary} · {warning}"),
         );
         let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
             .anchor(gpui::Anchor::BottomRight)

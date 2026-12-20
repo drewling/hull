@@ -119,4 +119,15 @@ fn visual_summary_keeps_exact_usage_cache_and_reading_state() {
         partial.secondary,
         "Latest response · 80 uncached input tokens; cached input unknown"
     );
+
+    let warning = context_usage_presentation(
+        ContextUsage::Previous(reported(150_000, Some(20_000), Some(200_000))),
+        None,
+    );
+    assert_eq!(warning.percent, Some(85));
+    assert_eq!(warning.secondary, "Previous reading · 11% cache hit");
+    assert_eq!(
+        warning.warning.as_deref(),
+        Some("Compact soon to keep room for replies")
+    );
 }
