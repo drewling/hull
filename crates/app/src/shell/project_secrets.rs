@@ -19,7 +19,9 @@ struct Secrets {
     name: Entity<InputState>,
     key: Entity<InputState>,
     saved: Vec<String>,
+    legacy_removed: bool,
     error: Option<&'static str>,
+    notice: Option<&'static str>,
     task: Option<Task<()>>,
 }
 
@@ -54,6 +56,7 @@ impl Secrets {
         let runtime = data.runtime.clone();
         let handle = window.window_handle();
         self.error = None;
+        self.notice = None;
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .run_on_executor(async move {
@@ -80,6 +83,10 @@ impl Secrets {
                         match result {
                             Ok(names) => {
                                 view.saved = names;
+                                if matches!(action, Action::RemoveLegacy) {
+                                    view.legacy_removed = true;
+                                    view.notice = Some("Old search key removed.");
+                                }
                                 for field in [&view.name, &view.key] {
                                     field.update(cx, |input, cx| input.set_value("", window, cx));
                                 }
@@ -109,14 +116,18 @@ impl Render for Secrets {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(self.title.clone())
-            .child(
-                action_button("legacy", ActionVariant::Quiet, ActionSize::Small)
-                    .label("Remove old search key")
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.run(Action::RemoveLegacy, window, cx)
-                    })),
-            )
+            .child(if self.legacy_removed {
+                div().child(self.notice.unwrap_or("Old search key removed."))
+            } else {
+                div().child(
+                    action_button("legacy", ActionVariant::Quiet, ActionSize::Small)
+                        .label("Remove old search key")
+                        .disabled(busy)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.run(Action::RemoveLegacy, window, cx)
+                        })),
+                )
+            })
             .when(!self.saved.is_empty(), |body| {
                 body.child(
                     div()
@@ -183,7 +194,9 @@ pub(super) fn open(
         name,
         key,
         saved: Vec::new(),
+        legacy_removed: false,
         error: None,
+        notice: None,
         task: None,
     });
     view.update(cx, |view, cx| {
