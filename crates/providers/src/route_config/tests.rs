@@ -5,6 +5,15 @@ use super::{
 use std::time::Duration;
 
 #[test]
+fn route_file_keeps_the_saved_seat_preference() {
+    let file: RouteFile = serde_json::from_str(
+        r#"{"default_route":"route","seat_preference":"deeper_reasoning","routes":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(file.seat_preference.as_deref(), Some("deeper_reasoning"));
+}
+
+#[test]
 fn shared_credential_route_must_name_direct_matching_provider_and_auth() {
     let base = serde_json::json!({"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"});
     let alias = serde_json::json!({"id":"alias","provider_id":"openai-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","credential_route":"base"});
