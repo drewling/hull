@@ -194,3 +194,108 @@ async fn reported_context_over_the_model_limit_compacts_without_a_provider_count
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (runtime, _, _) = compaction_runtime_with_plan(
+        root.path(),
+        calls.clone(),
+        Arc::default(),
+        CompactionProviderOptions {
+            context_window_calls: Vec::new(),
+            second_tool_call: None,
+            transient_summary_call: None,
+            fail_after_summary: true,
+            fixed_input_tokens: None,
+            saved_plan: None,
+            plan_read_started: Arc::new(AtomicUsize::new(0)),
+        },
+    );
+    let (project, seat, task, previous) =
+        (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: previous,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "scripted-route".into(),
+                model: "test-model".into(),
+            })?;
+            store.finish_run(previous, RunState::Completed, seat, None)?;
+            store.record_usage(
+                &hull_core::ResponseUsage {
+                    run: previous,
+                    attempt: AttemptId::FIRST,
+                    seat,
+                    project: Some(project),
+                    mission: None,
+                    model: "test-model".into(),
+                    tokens: TokenUsage {
+                        input: 100,
+                        context_total: Some(100),
+                        ..Default::default()
+                    },
+                    cost_microusd: None,
+                },
+                true,
+            )
+        })
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let next_task = TaskId::new();
+    runtime
+        .create_task(project, next_task, "inspect".into(), seat)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let result = runtime
+        .generate(
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), next_task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::from_text(Role::User, "inspect the large output")],
+            None,
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(
+        runtime
+            .load_transcript_history(run)
+            .await
+            .unwrap()
+            .iter()
+            .any(|message| message.covered_up_to().is_some())
+    );
+    assert!(runtime.context_usage(seat).is_none());
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

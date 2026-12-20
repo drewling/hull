@@ -125,7 +125,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
             assert_eq!(view.context_usage(), ContextUsage::Previous(snapshot));
             view.update_context_usage(reading, cx);
             assert_eq!(view.context_usage(), ContextUsage::Latest(snapshot));
-            view.clear_context_usage(cx);
+            view.settle_context_usage(run, cx);
             assert_eq!(view.context_usage(), ContextUsage::Unknown);
             view.provisional_text.clear();
             view.recover_after_stream_lag(target, run, cx);

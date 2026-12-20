@@ -1367,13 +1367,11 @@ impl TranscriptView {
 
     /// Shows a finished run's last reading, including when the stream ended early.
     pub(crate) fn settle_context_usage(&mut self, run: RunId, cx: &mut Context<Self>) {
-        let usage = self
-            .data
-            .runtime
-            .context_usage(self.target.seat)
-            .filter(|(reported, _)| *reported == run)
-            .map_or(ContextUsageState::Unknown, |(_, usage)| usage);
-        self.update_context_usage(usage, cx);
+        match self.data.runtime.context_usage(self.target.seat) {
+            None => self.clear_context_usage(cx),
+            Some((reported, usage)) if reported == run => self.update_context_usage(usage, cx),
+            Some(_) => self.update_context_usage(ContextUsageState::Unknown, cx),
+        }
     }
 
     /// Shows a new reading, keeping a complete one as previous while the new one is unknown or
