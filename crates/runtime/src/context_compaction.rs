@@ -90,7 +90,9 @@ impl CompactionLimits {
             context_window,
             output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
             max_output,
-            recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS.min(context_window / 4)),
+            recent_target: (context_window / 10)
+                .max(TARGET_RECENT_TOKENS.min(context_window / 4))
+                .min(32_000),
             // A sixteenth of the window keeps a long chat's decisions and file names; small and
             // unknown windows keep the 4,000 tokens they always had.
             summary_output: (context_window / 16).max(4_000).min(max_output),
@@ -100,7 +102,11 @@ impl CompactionLimits {
     /// Whether the last provider-reported context size leaves at least half of the input room
     /// free, so the next request cannot plausibly overflow and needs no count round trip.
     pub(super) fn clearly_fits(self, last_context_tokens: u64) -> bool {
-        last_context_tokens <= u64::from(self.input_limit() / 2)
+        last_context_tokens <= u64::from(self.compaction_target() / 2)
+    }
+
+    pub(super) fn compaction_target(self) -> u32 {
+        self.input_limit().min(128_000)
     }
 
     pub(super) fn input_limit(self) -> u32 {

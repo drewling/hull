@@ -324,3 +324,18 @@ async fn instruction_budget_names_only_files_and_excludes_skill_index() {
         matches!(error, RuntimeError::InstructionsExceedBudget { files, tokens: 10, .. } if files == "AGENTS.md, sub/CLAUDE.md")
     );
 }
+
+#[test]
+fn large_models_compact_before_the_hard_limit() {
+    let limits = CompactionLimits::new(
+        Some(ModelLimits {
+            context_window: 1_000_000,
+            max_output: Some(128_000),
+        }),
+        None,
+    );
+    assert_eq!(limits.compaction_target(), 128_000);
+    assert!(limits.input_limit() > limits.compaction_target());
+    assert!(!limits.clearly_fits(100_000));
+    assert_eq!(limits.recent_target, 32_000);
+}

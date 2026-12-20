@@ -83,8 +83,10 @@ pub(super) fn schema() -> hull_core::ToolSchema {
         "search_chat_history",
         json!({
             "type": "object",
-                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call searches up to 512 history records to find matches. Pass next_cursor as cursor to continue when present. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. Result bodies are not returned. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
+                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call searches up to 512 history records to find matches. Pass next_cursor as cursor to continue when present. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. To read a tool result from your own run, pass run_id and its message sequence, and optionally offset (characters); repeat with next_offset. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
             "properties": {
+                "sequence": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647},
                 "query": {"type": "string", "minLength": 1},
                 "seat_id": {"type": "string"},
                 "run_id": {"type": "string"},
@@ -395,3 +397,76 @@ fn excerpt(text: &str, hit: usize) -> &str {
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultRequest {
+    run_id: RunId,
+    sequence: u64,
+    #[serde(default)]
+    offset: usize,
+}
+
+pub(super) async fn read_result(
+    runtime: &Runtime,
+    caller: &hull_core::RunContext,
+    call: &ToolCall,
+) -> ToolOutcome {
+    let Ok(request) = serde_json::from_value::<ResultRequest>(call.arguments().clone()) else {
+        return super::invalid_tool_arguments();
+    };
+    let owner = caller.owner;
+    let project = caller.project();
+    let result = crate::store_workers::call(
+        &runtime.inner.store_workers,
+        runtime.inner.store.clone(),
+        move |store| {
+            let scope = store
+                .run_scope(request.run_id)
+                .map_err(RuntimeError::from_store)?;
+            if !scope.is_some_and(|scope| scope.seat == owner && scope.project == project) {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the run was not found in your conversation".into(),
+                ));
+            }
+            let after = request.sequence.checked_sub(1);
+            let records = store
+                .run_transcript_after(request.run_id, after, 1)
+                .map_err(RuntimeError::from_store)?;
+            let Some(record) = records
+                .first()
+                .filter(|record| record.sequence == request.sequence)
+            else {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the message was not found".into(),
+                ));
+            };
+            let results: Vec<_> = record
+                .message
+                .content()
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => Some(result),
+                    _ => None,
+                })
+                .collect();
+            if results.is_empty() {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the message has no tool result".into(),
+                ));
+            }
+            let text = serde_json::to_string(&results).map_err(|_| {
+                RuntimeError::InvalidChatHistoryQuery("the result could not be serialized".into())
+            })?;
+            let text = crate::hooks::redact_sensitive_text(&text);
+            let chunk: String = text.chars().skip(request.offset).take(4000).collect();
+            let next = request.offset.saturating_add(chunk.chars().count());
+            Ok(json!({"text": chunk, "next_offset": (next < text.chars().count()).then_some(next)}))
+        },
+    )
+    .await;
+    match result {
+        Ok(page) => super::tool_success(page.to_string()),
+        Err(error) => super::tool_error("search_failed", error.to_string()),
+    }
+}

@@ -345,7 +345,7 @@ impl Runtime {
                     } else {
                         size.tokens.max(u32::try_from(last_context_tokens.unwrap_or(0)).unwrap_or(u32::MAX))
                     };
-                    let over_limit = compaction_limits.budget(prompt_tokens).needs_compaction;
+                    let over_limit = prompt_tokens > compaction_limits.compaction_target();
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
                             let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
@@ -370,7 +370,7 @@ impl Runtime {
                             )
                             .await?;
                             if source_prefix.is_empty() {
-                                if !size.counted || context_window_retry_pending {
+                                if !size.counted || context_window_retry_pending || !compaction_limits.budget(prompt_tokens).needs_compaction {
                                     break 'prepare_compaction;
                                 }
                                 provider_error = Some(RuntimeError::PromptExceedsBudget {
