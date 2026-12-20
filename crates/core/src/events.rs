@@ -74,3 +74,47 @@ pub enum RunState {
     Failed,
     Cancelled,
 }
+
+impl RunState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Interrupted => "interrupted",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    #[must_use]
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "running" => Some(Self::Running),
+            "interrupted" => Some(Self::Interrupted),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RunState;
+
+    #[test]
+    fn run_state_text_round_trips_every_persisted_state() {
+        for state in [
+            RunState::Running,
+            RunState::Interrupted,
+            RunState::Completed,
+            RunState::Failed,
+            RunState::Cancelled,
+        ] {
+            assert_eq!(RunState::from_str(state.as_str()), Some(state));
+        }
+        assert_eq!(RunState::from_str("unknown"), None);
+    }
+}

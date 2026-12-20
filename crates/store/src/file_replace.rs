@@ -238,12 +238,7 @@ fn hash_open_file(
         }
         digest.update(buffer.get(..count).ok_or(ProjectFileWriteError::Io)?);
     }
-    let value: String = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let hash = ContentHash::new(value).map_err(|_| ProjectFileWriteError::Io)?;
+    let hash = ContentHash::from_sha256_digest(digest.finalize().into());
     Ok((hash, metadata.permissions()))
 }
 

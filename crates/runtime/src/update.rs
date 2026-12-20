@@ -6,6 +6,7 @@
 //! app untouched.
 
 use futures_util::StreamExt;
+use hull_core::ContentHash;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -378,11 +379,9 @@ async fn download_archive(
         file.write_all(&chunk).map_err(io_error("write", path))?;
     }
     file.flush().map_err(io_error("write", path))?;
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(ContentHash::from_sha256_digest(hasher.finalize().into())
+        .as_str()
+        .to_owned())
 }
 
 /// Checks the hash, unpacks the archive and requires a valid signature from the same identity as

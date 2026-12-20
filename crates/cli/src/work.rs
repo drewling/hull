@@ -175,7 +175,7 @@ pub(super) async fn work_list(
                 "title": task.title,
                 "status": task_state_name(task.state),
                 "run": run.map(|(run, _)| run),
-                "run_status": run.map(|(_, state)| run_state_name(*state)),
+                "run_status": run.map(|(_, state)| state.as_str()),
                 "owner": task.owner
             })
         })
@@ -247,7 +247,7 @@ pub(super) async fn work_status(
         "done_condition": work.done_condition,
         "status": status,
         "run": latest_run.as_ref().map(|(run, _)| run),
-        "run_status": latest_run.as_ref().map(|(_, state)| run_state_name(*state)),
+        "run_status": latest_run.as_ref().map(|(_, state)| state.as_str()),
         "owner": work.owner,
         "blocked_reason": work.blocked_reason,
         "evidence": work.evidence,
@@ -340,7 +340,7 @@ async fn start_created_work(
             "work {task} did not match provider run {run}"
         )));
     }
-    let state = run_state_name(run_state);
+    let state = run_state.as_str();
     let status = if run_state == RunState::Completed {
         complete_created_work(runtime, project, task, seat, run).await?
     } else {
@@ -421,16 +421,6 @@ async fn configured_work_route(
         return Ok(None);
     }
     Ok(Some(route))
-}
-
-fn run_state_name(state: RunState) -> &'static str {
-    match state {
-        RunState::Running => "running",
-        RunState::Interrupted => "interrupted",
-        RunState::Completed => "completed",
-        RunState::Failed => "failed",
-        RunState::Cancelled => "cancelled",
-    }
 }
 
 fn task_title(prompt: &str) -> String {

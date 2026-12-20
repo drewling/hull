@@ -144,11 +144,7 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part.as_bytes());
     }
-    let digest: String = hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = hull_core::ContentHash::from_sha256_digest(hash.finalize().into());
     Some(
         data_dir
             .join("model-catalogs")
