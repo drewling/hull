@@ -393,7 +393,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         seat: seat.seat,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
+        runtime.clone(),
         executor.handle().clone(),
         seat.project,
         "project",
@@ -435,14 +435,13 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     window.update(|_, cx| assert!(first.read(cx).schedule_selected));
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Run this tomorrow");
-    let saved = crate::voice_preferences::load_seat_composer_draft(
-        &path,
-        Some(directory.path()),
-        target.project,
-        target.seat,
-    )
-    .unwrap()
-    .unwrap();
+    window
+        .condition(&first, |view, _| !view.draft_write_running)
+        .await;
+    let saved = executor
+        .block_on(runtime.composer_draft(target.seat))
+        .unwrap()
+        .unwrap();
     assert_eq!(saved.text, "Run this tomorrow");
     assert!(saved.schedule);
     drop(first);
@@ -505,25 +504,22 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
             view.focus_composer(window, cx);
         })
     });
-    let saved = crate::voice_preferences::load_seat_composer_draft(
-        &path,
-        Some(directory.path()),
-        target.project,
-        target.seat,
-    )
-    .unwrap()
-    .unwrap();
+    window
+        .condition(&reopened, |view, _| !view.draft_write_running)
+        .await;
+    let saved = executor
+        .block_on(runtime.composer_draft(target.seat))
+        .unwrap()
+        .unwrap();
     assert!(!saved.schedule, "explicit conversion persists");
     window.simulate_keystrokes("cmd-a backspace");
-    window.run_until_parked();
+    window
+        .condition(&reopened, |view, _| !view.draft_write_running)
+        .await;
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &path,
-            Some(directory.path()),
-            target.project,
-            target.seat
-        )
-        .unwrap(),
+        executor
+            .block_on(runtime.composer_draft(target.seat))
+            .unwrap(),
         None
     );
 }
@@ -562,7 +558,7 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         .unwrap();
     let project = hull_core::ProjectId::new();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
+        runtime.clone(),
         executor.handle().clone(),
         project,
         "test",
@@ -586,16 +582,15 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         )
     });
     window.simulate_input("draft for Hull");
+    window
+        .condition(&view, |view, _| !view.draft_write_running)
+        .await;
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &path,
-            Some(directory.path()),
-            None,
-            target.seat
-        )
-        .unwrap()
-        .as_ref()
-        .map(|draft| draft.text.as_str()),
+        executor
+            .block_on(runtime.composer_draft(target.seat))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
         Some("draft for Hull")
     );
     drop(view);
