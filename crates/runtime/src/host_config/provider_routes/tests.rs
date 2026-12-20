@@ -171,6 +171,96 @@ async fn repaired_shell_environment_requeues_deferred_host_mcp() {
 }
 
 #[tokio::test]
+async fn a_failed_host_mcp_shutdown_keeps_that_server_unavailable_without_blocking_another() {
+    use tokio::io::AsyncWriteExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcp/tests/fixtures/server.py");
+    let exit_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit_address = exit_listener.local_addr().unwrap().to_string();
+    let path = data_dir.join("mcp.json");
+    let server = |environment: serde_json::Value| {
+        serde_json::json!({
+            "command": "python3", "cwd": directory.path(),
+            "args": [fixture.to_string_lossy(), "stdio"],
+            "env": environment
+        })
+    };
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "mcpServers": {
+                "stuck": server(serde_json::json!({
+                    "MCP_EXIT_NOTIFY": exit_address,
+                    "MCP_EXIT_GATE": "1"
+                }))
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let runtime =
+        super::open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
+            .await
+            .unwrap()
+            .runtime;
+    runtime.start_host_mcp().await.unwrap();
+
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "mcpServers": {
+                "stuck": server(serde_json::json!({ "MCP_EXIT_NOTIFY": exit_address, "MCP_EXIT_GATE": "1", "CHANGED": "1" })),
+                "other": server(serde_json::json!({}))
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let permit = runtime
+        .inner
+        .host_mcp_mutation_gate
+        .acquire()
+        .await
+        .unwrap();
+    runtime.refresh_host_mcp().await.unwrap();
+    drop(permit);
+
+    assert!(
+        runtime
+            .scope_tools(None)
+            .unwrap()
+            .contains_key("mcp__other__echo"),
+        "an unrelated server connects after the failed shutdown"
+    );
+    assert!(matches!(
+        runtime
+            .host_mcp_servers()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.name == "stuck")
+            .unwrap()
+            .status,
+        crate::HostMcpRecordedStatus::Skipped
+    ));
+
+    let mut gate = tokio::time::timeout(Duration::from_secs(10), exit_listener.accept())
+        .await
+        .expect("failed shutdown must remain owned for cleanup")
+        .unwrap()
+        .0;
+    gate.write_all(b"1").await.unwrap();
+    assert!(matches!(
+        runtime.shutdown(crate::ShutdownMode::Drain).await,
+        Err(crate::RuntimeError::McpShutdown)
+    ));
+}
+
+#[tokio::test]
 async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
@@ -360,6 +450,14 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
         .await
         .unwrap_err();
     assert!(session.is_lost());
+
+    // Reconnecting a lost server is reserved for the call that needs it. Preparing the next
+    // ordinary turn must leave this slow HTTP reconnect alone.
+    runtime.start_pending_host_mcp().await.unwrap();
+    assert_eq!(
+        fs::read_to_string(&initialize_log).unwrap().lines().count(),
+        1
+    );
 
     runtime.start_host_mcp().await.unwrap();
     let (fresh, revision, _) = registration();

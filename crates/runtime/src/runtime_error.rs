@@ -219,10 +219,6 @@ pub enum RuntimeError {
     McpSavedRefreshFailed,
     #[error("MCP sign-in did not complete.")]
     McpSignInFailed,
-    #[error(
-        "MCP server state could not be safely refreshed. Restart Hull before making MCP changes."
-    )]
-    McpRefreshUnavailable,
     #[error("MCP settings changed. Refresh the list and review your changes.")]
     McpRegistryChanged,
     #[error("MCP invocation was rejected before dispatch")]

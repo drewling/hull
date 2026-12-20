@@ -137,6 +137,12 @@ def run_stdio():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def log_request_method(self):
+        path = os.environ.get("MCP_REQUEST_LOG")
+        if path:
+            with open(path, "a", encoding="utf-8") as log:
+                log.write(self.command + "\n")
+
     def reject_unauthorized(self):
         expected_bearer = os.environ.get("MCP_EXPECT_BEARER")
         if expected_bearer is None:
@@ -218,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        self.log_request_method()
         if os.environ.get("MCP_OAUTH_LOG") and not self.path.startswith("/mcp"):
             return self.oauth_get()
         if not SSE or self.path != "/sse":
@@ -236,8 +243,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def do_POST(self):
+        self.log_request_method()
         if os.environ.get("MCP_OAUTH_LOG") and self.path in ("/token", "/register"):
             return self.oauth_post()
+        if os.environ.get("MCP_REFUSE_POST"):
+            return self.refuse(int(os.environ["MCP_REFUSE_POST"]))
         if SSE and not self.path.startswith("/messages"):
             return self.refuse(405)
         if self.reject_unauthorized():

@@ -38,29 +38,33 @@ impl Runtime {
         }
     }
 
-    pub(super) fn ensure_host_mcp_refresh_available(&self) -> Result<(), RuntimeError> {
-        let context = self
-            .inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if context.retired.is_empty() {
-            Ok(())
-        } else {
-            Err(RuntimeError::McpRefreshUnavailable)
-        }
-    }
-
     /// Connects the local servers left unstarted at open. Concurrent first callers queue on the
     /// mutation gate, so one of them connects and the rest find the servers live.
     pub(crate) async fn start_host_mcp(&self) -> Result<(), RuntimeError> {
+        self.start_host_mcp_when(|context| {
+            context.start_pending || context.sessions.iter().any(|session| session.is_lost())
+        })
+        .await
+    }
+
+    /// Starts only the first configured-server discovery. A lost session reconnects when its MCP
+    /// tool is invoked, so an ordinary response never waits for that server.
+    pub(crate) async fn start_pending_host_mcp(&self) -> Result<(), RuntimeError> {
+        self.start_host_mcp_when(|context| context.start_pending)
+            .await
+    }
+
+    async fn start_host_mcp_when(
+        &self,
+        pending: impl Fn(&crate::HostMcpContext) -> bool,
+    ) -> Result<(), RuntimeError> {
         self.touch_host_mcp();
-        let pending = || {
-            self.inner.host_mcp.read().is_ok_and(|context| {
-                context.start_pending || context.sessions.iter().any(|session| session.is_lost())
-            })
-        };
-        if !pending() {
+        if !self
+            .inner
+            .host_mcp
+            .read()
+            .is_ok_and(|context| pending(&context))
+        {
             return Ok(());
         }
         let _permit = self
@@ -69,10 +73,14 @@ impl Runtime {
             .acquire()
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
-        if !pending() {
+        if !self
+            .inner
+            .host_mcp
+            .read()
+            .is_ok_and(|context| pending(&context))
+        {
             return Ok(());
         }
-        self.ensure_host_mcp_refresh_available()?;
         self.refresh_host_mcp().await
     }
 
@@ -104,9 +112,6 @@ impl Runtime {
                 .host_mcp
                 .read()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if !context.retired.is_empty() {
-                return Err(RuntimeError::McpShutdown);
-            }
             (context.tools.clone(), context.sessions.clone())
         };
         let mut tools = HashMap::new();
@@ -130,6 +135,26 @@ impl Runtime {
             .filter(|old| !sessions.iter().any(|current| Arc::ptr_eq(old, current)))
             .collect();
         self.retire_host_mcp_sessions(&removed).await?;
+        let retired_servers: HashSet<_> = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .retired
+            .iter()
+            .map(|session| session.key().server().to_owned())
+            .collect();
+        to_connect.retain(|registration| {
+            if retired_servers.contains(registration.key.server()) {
+                failures.push(McpServerFailure {
+                    server: registration.key.server().to_owned(),
+                    reason: "MCP server shutdown failed.".into(),
+                });
+                false
+            } else {
+                true
+            }
+        });
         let environment = self.inner.shell_environment.current();
         let (connected, failed) = crate::tools::connect_mcp_servers(
             to_connect,
@@ -214,17 +239,15 @@ impl Runtime {
                 failed.push(session.clone());
             }
         }
-        if failed.is_empty() {
-            Ok(())
-        } else {
+        if !failed.is_empty() {
             self.inner
                 .host_mcp
                 .write()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?
                 .retired
                 .extend(failed);
-            Err(RuntimeError::StoreWorkerFailed)
         }
+        Ok(())
     }
 }
 

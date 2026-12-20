@@ -503,6 +503,41 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
     assert_eq!(call["arguments"]["text"], "hello");
 }
 
+#[tokio::test]
+async fn http_connection_error_does_not_probe_legacy_sse() {
+    let root = temp_root();
+    let requests = root.join("requests.log");
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_REFUSE_POST", "503".as_ref()),
+        ("MCP_REQUEST_LOG", requests.as_os_str()),
+    ])
+    .await;
+
+    let error = McpSession::connect_http(
+        session_key(ProjectId::new()),
+        format!("http://127.0.0.1:{port}/mcp"),
+        hull_mcp::HttpHeaders::default(),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        error.cause(),
+        Some(hull_mcp::FailureCause::HttpStatus(
+            http::StatusCode::SERVICE_UNAVAILABLE.as_u16()
+        ))
+    );
+    assert_eq!(
+        fs::read_to_string(requests)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["POST"]
+    );
+}
+
 /// Opens `url` the way a browser would: follows the authorization server's redirect back to
 /// Hull's loopback callback.
 fn browse(url: &str) -> std::io::Result<bool> {

@@ -92,11 +92,11 @@ pub(super) async fn prepare_tool_schemas(
     project: Option<ProjectId>,
     previous: Option<&PreparedTools>,
 ) -> Result<PreparedTools, RuntimeError> {
-    // Both read independent local state. Starting a configured server can take a round trip, so
-    // do not make a fresh seat wait for the unrelated skill preference first.
+    // First discovery establishes the model-facing catalog. Reconnecting a lost server happens
+    // only if that MCP tool is called, so ordinary replies remain independent of that server.
     let (github_skill_install_enabled, host_mcp) = tokio::join!(
         runtime.github_skill_agent_install_enabled(),
-        runtime.start_host_mcp(),
+        runtime.start_pending_host_mcp(),
     );
     let github_skill_install_enabled = match github_skill_install_enabled {
         Ok(enabled) => enabled,

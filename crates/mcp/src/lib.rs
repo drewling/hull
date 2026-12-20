@@ -431,6 +431,14 @@ impl McpSession {
             Err(error) if error.needs_sign_in() || matches!(error, McpError::Closed) => {
                 return Err(error);
             }
+            Err(error)
+                if error.cause()
+                    != Some(FailureCause::HttpStatus(
+                        http::StatusCode::METHOD_NOT_ALLOWED.as_u16(),
+                    )) =>
+            {
+                return Err(error);
+            }
             Err(error) => error,
         };
         // Servers from before Streamable HTTP reject the POST handshake and answer a GET with an
