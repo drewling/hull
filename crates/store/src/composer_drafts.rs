@@ -9,6 +9,30 @@ pub struct ComposerDraft {
 }
 
 impl Store {
+    /// Whether legacy file-backed state for this seat has been imported into the Store.
+    pub fn composer_draft_legacy_imported(&self, seat: SeatId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM composer_draft_legacy_imports WHERE seat_id=?1)",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+    }
+
+    /// Marks the legacy import durable before the source file is cleaned up.
+    pub fn mark_composer_draft_legacy_imported(&self, seat: SeatId) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)",
+                [seat.to_string()],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Reads the durable unsent composer state for one seat.
     pub fn composer_draft(&self, seat: SeatId) -> Result<Option<ComposerDraft>, StoreError> {
         self.with_connection(|connection| {

@@ -59,6 +59,19 @@ impl Runtime {
             .await
     }
 
+    pub async fn composer_draft_legacy_imported(&self, seat: SeatId) -> Result<bool, RuntimeError> {
+        self.store_call(move |store| store.composer_draft_legacy_imported(seat))
+            .await
+    }
+
+    pub async fn mark_composer_draft_legacy_imported(
+        &self,
+        seat: SeatId,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.mark_composer_draft_legacy_imported(seat))
+            .await
+    }
+
     /// Sets a seat's persistent role prompt, or clears it with `None` so the seat inherits only
     /// Hull and project instructions. Takes effect on the seat's next run.
     ///

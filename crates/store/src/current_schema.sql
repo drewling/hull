@@ -370,6 +370,9 @@ CREATE TABLE composer_drafts(
     CHECK((token_start IS NULL) = (token_end IS NULL)),
     CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
 );
+CREATE TABLE composer_draft_legacy_imports(
+    seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE
+);
 CREATE TABLE work_dismissals(
     scope_id TEXT NOT NULL,
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
