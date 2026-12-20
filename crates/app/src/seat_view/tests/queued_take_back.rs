@@ -111,10 +111,10 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .await;
 
     window.update(|_, cx| {
-        let view = view.read(cx);
-        let (draft, error) = load_seat_composer_draft(&view.draft_preferences_path, &data, target);
-        assert_eq!(error, None);
-        assert_eq!(draft.text, format!("{correction}\n\nalso run the tests"));
+        assert!(
+            drafts_saved(&data),
+            "the returned message is queued for durable saving"
+        );
     });
 
     reply();

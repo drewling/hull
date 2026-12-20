@@ -1320,6 +1320,20 @@ impl SeatView {
         let preferences_path = self.draft_preferences_path.clone();
         let legacy_preferences_path = preferences_path.clone();
         let data_dir = data.data_dir().map(Path::to_path_buf);
+        // A seat can be selected again before its background write settles. The shared pending
+        // owner is newer than Store in that interval, so restore it immediately instead of
+        // briefly showing an empty composer (or losing it to an early Store read).
+        if let Some(draft) = data_dir.as_ref().and_then(|data_dir| {
+            pending_drafts()
+                .as_ref()
+                .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)).cloned())
+        }) {
+            self.schedule_selected = draft.schedule;
+            self.restoring_draft = Some(draft.text.clone());
+            self.editor.update(cx, |editor, cx| {
+                editor.set_value(draft.content(), window, cx)
+            });
+        }
         let cleanup_data_dir = data_dir.clone();
         let edit_generation = self.draft_edit_generation;
         let window_handle = window.window_handle();
