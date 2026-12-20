@@ -566,6 +566,12 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Maximum bytes accepted when this route moves system messages into a separate instruction
+    /// field. `None` keeps the provider's normal message handling.
+    fn system_instruction_limit(&self, _route: &Route) -> Option<usize> {
+        None
+    }
+
     /// Validates route-local readiness without sending a provider request or reading credentials.
     /// Runtime calls this before admitting a run so deterministic local configuration failures do
     /// not leave a run whose provider outcome appears ambiguous. Implementations should only

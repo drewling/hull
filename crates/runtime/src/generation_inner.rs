@@ -296,6 +296,16 @@ impl Runtime {
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
                         self, full_projection, true,
                     ).await?;
+                    if let Some(limit) = provider.adapter.system_instruction_limit(&route)
+                        && let Some(error) = prompt_context::system_instruction_limit_error(
+                            &outbound_messages,
+                            &prompt_layers,
+                            limit,
+                        )
+                    {
+                        provider_error = Some(error);
+                        break 'generation_turns;
+                    }
                     images = self
                         .load_request_attachments(
                             &*provider.adapter,

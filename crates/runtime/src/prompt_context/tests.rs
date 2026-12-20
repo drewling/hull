@@ -1,6 +1,37 @@
 use super::*;
 use crate::tests::canonical_tempfile as tempfile;
 
+#[test]
+fn system_instruction_limit_counts_every_system_message_and_names_source_files() {
+    let layers = vec![layer(
+        PromptLayerKind::ProjectInstructions,
+        Some("AGENTS.md".into()),
+        "source".into(),
+        false,
+    )];
+    let messages = vec![
+        Message::from_text(Role::System, "built-in"),
+        Message::from_text(Role::System, "source"),
+        Message::from_text(Role::System, "saved summary"),
+    ];
+
+    assert!(system_instruction_limit_error(&messages, &layers, 29).is_none());
+    assert!(matches!(
+        system_instruction_limit_error(&messages, &layers, 28),
+        Some(RuntimeError::SystemInstructionsExceedLimit { detail, limit: 28 }) if detail == "Shorten AGENTS.md."
+    ));
+}
+
+#[test]
+fn system_instruction_limit_does_not_blame_a_file_when_there_is_none() {
+    let messages = vec![Message::from_text(Role::System, "saved system context")];
+    assert!(matches!(
+        system_instruction_limit_error(&messages, &[], 1),
+        Some(RuntimeError::SystemInstructionsExceedLimit { detail, limit: 1 })
+            if detail == "Clear earlier system context or shorten saved instructions."
+    ));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {

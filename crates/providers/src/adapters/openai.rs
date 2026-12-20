@@ -211,6 +211,13 @@ impl Provider for OpenAiAdapter {
         Some(crate::ImageLimits::OPENAI)
     }
 
+    fn system_instruction_limit(&self, route: &Route) -> Option<usize> {
+        (matches!(&self.credentials, OpenAiCredentials::Siwc(_))
+            && route.provider == self.provider_id
+            && route.endpoint().trim_end_matches('/') == self.base_url)
+            .then_some(1024 * 1024)
+    }
+
     fn list_models(
         &self,
         route: &Route,

@@ -238,6 +238,8 @@ pub enum RuntimeError {
         tokens: u32,
         estimate: &'static str,
     },
+    #[error("System instructions are over this provider's {limit}-byte limit. {detail}")]
+    SystemInstructionsExceedLimit { detail: String, limit: usize },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
     #[error(
