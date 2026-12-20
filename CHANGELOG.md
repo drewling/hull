@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.31 (2026-12-20) — Steady Signals
+
+### Improved
+
+- Long streaming replies with images do less repeated work, keeping the conversation responsive.
+- Team and seat lookups do less work as projects grow.
+- Settings lets you remove an old search key from the Keychain when you no longer need it.
+
+### Fixed
+
+- The first quit shortcut shows the confirmation reliably.
+- Screen capture permission is requested when you enable or test computer use, and appearance changes follow macOS settings without repeated checks.
+- Project file saves protect existing files if a save is interrupted or the target changes.
+
 ## v0.1.1-beta.30 (2026-12-20) — Open Pages
 
 ### Improved
