@@ -86,7 +86,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         target: hull_core::RunTarget::Project { project, task },
         seat,
         route_id: "scripted-route".to_owned(),
-        model: "test-model".to_owned(),
+        model: "previous-model".to_owned(),
     };
     runtime
         .store_call(move |store| {
@@ -206,6 +206,19 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             .count(),
         1,
         "successful manual compaction records one provider usage row"
+    );
+
+    let usage_model: String = rusqlite::Connection::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT model FROM usage WHERE run_id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        usage_model, "test-model",
+        "summary usage belongs to the selected model, not the previous run's model"
     );
 
     let durable_history_after = runtime.load_transcript_history(run).await.unwrap();

@@ -145,7 +145,6 @@ impl Runtime {
 struct CompactionTarget {
     run: RunId,
     attempt: AttemptId,
-    model: String,
 }
 
 struct PreparedManualCompaction {
@@ -215,7 +214,7 @@ impl Runtime {
                 seat: input.seat,
                 scope: input.project.map(Scope::of_project),
                 provider: prepared.route.provider.as_str(),
-                model: &prepared.target.model,
+                model: &prepared.route.model,
             },
             summary_usage,
             false,
@@ -235,7 +234,6 @@ impl Runtime {
         let target = CompactionTarget {
             run: record.context.run,
             attempt: record.attempt,
-            model: record.model,
         };
         // As a turn sends it, so an earlier summary goes into the new one.
         let mut history = self.load_generation_chat_history(project, seat).await?;
