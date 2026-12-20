@@ -238,7 +238,6 @@ impl Runtime {
                 .filter(|message| {
                     message.role() != hull_core::Role::System || message.covered_up_to().is_some()
                 })
-                .filter(|message| !crate::prompt_context::is_instruction_warning(message))
                 .collect(),
         );
         answer_unfinished_tool_calls(history)

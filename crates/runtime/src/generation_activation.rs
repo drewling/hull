@@ -43,7 +43,7 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
     transcript_history
         .iter()
         .filter(|message| !is_default_seat_system_message(message))
-        .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+        .filter(|message| message.diagnostic().is_none())
         .cloned()
         .collect()
 }

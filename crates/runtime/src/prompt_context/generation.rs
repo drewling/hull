@@ -24,10 +24,6 @@ pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
     )
 }
 
-pub(crate) fn is_instruction_warning(message: &Message) -> bool {
-    message.diagnostic() == Some(MessageDiagnostic::InstructionWarning)
-}
-
 pub(crate) async fn prepare_generation_instructions(
     runtime: &Runtime,
     activation: &mut GenerationActivation,
@@ -63,7 +59,7 @@ pub(crate) async fn prepare_generation_instructions(
         .map(truncation_warning)
     {
         if activation.transcript_history.iter().any(|message| {
-            is_instruction_warning(message)
+            message.diagnostic() == Some(MessageDiagnostic::InstructionWarning)
                 && matches!(message.content(), [ContentBlock::Text { text: prior }] if prior == &text)
         }) {
             continue;
@@ -84,26 +80,10 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn warning_identity_preserves_real_system_instructions_with_the_same_text_prefix() {
-        let text = "Hull instruction warning: this is a real instruction.";
-        let real_instruction = Message::from_text(Role::System, text);
-        let warning = real_instruction
-            .clone()
-            .with_diagnostic(MessageDiagnostic::InstructionWarning);
-
-        assert!(!is_instruction_warning(&real_instruction));
-        assert!(is_instruction_warning(&warning));
-        assert!(!is_instruction_warning(&Message::from_text(
-            Role::System,
-            text
-        )));
-    }
-
-    #[test]
     fn warning_names_the_full_instruction_source() {
-        let layer = |source| PromptContextLayer {
+        let layer = PromptContextLayer {
             kind: PromptLayerKind::ProjectInstructions,
-            source: Some(PathBuf::from(source)),
+            source: Some(PathBuf::from("/one/AGENTS.md")),
             content: String::new(),
             truncated: true,
             token_measurement: super::super::TokenMeasurement::Unavailable {
@@ -111,9 +91,6 @@ mod tests {
             },
         };
 
-        assert_ne!(
-            truncation_warning(&layer("/one/AGENTS.md")),
-            truncation_warning(&layer("/two/AGENTS.md"))
-        );
+        assert!(truncation_warning(&layer).contains("/one/AGENTS.md"));
     }
 }

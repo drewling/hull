@@ -1177,8 +1177,7 @@ impl TranscriptView {
             .filter(|block| {
                 (block.message.role() != Role::System
                     || block.message.covered_up_to().is_some()
-                    || block.message.diagnostic()
-                        == Some(hull_core::MessageDiagnostic::InstructionWarning))
+                    || block.message.diagnostic().is_some())
                     // A committed copy can repeat the task prompt; keep its existing row and key.
                     && !loaded.metadata.user_messages.iter().any(|prompt| prompt.id() == block.message.id())
             })

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod generation;
 mod instruction_file;
-pub(super) use generation::{is_instruction_warning, prepare_generation_instructions};
+pub(super) use generation::prepare_generation_instructions;
 use instruction_file::read_instruction_file;
 
 /// Instructions from every file together, a memory bound rather than a model limit: a
