@@ -191,13 +191,9 @@ jobs:
           set -euo pipefail
           archive="Hull-$TAG-macos-arm64.zip"
           (cd "$RUNNER_TEMP" && shasum -a 256 "$archive" > SHA256SUMS.txt)
-          release_flags=(--verify-tag)
-          if [[ "$TAG" == *-* ]]; then
-            release_flags+=(--prerelease)
-          fi
           name=$(jq -r .title "$RUNNER_TEMP/changelog-section.json")
           gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
-            --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
+            --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag --prerelease
 
   homebrew:
     name: Update the Homebrew cask
@@ -235,11 +231,10 @@ jobs:
           action=$(python3 - "$installed_version" "${TAG#v}" <<'PY'
           import re, sys
           def version(value):
-              match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?', value)
+              match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)-beta\.(\d+)', value)
               if not match:
                   raise SystemExit(f"Invalid Hull version: {value}")
-              major, minor, patch, beta = match.groups()
-              return int(major), int(minor), int(patch), beta is None, int(beta or 0)
+              return tuple(map(int, match.groups()))
           if version(sys.argv[1]) > version(sys.argv[2]):
               print("skip")
           else:

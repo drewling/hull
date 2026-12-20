@@ -33,18 +33,11 @@ def filtered_packages(arguments):
     name = filterset.removeprefix("test(").removesuffix(")").lstrip("=")
     if not name or not all(character.isalnum() or character in "_:" for character in name):
         return []
+    leaf = name.rsplit("::", 1)[-1]
     files = subprocess.run(
-        ["rg", "-lF", "--glob=*.rs", name.rsplit("::", 1)[-1], "crates"],
-        capture_output=True,
-        text=True,
+        ["grep", "-rlF", "--include=*.rs", leaf, "crates"], capture_output=True, text=True
     ).stdout.splitlines()
-    files.extend(
-        file
-        for file in subprocess.run(
-            ["rg", "--files", "-g=*.rs", "crates"], capture_output=True, text=True
-        ).stdout.splitlines()
-        if name.rsplit("::", 1)[-1] in file
-    )
+    files.extend(str(file) for file in Path("crates").rglob(f"*{leaf}*.rs"))
     packages = {f"hull-{Path(file).parts[1]}" for file in files if len(Path(file).parts) > 1}
     return sorted(packages) if len(packages) == 1 else []
 
