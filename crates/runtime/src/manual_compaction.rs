@@ -1,4 +1,4 @@
-//! Explicit, user-requested compaction over a completed seat transcript.
+//! Explicit, user-requested compaction over a finished seat transcript.
 
 use crate::{
     Runtime, RuntimeError,

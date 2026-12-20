@@ -647,3 +647,90 @@ fn history_keeps_what_a_failed_stopped_or_interrupted_run_confirmed_until_clear_
         .unwrap();
     assert_eq!(texts(&fixture), 0, "clear drops the stopped run's rows");
 }
+
+#[test]
+fn manual_compaction_uses_latest_finished_run_and_projects_across_terminal_states() {
+    for state in [
+        RunState::Completed,
+        RunState::Failed,
+        RunState::Cancelled,
+        RunState::Interrupted,
+    ] {
+        for host in [false, true] {
+            let fixture = source_fixture(true);
+            let (project, seat, target) = if host {
+                (None, SeatId::HULL_LEAD, hull_core::RunTarget::Host)
+            } else {
+                (
+                    Some(fixture.project),
+                    fixture.seat,
+                    hull_core::RunTarget::Project {
+                        project: fixture.project,
+                        task: fixture.task,
+                    },
+                )
+            };
+            let older = text(Role::User, "older completed history");
+            let older_run = RunId::new();
+            begin_run(&fixture.store, older_run, target, seat);
+            fixture
+                .store
+                .append_transcript(older_run, AttemptId::FIRST, &older)
+                .unwrap();
+            fixture
+                .store
+                .finish_run(older_run, RunState::Completed, seat, None)
+                .unwrap();
+            let run = RunId::new();
+            begin_run(&fixture.store, run, target, seat);
+            let covered = text(Role::User, "newer finished history");
+            fixture
+                .store
+                .append_transcript(run, AttemptId::FIRST, &covered)
+                .unwrap();
+            fixture.store.finish_run(run, state, seat, None).unwrap();
+            assert_eq!(
+                fixture
+                    .store
+                    .manual_compaction_target(project, seat)
+                    .unwrap()
+                    .context
+                    .run,
+                run
+            );
+            let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
+            fixture
+                .store
+                .append_transcript(run, AttemptId::FIRST, &summary)
+                .unwrap();
+            assert!(
+                fixture
+                    .store
+                    .append_transcript(
+                        run,
+                        AttemptId::FIRST,
+                        &text(Role::User, "late user message")
+                    )
+                    .is_err()
+            );
+            let (summary_id, covered_id, history) = fixture
+                .store
+                .chat_history_from_summary(project, seat)
+                .unwrap()
+                .unwrap();
+            assert_eq!((summary_id, covered_id), (summary.id(), covered.id()));
+            assert_eq!(history_messages(history), vec![covered, summary]);
+            fixture
+                .store
+                .clear_transcript_context(project, seat)
+                .unwrap();
+            assert!(
+                fixture
+                    .store
+                    .chat_history_from_summary(project, seat)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+}

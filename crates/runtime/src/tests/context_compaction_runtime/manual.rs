@@ -543,7 +543,7 @@ async fn manual_compaction_supports_hull_chat() {
     }
     runtime
         .store_call(move |store| {
-            store.finish_run(run, RunState::Completed, seat, None)?;
+            store.finish_run(run, RunState::Cancelled, seat, None)?;
             Ok(())
         })
         .await

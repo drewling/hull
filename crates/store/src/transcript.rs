@@ -7,7 +7,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Appends a message to a run attempt. Ordinary messages require a running attempt.
-    /// A covered-up-to summary may also be appended to a completed attempt for manual compaction.
+    /// A covered-up-to summary may also be appended to a finished attempt for manual compaction.
     /// Received assistant text, tool results and hook notes may arrive after cancellation.
     /// Store assigns the next sequence.
     ///
@@ -178,9 +178,12 @@ fn validate_transcript_attempt(
     }
     let allowed = match record.state {
         RunState::Running => attempt == record.attempt,
-        RunState::Completed => is_compaction_summary && attempt == record.attempt,
-        RunState::Cancelled => is_cancellation_followup && attempt == record.attempt,
-        _ => false,
+        RunState::Completed | RunState::Failed | RunState::Interrupted => {
+            is_compaction_summary && attempt == record.attempt
+        }
+        RunState::Cancelled => {
+            (is_compaction_summary || is_cancellation_followup) && attempt == record.attempt
+        }
     };
     if allowed {
         Ok(())

@@ -193,12 +193,12 @@ impl Store {
         })
     }
 
-    /// Returns the seat's latest completed run, attempt and route: the place a compaction
+    /// Returns the seat's latest finished run and attempt: the place a compaction
     /// summary is appended. The active-run check runs in the same read snapshot.
     ///
     /// # Errors
     /// Returns `InvalidTransition` when the seat has an active run and `RunNotFound` when it has
-    /// no completed run.
+    /// no finished run.
     pub fn manual_compaction_target(
         &self,
         project: Option<ProjectId>,
@@ -215,7 +215,7 @@ impl Store {
                 .query_row(
                     &format!(
                         "SELECT {RUN_COLUMNS} FROM runs
-                          WHERE project_id IS ?1 AND seat_id=?2 AND state='completed' AND NOT rewound
+                          WHERE project_id IS ?1 AND seat_id=?2 AND state IN ('completed','failed','cancelled','interrupted') AND NOT rewound
                           ORDER BY rowid DESC LIMIT 1"
                     ),
                     params![project.map(|project| project.to_string()), seat.to_string()],
@@ -381,7 +381,7 @@ fn find_summary_target(
     let mut candidates = transaction.prepare(
         "SELECT r.rowid,t.sequence,t.message_json FROM transcripts t
            JOIN runs r ON r.id=t.run_id
-          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state IN ('completed','failed','cancelled','interrupted')
             AND NOT r.rewound AND NOT t.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
             AND instr(t.message_json, '\"covered_up_to\":')>0
@@ -390,7 +390,7 @@ fn find_summary_target(
     let mut target = transaction.prepare(
         "SELECT r.id,r.rowid,t.sequence FROM transcripts t
            JOIN runs r ON r.id=t.run_id
-          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state IN ('completed','failed','cancelled','interrupted')
             AND NOT r.rewound AND NOT t.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
             AND t.message_id=?5 AND (r.rowid,t.sequence) < (?6,?7)
