@@ -566,14 +566,9 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// The provider's limit on its separate system-instructions field, returned only when
-    /// `messages` exceed it. `None` means within the limit or no such field.
-    fn system_instructions_over_limit(
-        &self,
-        _route: &Route,
-        _messages: &[Message],
-    ) -> Option<usize> {
-        None
+    /// Whether `messages` exceed the provider's limit on a separate system-instructions field.
+    fn system_instructions_too_long(&self, _messages: &[Message]) -> bool {
+        false
     }
 
     /// Validates route-local readiness without sending a provider request or reading credentials.

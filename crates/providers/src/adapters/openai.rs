@@ -211,14 +211,9 @@ impl Provider for OpenAiAdapter {
         Some(crate::ImageLimits::OPENAI)
     }
 
-    fn system_instructions_over_limit(
-        &self,
-        _route: &Route,
-        messages: &[Message],
-    ) -> Option<usize> {
-        (matches!(&self.credentials, OpenAiCredentials::Siwc(_))
-            && system_instructions(messages).len() > SIWC_INSTRUCTIONS_LIMIT)
-            .then_some(SIWC_INSTRUCTIONS_LIMIT)
+    fn system_instructions_too_long(&self, messages: &[Message]) -> bool {
+        matches!(&self.credentials, OpenAiCredentials::Siwc(_))
+            && system_instructions(messages).chars().count() > SIWC_INSTRUCTIONS_LIMIT
     }
 
     fn list_models(
@@ -768,7 +763,8 @@ fn response_u32(value: u64) -> Result<u32, ProviderError> {
 mod request;
 use request::{request_body, system_instructions};
 
-/// ChatGPT sign-in rejects a request whose `instructions` exceed this length.
+/// ChatGPT sign-in rejects (HTTP 400) a request whose `instructions` exceed this many characters.
+/// Measured live: about 1.04 MB of ASCII is refused, the same bytes of Cyrillic are accepted.
 const SIWC_INSTRUCTIONS_LIMIT: usize = 1024 * 1024;
 
 mod stream;

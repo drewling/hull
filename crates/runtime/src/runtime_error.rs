@@ -238,7 +238,7 @@ pub enum RuntimeError {
         tokens: u32,
         estimate: &'static str,
     },
-    #[error("Instructions are over ChatGPT sign-in's 1 MiB limit. Shorten {files}.")]
+    #[error("Instructions are too long for this provider. Shorten {files}.")]
     SystemInstructionsExceedLimit { files: String },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
