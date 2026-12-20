@@ -76,7 +76,7 @@ fn plan_watch_only_rereads_its_own_plan_and_recovers_after_lag() {
         "an external edit to this plan rereads it"
     );
 
-    for _ in 0..64 {
+    for _ in 0..=crate::PROVISIONAL_CAPACITY {
         runtime
             .inner
             .changes
