@@ -393,7 +393,7 @@ fn render_result(
         if incomplete {
             result_text
         } else {
-            crate::transcript::links::linkify_paths(&result_text).into_owned()
+            crate::transcript::links::linkify_paths(&result_text, &[]).into_owned()
         },
     )
     .image_source(crate::transcript::links::suppress_image)
