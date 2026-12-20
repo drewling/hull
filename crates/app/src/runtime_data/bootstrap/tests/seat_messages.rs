@@ -212,7 +212,8 @@ fn compaction_refuses_unavailable_seat_model_even_when_host_has_a_default() {
         replacement.id = hull_runtime::RouteId::from("different-default");
         settings.default_route = Some(replacement.id.clone());
         settings.configured_routes = vec![replacement.id.clone()];
-        settings.route_summaries = vec![replacement];
+        settings.route_summaries[0].enabled = false;
+        settings.route_summaries.push(replacement);
         fixture
             .runtime
             .set_initial_host_provider_route_settings(settings)
