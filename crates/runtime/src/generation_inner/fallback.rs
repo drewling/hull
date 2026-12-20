@@ -11,8 +11,6 @@ const MAX_RECOVERY_TIME: Duration = Duration::from_secs(180);
 /// Route switches stop once a run's attempt number reaches this.
 const MAX_ROUTE_ATTEMPTS: u32 = 3;
 
-type Fallback = PreparedFallback;
-
 #[derive(PartialEq)]
 enum Connection {
     Catalog(CatalogIdentity),
@@ -25,7 +23,7 @@ pub(super) enum Recovery {
         retry: u8,
         delay: Duration,
     },
-    Switch(Box<Fallback>),
+    Switch(Box<PreparedFallback>),
     Fail,
 }
 
@@ -50,7 +48,7 @@ impl RouteRecovery {
         route: &Route,
         catalog_identity: Option<&CatalogIdentity>,
         attempt: AttemptId,
-        fallbacks: &mut impl Iterator<Item = Fallback>,
+        fallbacks: &mut impl Iterator<Item = PreparedFallback>,
     ) -> Recovery {
         if let Some(delay) = connection_retry_delay(error, self.retries) {
             let started = *self.started.get_or_insert_with(Instant::now);

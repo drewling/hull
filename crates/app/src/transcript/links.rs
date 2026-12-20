@@ -283,7 +283,7 @@ fn linkify_plain(
             rest = tail;
             let inside_link_text = *bracket_depth > 0;
             *bracket_depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
-            let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*']).len();
+            let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*', '_']).len();
             let core = word[leading..]
                 .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_']);
             if inside_link_text
@@ -341,7 +341,10 @@ pub(crate) fn path_ranges(text: &str, known_file_names: &[&str]) -> Vec<std::ops
         let start = offset;
         offset += word.len();
         let word = word.trim_end();
-        let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*', '`']).len();
+        let leading = word.len()
+            - word
+                .trim_start_matches(['(', '"', '\'', '*', '_', '`'])
+                .len();
         let core = word[leading..]
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_', '`']);
         if !core.is_empty()
@@ -779,6 +782,7 @@ mod tests {
                 "Open [~/notes.md](<~/notes.md>) and **[README.md](<README.md>)**",
             ),
             ("(/tmp/out.log)", "([/tmp/out.log](</tmp/out.log>))"),
+            ("_src/main.rs_", "_[src/main.rs](<src/main.rs>)_"),
             (
                 "```sh\nls a.rs\n```\nthen b.rs",
                 "```sh\nls a.rs\n```\nthen [b.rs](<b.rs>)",

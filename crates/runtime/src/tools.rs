@@ -168,16 +168,6 @@ impl crate::Runtime {
         }
         Ok(tools.into_values().collect())
     }
-
-    /// Built-in tool names across host and project scopes. Some require a project or settings.
-    pub async fn builtin_tool_names(&self) -> Result<Vec<String>, crate::RuntimeError> {
-        Ok(self
-            .builtin_tools()
-            .await?
-            .into_iter()
-            .map(|tool| tool.name)
-            .collect())
-    }
 }
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
