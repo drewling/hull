@@ -1,6 +1,29 @@
 use super::*;
 use crate::tests::canonical_tempfile as tempfile;
 
+#[test]
+fn system_instruction_limit_names_only_source_files() {
+    let layers = vec![
+        layer(
+            PromptLayerKind::ProjectInstructions,
+            Some("AGENTS.md".into()),
+            "x".into(),
+            false,
+        ),
+        layer(
+            PromptLayerKind::ProjectInstructions,
+            None,
+            "built-in".into(),
+            false,
+        ),
+    ];
+    assert!(matches!(
+        system_instruction_limit_error(&layers),
+        Some(RuntimeError::SystemInstructionsExceedLimit { files }) if files == "AGENTS.md"
+    ));
+    assert!(system_instruction_limit_error(&layers[1..]).is_none());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {

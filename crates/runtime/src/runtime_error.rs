@@ -238,6 +238,8 @@ pub enum RuntimeError {
         tokens: u32,
         estimate: &'static str,
     },
+    #[error("Instructions are too long for this provider. Shorten {files}.")]
+    SystemInstructionsExceedLimit { files: String },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
     #[error(
@@ -261,8 +263,10 @@ pub enum RuntimeError {
     ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("the requested project seat is unavailable for prompt inspection")]
     PromptContextSeatUnavailable,
-    #[error("instruction source must be a regular file no larger than 1048576 bytes: {0:?}")]
-    PromptInstructionSourceLimit(std::path::PathBuf),
+    #[error("instruction source must be a regular file: {0:?}")]
+    PromptInstructionSourceNotFile(std::path::PathBuf),
+    #[error("{} is over Hull's 1 MiB instruction limit. Shorten it, then try again.", .0.display())]
+    PromptInstructionSourceTooLarge(std::path::PathBuf),
     #[error("Hull instructions changed since you opened them. Reload and try again.")]
     HullInstructionsChanged,
     #[error("Hull instructions are longer than 1 MiB. Shorten them.")]

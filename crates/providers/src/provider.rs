@@ -566,6 +566,11 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether `messages` exceed the provider's limit on a separate system-instructions field.
+    fn system_instructions_too_long(&self, _messages: &[Message]) -> bool {
+        false
+    }
+
     /// Validates route-local readiness without sending a provider request or reading credentials.
     /// Runtime calls this before admitting a run so deterministic local configuration failures do
     /// not leave a run whose provider outcome appears ambiguous. Implementations should only

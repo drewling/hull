@@ -403,6 +403,22 @@ pub(super) fn system_messages(
         .collect()
 }
 
+/// Names the instruction source files to shorten once the provider reports its system
+/// instructions are over its limit. Hull's own prompt and saved role are not blamed; with no
+/// source file there is nothing to name, so the provider's own error stands.
+pub(super) fn system_instruction_limit_error(
+    layers: &[PromptContextLayer],
+) -> Option<RuntimeError> {
+    let files = layers
+        .iter()
+        .filter_map(|layer| layer.source.as_ref())
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>();
+    (!files.is_empty()).then(|| RuntimeError::SystemInstructionsExceedLimit {
+        files: files.join(", "),
+    })
+}
+
 /// Only recount after a failed turn. History, tool definitions and the skill index
 /// must not be blamed on the user's instruction files.
 pub(super) async fn instruction_budget_error(

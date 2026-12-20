@@ -12,6 +12,10 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
         notice.as_deref(),
         Some("Project folder changed or is unavailable. Reopen it before trying again.")
     );
+    let notice = turn_failure_message(&Ok(Err(RuntimeError::SystemInstructionsExceedLimit {
+        files: "/project/AGENTS.md".into(),
+    })));
+    assert!(notice.is_some_and(|notice| notice.contains("Shorten /project/AGENTS.md")));
 
     for error in [
         ProviderError::RateLimited { retry_after: None },

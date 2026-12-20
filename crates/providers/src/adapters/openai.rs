@@ -9,7 +9,7 @@ use crate::{
     ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
 use futures_util::StreamExt;
-use hull_core::{ContentBlock, Role};
+use hull_core::{ContentBlock, Message, Role};
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::{
@@ -209,6 +209,11 @@ async fn list_openai_models(
 impl Provider for OpenAiAdapter {
     fn image_limits(&self, _route: &Route, _image_count: usize) -> Option<crate::ImageLimits> {
         Some(crate::ImageLimits::OPENAI)
+    }
+
+    fn system_instructions_too_long(&self, messages: &[Message]) -> bool {
+        matches!(&self.credentials, OpenAiCredentials::Siwc(_))
+            && system_instructions(messages).chars().count() > SIWC_INSTRUCTIONS_LIMIT
     }
 
     fn list_models(
@@ -756,7 +761,11 @@ fn response_u32(value: u64) -> Result<u32, ProviderError> {
 }
 
 mod request;
-use request::request_body;
+use request::{request_body, system_instructions};
+
+/// ChatGPT sign-in rejects (HTTP 400) a request whose `instructions` exceed this many characters.
+/// Measured live: about 1.04 MB of ASCII is refused, the same bytes of Cyrillic are accepted.
+const SIWC_INSTRUCTIONS_LIMIT: usize = 1024 * 1024;
 
 mod stream;
 use stream::{OpenAiStreamState, codex_search_response};

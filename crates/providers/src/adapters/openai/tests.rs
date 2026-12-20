@@ -883,3 +883,13 @@ async fn failed_responses_keep_the_provider_message_without_echoing_the_credenti
         }
     }
 }
+
+#[test]
+fn siwc_instructions_join_system_text_with_newlines() {
+    let messages = [
+        Message::from_text(Role::System, "ab"),
+        Message::from_text(Role::User, "ignored"),
+        Message::from_text(Role::System, "cd"),
+    ];
+    assert_eq!(super::system_instructions(&messages), "ab\ncd");
+}
