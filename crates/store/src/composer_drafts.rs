@@ -1,4 +1,5 @@
 use super::{OptionalExtension, SeatId, Store, StoreError, params};
+use hull_core::MessageId;
 
 /// The unsent composer state owned by one durable seat.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -9,6 +10,33 @@ pub struct ComposerDraft {
 }
 
 impl Store {
+    /// Atomically returns a persisted queued message to its destination composer's draft.
+    pub fn take_back_into_composer_draft(
+        &self,
+        pending: Option<MessageId>,
+        seat: SeatId,
+        returned: &str,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction()?;
+            if let Some(pending) = pending {
+                if transaction.execute("DELETE FROM pending_messages WHERE id=?1", [pending.to_string()])? != 1 {
+                    return Err(StoreError::from(rusqlite::Error::QueryReturnedNoRows));
+                }
+            }
+            let existing: Option<(String, bool, Option<i64>, Option<i64>)> = transaction.query_row(
+                "SELECT text,schedule,token_start,token_end FROM composer_drafts WHERE seat_id=?1",
+                [seat.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            ).optional()?;
+            let (text, schedule, start, end) = existing.unwrap_or_default();
+            let merged = if text.is_empty() { returned.to_owned() } else { format!("{returned}\n\n{text}") };
+            let shift = if text.is_empty() { 0 } else { returned.len() + 2 };
+            transaction.execute("INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)", [seat.to_string()])?;
+            transaction.execute("INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,token_start=excluded.token_start,token_end=excluded.token_end", params![seat.to_string(), merged, schedule, start.map(|value| value + shift), end.map(|value| value + shift)])?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
     pub fn import_legacy_composer_draft(
         &self,
         seat: SeatId,
@@ -159,5 +187,35 @@ mod tests {
             .unwrap();
         assert!(!store.import_legacy_composer_draft(seat, &legacy).unwrap());
         assert_eq!(store.composer_draft(seat).unwrap(), None);
+    }
+
+    #[test]
+    fn taking_back_a_message_merges_it_atomically_into_the_composer_draft() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let seat = SeatId::HULL_LEAD;
+        store
+            .save_composer_draft(
+                seat,
+                &ComposerDraft {
+                    text: "newer draft".into(),
+                    schedule: true,
+                    token: Some((0, 5)),
+                },
+            )
+            .unwrap();
+
+        store
+            .take_back_into_composer_draft(None, seat, "returned message")
+            .unwrap();
+
+        assert_eq!(
+            store.composer_draft(seat).unwrap(),
+            Some(ComposerDraft {
+                text: "returned message\n\nnewer draft".into(),
+                schedule: true,
+                token: Some((18, 23)),
+            })
+        );
     }
 }
