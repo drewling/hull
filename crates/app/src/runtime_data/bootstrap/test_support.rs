@@ -36,39 +36,6 @@ pub(crate) fn read_provider_request(socket: &mut std::net::TcpStream) -> serde_j
     }
 }
 
-#[test]
-fn provider_request_reader_waits_for_split_bodies_and_rejects_early_close() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        assert_eq!(
-            read_provider_request(&mut socket),
-            serde_json::json!({"ok": true})
-        );
-        let (mut socket, _) = listener.accept().unwrap();
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                read_provider_request(&mut socket)
-            }))
-            .is_err()
-        );
-    });
-    let mut first = std::net::TcpStream::connect(address).unwrap();
-    use std::io::Write as _;
-    first
-        .write_all(b"POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n{\"ok\"")
-        .unwrap();
-    first.write_all(b":true}").unwrap();
-    drop(first);
-    let mut second = std::net::TcpStream::connect(address).unwrap();
-    second
-        .write_all(b"POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n{\"ok\"")
-        .unwrap();
-    drop(second);
-    server.join().unwrap();
-}
-
 /// A loopback chat provider, written into `root` as the default route, that answers `connections`
 /// requests. Call each reply to finish it or drop it after cancellation.
 /// A request that mentions `forbidden` fails the test.

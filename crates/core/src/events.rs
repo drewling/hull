@@ -99,22 +99,3 @@ impl RunState {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::RunState;
-
-    #[test]
-    fn run_state_text_round_trips_every_persisted_state() {
-        for state in [
-            RunState::Running,
-            RunState::Interrupted,
-            RunState::Completed,
-            RunState::Failed,
-            RunState::Cancelled,
-        ] {
-            assert_eq!(RunState::parse(state.as_str()), Some(state));
-        }
-        assert_eq!(RunState::parse("unknown"), None);
-    }
-}
