@@ -54,6 +54,14 @@ impl ImageOrigin {
             Self::Shown(key, _, _) => key.clone(),
         }
     }
+
+    /// Keeps a live reply's identity allocated until its pending thumbnail callback finishes.
+    fn live_owner(&self) -> Option<Arc<()>> {
+        match self {
+            Self::Shown(_, _, owner) => owner.clone(),
+            Self::Sent(_, _) => None,
+        }
+    }
 }
 
 /// Thumbnails for the images in the loaded rows, dropped with the rows that show them.
@@ -155,6 +163,7 @@ impl TranscriptView {
             return;
         }
         Rc::make_mut(&mut self.message_images).insert(key.clone(), Thumbnail::Loading);
+        let live_owner = origin.live_owner();
         let load = self.image_bytes(origin);
         cx.spawn(async move |this, cx| {
             let bytes = load.await;
@@ -173,6 +182,9 @@ impl TranscriptView {
                 Rc::make_mut(&mut this.message_images).insert(key, thumbnail);
                 this.list.remeasure();
                 cx.notify();
+                // `live_owner` must outlive the cache update: a replacement reply can otherwise
+                // receive the old owner's address while this completion is still pending.
+                drop(live_owner);
             })
             .ok();
         })
@@ -668,6 +680,35 @@ mod tests {
             key_a, replacement_reply,
             "a replacement reply or working directory cannot accept an earlier thumbnail load"
         );
+    }
+
+    #[test]
+    fn pending_live_image_load_keeps_its_owner_until_completion() {
+        let owner = Arc::new(());
+        let weak_owner = Arc::downgrade(&owner);
+        let origin = super::ImageOrigin::Shown(
+            "live/image".into(),
+            std::path::PathBuf::from("chart.png"),
+            Some(owner.clone()),
+        );
+        let (started_send, started) = std::sync::mpsc::channel();
+        let (finish_send, finish) = std::sync::mpsc::channel();
+        let read = std::thread::spawn(move || {
+            let owner = origin.live_owner();
+            started_send.send(()).unwrap();
+            finish.recv().unwrap();
+            drop(owner);
+        });
+
+        drop(owner);
+        started.recv().unwrap();
+        assert!(
+            weak_owner.upgrade().is_some(),
+            "a replacement reply must not reuse an in-flight read's owner address"
+        );
+        finish_send.send(()).unwrap();
+        read.join().unwrap();
+        assert!(weak_owner.upgrade().is_none());
     }
 
     #[test]
