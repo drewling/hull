@@ -39,7 +39,8 @@ const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
 /// The stored reason a run failed, shown after reopening and relayed to the requester. Messages
 /// are fixed or come from `ProviderError::Display`, which stays free of credentials and bodies;
-/// errors that carry hook output, paths or I/O text are replaced by a fixed sentence.
+/// errors that carry hook output or I/O text are replaced by a fixed sentence. Instruction paths
+/// are retained because they tell the user exactly which file to shorten.
 pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
     let message = match error? {
         RuntimeError::Provider(error) => error.response_reason(),
