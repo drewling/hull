@@ -119,6 +119,33 @@ fn read_file_page_from_file(
     })
 }
 
+/// Reads up to one page that ends at `end`, which must be a line start. A page that does not
+/// start the file begins after its first newline, unless that would leave it empty.
+fn read_file_page_before(file: std::fs::File, end: u64) -> std::io::Result<UserConfirmedFilePage> {
+    let start = end.saturating_sub(FILE_VIEWER_PAGE_BYTES as u64);
+    let mut page = read_file_page_from_file(file, start)?;
+    page.bytes
+        .truncate(usize::try_from(end - start).unwrap_or(usize::MAX));
+    let mut skip = 0;
+    if start > 0 {
+        // A UTF-8 continuation byte cannot begin a character.
+        skip = page
+            .bytes
+            .iter()
+            .take_while(|byte| (**byte & 0xC0) == 0x80)
+            .count();
+        if let Some(newline) = page.bytes[skip..].iter().position(|byte| *byte == b'\n')
+            && skip + newline + 1 < page.bytes.len()
+        {
+            skip += newline + 1;
+        }
+    }
+    page.bytes.drain(..skip);
+    page.offset = start + skip as u64;
+    page.next_offset = Some(end);
+    Ok(page)
+}
+
 #[cfg(unix)]
 fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
     use std::os::unix::fs::MetadataExt as _;
@@ -163,6 +190,23 @@ impl Runtime {
         let path = self.resolve_user_file_path(project, path).await?;
         self.blocking_call(move || read_file_page(path, offset).map_err(RuntimeError::UserFileRead))
             .await
+    }
+
+    /// Reads the page that ends where the page at `end` begins, for paging back from a cited
+    /// line.
+    pub async fn read_user_confirmed_file_page_before(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+        end: u64,
+    ) -> Result<UserConfirmedFilePage, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            open_user_file(path)
+                .and_then(|file| read_file_page_before(file, end))
+                .map_err(RuntimeError::UserFileRead)
+        })
+        .await
     }
 
     /// Reads a bounded text page beginning at a requested one-based source line.

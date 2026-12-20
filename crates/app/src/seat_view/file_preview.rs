@@ -569,7 +569,8 @@ impl FilePreview {
                                 page.filter(|_| matches!(content, FileContent::Source(_)))
                             {
                                 this.stale = lines.as_ref().and_then(|cited| page.cited_overflow(cited));
-                                if page.next.is_some() {
+                                // A page from a cited line can page back even when it ends the file.
+                                if page.next.is_some() || page.offset > 0 {
                                     this.text_pages = vec![page];
                                     this.text_page = Some(0);
                                     this.text_identity = Some(identity);
@@ -1048,7 +1049,10 @@ impl FilePreview {
         else {
             return;
         };
+        // A page opened at a cited line has no earlier page yet; read the one that ends there.
+        let before = step < 0 && index == 0 && page.offset > 0;
         let target = match step.signum() {
+            _ if before => Some((0, page.offset)),
             -1 => index
                 .checked_sub(1)
                 .and_then(|previous| Some((previous, self.text_pages.get(previous)?.offset))),
@@ -1063,9 +1067,13 @@ impl FilePreview {
         };
         let data = self.data.clone();
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let page = data
-                .read_user_confirmed_file_page(path.clone(), target)
-                .await;
+            let page = if before {
+                data.read_user_confirmed_file_page_before(path.clone(), target)
+                    .await
+            } else {
+                data.read_user_confirmed_file_page(path.clone(), target)
+                    .await
+            };
             this.update_in(cx, |this, window, cx| {
                 let page = match page {
                     Ok(page) => page,
@@ -1092,6 +1100,10 @@ impl FilePreview {
                     return;
                 }
                 let first_line = match this.text_pages.get(target_index) {
+                    // The page ends at a line start, so each newline in it is one line.
+                    Some(known) if before => known
+                        .first_line
+                        .saturating_sub(page.bytes.iter().filter(|byte| **byte == b'\n').count()),
                     Some(known) => known.first_line,
                     None => match this.text_pages.get(index) {
                         Some(previous) => previous.next_first_line(),
@@ -1119,6 +1131,7 @@ impl FilePreview {
                     viewer.content = content;
                 }
                 match this.text_pages.get_mut(target_index) {
+                    _ if before => this.text_pages.insert(0, text_page),
                     Some(existing) => existing.next = text_page.next,
                     None => this.text_pages.push(text_page),
                 }
@@ -1137,7 +1150,7 @@ impl FilePreview {
                 "text-page",
                 "chunk",
                 format!("Lines {}–{}", page.first_line, page.last_line),
-                (index > 0, page.next.is_some()),
+                (index > 0 || page.offset > 0, page.next.is_some()),
                 Self::turn_text_page,
                 None,
                 cx,

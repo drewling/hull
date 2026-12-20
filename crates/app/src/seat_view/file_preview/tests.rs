@@ -376,6 +376,46 @@ async fn paged_text_numbers_its_gutter_from_the_file_and_binary_stays_unsupporte
         "a page opened at a citation numbers its gutter from that line"
     );
 
+    // Previous from a cited page reads the page that ends just before it. Its 64 KiB window
+    // starts mid-line 344, so it begins at line 345.
+    open(&mut *window, &text, Some(1000..=1000));
+    window
+        .real_condition_for(&view, wait, "cited page", loaded("long.txt", 0))
+        .await;
+    let (cited, cited_width) = gutter(&mut *window);
+    assert_eq!(cited, Some((1000, 1400)));
+    let turn = |window: &mut gpui::VisualTestContext, step| {
+        window.update(|window, cx| {
+            preview(&view, cx).update(cx, |preview, cx| preview.turn_text_page(step, window, cx))
+        });
+    };
+    turn(&mut *window, -1);
+    window
+        .real_condition_for(&view, wait, "earlier page", |view, cx| {
+            view.file_preview.read(cx).text_pages.len() == 2
+        })
+        .await;
+    let (earlier, earlier_width) = gutter(&mut *window);
+    assert_eq!(
+        earlier,
+        Some((345, 999)),
+        "the earlier page ends right before line 1000"
+    );
+    assert!(
+        earlier_width < cited_width,
+        "the earlier page numbers from line 345, not from the cited line"
+    );
+    window.update(|_, cx| {
+        let preview = preview(&view, cx).read(cx);
+        assert_eq!(preview.text_page, Some(0));
+        assert!(preview.text_pages[0].offset > 0, "Previous stays available");
+    });
+    turn(&mut *window, 1);
+    window
+        .real_condition_for(&view, wait, "cited page again", loaded("long.txt", 1))
+        .await;
+    assert_eq!(gutter(&mut *window).0, Some((1000, 1400)));
+
     open(&mut *window, &binary, None);
     window
         .real_condition_for(&view, wait, "binary file", |view, cx| {
