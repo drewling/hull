@@ -205,25 +205,6 @@ impl TextPage {
     fn cited_lines(&self, cited: &CitedLines) -> Option<CitedLines> {
         cited_lines_in_page(cited, self.first_line, self.last_line)
     }
-
-    /// Why the cited lines are not all on this page, when they are not.
-    fn cited_overflow(&self, cited: &CitedLines) -> Option<Arc<str>> {
-        let (first, last) = (self.first_line, self.last_line);
-        (last < *cited.end()).then(|| {
-            if self.next.is_some() {
-                format!(
-                    "Cited lines continue after Lines {first}–{last}; use Next to keep reading."
-                )
-                .into()
-            } else {
-                format!(
-                    "This file ends at line {last}; the cited range ends at {}.",
-                    cited.end()
-                )
-                .into()
-            }
-        })
-    }
 }
 
 impl FilePreview {
@@ -568,7 +549,7 @@ impl FilePreview {
                             if let Some((page, identity)) =
                                 page.filter(|_| matches!(content, FileContent::Source(_)))
                             {
-                                this.stale = lines.as_ref().and_then(|cited| page.cited_overflow(cited));
+                                this.stale = None;
                                 // A page from a cited line can page back even when it ends the file.
                                 if page.next.is_some() || page.offset > 0 {
                                     this.text_pages = vec![page];
@@ -1124,9 +1105,7 @@ impl FilePreview {
                     window,
                     cx,
                 );
-                this.stale = cited
-                    .as_ref()
-                    .and_then(|cited| text_page.cited_overflow(cited));
+                this.stale = None;
                 if let Some(viewer) = &mut this.file_viewer {
                     viewer.content = content;
                 }
