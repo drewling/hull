@@ -20,6 +20,8 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 
 ## Shared patterns
 
+- **Context compaction:** In the existing [conversation](previews/transcript-bottom-edge-light.png) show a quiet “Compacting context…” status while the selected seat compacts. Manual compaction uses the existing Stop control; automatic compaction follows the running turn. Remove the status when compaction ends.
+
 - In the [conversation composer](previews/transcript-bottom-edge-light.png), a newer database shows the update instruction inline and has no retry action.
 
 - **Context usage** (composer): show the latest known usage and window in a solid popup on hover or keyboard focus. Keep it open while the pointer is over the trigger or popup; Escape closes it. Unknown values are explicit. If the last reading precedes the current response, label it as a previous response; clear it when the seat, conversation or model changes. On narrow windows keep the ring and place the details in the popup, constrained to the window.
@@ -90,5 +92,3 @@ These are learn-only visual references, not authority or feature requirements. C
 
 - Missions in the sidebar (pods are shown as labels), pod counts or pod rows you can select, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
 - Conversational voice is not designed yet. It will be a mode of the Hull conversation and needs its own spec first.
-
-- **Context compaction:** In the existing [conversation](previews/transcript-bottom-edge-light.png) show a quiet “Compacting context…” status while the selected seat compacts. Manual compaction uses the existing Stop control; automatic compaction follows the running turn. Remove the status when compaction ends.

@@ -150,6 +150,14 @@ impl TranscriptView {
         weak: &gpui::WeakEntity<Self>,
         rail_gutter: bool,
     ) -> gpui::Div {
+        if self.rows.is_empty() && self.data.runtime.compaction(self.target.seat).is_some() {
+            return Self::render_waiting(
+                "transcript-compaction-status",
+                "Compacting context".into(),
+                "Compacting context…".into(),
+                cx,
+            );
+        }
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
@@ -366,11 +374,17 @@ impl TranscriptView {
             .tool_activity
             .as_ref()
             .filter(|activity| self.run == Some(activity.run));
-        let activity_description = activity.and_then(|activity| activity.description.clone());
+        let compacting = self.data.runtime.compaction(self.target.seat).is_some();
+        let activity_description = if compacting {
+            Some("Compacting context…".to_owned())
+        } else {
+            activity.and_then(|activity| activity.description.clone())
+        };
         let retrying = activity_description.is_some()
             && activity
                 .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Pending);
-        let activity_visible = self.run_waiting()
+        let activity_visible = compacting
+            || self.run_waiting()
             || activity.is_some_and(|activity| {
                 activity.phase != hull_runtime::ToolActivityPhase::Finished
             });
@@ -442,7 +456,9 @@ impl TranscriptView {
         let live_stretch = tool_groups.live(&rows, self.run);
         let growing = live_stretch.filter(|_| provisional_text.is_none());
         let live_step = growing.and_then(|start| {
-            if has_reasoning {
+            if compacting {
+                Some((start, "Compacting context…"))
+            } else if has_reasoning {
                 Some((start, "Thinking"))
             } else {
                 activity_visible.then_some((start, "Working"))
@@ -874,21 +890,6 @@ impl Render for TranscriptView {
                     .children(navigator)
                     .children(follow_latest)
                     .children(floating_toolbar),
-            )
-            .when(
-                self.data.runtime.compaction(self.target.seat).is_some(),
-                |view| {
-                    view.child(
-                        div()
-                            .id("transcript-compaction-status")
-                            .role(gpui::Role::Status)
-                            .aria_label("Compacting context")
-                            .px_4()
-                            .py_2()
-                            .text_color(theme.text_muted)
-                            .child("Compacting context…"),
-                    )
-                },
             )
             .children(self.render_rewind_confirmation(cx))
     }
