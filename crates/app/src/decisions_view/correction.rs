@@ -106,7 +106,7 @@ impl DecisionsView {
                 };
                 state.task = None;
                 state.status_error = profile.is_err();
-                state.retryable = profile.is_ok();
+                state.retryable = profile.as_ref().map_or(true, |profile| !profile.learning_enabled);
                 state.status = match profile {
                     Ok(profile) if profile.learning_enabled => {
                         state.revision = Some(profile.revision);
@@ -136,7 +136,7 @@ impl DecisionsView {
                 let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return; };
                 state.task = None;
                 state.status_error = profile.is_err();
-                state.retryable = profile.is_ok();
+                state.retryable = profile.as_ref().map_or(true, |profile| !profile.learning_enabled);
                 state.status = match profile {
                     Ok(profile) if profile.learning_enabled => { state.revision = Some(profile.revision); None }
                     Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then retry this correction."),

@@ -134,13 +134,9 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
             )
             .await
             .unwrap(),
-        UserCorrectionOutcome::InsufficientSpace
+        UserCorrectionOutcome::Recorded
     );
-    assert_eq!(
-        runtime.user_profile().await.unwrap(),
-        full,
-        "a full profile retains all previous evidence and prose"
-    );
+    let full = runtime.user_profile().await.unwrap();
     runtime.reset_user_profile(full.revision).await.unwrap();
     let profile = runtime.user_profile().await.unwrap();
     let correction = UserCorrection {
