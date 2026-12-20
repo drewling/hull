@@ -108,8 +108,11 @@ pub(crate) struct TranscriptView {
     message_images: images::MessageImages,
     /// Parsed Markdown image keys in loaded rows, rebuilt only when those rows change.
     shown_message_images: HashSet<gpui::SharedString>,
-    /// Rows and streaming text the thumbnails were last matched against.
-    images_synced: Option<(u64, String)>,
+    /// Rows, streaming text, and live-file context the thumbnails were last matched against.
+    images_synced: Option<(u64, String, u64)>,
+    /// Advances when the selected seat is refreshed, so a relative image name cannot outlive a
+    /// changed working directory for that same seat.
+    live_image_context: u64,
     /// Counts row edits, so work keyed to the rows can tell they changed.
     rows_version: u64,
     /// Relayed seat messages use a separate disclosure from tool-result details.
@@ -836,6 +839,7 @@ impl TranscriptView {
             message_images: images::MessageImages::default(),
             shown_message_images: HashSet::new(),
             images_synced: None,
+            live_image_context: 0,
             rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
@@ -898,9 +902,15 @@ impl TranscriptView {
     ) {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
+        // The same seat can receive a new working directory without changing its target or
+        // active run. Give provisional image reads a fresh cache namespace before any old read
+        // may complete against that new directory.
+        self.live_image_context = self.live_image_context.wrapping_add(1);
+        self.images_synced = None;
         if selection_matches && self.target == target && self.run == run {
             self.data = data;
             self.seat_name = seat_name;
+            cx.notify();
             return;
         }
 

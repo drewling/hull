@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
@@ -71,14 +71,18 @@ pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &Artifac
 impl TranscriptView {
     /// Drops thumbnails no loaded row shows and starts those for newly sent images.
     pub(super) fn sync_message_images(&mut self, cx: &mut Context<Self>) {
-        let state = (self.rows_version, self.provisional_text.clone());
+        let state = (
+            self.rows_version,
+            self.provisional_text.clone(),
+            self.live_image_context,
+        );
         if self.images_synced.as_ref() == Some(&state) {
             return;
         }
         let rows_changed = self
             .images_synced
             .as_ref()
-            .is_none_or(|(version, _)| *version != self.rows_version);
+            .is_none_or(|(version, _, _)| *version != self.rows_version);
         self.images_synced = Some(state);
         let sent: HashMap<SharedString, ImageOrigin> = self
             .rows
@@ -112,7 +116,7 @@ impl TranscriptView {
             .chain(shown_image_keys(
                 None,
                 &self.provisional_text,
-                Some(self.target),
+                Some((self.target, self.live_image_context)),
             ))
             .collect();
         let stale: Vec<SharedString> = self
@@ -230,7 +234,7 @@ impl TranscriptView {
 fn shown_image_keys(
     message: Option<&Message>,
     text: &str,
-    live_target: Option<SeatViewTarget>,
+    live_context: Option<(SeatViewTarget, u64)>,
 ) -> HashSet<SharedString> {
     let Ok(blocks) = gpui_kit::base::text::editor_host::parse_markdown(text, Default::default())
     else {
@@ -239,7 +243,7 @@ fn shown_image_keys(
     let mut keys = HashSet::new();
     for block in blocks {
         block.visit_images(&mut |image| {
-            let (key, _) = shown_image(message, image.url.as_ref(), live_target);
+            let (key, _) = shown_image(message, image.url.as_ref(), live_context);
             keys.insert(key);
         });
     }
@@ -419,10 +423,10 @@ const LIVE: &str = "live";
 fn shown_image(
     message: Option<&Message>,
     url: &str,
-    live_target: Option<SeatViewTarget>,
+    live_context: Option<(SeatViewTarget, u64)>,
 ) -> (SharedString, Option<PathBuf>) {
     let owner = message.map_or_else(
-        || live_owner(live_target),
+        || live_owner(live_context),
         |message| message.id().to_string(),
     );
     let path = match super::links::resolve_link(url, None) {
@@ -438,17 +442,27 @@ fn shown_image(
         }
         _ => None,
     };
-    (format!("{owner}/{url}").into(), path)
+    (shown_image_key(&owner, url, path.as_deref()), path)
 }
 
-fn live_owner(target: Option<SeatViewTarget>) -> String {
-    let Some(target) = target else {
+/// The file path is part of the identity: an otherwise identical Markdown URL can resolve under
+/// a different saved working directory after a seat changes folders.
+fn shown_image_key(owner: &str, url: &str, path: Option<&Path>) -> SharedString {
+    let source = path.map_or_else(
+        || url.to_owned(),
+        |path| path.to_string_lossy().into_owned(),
+    );
+    format!("{owner}/{source}").into()
+}
+
+fn live_owner(context: Option<(SeatViewTarget, u64)>) -> String {
+    let Some((target, generation)) = context else {
         return LIVE.to_owned();
     };
     let project = target
         .project
         .map_or_else(|| "hull".to_owned(), |project| project.to_string());
-    format!("{LIVE}/{project}/{}", target.seat)
+    format!("{LIVE}/{project}/{}/{generation}", target.seat)
 }
 
 /// The source for a Markdown image in a message, or in the reply still arriving when there is no
@@ -465,7 +479,11 @@ pub(super) fn markdown_image(
         ImageSource::Custom(Arc::new(move |_, cx| {
             let path = path.clone()?;
             let view = weak.upgrade()?;
-            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(view.read(cx).target));
+            let live_context = {
+                let transcript = view.read(cx);
+                (transcript.target, transcript.live_image_context)
+            };
+            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(live_context));
             match view.read(cx).message_images.get(&key) {
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
@@ -490,7 +508,11 @@ pub(super) fn markdown_thumbnail(
 ) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
     move |url, alt, cx| {
         let view = weak.upgrade()?;
-        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(view.read(cx).target));
+        let live_context = {
+            let transcript = view.read(cx);
+            (transcript.target, transcript.live_image_context)
+        };
+        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(live_context));
         let path = path?;
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
@@ -512,7 +534,7 @@ pub(super) fn markdown_thumbnail(
 
 #[cfg(test)]
 mod tests {
-    use super::{message_images, shown_image_keys};
+    use super::{message_images, shown_image_key, shown_image_keys};
     use hull_core::{
         ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
         SeatId, ToolCallId, ToolOutcome, ToolResult,
@@ -587,14 +609,32 @@ mod tests {
             seat: seat_a,
         };
 
-        let key_a = shown_image_keys(None, &text, Some(target_a));
-        let key_different_seat = shown_image_keys(None, &text, Some(different_seat));
-        let key_different_project = shown_image_keys(None, &text, Some(different_project));
+        let key_a = shown_image_keys(None, &text, Some((target_a, 0)));
+        let key_different_seat = shown_image_keys(None, &text, Some((different_seat, 0)));
+        let key_different_project = shown_image_keys(None, &text, Some((different_project, 0)));
+        let refreshed_target = shown_image_keys(None, &text, Some((target_a, 1)));
 
         assert_ne!(key_a, key_different_seat, "a new seat reads its own file");
         assert_ne!(
             key_a, key_different_project,
             "the same seat in another project reads that project's file"
+        );
+        assert_ne!(
+            key_a, refreshed_target,
+            "a refreshed seat context cannot reuse an image resolved before its working directory changed"
+        );
+    }
+
+    #[test]
+    fn shown_image_key_changes_when_the_resolved_working_directory_changes() {
+        let url = "chart.png";
+        let owner = "live/project/seat";
+        let first = shown_image_key(owner, url, Some(std::path::Path::new("/first/chart.png")));
+        let second = shown_image_key(owner, url, Some(std::path::Path::new("/second/chart.png")));
+
+        assert_ne!(
+            first, second,
+            "the same Markdown URL must not reuse a thumbnail from another working directory"
         );
     }
 }
