@@ -1333,6 +1333,10 @@ impl SeatView {
             self.editor.update(cx, |editor, cx| {
                 editor.set_value(draft.content(), window, cx)
             });
+            // The profile-wide writer owns this newer state and will atomically supersede the
+            // legacy marker with its Store save. Do not let a concurrent Store/legacy read put
+            // an older durable value (or a legacy value after a clear) back into the editor.
+            return;
         }
         let cleanup_data_dir = data_dir.clone();
         let edit_generation = self.draft_edit_generation;
