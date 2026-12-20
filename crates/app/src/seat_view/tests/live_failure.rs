@@ -7,6 +7,13 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
         turn_failure_message(&Ok(Err(RuntimeError::AttachmentUnavailable))).as_deref(),
         Some("File unavailable. Attach it again.")
     );
+    assert_eq!(
+        turn_failure_message(&Ok(Err(RuntimeError::PromptInstructionSourceTooLarge(
+            "/a/very/long/project/path/AGENTS.md".into(),
+        ))))
+        .as_deref(),
+        Some("Instruction file is over 1 MiB. Shorten the file shown in the transcript.")
+    );
     let notice = turn_failure_message(&Ok(Err(RuntimeError::ProjectRootChanged)));
     assert_eq!(
         notice.as_deref(),
