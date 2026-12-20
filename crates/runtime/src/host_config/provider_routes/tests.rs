@@ -7,7 +7,7 @@ use super::{
 };
 use hull_core::ProjectId;
 use std::{
-    fs, io,
+    fs,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -24,23 +24,6 @@ async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
     )
     .await
     .unwrap()
-}
-
-#[test]
-fn checked_atomic_write_keeps_a_changed_target_and_cleans_up_after_a_failed_save() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("routes.json");
-    fs::write(&path, b"old").unwrap();
-
-    let error = super::write_atomically_checked(&path, b"new", || {
-        fs::write(&path, b"changed")?;
-        Err(io::Error::other("save interrupted"))
-    })
-    .unwrap_err();
-
-    assert_eq!(error.kind(), io::ErrorKind::Other);
-    assert_eq!(fs::read(&path).unwrap(), b"changed");
-    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

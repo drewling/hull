@@ -652,14 +652,6 @@ pub(crate) fn set_default_route(
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees
 /// the old file or the new one and never a partial write.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_atomically_checked(path, bytes, || Ok(()))
-}
-
-pub(crate) fn write_atomically_checked(
-    path: &Path,
-    bytes: &[u8],
-    before_replace: impl FnOnce() -> std::io::Result<()>,
-) -> std::io::Result<()> {
     let directory = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
     })?;
@@ -667,7 +659,6 @@ pub(crate) fn write_atomically_checked(
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
-    before_replace()?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
 }

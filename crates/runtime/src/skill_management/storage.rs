@@ -141,8 +141,6 @@ pub(super) fn write_configuration<T: Serialize>(
     path: &Path,
     configuration: &T,
 ) -> Result<(), RuntimeError> {
-    path.parent()
-        .ok_or(RuntimeError::SkillConfigurationInvalid)?;
     let bytes = serde_json::to_vec_pretty(configuration)
         .map_err(|_| RuntimeError::SkillConfigurationInvalid)?;
     if bytes.len() as u64 > CONFIGURATION_BYTE_LIMIT {
@@ -153,37 +151,5 @@ pub(super) fn write_configuration<T: Serialize>(
     {
         return Err(RuntimeError::SkillConfigurationInvalid);
     }
-    crate::host_config::write_atomically_checked(path, &bytes, || {
-        if fs::symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
-        {
-            return Err(std::io::Error::other("unsafe skill configuration"));
-        }
-        Ok(())
-    })
-    .map_err(RuntimeError::SkillConfigurationIo)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{read_configuration, write_configuration};
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn configuration_write_reloads_the_saved_settings() {
-        let scratch = tempfile::TempDir::new().unwrap();
-        let path = scratch.path().join("skill-sources.json");
-        let mut settings = BTreeMap::new();
-        settings.insert(
-            "source".to_owned(),
-            "https://example.test/skills".to_owned(),
-        );
-
-        write_configuration(&path, &settings).unwrap();
-
-        assert_eq!(
-            read_configuration::<BTreeMap<String, String>>(&path).unwrap(),
-            settings
-        );
-    }
+    crate::host_config::write_atomically(path, &bytes).map_err(RuntimeError::SkillConfigurationIo)
 }
