@@ -15,7 +15,10 @@ impl Runtime {
             () = stop.cancelled() => return attempted_revision,
             guard = self.inner.user_profile_rewrite_gate.lock() => guard,
         };
-        let Some((route, profile)) = (match self.profile_rewrite_input(None, false, attempted_revision).await {
+        let Some((route, profile)) = (match self
+            .profile_rewrite_input(None, false, attempted_revision)
+            .await
+        {
             Ok(input) => input,
             Err(error) => {
                 tracing::warn!(%error, "automatic profile rewrite could not start");
@@ -26,7 +29,9 @@ impl Runtime {
                     .map(|profile| profile.revision)
                     .or(attempted_revision);
             }
-        }) else { return attempted_revision; };
+        }) else {
+            return attempted_revision;
+        };
         let revision = profile.revision;
         let cancellation = CancellationToken::new();
         let rewrite = self.rewrite_profile_snapshot(route, cancellation.clone(), profile);
@@ -112,7 +117,12 @@ impl Runtime {
             () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
             guard = self.inner.user_profile_rewrite_gate.lock() => guard,
         };
-        let Some((route_id, snapshot)) = self.profile_rewrite_input(Some(route_id), true, None).await? else { return Ok(()); };
+        let Some((route_id, snapshot)) = self
+            .profile_rewrite_input(Some(route_id), true, None)
+            .await?
+        else {
+            return Ok(());
+        };
         self.rewrite_profile_snapshot(route_id, cancellation, snapshot)
             .await
     }
@@ -128,8 +138,14 @@ impl Runtime {
             () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
             guard = self.inner.user_profile_rewrite_gate.lock() => guard,
         };
-        let Some((route_id, snapshot)) = self.profile_rewrite_input(Some(route_id), false, None).await? else { return Ok(()); };
-        self.rewrite_profile_snapshot(route_id, cancellation, snapshot).await
+        let Some((route_id, snapshot)) = self
+            .profile_rewrite_input(Some(route_id), false, None)
+            .await?
+        else {
+            return Ok(());
+        };
+        self.rewrite_profile_snapshot(route_id, cancellation, snapshot)
+            .await
     }
 
     async fn profile_rewrite_input(
@@ -139,16 +155,36 @@ impl Runtime {
         attempted_revision: Option<u64>,
     ) -> Result<Option<(RouteId, UserProfileSnapshot)>, RuntimeError> {
         let profile = self.store_call(|store| store.user_profile()).await?;
-        if attempted_revision == Some(profile.revision) { return Ok(None); }
-        if !profile.learning_enabled {
-            return if force { Err(RuntimeError::UserModelRewriteUnavailable) } else { Ok(None) };
+        if attempted_revision == Some(profile.revision) {
+            return Ok(None);
         }
-        if profile.text.is_empty() && profile.evidence.is_empty() { return Ok(None); }
-        if !force && profile.new_evidence_count < 8 && !profile.forget_rebuild_required { return Ok(None); }
-        let route = route.or_else(|| self.route_registry_snapshot().ok().and_then(|registry| registry.host_settings.and_then(|settings| settings.default_route)));
-        let Some(route) = route else { return Ok(None); };
+        if !profile.learning_enabled {
+            return if force {
+                Err(RuntimeError::UserModelRewriteUnavailable)
+            } else {
+                Ok(None)
+            };
+        }
+        if profile.text.is_empty() && profile.evidence.is_empty() {
+            return Ok(None);
+        }
+        if !force && profile.new_evidence_count < 8 && !profile.forget_rebuild_required {
+            return Ok(None);
+        }
+        let route = route.or_else(|| {
+            self.route_registry_snapshot().ok().and_then(|registry| {
+                registry
+                    .host_settings
+                    .and_then(|settings| settings.default_route)
+            })
+        });
+        let Some(route) = route else {
+            return Ok(None);
+        };
         let revision = profile.revision;
-        let profile = self.store_call(move |store| store.prepare_profile_rewrite(revision)).await?;
+        let profile = self
+            .store_call(move |store| store.prepare_profile_rewrite(revision))
+            .await?;
         Ok(Some((route, profile)))
     }
 

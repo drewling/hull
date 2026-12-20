@@ -101,8 +101,11 @@ impl RuntimeHostData {
                     if matches!(change, ProfileChange::Rewrite) {
                         runtime.rewrite_user_profile(route, cancellation).await
                     } else {
-                        runtime.rewrite_due_user_profile_with_route(route, cancellation).await
-                    }.map_err(|_| ProfileChangeError::Rebuild)?;
+                        runtime
+                            .rewrite_due_user_profile_with_route(route, cancellation)
+                            .await
+                    }
+                    .map_err(|_| ProfileChangeError::Rebuild)?;
                 }
                 Ok(())
             })
