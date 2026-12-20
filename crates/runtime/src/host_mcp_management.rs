@@ -98,8 +98,8 @@ impl Runtime {
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
         #[cfg(target_os = "macos")]
-        if saved_enabled && name == "computer-use" {
-            crate::project_mcp_config::start_cua_perception_setup(&server, &directory);
+        if name == "computer-use" {
+            crate::project_mcp_config::start_cua_perception_setup(&directory);
         }
         if !saved_enabled {
             server
@@ -279,6 +279,7 @@ impl Runtime {
         enabled: bool,
         expected_revision: String,
     ) -> Result<(), RuntimeError> {
+        let enable_computer_use = enabled && name == "computer-use";
         self.update_host_mcp(move |registry| {
             // A built-in server has no `mcp.json` entry until its switch writes one.
             let listed = crate::project_mcp_config::with_builtin_mcp_servers(registry.clone());
@@ -302,7 +303,12 @@ impl Runtime {
             }
             Ok(HostMcpChanges::from([(name, (saved, Some(replacement)))]))
         })
-        .await
+        .await?;
+        #[cfg(target_os = "macos")]
+        if enable_computer_use {
+            crate::project_mcp_config::start_cua_perception_setup(&self.host_mcp_directory()?);
+        }
+        Ok(())
     }
 
     /// Removes only the displayed revision of a host server.

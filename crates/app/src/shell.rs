@@ -11,7 +11,10 @@ use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
 use std::{rc::Rc, sync::Arc};
 
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2_app_kit::NSWorkspace;
+use objc2_foundation::NSObjectProtocol;
 
 use hull_core::{CommandId, ProjectId};
 
@@ -220,6 +223,7 @@ pub struct AppShell {
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,
+    _contrast_observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -504,7 +508,7 @@ impl AppShell {
         let appearance_override = cx
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .and_then(|preferences| preferences.appearance);
-        let contrast_task = watch_contrast_preference(cx);
+        let (contrast_observer, contrast_task) = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
@@ -657,6 +661,7 @@ impl AppShell {
             actionable_decisions: None,
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,
+            _contrast_observer: contrast_observer,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,

@@ -3744,6 +3744,7 @@ name = "hull-app"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "block2 0.6.2",
  "cc",
  "core-foundation 0.10.1",
  "futures-util",

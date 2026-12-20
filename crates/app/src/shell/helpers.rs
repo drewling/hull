@@ -138,24 +138,34 @@ pub(super) fn roster_handles_vertical_navigation(
     !wide_mode || focus_target != Some(WideFocusTarget::Detail)
 }
 
-pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        // Follow changes of the system setting only, so the Settings toggle is not overwritten.
-        let mut last = this
-            .read_with(cx, |_, cx| current_increase_contrast(cx))
-            .ok();
-        loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            let Ok(next) = this.read_with(cx, |_, cx| current_increase_contrast(cx)) else {
-                break;
-            };
-            if last == Some(next) {
-                continue;
-            }
-            last = Some(next);
+pub(super) fn watch_contrast_preference(
+    cx: &mut Context<AppShell>,
+) -> (
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+    Task<()>,
+) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
+    use objc2_foundation::NSOperationQueue;
+
+    let (changed, mut changes) = tokio::sync::mpsc::unbounded_channel();
+    let observer = unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+                Some(&NSOperationQueue::mainQueue()),
+                &RcBlock::new(move |_| {
+                    let _ = changed.send(());
+                }),
+            )
+    };
+    let task = cx.spawn(async move |this, cx| {
+        while changes.recv().await.is_some() {
             if this
                 .update(cx, |shell, cx| {
-                    shell.ui.increase_contrast = next;
+                    shell.ui.increase_contrast = current_increase_contrast(cx);
                     shell.apply_theme(cx);
                 })
                 .is_err()
@@ -163,7 +173,8 @@ pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> 
                 break;
             }
         }
-    })
+    });
+    (observer, task)
 }
 
 /// Takes the Return key-up that matches the Return key-down which ran a palette command, so it

@@ -1,9 +1,9 @@
 use hull_core::ContentHash;
 use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
 #[cfg(target_os = "macos")]
-use std::{ffi::c_void, path::PathBuf};
+use std::path::PathBuf;
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
 use thiserror::Error;
 
 use crate::{McpServerFailure, McpServerRegistration};
@@ -61,10 +61,6 @@ pub(crate) fn host_mcp_servers(
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
-    #[cfg(target_os = "macos")]
-    if let Some(server) = servers.get("computer-use") {
-        start_cua_perception_setup(server, data_dir);
-    }
     Ok(load_host_mcp_servers(servers))
 }
 
@@ -72,17 +68,18 @@ pub(crate) fn host_mcp_servers(
 /// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
 /// access is undecided, and the user answers it in System Settings.
 #[cfg(target_os = "macos")]
-pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_dir: &Path) {
+pub(super) fn start_cua_perception_setup(data_dir: &Path) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
+    static ACCESS_REQUESTED: AtomicBool = AtomicBool::new(false);
     if let Some(driver) = cua_driver()
-        && computer_use["command"] == driver.to_string_lossy().as_ref()
-        && computer_use["enabled"] != false
         && !STARTED.swap(true, Ordering::AcqRel)
     {
         let data_dir = data_dir.to_owned();
         std::thread::spawn(move || {
-            request_screen_access();
+            if !ACCESS_REQUESTED.swap(true, Ordering::AcqRel) {
+                request_screen_access();
+            }
             if let Err(error) = install_cua_perception(&driver, &data_dir) {
                 tracing::warn!(%error, "could not install Cua Perception");
                 STARTED.store(false, Ordering::Release);
@@ -93,41 +90,22 @@ pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_
 
 #[cfg(target_os = "macos")]
 fn request_screen_access() {
+    use core_foundation::{
+        base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString,
+    };
+    use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
+
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
-        static kAXTrustedCheckOptionPrompt: *const c_void;
-        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-        fn CGPreflightScreenCaptureAccess() -> bool;
-        fn CGRequestScreenCaptureAccess() -> bool;
+        fn AXIsProcessTrustedWithOptions(
+            options: core_foundation::dictionary::CFDictionaryRef,
+        ) -> bool;
     }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        static kCFBooleanTrue: *const c_void;
-        static kCFTypeDictionaryKeyCallBacks: c_void;
-        static kCFTypeDictionaryValueCallBacks: c_void;
-        fn CFDictionaryCreate(
-            allocator: *const c_void,
-            keys: *const *const c_void,
-            values: *const *const c_void,
-            count: isize,
-            key_callbacks: *const c_void,
-            value_callbacks: *const c_void,
-        ) -> *const c_void;
-        fn CFRelease(object: *const c_void);
-    }
-    // SAFETY: documented CoreFoundation and ApplicationServices calls; the dictionary is
-    // released after the call that borrows it.
+    let prompt = CFString::new("AXTrustedCheckOptionPrompt");
+    let options = CFDictionary::from_CFType_pairs(&[(prompt, CFBoolean::true_value())]);
+    // SAFETY: the documented Accessibility bridge borrows the managed Core Foundation dictionary.
     unsafe {
-        let options = CFDictionaryCreate(
-            std::ptr::null(),
-            &kAXTrustedCheckOptionPrompt,
-            &kCFBooleanTrue,
-            1,
-            &kCFTypeDictionaryKeyCallBacks,
-            &kCFTypeDictionaryValueCallBacks,
-        );
-        AXIsProcessTrustedWithOptions(options);
-        CFRelease(options);
+        AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef());
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess();
         }
