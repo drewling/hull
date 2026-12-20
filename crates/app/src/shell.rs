@@ -296,6 +296,7 @@ impl AppShell {
         self.startup_retry_allowed = true;
         self.runtime_startup_toast_dismissed = None;
         let provider_data = host.data();
+        Self::import_legacy_work_dismissals(provider_data.runtime.clone(), cx);
         if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
             self.start_destination_storage(root, cx);
         }
@@ -346,6 +347,44 @@ impl AppShell {
             updater.update(cx, |updater, cx| updater.check_at_launch(cx));
         }
         cx.notify();
+    }
+
+    /// Moves the old preference-backed dismissals once their durable records can be written.
+    fn import_legacy_work_dismissals(runtime: hull_runtime::Runtime, cx: &mut Context<Self>) {
+        let Some(dismissals) = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .and_then(crate::voice_preferences::VoicePreferences::legacy_work_dismissals)
+        else {
+            return;
+        };
+        cx.spawn(async move |cx| {
+            if let Err(error) = crate::voice_preferences::import_legacy_work_dismissals(
+                &runtime,
+                dismissals.clone(),
+            )
+            .await
+            {
+                tracing::warn!(%error, "could not import legacy work dismissals; they will retry at next launch");
+                return;
+            }
+            let _ = cx.update(|cx| {
+                let Some(preferences) = cx.try_global::<crate::voice_preferences::VoicePreferences>()
+                else {
+                    return;
+                };
+                // A concurrent legacy change is another complete import unit; leave it for retry.
+                if preferences.legacy_work_dismissals().as_ref() != Some(&dismissals) {
+                    return;
+                }
+                if let Err(error) = cx
+                    .global_mut::<crate::voice_preferences::VoicePreferences>()
+                    .clear_legacy_work_dismissals()
+                {
+                    tracing::warn!(%error, "legacy work dismissals were imported but could not be removed from preferences");
+                }
+            });
+        })
+        .detach();
     }
 
     fn on_updater_event(

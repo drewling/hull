@@ -314,6 +314,15 @@ impl VoicePreferences {
     }
 }
 
+pub(crate) async fn import_legacy_work_dismissals(
+    runtime: &hull_runtime::Runtime,
+    dismissals: LegacyWorkDismissals,
+) -> Result<(), hull_runtime::RuntimeError> {
+    runtime
+        .import_legacy_work_dismissals(dismissals.set_aside, dismissals.cleared_results)
+        .await
+}
+
 pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
     if let Some(data_dir) = data_dir {
         return data_dir.join("preferences.json");
