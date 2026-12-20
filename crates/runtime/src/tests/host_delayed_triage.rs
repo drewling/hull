@@ -1,17 +1,14 @@
-use crate::testing::{ScriptedProvider, text_turn, tool_turn};
+use crate::testing::{ScriptedProvider, create_question, text_turn, tool_turn};
 use crate::{
     DecisionReadContext, DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration,
     RunHandle, Runtime, RuntimeError, SeatMessageExecution, ShutdownMode,
 };
 use hull_core::{
-    Actor, AnswerOrigin, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock,
-    DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionState, DecisionUrgency, DecisionValue, Message, MessageId,
-    PresenceMode, ProjectId, Role, RunId, Scope, SeatId, SetPresenceInput, Timestamp,
+    Actor, AwayIntervalId, CommandId, ContentBlock, Message, MessageId, PresenceMode, ProjectId,
+    Role, RunId, SeatId, SetPresenceInput, Timestamp,
 };
 use hull_providers::{ProviderId, Route, RouteId};
-use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store};
+use hull_store::Store;
 use std::sync::Arc;
 
 mod route_recovery;
@@ -113,7 +110,7 @@ fn seed_private_profile(store: &Store, root: &std::path::Path) -> (ProjectId, Se
         .create_seat(project, seat, "Requester", "worker")
         .unwrap();
     store
-        .answer_decision(create_question(store, project, seat))
+        .answer_decision(create_question(store, project, seat).unwrap())
         .unwrap();
     store
         .commit_profile_rewrite(
@@ -124,69 +121,13 @@ fn seed_private_profile(store: &Store, root: &std::path::Path) -> (ProjectId, Se
     (project, seat)
 }
 
-fn create_question(store: &Store, project: ProjectId, seat: SeatId) -> AnswerDecisionInput {
-    let now = Timestamp::now();
-    let decision = DecisionId::new();
-    let option = DecisionOptionId::new();
-    let request = DecisionRequest {
-        id: decision,
-        revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(Scope::of_project(project)),
-        created_at: now,
-        origin: DecisionOrigin {
-            task: None,
-            requester: seat,
-        },
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            items: vec![],
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Which option?".into(),
-        response_options: vec![DecisionOption {
-            id: option,
-            response: DecisionResponseKind::Choose,
-            label: "Keep".into(),
-            constraints: vec![],
-        }],
-        evidence: vec![],
-        proposal: None,
-        review_links: vec![],
-    };
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(seat),
-            owner: seat,
-            request,
-        })
-        .unwrap();
-    AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision,
-            command: CommandId::new(),
-            actor: Actor::User,
-            origin: AnswerOrigin::Manual,
-            selected_option: option,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("Keep it reversible".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: None,
-    }
-}
-
 #[tokio::test]
 async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("hull.sqlite");
     let store = Store::open(&database).unwrap();
     let (project, seat) = seed_private_profile(&store, root.path());
-    let input = create_question(&store, project, seat);
+    let input = create_question(&store, project, seat).unwrap();
     drop(store);
     let decision = input.answer.decision;
     let option = input.answer.selected_option;

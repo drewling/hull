@@ -29,7 +29,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     store
         .create_seat(project, worker, "Worker", "worker")
         .unwrap();
-    let answer = super::profile_cadence::create_question(&store, project, worker);
+    let answer = hull_runtime::testing::create_question(&store, project, worker).unwrap();
     drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![
         text_turn("one"),

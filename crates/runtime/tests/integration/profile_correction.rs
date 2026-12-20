@@ -22,9 +22,9 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     store
         .create_seat(project, seat, "Requester", "worker")
         .unwrap();
-    let open = super::profile_cadence::create_question(&store, project, seat);
-    let mut automatic = super::profile_cadence::create_question(&store, project, seat);
-    let answer = super::profile_cadence::create_question(&store, project, seat);
+    let open = hull_runtime::testing::create_question(&store, project, seat).unwrap();
+    let mut automatic = hull_runtime::testing::create_question(&store, project, seat).unwrap();
+    let answer = hull_runtime::testing::create_question(&store, project, seat).unwrap();
     drop(store);
     let runtime = Runtime::open_local(root.path()).await.unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();

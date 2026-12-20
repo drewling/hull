@@ -154,3 +154,71 @@ pub fn scripted_question() -> Turn {
         }),
     )])
 }
+
+/// Creates a project question and its manual answer for profile and Away scenarios.
+///
+/// # Errors
+/// Returns an error if the question cannot be saved.
+pub fn create_question(
+    store: &hull_store::Store,
+    project: hull_core::ProjectId,
+    seat: SeatId,
+) -> Result<AnswerDecisionInput, hull_store::StoreError> {
+    use hull_core::{
+        BlockedWorkContext, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+        DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+        DecisionState, DecisionUrgency, Scope,
+    };
+    use hull_store::CreateDecisionInput;
+    let now = Timestamp::now();
+    let decision = DecisionId::new();
+    let option = DecisionOptionId::new();
+    let request = DecisionRequest {
+        id: decision,
+        revision: DecisionRevision::FIRST,
+        scope: hull_core::DecisionScope::Project(Scope::of_project(project)),
+        created_at: now,
+        origin: DecisionOrigin {
+            task: None,
+            requester: seat,
+        },
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: vec![],
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Which option?".into(),
+        response_options: vec![DecisionOption {
+            id: option,
+            response: DecisionResponseKind::Choose,
+            label: "Keep".into(),
+            constraints: vec![],
+        }],
+        evidence: vec![],
+        proposal: None,
+        review_links: vec![],
+    };
+    store.create_decision(CreateDecisionInput {
+        actor: Actor::Seat(seat),
+        owner: seat,
+        request,
+    })?;
+    Ok(AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Keep it reversible".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: None,
+    })
+}
