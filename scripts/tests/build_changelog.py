@@ -2,7 +2,10 @@
 """Keep release-note HTML generation safe for hostile changelog text."""
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import json
 from pathlib import Path
+import re
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +16,36 @@ LOADER.exec_module(build_changelog)
 
 
 class BuildChangelogTests(unittest.TestCase):
+    def test_pages_download_selector_flattens_pages_and_requires_release_assets(self):
+        workflow = (ROOT / ".github/workflows/pages.yml").read_text()
+        selector = re.search(r"tag=\$\(jq -sr '(.*?)' \"\$RUNNER_TEMP/releases.json\"\)", workflow, re.DOTALL)
+        self.assertIsNotNone(selector)
+        download = "https://github.com/drewling/hull/releases/download/"
+        pages = [
+            [{"tag_name": "v0.1.1-beta.31", "draft": False, "assets": [
+                {"name": "Hull-v0.1.1-beta.31-macos-arm64.zip", "browser_download_url": download + "v0.1.1-beta.31/Hull-v0.1.1-beta.31-macos-arm64.zip"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": download + "v0.1.1-beta.31/SHA256SUMS.txt"},
+            ]}],
+            [
+                {"tag_name": "v0.1.1-beta.32", "draft": False, "assets": [
+                    {"name": "Hull-v0.1.1-beta.32-macos-arm64.zip", "browser_download_url": "https://example.invalid/archive.zip"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": download + "v0.1.1-beta.32/SHA256SUMS.txt"},
+                ]},
+                {"tag_name": "v0.1.1-beta.33", "draft": False, "assets": [
+                    {"name": "Hull-v0.1.1-beta.33-macos-arm64.zip", "browser_download_url": download + "v0.1.1-beta.33/Hull-v0.1.1-beta.33-macos-arm64.zip"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": download + "v0.1.1-beta.33/SHA256SUMS.txt"},
+                ]},
+            ],
+        ]
+        result = subprocess.run(
+            ["jq", "-sr", selector.group(1)],
+            input="\n".join(json.dumps(page) for page in pages),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "v0.1.1-beta.33")
+
     def test_links_escape_attribute_quotes(self):
         note = '[read](https://example.invalid/?q="onmouseover="alert)'
         self.assertEqual(
