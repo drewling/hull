@@ -94,7 +94,7 @@ pub(super) async fn prepare(
     }
 
     let routes = generation_setup::prepare_generation_routes(
-        &route_registry,
+        route_registry,
         input
             .route_id
             .as_ref()

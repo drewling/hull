@@ -330,6 +330,19 @@ pub(super) fn load_host_provider_routes_with_manager_factory(
     load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
 }
 
+fn shared_session<T>(
+    sessions: &mut HashMap<CredentialRef, Arc<T>>,
+    credential: CredentialRef,
+    new: impl FnOnce() -> Result<T, OAuthError>,
+) -> Result<Arc<T>, HostProviderConfigError> {
+    if let Some(session) = sessions.get(&credential) {
+        return Ok(Arc::clone(session));
+    }
+    let session = Arc::new(new().map_err(HostProviderConfigError::OAuthSession)?);
+    sessions.insert(credential, Arc::clone(&session));
+    Ok(session)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Route validation, adapter selection, and route registration must remain one configuration transaction."
@@ -384,41 +397,18 @@ fn load_host_provider_routes_with_sources(
         } else {
             None
         };
-        let session = match (auth_mode, credential_ref.is_some()) {
-            (RouteAuth::OpenaiSiwc, true) => {
-                let credential = credential_ref
-                    .clone()
-                    .ok_or(HostProviderConfigError::Invalid)?;
-                let session = match openai_sessions.get(&credential) {
-                    Some(session) => Arc::clone(session),
-                    None => {
-                        let session = Arc::new(
-                            new_siwc_manager(data_dir)
-                                .map_err(HostProviderConfigError::OAuthSession)?,
-                        );
-                        openai_sessions.insert(credential, Arc::clone(&session));
-                        session
-                    }
-                };
-                RouteSession::OpenAi(session)
+        // Routes that share a credential share one session, so a token refresh is seen by all.
+        let session = match (auth_mode, credential_ref.clone()) {
+            (RouteAuth::OpenaiSiwc, Some(credential)) => {
+                RouteSession::OpenAi(shared_session(&mut openai_sessions, credential, || {
+                    new_siwc_manager(data_dir)
+                })?)
             }
-            (RouteAuth::AnthropicSubscriptionOauth, true) => {
-                let credential = credential_ref
-                    .clone()
-                    .ok_or(HostProviderConfigError::Invalid)?;
-                let session = match anthropic_sessions.get(&credential) {
-                    Some(session) => Arc::clone(session),
-                    None => {
-                        let session = Arc::new(
-                            AnthropicOAuthSessionManager::new(data_dir)
-                                .map_err(HostProviderConfigError::OAuthSession)?,
-                        );
-                        anthropic_sessions.insert(credential, Arc::clone(&session));
-                        session
-                    }
-                };
-                RouteSession::Anthropic(session)
-            }
+            (RouteAuth::AnthropicSubscriptionOauth, Some(credential)) => RouteSession::Anthropic(
+                shared_session(&mut anthropic_sessions, credential, || {
+                    AnthropicOAuthSessionManager::new(data_dir)
+                })?,
+            ),
             _ => RouteSession::None,
         };
         let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)

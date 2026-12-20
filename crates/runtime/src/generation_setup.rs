@@ -24,8 +24,9 @@ pub(super) struct FallbackRoutes {
     choices: ProviderRequestDefaults,
 }
 
+/// Takes the registry snapshot so fallbacks can be prepared lazily without copying it.
 pub(super) fn prepare_generation_routes(
-    registry: &RouteRegistry,
+    registry: RouteRegistry,
     route_id: &RouteId,
     choices: &ProviderRequestDefaults,
 ) -> Result<PreparedGenerationRoutes, RuntimeError> {
@@ -44,7 +45,7 @@ pub(super) fn prepare_generation_routes(
         .preflight_route(&route)
         .map_err(RuntimeError::ProviderRoutePreflight)?;
     Ok(PreparedGenerationRoutes {
-        defaults: request_settings(registry, route_id, choices),
+        defaults: request_settings(&registry, route_id, choices),
         connection: registry.catalog_identities.get(route_id).cloned(),
         fallbacks: fallback_routes(registry, route_id, choices),
         route,
@@ -53,7 +54,7 @@ pub(super) fn prepare_generation_routes(
 }
 
 fn fallback_routes(
-    registry: &RouteRegistry,
+    registry: RouteRegistry,
     primary: &RouteId,
     choices: &ProviderRequestDefaults,
 ) -> FallbackRoutes {
@@ -67,7 +68,7 @@ fn fallback_routes(
     };
     let mut seen = std::collections::HashSet::from([primary.clone()]);
     FallbackRoutes {
-        registry: registry.clone(),
+        registry,
         candidates: candidates
             .into_iter()
             .filter(|id| seen.insert(id.clone()))
@@ -198,7 +199,7 @@ mod tests {
         );
 
         let mut prepared =
-            prepare_generation_routes(&registry, &primary.id, &ProviderRequestDefaults::default())
+            prepare_generation_routes(registry, &primary.id, &ProviderRequestDefaults::default())
                 .unwrap();
 
         assert_eq!(primary_calls.load(Ordering::Relaxed), 1);
