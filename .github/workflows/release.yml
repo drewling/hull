@@ -73,7 +73,13 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(git rev-parse "$TAG^{commit}")
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq --arg title "chore(release): $TAG" '[.[] | select(.merged_at != null and .title == $title)] | if length == 1 then .[0].number else empty end')
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" | python3 -c '
+          import json, sys
+          title = f"chore(release): {sys.argv[1]}"
+          matches = [pr for pr in json.load(sys.stdin) if pr["merged_at"] and pr["title"] == title]
+          if len(matches) == 1:
+              print(matches[0]["number"])
+          ' "$TAG")
           [ -n "$pr" ] || { echo "No merged release PR named chore(release): $TAG found for $sha." >&2; exit 1; }
           body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .body)
           issues=$(printf '%s' "$body" | scripts/release-issues)
