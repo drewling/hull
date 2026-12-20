@@ -253,7 +253,7 @@ impl Runtime {
                     let (delta, is_text) = match event {
                         ProviderEvent::TextDelta(delta) => (delta, true),
                         ProviderEvent::ReasoningSummaryDelta(delta) => (delta, false),
-                        _ => unreachable!(),
+                        _ => continue,
                     };
                     sequence = publication
                         .as_ref()

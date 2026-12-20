@@ -118,3 +118,81 @@ fn request_settings(
     effective.max_output_tokens = choices.max_output_tokens.or(effective.max_output_tokens);
     effective
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_providers::{
+        Provider, ProviderError, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio_util::sync::CancellationToken;
+
+    struct CountingProvider(Arc<AtomicUsize>);
+
+    impl Provider for CountingProvider {
+        fn preflight_route(&self, _route: &Route) -> Result<(), ProviderError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async { Err(ProviderError::Transient) })
+        }
+    }
+
+    fn route(id: &str) -> Route {
+        Route::new(
+            RouteId::from(id),
+            ProviderId::from(id),
+            "https://provider.test/v1",
+            "model",
+            None,
+        )
+    }
+
+    #[test]
+    fn fallback_preflight_waits_for_a_fallback() {
+        let primary_calls = Arc::new(AtomicUsize::new(0));
+        let fallback_calls = Arc::new(AtomicUsize::new(0));
+        let primary = route("primary");
+        let fallback = route("fallback");
+        let mut registry = RouteRegistry::default();
+        registry.routes.insert(primary.id.clone(), primary.clone());
+        registry
+            .routes
+            .insert(fallback.id.clone(), fallback.clone());
+        registry.providers.insert(
+            primary.provider.clone(),
+            ProviderRegistration {
+                id: primary.provider.clone(),
+                name: "primary".into(),
+                adapter: Arc::new(CountingProvider(Arc::clone(&primary_calls))),
+            },
+        );
+        registry.providers.insert(
+            fallback.provider.clone(),
+            ProviderRegistration {
+                id: fallback.provider.clone(),
+                name: "fallback".into(),
+                adapter: Arc::new(CountingProvider(Arc::clone(&fallback_calls))),
+            },
+        );
+
+        let mut prepared =
+            prepare_generation_routes(&registry, &primary.id, &ProviderRequestDefaults::default())
+                .unwrap();
+
+        assert_eq!(primary_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(fallback_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(prepared.fallbacks.next().unwrap().0.id, fallback.id);
+        assert_eq!(fallback_calls.load(Ordering::Relaxed), 1);
+    }
+}

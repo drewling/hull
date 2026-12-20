@@ -382,24 +382,32 @@ fn load_host_provider_routes_with_sources(
         };
         let session = match (auth_mode, credential_ref.is_some()) {
             (RouteAuth::OpenaiSiwc, true) => {
-                if openai_sessions.is_none() {
-                    openai_sessions = Some(Arc::new(
-                        new_siwc_manager(data_dir)
-                            .map_err(HostProviderConfigError::OAuthSession)?,
-                    ));
-                }
-                RouteSession::OpenAi(Arc::clone(openai_sessions.as_ref().expect("initialized")))
+                let session = match &openai_sessions {
+                    Some(session) => Arc::clone(session),
+                    None => {
+                        let session = Arc::new(
+                            new_siwc_manager(data_dir)
+                                .map_err(HostProviderConfigError::OAuthSession)?,
+                        );
+                        openai_sessions = Some(Arc::clone(&session));
+                        session
+                    }
+                };
+                RouteSession::OpenAi(session)
             }
             (RouteAuth::AnthropicSubscriptionOauth, true) => {
-                if anthropic_sessions.is_none() {
-                    anthropic_sessions = Some(Arc::new(
-                        AnthropicOAuthSessionManager::new(data_dir)
-                            .map_err(HostProviderConfigError::OAuthSession)?,
-                    ));
-                }
-                RouteSession::Anthropic(Arc::clone(
-                    anthropic_sessions.as_ref().expect("initialized"),
-                ))
+                let session = match &anthropic_sessions {
+                    Some(session) => Arc::clone(session),
+                    None => {
+                        let session = Arc::new(
+                            AnthropicOAuthSessionManager::new(data_dir)
+                                .map_err(HostProviderConfigError::OAuthSession)?,
+                        );
+                        anthropic_sessions = Some(Arc::clone(&session));
+                        session
+                    }
+                };
+                RouteSession::Anthropic(session)
             }
             _ => RouteSession::None,
         };

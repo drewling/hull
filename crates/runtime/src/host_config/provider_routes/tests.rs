@@ -2,10 +2,18 @@
 
 use super::{
     HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
-    initialize_host_provider_routes, load_host_provider_routes, set_default_route,
+    initialize_host_provider_routes, load_host_provider_routes,
+    load_host_provider_routes_with_manager_factory, set_default_route,
 };
 use hull_core::ProjectId;
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::io::AsyncWriteExt;
 
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
@@ -591,4 +599,29 @@ fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
         super::configured_oauth_profiles(directory.path()),
         Err(HostProviderConfigError::Invalid)
     ));
+}
+
+#[test]
+fn aliases_share_one_openai_sign_in_manager_per_load() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        host_provider_routes_path(directory.path()),
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"},{"id":"alias","provider_id":"openai-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("provider-auth.json"),
+        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
+    )
+    .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_factory = Arc::clone(&calls);
+
+    load_host_provider_routes_with_manager_factory(directory.path(), move |data_dir| {
+        calls_for_factory.fetch_add(1, Ordering::Relaxed);
+        hull_providers::adapters::OpenAiSiwcSessionManager::new(data_dir)
+    })
+    .unwrap();
+
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
