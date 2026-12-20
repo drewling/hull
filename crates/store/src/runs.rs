@@ -84,8 +84,9 @@ pub(crate) fn load_run(connection: &Connection, run: RunId) -> Result<RunRecord,
 }
 
 pub(crate) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
-    RunState::from_str(value)
-        .ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))
+    RunState::from_str(value).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))
 }
 
 /// Links the run to its routine occurrence, if the task came from one.
