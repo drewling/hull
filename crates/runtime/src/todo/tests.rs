@@ -82,6 +82,7 @@ fn plan_watch_only_rereads_its_own_plan_and_recovers_after_lag() {
             .changes
             .send(crate::RuntimeChange::Data {
                 project: Some(project),
+                decision: None,
             })
             .unwrap();
     }
