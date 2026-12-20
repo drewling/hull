@@ -814,7 +814,7 @@ impl TeamTiles {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(move |tiles, _, _, cx| tiles.select(id, cx)))
+            .on_any_mouse_down(cx.listener(move |tiles, _, _, cx| tiles.select(id, cx)))
             .on_action(cx.listener(move |tiles, _: &SelectTile, _, cx| tiles.select(id, cx)))
             .on_action(
                 cx.listener(move |tiles, _: &WidenTile, _, cx| tiles.step_span(id, 1, 0, cx)),
@@ -910,6 +910,9 @@ impl TeamTiles {
                 .flex()
                 .items_center()
                 .justify_center()
+                // A resize starts on a hover-only child. Let it claim the press before the tile
+                // selects itself, so dragging another tile keeps the current recipient.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(
                     SpanResize {
                         seat,
