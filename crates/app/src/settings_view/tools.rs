@@ -388,6 +388,9 @@ pub(super) fn settings_row_meta(meta: impl IntoElement, cx: &gpui::App) -> gpui:
 
 impl SettingsView {
     pub(super) fn refresh_web_search_status(&mut self, cx: &mut Context<Self>) {
+        if self.web_search_loaded || self.web_search_task.is_some() {
+            return;
+        }
         let Some(dir) = self.runtime_data.as_ref().and_then(|data| data.data_dir()) else {
             self.web_search_task = None;
             return;
@@ -401,6 +404,8 @@ impl SettingsView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.web_search_task = None;
+                view.web_search_loaded = true;
                 for (row, saved) in view.web_search_keys.iter_mut().zip(saved) {
                     (row.saved, row.unavailable) = match saved {
                         Ok(saved) => (saved, false),
@@ -568,7 +573,7 @@ impl SettingsView {
     }
 
     pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
-        if self.builtin_tools_task.is_some() {
+        if self.builtin_tools.is_some() || self.builtin_tools_task.is_some() {
             return;
         }
         let Some(host) = self.runtime_data.clone() else {

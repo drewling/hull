@@ -129,6 +129,7 @@ pub(crate) struct SettingsView {
     builtin_tools_task: Option<gpui::Task<()>>,
     web_search_keys: Vec<tools::WebSearchRow>,
     web_search_task: Option<gpui::Task<()>>,
+    web_search_loaded: bool,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
@@ -224,6 +225,7 @@ impl SettingsView {
             builtin_tools_task: None,
             web_search_keys: tools::web_search_rows(window, cx),
             web_search_task: None,
+            web_search_loaded: false,
             #[cfg(feature = "voice")]
             voice_install: None,
             scroll,
@@ -266,13 +268,14 @@ impl SettingsView {
             self.builtin_tools_task.take();
             self.builtin_tools = None;
             self.builtin_tools_failed = None;
+            self.web_search_task.take();
+            self.web_search_loaded = false;
         }
         self.runtime_data = data.clone();
         let mcp_data = data.clone();
         self.mcp.update(cx, |view, cx| {
             view.set_context(mcp_data, runtime_starting, cx)
         });
-        self.provider_profiles.set_data(data.clone(), cx);
         #[cfg(feature = "voice")]
         if self.voice_install.is_none()
             && let Some(data) = &data
@@ -332,6 +335,9 @@ impl SettingsView {
                 self.instructions
                     .update(cx, |view, cx| view.set_data(data, cx));
             }
+            SettingsPage::Providers => self
+                .provider_profiles
+                .set_data(self.runtime_data.clone(), cx),
             _ => {}
         }
     }
