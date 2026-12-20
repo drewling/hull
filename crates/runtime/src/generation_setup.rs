@@ -1,12 +1,21 @@
 use crate::{
     ProviderRegistration, ProviderRequestDefaults, Route, RouteId, RouteRegistry, RuntimeError,
+    host_config::CatalogIdentity,
 };
 
 pub(super) struct PreparedGenerationRoutes {
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
     pub(super) defaults: ProviderRequestDefaults,
+    pub(super) connection: Option<CatalogIdentity>,
     pub(super) fallbacks: FallbackRoutes,
+}
+
+pub(super) struct PreparedFallback {
+    pub(super) route: Route,
+    pub(super) provider: ProviderRegistration,
+    pub(super) defaults: ProviderRequestDefaults,
+    pub(super) connection: Option<CatalogIdentity>,
 }
 
 pub(super) struct FallbackRoutes {
@@ -36,6 +45,7 @@ pub(super) fn prepare_generation_routes(
         .map_err(RuntimeError::ProviderRoutePreflight)?;
     Ok(PreparedGenerationRoutes {
         defaults: request_settings(registry, route_id, choices),
+        connection: registry.catalog_identities.get(route_id).cloned(),
         fallbacks: fallback_routes(registry, route_id, choices),
         route,
         provider,
@@ -68,7 +78,7 @@ fn fallback_routes(
 }
 
 impl Iterator for FallbackRoutes {
-    type Item = (Route, ProviderRegistration, ProviderRequestDefaults);
+    type Item = PreparedFallback;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.candidates.by_ref().find_map(|candidate| {
@@ -82,11 +92,12 @@ impl Iterator for FallbackRoutes {
                 })
             });
             (eligible && provider.adapter.preflight_route(route).is_ok()).then(|| {
-                (
-                    route.clone(),
-                    provider.clone(),
-                    request_settings(&self.registry, &candidate, &self.choices),
-                )
+                PreparedFallback {
+                    route: route.clone(),
+                    provider: provider.clone(),
+                    defaults: request_settings(&self.registry, &candidate, &self.choices),
+                    connection: self.registry.catalog_identities.get(&candidate).cloned(),
+                }
             })
         })
     }
@@ -192,7 +203,7 @@ mod tests {
 
         assert_eq!(primary_calls.load(Ordering::Relaxed), 1);
         assert_eq!(fallback_calls.load(Ordering::Relaxed), 0);
-        assert_eq!(prepared.fallbacks.next().unwrap().0.id, fallback.id);
+        assert_eq!(prepared.fallbacks.next().unwrap().route.id, fallback.id);
         assert_eq!(fallback_calls.load(Ordering::Relaxed), 1);
     }
 }

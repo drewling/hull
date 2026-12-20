@@ -68,6 +68,7 @@ impl Runtime {
             mut effort,
             mut route,
             mut provider,
+            mut connection,
             mut fallbacks,
             context,
             transcript_history,
@@ -541,7 +542,7 @@ impl Runtime {
                                 && !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                match recovery.next(provider_failure, &route, attempt, &mut fallbacks) {
+                                match recovery.next(provider_failure, &route, connection.as_ref(), attempt, &mut fallbacks) {
                                     fallback::Recovery::Wait { retry, delay } => {
                                         self.inner.tool_activity.set_retry(run, Some((retry, delay)));
                                         tokio::select! {
@@ -557,7 +558,7 @@ impl Runtime {
                                         }
                                     }
                                     fallback::Recovery::Switch(next) => {
-                                        let (next_route, next_provider, defaults) = *next;
+                                        let crate::generation_setup::PreparedFallback { route: next_route, provider: next_provider, defaults, connection: next_connection } = *next;
                                         if cancellation.is_cancelled() {
                                             provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
                                             break;
@@ -568,6 +569,7 @@ impl Runtime {
                                         ).await?;
                                         route = next_route;
                                         provider = next_provider;
+                                        connection = next_connection;
                                         effort = defaults.effort;
                                         max_output_tokens = defaults.max_output_tokens;
                                         // The next provider gets the originals, not copies made for this one.

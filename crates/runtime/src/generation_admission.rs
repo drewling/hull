@@ -140,6 +140,7 @@ pub(super) async fn prepare(
     let PreparedGenerationRoutes {
         route,
         provider,
+        connection,
         fallbacks,
         defaults,
     } = routes;
@@ -182,6 +183,7 @@ pub(super) async fn prepare(
         effort: defaults.effort,
         route,
         provider,
+        connection,
         fallbacks,
         context,
         transcript_history,

@@ -1,7 +1,9 @@
-use crate::{ProviderRegistration, ProviderRequestDefaults, Route, Runtime, RuntimeError};
+use crate::{
+    Route, Runtime, RuntimeError, generation_setup::PreparedFallback, host_config::CatalogIdentity,
+};
 use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
 use hull_providers::{CredentialRef, FailureKind, ProviderError};
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_CONNECTION_RETRIES: u8 = 4;
@@ -9,7 +11,13 @@ const MAX_RECOVERY_TIME: Duration = Duration::from_secs(180);
 /// Route switches stop once a run's attempt number reaches this.
 const MAX_ROUTE_ATTEMPTS: u32 = 3;
 
-type Fallback = (Route, ProviderRegistration, ProviderRequestDefaults);
+type Fallback = PreparedFallback;
+
+#[derive(PartialEq)]
+enum Connection {
+    Catalog(CatalogIdentity),
+    Route(String, Option<CredentialRef>),
+}
 
 pub(super) enum Recovery {
     /// Retry the same route after the delay; `retry` counts from 1.
@@ -26,7 +34,7 @@ pub(super) enum Recovery {
 pub(super) struct RouteRecovery {
     retries: u8,
     started: Option<Instant>,
-    failed_connections: HashSet<(String, Option<CredentialRef>)>,
+    failed_connections: Vec<Connection>,
 }
 
 impl RouteRecovery {
@@ -40,6 +48,7 @@ impl RouteRecovery {
         &mut self,
         error: &ProviderError,
         route: &Route,
+        catalog_identity: Option<&CatalogIdentity>,
         attempt: AttemptId,
         fallbacks: &mut impl Iterator<Item = Fallback>,
     ) -> Recovery {
@@ -69,9 +78,13 @@ impl RouteRecovery {
         let next = if out_of_tokens {
             fallbacks.next()
         } else {
-            self.failed_connections.insert(connection(route));
-            fallbacks
-                .find(|(candidate, _, _)| !self.failed_connections.contains(&connection(candidate)))
+            self.failed_connections
+                .push(connection(route, catalog_identity));
+            fallbacks.find(|candidate| {
+                !self
+                    .failed_connections
+                    .contains(&connection(&candidate.route, candidate.connection.as_ref()))
+            })
         };
         match next {
             Some(next) => {
@@ -84,10 +97,15 @@ impl RouteRecovery {
 }
 
 // Each model alias has its own provider ID, even when it shares a connection.
-fn connection(route: &Route) -> (String, Option<CredentialRef>) {
-    (
-        route.endpoint().trim_end_matches('/').to_owned(),
-        route.credential.clone(),
+fn connection(route: &Route, catalog_identity: Option<&CatalogIdentity>) -> Connection {
+    catalog_identity.cloned().map_or_else(
+        || {
+            Connection::Route(
+                route.endpoint().trim_end_matches('/').to_owned(),
+                route.credential.clone(),
+            )
+        },
+        Connection::Catalog,
     )
 }
 
@@ -134,6 +152,58 @@ pub(super) async fn advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ProviderRegistration;
+    use hull_providers::{
+        Provider, ProviderFuture, ProviderId, ProviderKind, ProviderRequest, ProviderStream,
+        RouteAuth,
+    };
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    struct UnusedProvider;
+
+    impl Provider for UnusedProvider {
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            Box::pin(async { Err(ProviderError::Transient) })
+        }
+    }
+
+    fn route(id: &str) -> Route {
+        Route::new(
+            id.into(),
+            ProviderId::from(id),
+            "https://provider.test/v1",
+            "model",
+            Some(hull_providers::CredentialRef::from(id)),
+        )
+    }
+
+    fn fallback(route: Route, connection: CatalogIdentity) -> PreparedFallback {
+        PreparedFallback {
+            provider: ProviderRegistration {
+                id: route.provider.clone(),
+                name: route.id.as_str().to_owned(),
+                adapter: Arc::new(UnusedProvider),
+            },
+            route,
+            defaults: Default::default(),
+            connection: Some(connection),
+        }
+    }
+
+    fn identity(api_key_env: &str) -> CatalogIdentity {
+        CatalogIdentity {
+            provider: ProviderKind::ChatCompletions,
+            auth: RouteAuth::ApiKey,
+            endpoint: "https://provider.test/v1".into(),
+            api_key_env: Some(api_key_env.into()),
+            credential: None,
+        }
+    }
 
     #[test]
     fn retries_only_safe_connection_failures_on_the_bounded_schedule() {
@@ -184,5 +254,33 @@ mod tests {
             connection_retry_delay(&unavailable, 0),
             Some(Duration::from_secs(60))
         );
+    }
+
+    #[test]
+    fn connection_failures_skip_aliases_with_the_same_catalog_identity() {
+        let primary = route("primary");
+        let shared = identity("SHARED_KEY");
+        let independent = identity("OTHER_KEY");
+        let mut fallbacks = vec![
+            fallback(route("alias"), shared.clone()),
+            fallback(route("independent"), independent),
+        ]
+        .into_iter();
+        let mut recovery = RouteRecovery {
+            retries: MAX_CONNECTION_RETRIES,
+            ..RouteRecovery::default()
+        };
+
+        let Recovery::Switch(next) = recovery.next(
+            &ProviderError::Transient,
+            &primary,
+            Some(&shared),
+            AttemptId::FIRST,
+            &mut fallbacks,
+        ) else {
+            panic!("an independent route should be selected");
+        };
+
+        assert_eq!(next.route.id.as_str(), "independent");
     }
 }

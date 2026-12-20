@@ -263,7 +263,7 @@ impl Runtime {
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                                 + 1
                         });
-                    turn.activity_started |= !delta.is_empty();
+                    turn.activity_started |= visible_output_started(&delta);
                     {
                         let mut state = snapshot
                             .lock()
@@ -527,5 +527,21 @@ fn empty_turn() -> ProviderTurn {
         tool_calls: Vec::new(),
         unrequested_tool_calls: Vec::new(),
         activity_started: false,
+    }
+}
+
+fn visible_output_started(delta: &str) -> bool {
+    !delta.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_output_started;
+
+    #[test]
+    fn empty_deltas_do_not_block_recovery_but_visible_summaries_do() {
+        assert!(!visible_output_started(""));
+        assert!(visible_output_started("summary"));
+        assert!(visible_output_started("answer"));
     }
 }
