@@ -8,6 +8,66 @@ use std::{
 
 type DraftKey = (PathBuf, String);
 
+/// Drafts change with every keystroke, so they must not rewrite the preferences file shared with
+/// settings and MCP. Legacy drafts remain readable from that file until their next save.
+fn composer_drafts_path(preferences_path: &Path) -> PathBuf {
+    preferences_path.parent().map_or_else(
+        || PathBuf::from("composer-drafts.json"),
+        |parent| parent.join("composer-drafts.json"),
+    )
+}
+
+const DRAFT_KEYS: [&str; 3] = [
+    "seat_composer_drafts",
+    "seat_command_tokens",
+    "seat_schedule_drafts",
+];
+
+/// Copies legacy drafts before removing them from preferences. If either write fails, the old
+/// source remains readable, so an upgrade never costs the composer text.
+fn migrate_legacy_drafts(path: &Path, drafts_path: &Path) -> Result<bool, String> {
+    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let legacy = read_preferences(path)?;
+    let Some(legacy) = legacy.as_object() else {
+        return Err("Preferences file must contain a JSON object".to_owned());
+    };
+    let drafts: serde_json::Map<_, _> = DRAFT_KEYS
+        .iter()
+        .filter_map(|key| {
+            legacy
+                .get(*key)
+                .cloned()
+                .map(|value| ((*key).to_owned(), value))
+        })
+        .collect();
+    if drafts.is_empty() {
+        return Ok(false);
+    }
+    update_preferences_locked(drafts_path, |saved| {
+        for (key, legacy) in drafts {
+            let Some(legacy) = legacy.as_object() else {
+                continue;
+            };
+            let saved = saved
+                .entry(key)
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+                .ok_or_else(|| "Composer drafts must contain JSON objects".to_owned())?;
+            for (seat, value) in legacy {
+                saved.entry(seat.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        Ok(())
+    })?;
+    update_preferences_locked(path, |preferences| {
+        for key in DRAFT_KEYS {
+            preferences.remove(key);
+        }
+        Ok(())
+    })?;
+    Ok(true)
+}
+
 /// Serializes every read-modify-write of a preferences file, so a setting and a draft saved at the
 /// same moment cannot overwrite each other. Take it before `PENDING_DRAFTS`.
 static FILE_WRITE: Mutex<()> = Mutex::new(());
@@ -276,14 +336,19 @@ pub(crate) fn load_seat_composer_draft(
     let Some(data_dir) = data_dir else {
         return Ok(None);
     };
+    let drafts_path = composer_drafts_path(path);
     let key = seat_draft_key(data_dir, project, seat);
     if let Some(draft) = pending_drafts()
         .as_ref()
-        .and_then(|pending| pending.get(&(path.to_owned(), key.clone())))
+        .and_then(|pending| pending.get(&(drafts_path.clone(), key.clone())))
     {
         return Ok((!draft.text.is_empty()).then(|| draft.clone()));
     }
-    let preferences = read_preferences(path)?;
+    let preferences = if drafts_path.exists() || migrate_legacy_drafts(path, &drafts_path)? {
+        read_preferences(&drafts_path)?
+    } else {
+        read_preferences(path)?
+    };
     let preferences = preferences
         .as_object()
         .ok_or_else(|| "Preferences file must contain a JSON object".to_owned())?;
@@ -344,12 +409,15 @@ pub(crate) fn save_seat_composer_draft(
     let Some(data_dir) = data_dir else {
         return Ok(());
     };
+    let drafts_path = composer_drafts_path(path);
+    migrate_legacy_drafts(path, &drafts_path)?;
+    let path = drafts_path;
     let key = seat_draft_key(data_dir, project, seat);
     let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(pending) = pending_drafts().as_mut() {
         pending.remove(&(path.to_owned(), key.clone()));
     }
-    update_preferences_locked(path, |preferences| apply_draft(preferences, key, draft))
+    update_preferences_locked(&path, |preferences| apply_draft(preferences, key, draft))
 }
 
 /// Removes persisted and pending drafts for a deleted project so a reimported project ID cannot
@@ -359,17 +427,16 @@ pub(crate) fn remove_project_seat_composer_drafts(
     data_dir: &Path,
     project: hull_core::ProjectId,
 ) -> Result<(), String> {
+    let drafts_path = composer_drafts_path(path);
+    migrate_legacy_drafts(path, &drafts_path)?;
+    let path = drafts_path;
     let prefix = project_draft_prefix(data_dir, project);
     let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(pending) = pending_drafts().as_mut() {
-        pending.retain(|(queued_path, key), _| queued_path != path || !key.starts_with(&prefix));
+        pending.retain(|(queued_path, key), _| queued_path != &path || !key.starts_with(&prefix));
     }
-    update_preferences_locked(path, |preferences| {
-        for name in [
-            "seat_composer_drafts",
-            "seat_command_tokens",
-            "seat_schedule_drafts",
-        ] {
+    update_preferences_locked(&path, |preferences| {
+        for name in DRAFT_KEYS {
             let empty = if let Some(values) = preferences.get_mut(name) {
                 let values = values
                     .as_object_mut()
@@ -397,17 +464,19 @@ pub(crate) fn queue_seat_composer_draft(
     draft: SeatComposerDraft,
 ) {
     if let Some(data_dir) = data_dir {
+        let path = composer_drafts_path(path);
         let key = seat_draft_key(data_dir, project, seat);
         pending_drafts()
             .get_or_insert_with(HashMap::new)
-            .insert((path.to_owned(), key), draft);
+            .insert((path, key), draft);
     }
 }
 
 pub(crate) fn has_queued_seat_drafts(path: &Path) -> bool {
+    let path = composer_drafts_path(path);
     pending_drafts()
         .as_ref()
-        .is_some_and(|pending| pending.keys().any(|(queued, _)| queued == path))
+        .is_some_and(|pending| pending.keys().any(|(queued, _)| queued == &path))
 }
 
 /// Check on the UI thread just before quitting. Another writer may have dequeued a new edit
@@ -424,8 +493,11 @@ pub(crate) fn drafts_saved() -> bool {
 /// Writes every queued draft of `path` in one update. On failure they stay queued, except where a
 /// newer draft arrived meanwhile, so the next save retries them.
 pub(crate) fn write_queued_seat_drafts(path: &Path) -> Result<(), String> {
+    let drafts_path = composer_drafts_path(path);
+    migrate_legacy_drafts(path, &drafts_path)?;
+    let path = drafts_path;
     let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
-    write_queued_seat_drafts_locked(path)
+    write_queued_seat_drafts_locked(&path)
 }
 
 fn write_queued_seat_drafts_locked(path: &Path) -> Result<(), String> {
@@ -471,9 +543,6 @@ fn write_taken_seat_drafts_locked(
 
 /// Writes the queued drafts of every preferences file, for quitting.
 pub(crate) fn write_all_queued_seat_drafts() -> Result<(), String> {
-    // Take the same lock as a background writer before looking at the queue. A writer may have
-    // removed its entries but not committed them yet.
-    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let paths: std::collections::HashSet<PathBuf> = pending_drafts()
         .as_ref()
         .map(|pending| pending.keys().map(|(path, _)| path.clone()).collect())
@@ -481,7 +550,10 @@ pub(crate) fn write_all_queued_seat_drafts() -> Result<(), String> {
     // Write every file even when one fails, so one bad file does not cost the others' drafts.
     paths
         .into_iter()
-        .map(|path| write_queued_seat_drafts_locked(&path))
+        .map(|path| {
+            let preferences = path.with_file_name("preferences.json");
+            write_queued_seat_drafts(&preferences)
+        })
         .fold(Ok(()), Result::and)
 }
 
@@ -791,7 +863,7 @@ mod tests {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let writer = std::thread::spawn({
-            let path = path.clone();
+            let path = composer_drafts_path(&path);
             move || {
                 let _file = FILE_WRITE.lock().unwrap();
                 let queued = take_queued_seat_drafts_locked(&path);
@@ -827,6 +899,38 @@ mod tests {
                 text: "latest edit".into(),
                 ..SeatComposerDraft::default()
             })
+        );
+    }
+
+    #[test]
+    fn legacy_drafts_move_out_of_preferences_before_they_are_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let seat = hull_core::SeatId::new();
+        let key = format!("{}/hull/{seat}", root.path().display());
+        fs::write(
+            &path,
+            serde_json::json!({
+                "appearance": "dark",
+                "seat_composer_drafts": { key: "kept draft" },
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            load_seat_composer_draft(&path, Some(root.path()), None, seat).unwrap(),
+            Some(SeatComposerDraft {
+                text: "kept draft".into(),
+                ..SeatComposerDraft::default()
+            })
+        );
+        let preferences = read_preferences(&path).unwrap();
+        assert_eq!(preferences["appearance"], "dark");
+        assert!(preferences.get("seat_composer_drafts").is_none());
+        assert_eq!(
+            read_preferences(&composer_drafts_path(&path)).unwrap()["seat_composer_drafts"][key],
+            "kept draft"
         );
     }
 }
