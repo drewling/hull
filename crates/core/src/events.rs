@@ -88,7 +88,7 @@ impl RunState {
     }
 
     #[must_use]
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
             "running" => Some(Self::Running),
             "interrupted" => Some(Self::Interrupted),
@@ -113,8 +113,8 @@ mod tests {
             RunState::Failed,
             RunState::Cancelled,
         ] {
-            assert_eq!(RunState::from_str(state.as_str()), Some(state));
+            assert_eq!(RunState::parse(state.as_str()), Some(state));
         }
-        assert_eq!(RunState::from_str("unknown"), None);
+        assert_eq!(RunState::parse("unknown"), None);
     }
 }
