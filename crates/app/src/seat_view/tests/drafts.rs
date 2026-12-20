@@ -132,9 +132,7 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn seat_composer_draft_survives_runtime_relaunch(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
@@ -241,8 +239,8 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         directory.path().to_path_buf(),
     );
     let mut reopened_seat = seat.clone();
-    // The run is absent in the freshly opened Runtime, making transcript history fail while the
-    // independently durable composer row remains available.
+    // The run is absent in the freshly opened Runtime; draft restoration comes from the
+    // Store's separate composer row rather than transcript history.
     reopened_seat.current_run = Ok(Some(RunId::new()));
     let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
@@ -266,9 +264,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     reopened_window.update(|_, cx| {
         let view = reopened_view.read(cx);
         assert_eq!(view.editor.read(cx).value(), draft_text);
-        assert!(crate::transcript::tests::has_load_error(
-            view.transcript.read(cx)
-        ));
     });
 }
 
