@@ -557,6 +557,15 @@ fn begin_graceful_quit(cx: &mut App) {
         .try_global::<shell::RuntimeHostGlobal>()
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
+        // Draft saves use Runtime's Store. It must happen before shutdown takes that Store away.
+        if let Some(host) = &host
+            && crate::seat_view::flush_queued_drafts(&host.data())
+                .await
+                .is_err()
+        {
+            save_drafts_and_quit(cx).await;
+            return;
+        }
         if let Some(host) = host
             && let Err(error) = host
                 .shutdown(hull_runtime::ShutdownMode::CancelActive)
@@ -596,7 +605,7 @@ fn begin_graceful_quit(cx: &mut App) {
             }
             return;
         }
-        save_drafts_and_quit(cx).await;
+        cx.update(|cx| cx.quit());
     })
     .detach();
 }

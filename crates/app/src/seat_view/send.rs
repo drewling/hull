@@ -437,16 +437,6 @@ impl SeatView {
         let Some(pending) = self.pending_sent_drafts.last() else {
             return;
         };
-        let queued = match self.data.queued_seat_messages(self.target) {
-            Ok(queued) => queued,
-            Err(error) => {
-                tracing::warn!(%error, "could not check queued send before switching chats");
-                return;
-            }
-        };
-        if !queued.iter().any(|message| message.run == pending.run) {
-            return;
-        }
         self.clear_submitted_attachment(pending);
         if self.matches_submission(pending, cx)
             && self.schedule_selected == pending.schedule
