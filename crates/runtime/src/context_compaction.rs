@@ -176,7 +176,8 @@ pub(super) async fn count_request_input(
 }
 
 impl CountRequest {
-    /// The provider request these parts make, as it is counted and sent.
+    /// The provider request these parts make, as it is counted and sent. Every request passes
+    /// here, so repeated skill instructions are left out once.
     pub(super) fn into_request(mut self, cache_key: Option<String>) -> ProviderRequest {
         crate::provider_dispatch::deduplicate_skills(&mut self.messages);
         let request = ProviderRequest::new(
@@ -195,15 +196,15 @@ impl CountRequest {
 }
 
 pub(super) async fn count_outbound_request(
-    mut count: CountRequest,
+    count: CountRequest,
     cache_key: Option<String>,
     cancellation: CancellationToken,
 ) -> Result<(InputSize, ProviderRequest), RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
-    crate::provider_dispatch::deduplicate_skills(&mut count.messages);
-    let estimate = estimated_tokens(&count)?;
     let adapter = count.adapter.clone();
+    let images = count.images.len();
     let request = count.into_request(cache_key);
+    let estimate = estimated_tokens(&request, images)?;
     let result = tokio::select! {
         () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
         result = adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
@@ -232,17 +233,17 @@ pub(super) async fn count_outbound_request(
     }
 }
 
-fn estimated_tokens(count: &CountRequest) -> Result<u32, RuntimeError> {
+fn estimated_tokens(request: &ProviderRequest, images: usize) -> Result<u32, RuntimeError> {
     let mut bytes = 0;
-    for message in &count.messages {
+    for message in request.messages() {
         bytes += serde_json::to_string(message.content())
             .map_err(|_| RuntimeError::CommandPayloadEncoding)?
             .len();
     }
-    for tool in count.tools.iter() {
+    for tool in request.tools() {
         bytes += tool.schema.to_string().len();
     }
-    let tokens = bytes / ESTIMATED_BYTES_PER_TOKEN + count.images.len() * ESTIMATED_IMAGE_TOKENS;
+    let tokens = bytes / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
     Ok(u32::try_from(tokens).unwrap_or(u32::MAX))
 }
 

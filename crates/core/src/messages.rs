@@ -398,21 +398,29 @@ impl Message {
     }
 
     /// Replace tool outcomes in a prompt copy without changing the saved message or its notes.
+    /// The shared content is copied only when an outcome changes.
     pub fn project_tool_results(
         &mut self,
         mut replacement: impl FnMut(&ToolResult) -> Option<ToolOutcome>,
     ) {
-        if self
+        let replacements: Vec<_> = self
             .content
             .iter()
-            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-        {
-            for block in Arc::make_mut(&mut self.content) {
-                if let ContentBlock::ToolResult(result) = block
-                    && let Some(outcome) = replacement(result)
-                {
-                    result.outcome = outcome;
+            .enumerate()
+            .filter_map(|(index, block)| match block {
+                ContentBlock::ToolResult(result) => {
+                    replacement(result).map(|outcome| (index, outcome))
                 }
+                _ => None,
+            })
+            .collect();
+        if replacements.is_empty() {
+            return;
+        }
+        let content = Arc::make_mut(&mut self.content);
+        for (index, outcome) in replacements {
+            if let Some(ContentBlock::ToolResult(result)) = content.get_mut(index) {
+                result.outcome = outcome;
             }
         }
     }
