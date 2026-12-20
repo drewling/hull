@@ -352,6 +352,9 @@ fn load_host_provider_routes_with_sources(
     let mut providers = Vec::with_capacity(file.routes.len());
     let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_summaries = Vec::with_capacity(file.routes.len());
+    let mut cached_models = Vec::new();
+    let mut openai_sessions = None;
+    let mut anthropic_sessions = None;
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
@@ -378,13 +381,26 @@ fn load_host_provider_routes_with_sources(
             None
         };
         let session = match (auth_mode, credential_ref.is_some()) {
-            (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
-                new_siwc_manager(data_dir).map_err(HostProviderConfigError::OAuthSession)?,
-            )),
-            (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
-                AnthropicOAuthSessionManager::new(data_dir)
-                    .map_err(HostProviderConfigError::OAuthSession)?,
-            )),
+            (RouteAuth::OpenaiSiwc, true) => {
+                if openai_sessions.is_none() {
+                    openai_sessions = Some(Arc::new(
+                        new_siwc_manager(data_dir)
+                            .map_err(HostProviderConfigError::OAuthSession)?,
+                    ));
+                }
+                RouteSession::OpenAi(Arc::clone(openai_sessions.as_ref().expect("initialized")))
+            }
+            (RouteAuth::AnthropicSubscriptionOauth, true) => {
+                if anthropic_sessions.is_none() {
+                    anthropic_sessions = Some(Arc::new(
+                        AnthropicOAuthSessionManager::new(data_dir)
+                            .map_err(HostProviderConfigError::OAuthSession)?,
+                    ));
+                }
+                RouteSession::Anthropic(Arc::clone(
+                    anthropic_sessions.as_ref().expect("initialized"),
+                ))
+            }
             _ => RouteSession::None,
         };
         let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)
@@ -409,13 +425,26 @@ fn load_host_provider_routes_with_sources(
             },
         };
         let effort = entry.effort.clone().filter(|effort| {
+            if !cached_models
+                .iter()
+                .any(|(identity, _)| identity == &catalog_identity)
+            {
+                cached_models.push((
+                    catalog_identity.clone(),
+                    complete_cached_models(data_dir, &catalog_identity),
+                ));
+            }
             hull_providers::adapters::valid_effort(effort)
-                && complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
-                    models
-                        .iter()
-                        .find(|model| model.id == entry.model)
-                        .is_some_and(|model| model.supported_efforts.contains(effort))
-                })
+                && cached_models
+                    .iter()
+                    .find(|(identity, _)| identity == &catalog_identity)
+                    .and_then(|(_, models)| models.as_ref())
+                    .is_none_or(|models| {
+                        models
+                            .iter()
+                            .find(|model| model.id == entry.model)
+                            .is_some_and(|model| model.supported_efforts.contains(effort))
+                    })
         });
         catalog_identities.push((route_id.clone(), catalog_identity));
         let route = Route::new(

@@ -247,7 +247,14 @@ impl Runtime {
                 item = stream.next() => item,
             };
             match next {
-                Some(Ok(ProviderEvent::TextDelta(delta))) => {
+                Some(Ok(
+                    event @ (ProviderEvent::TextDelta(_) | ProviderEvent::ReasoningSummaryDelta(_)),
+                )) => {
+                    let (delta, is_text) = match event {
+                        ProviderEvent::TextDelta(delta) => (delta, true),
+                        ProviderEvent::ReasoningSummaryDelta(delta) => (delta, false),
+                        _ => unreachable!(),
+                    };
                     sequence = publication
                         .as_ref()
                         .map_or(sequence.saturating_add(1), |value| {
@@ -264,16 +271,22 @@ impl Runtime {
                         let Some(state) = state.as_mut() else {
                             return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
                         };
-                        if max_text_bytes.is_some_and(|limit| {
-                            delta.len() > limit.saturating_sub(state.text.len())
-                        }) {
+                        if is_text
+                            && max_text_bytes.is_some_and(|limit| {
+                                delta.len() > limit.saturating_sub(state.text.len())
+                            })
+                        {
                             cancellation.cancel();
                             return Err((
                                 RuntimeError::ProviderOutputLimitExceeded,
                                 Box::new(turn),
                             ));
                         }
-                        state.text.push_str(&delta);
+                        if is_text {
+                            state.text.push_str(&delta);
+                        } else {
+                            state.reasoning.push_str(&delta);
+                        }
                         state.sequence = sequence;
                     }
                     if let Some(publication) = &publication {
@@ -285,44 +298,8 @@ impl Runtime {
                                 run: publication.run,
                                 attempt: publication.attempt,
                                 sequence,
-                                text: delta,
-                                reasoning: String::new(),
-                                context_usage: None,
-                            },
-                        )
-                        .await;
-                    }
-                }
-                Some(Ok(ProviderEvent::ReasoningSummaryDelta(delta))) => {
-                    sequence = publication
-                        .as_ref()
-                        .map_or(sequence.saturating_add(1), |value| {
-                            value
-                                .sequence
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                                + 1
-                        });
-                    {
-                        let mut state = snapshot
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let Some(state) = state.as_mut() else {
-                            return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
-                        };
-                        state.reasoning.push_str(&delta);
-                        state.sequence = sequence;
-                    }
-                    if let Some(publication) = &publication {
-                        self.publish_provisional(
-                            publication,
-                            &cancellation,
-                            ProvisionalOutput {
-                                starts_response: std::mem::take(&mut first),
-                                run: publication.run,
-                                attempt: publication.attempt,
-                                sequence,
-                                text: String::new(),
-                                reasoning: delta,
+                                text: is_text.then(|| delta.clone()).unwrap_or_default(),
+                                reasoning: (!is_text).then_some(delta).unwrap_or_default(),
                                 context_usage: None,
                             },
                         )
