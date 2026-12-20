@@ -5,6 +5,7 @@ use super::{
     ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime,
     RuntimeError, SeatId, StoreError, TaskId,
 };
+use hull_store::WorkDismissalKind;
 /// Files found in a bounded project scan for the composer.
 #[derive(Default)]
 pub struct ProjectFileSuggestions {
@@ -208,6 +209,26 @@ impl Runtime {
         })
         .await
     }
+    pub async fn set_work_dismissal(
+        &self,
+        project: ProjectId,
+        work_id: String,
+        kind: WorkDismissalKind,
+        dismissed: bool,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.set_work_dismissal(project, &work_id, kind, dismissed))
+            .await
+    }
+
+    pub async fn work_dismissal_ids(
+        &self,
+        project: ProjectId,
+        kind: WorkDismissalKind,
+    ) -> Result<std::collections::HashSet<String>, RuntimeError> {
+        self.store_call(move |store| store.work_dismissal_ids(project, kind))
+            .await
+    }
+
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
     /// first component names; without a project they may start with a project's displayed name,
