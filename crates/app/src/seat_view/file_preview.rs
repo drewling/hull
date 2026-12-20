@@ -133,6 +133,8 @@ pub(crate) struct FilePreview {
     file_viewer_task: Option<Task<()>>,
     /// A hash of the bytes the open file was drawn from, to tell a real change from a no-op save.
     loaded: Option<(PathBuf, u64)>,
+    /// The byte range currently shown for a bounded text preview.
+    text_page: Option<(u64, Option<u64>)>,
     /// A folder event arrived while the first read was still in flight.
     refresh_after_initial_load: bool,
     reload_task: Option<Task<()>>,
@@ -249,6 +251,7 @@ impl FilePreview {
             project_folders: None,
             file_viewer_task: None,
             loaded: None,
+            text_page: None,
             refresh_after_initial_load: false,
             reload_task: None,
             stale: None,
@@ -310,6 +313,7 @@ impl FilePreview {
         self.file_viewer_task = None;
         self.reload_task = None;
         self.loaded = None;
+        self.text_page = None;
         self.refresh_after_initial_load = false;
         self.stale = None;
         self.file_watch = None;
@@ -433,8 +437,17 @@ impl FilePreview {
         self.watch_open_file(&path, window, cx);
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.read_user_confirmed_file(path.clone()).await;
-            let hash = result.as_ref().ok().map(|bytes| bytes_hash(bytes));
+            let paged = !is_complete_format(&path);
+            let result = if paged {
+                data.read_user_confirmed_file_page(path.clone(), 0)
+                    .await
+                    .map(|page| (page.bytes, Some((page.offset, page.next_offset))))
+            } else {
+                data.read_user_confirmed_file(path.clone())
+                    .await
+                    .map(|bytes| (bytes, None))
+            };
+            let hash = result.as_ref().ok().and_then(|(bytes, page)| page.is_none().then(|| bytes_hash(bytes)));
             // A bare name an agent wrote may sit outside the folder it was joined to.
             let result = match result {
                 Err(reason) => {
@@ -457,7 +470,7 @@ impl FilePreview {
                 ok => ok,
             };
             let result = match result {
-                Ok(bytes) => Ok(ReadFile::parse(&path, bytes, cx.background_executor()).await),
+                Ok((bytes, page)) => Ok((ReadFile::parse(&path, bytes, cx.background_executor()).await, page)),
                 Err(reason) => Err(reason),
             };
             // The seat or window may close before the read finishes.
@@ -467,7 +480,10 @@ impl FilePreview {
                 }) {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
                     let content = match result {
-                        Ok(file) => file.content(&path, lines, window, cx),
+                        Ok((file, page)) => {
+                            this.text_page = page;
+                            file.content(&path, lines, window, cx)
+                        }
                         Err(reason) => FileContent::Error(reason.into()),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
@@ -888,6 +904,55 @@ impl FilePreview {
             Self::turn_pdf_page,
             Some(open.into_any_element()),
             cx,
+        )
+    }
+
+    fn turn_text_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((offset, next)) = self.text_page else {
+            return;
+        };
+        let target = match step {
+            1 => next,
+            -1 if offset > 0 => Some(offset.saturating_sub(64 * 1024)),
+            _ => None,
+        };
+        let Some(target) = target else { return };
+        let Some(path) = self.file_viewer.as_ref().map(|viewer| viewer.path.clone()) else {
+            return;
+        };
+        let data = self.data.clone();
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let page = data
+                .read_user_confirmed_file_page(path.clone(), target)
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let Ok(page) = page else { return };
+                if let Some(viewer) = &mut this.file_viewer
+                    && viewer.path == path
+                {
+                    viewer.content =
+                        file_content(&path, page.bytes, viewer.lines.clone(), window, cx);
+                    this.text_page = Some((page.offset, page.next_offset));
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn render_text_pager(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (offset, next) = self.text_page?;
+        Some(
+            self.render_pager(
+                "text-page",
+                "chunk",
+                format!("Bytes {}–{}", offset + 1, next.unwrap_or(offset)),
+                (offset > 0, next.is_some()),
+                Self::turn_text_page,
+                None,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 
@@ -1329,7 +1394,7 @@ impl FilePreview {
                         Some(self.render_pdf_pager(pages, cx).into_any_element())
                     }
                     FileContent::GitChanges(_, _) => self.render_change_pager(viewer, cx),
-                    _ => None,
+                    _ => self.render_text_pager(cx),
                 },
                 ParentElement::child,
             )
@@ -1751,6 +1816,17 @@ impl ReadFile {
 fn is_pdf(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+fn is_complete_format(path: &std::path::Path) -> bool {
+    is_pdf(path)
+        || matches!(
+            path.extension()
+                .and_then(|value| value.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg")
+        )
 }
 
 fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> PathBuf {

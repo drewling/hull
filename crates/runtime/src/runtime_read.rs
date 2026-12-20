@@ -13,6 +13,15 @@ pub struct ProjectFileSuggestions {
     pub incomplete: bool,
 }
 
+/// A bounded text-file read for the file viewer. `next_offset` is `None` at EOF.
+pub struct UserConfirmedFilePage {
+    pub bytes: Vec<u8>,
+    pub offset: u64,
+    pub next_offset: Option<u64>,
+}
+
+const FILE_VIEWER_PAGE_BYTES: usize = 64 * 1024;
+
 impl ProjectFileSuggestions {
     /// Returns the path the receiving seat can resolve from its working directory.
     pub fn mention(&self, path: &str) -> String {
@@ -24,6 +33,50 @@ impl ProjectFileSuggestions {
 }
 
 impl Runtime {
+    /// Reads one UTF-8-aligned page of a user-confirmed regular file.
+    pub async fn read_user_confirmed_file_page(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+        offset: u64,
+    ) -> Result<UserConfirmedFilePage, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            use std::io::{Read as _, Seek as _};
+            let read = || -> std::io::Result<UserConfirmedFilePage> {
+                let mut file = std::fs::File::open(path)?;
+                let metadata = file.metadata()?;
+                let length = metadata.len();
+                if !metadata.is_file() || offset > length {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "not a readable file page",
+                    ));
+                }
+                file.seek(std::io::SeekFrom::Start(offset))?;
+                let mut bytes = vec![0; FILE_VIEWER_PAGE_BYTES + 4];
+                let read = file.read(&mut bytes)?;
+                bytes.truncate(read);
+                while std::str::from_utf8(&bytes).is_err_and(|error| error.error_len().is_none()) {
+                    bytes.pop();
+                }
+                if std::str::from_utf8(&bytes).is_err() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "not UTF-8 text",
+                    ));
+                }
+                let end = offset + bytes.len() as u64;
+                Ok(UserConfirmedFilePage {
+                    bytes,
+                    offset,
+                    next_offset: (end < length).then_some(end),
+                })
+            };
+            read().map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
     /// first component names; without a project they may start with a project's displayed name,

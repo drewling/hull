@@ -427,6 +427,23 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn read_user_confirmed_file_page(
+        &self,
+        path: PathBuf,
+        offset: u64,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page(None, path, offset)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn same_host(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
     }
