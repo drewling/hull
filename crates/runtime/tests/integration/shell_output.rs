@@ -770,6 +770,8 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
 /// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
 #[tokio::test(flavor = "current_thread")]
 async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    // No Runtime change reports the worker's failed completion write, so the test reads the log.
+    // `set_default` is thread-local, hence the current_thread flavor.
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
     impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {

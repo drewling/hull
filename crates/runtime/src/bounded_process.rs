@@ -242,12 +242,13 @@ pub(super) async fn run_bounded_process(
             () = cancellation.cancelled() => ProcessWait::Cancelled,
             () = wait_for_deadline(deadline) => ProcessWait::TimedOut,
         };
-        // A retained shell result survives a cancellation that lost the race to an exited child.
-        let (status, preserve_shell_completion) = match result {
-            ProcessWait::Exited(status) => (status.ok(), false),
+        // A retained shell that has already exited keeps its result when cancelled; the post-exit
+        // wait stays bounded by POST_EXIT_LIMIT.
+        let (status, exited_shell) = match result {
+            ProcessWait::Exited(status) => (status.ok(), task_output.is_some()),
             ProcessWait::Cancelled => match child.try_wait() {
                 Ok(Some(status)) if task_output.is_some() => (Some(status), true),
-                Ok(Some(_)) | Ok(None) | Err(_) => {
+                _ => {
                     let cleanup_complete = terminate_process_group(&mut child, process_group).await;
                     if let Some(output) = task_output.as_ref() {
                         output.set_cleanup_complete(cleanup_complete);
@@ -324,7 +325,7 @@ pub(super) async fn run_bounded_process(
                 if !process_group_exists(process_group) {
                     break;
                 }
-                if !preserve_shell_completion && cancellation.is_cancelled() {
+                if !exited_shell && cancellation.is_cancelled() {
                     let cleanup_complete = terminate_process_group(&mut child, process_group).await;
                     if let Some(output) = task_output.as_ref() {
                         output.set_cleanup_complete(cleanup_complete);
@@ -348,7 +349,7 @@ pub(super) async fn run_bounded_process(
                     }, None);
                 }
                 tokio::select! {
-                    () = cancellation.cancelled(), if !preserve_shell_completion => {}
+                    () = cancellation.cancelled(), if !exited_shell => {}
                     () = wait_for_deadline(deadline) => {}
                     () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
                 }
@@ -362,7 +363,7 @@ pub(super) async fn run_bounded_process(
             tokio::pin!(drain);
             tokio::select! {
                 result = &mut drain => Some(result),
-                () = cancellation.cancelled(), if !preserve_shell_completion => {
+                () = cancellation.cancelled(), if !exited_shell => {
                     if task_output.is_some() {
                         reader_cancellation.cancel();
                         drop(drain.await);
@@ -395,7 +396,7 @@ pub(super) async fn run_bounded_process(
             return (
                 ToolOutcome::Error {
                     code: "outcome_unknown".into(),
-                    message: if cancellation.is_cancelled() && !preserve_shell_completion {
+                    message: if cancellation.is_cancelled() && !exited_shell {
                         "process pipe drain was cancelled; outcome unknown; it may have partly run. Inspect state before retrying.".into()
                     } else {
                         "process pipe drain exceeded the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into()
