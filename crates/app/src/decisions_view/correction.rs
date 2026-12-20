@@ -125,30 +125,43 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn refresh_correction(&mut self, cx: &mut Context<Self>) {
-        let Some(decision) = self.correction.as_ref().map(|state| state.decision) else {
+    fn retry_correction(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.correction.as_ref() else {
             return;
         };
+        let decision = state.decision;
+        let text = state.editor.read(cx).value().to_owned();
+        let Some(snapshot) = self.state.selected().filter(|snapshot| snapshot.request.id == decision) else { return; };
+        let project = snapshot.request.scope.project();
+        let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
         let task = cx.spawn(async move |this, cx| {
-            let profile = data.load_user_profile().await;
+            let result = match data.load_user_profile().await {
+                Ok(profile) if profile.learning_enabled => data.record_user_correction(projects, project, UserCorrection { decision, profile_revision: profile.revision, text }).await,
+                Ok(_) => Ok(UserCorrectionOutcome::LearningPaused),
+                Err(_) => Err(crate::runtime_data::ProfileChangeError::Runtime),
+            };
             this.update(cx, |this, cx| {
                 let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return; };
                 state.task = None;
-                state.status_error = profile.is_err();
-                state.retryable = profile.as_ref().map_or(true, |profile| !profile.learning_enabled);
-                state.status = match profile {
-                    Ok(profile) if profile.learning_enabled => { state.revision = Some(profile.revision); None }
-                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then retry this correction."),
-                    Err(_) => Some("Could not check learning settings. Retry this correction."),
-                };
+                state.submitting = false;
+                state.status_error = matches!(&result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
+                state.retryable = matches!(&result, Err(crate::runtime_data::ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
+                state.status = Some(match result {
+                    Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then retry this correction." }
+                    Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
+                    Err(crate::runtime_data::ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed again. Retry this correction." },
+                    Err(_) => { state.revision = None; "Could not confirm whether the correction was saved. It was not retried." },
+                });
                 cx.notify();
             }).ok();
         });
         if let Some(state) = self.correction.as_mut() {
             state.revision = None;
             state.task = Some(task);
-            state.status = Some("Checking learning settings…");
+            state.submitting = true;
+            state.status = Some("Recording correction…");
             state.status_error = false;
         }
         cx.notify();
@@ -282,7 +295,7 @@ impl DecisionsView {
                 .when(state.retryable, |actions| actions.child(
                     action_button("retry-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Retry")
                         .disabled(state.task.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh_correction(cx)))
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_correction(cx)))
                 ))
     }
 }
