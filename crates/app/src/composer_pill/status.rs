@@ -35,13 +35,29 @@ pub(super) fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> boo
 
 pub(super) struct ContextUsagePresentation {
     pub(super) percent: Option<u8>,
-    /// Full wording for the meter's accessible name.
-    pub(super) detail: String,
     pub(super) used: Option<String>,
     pub(super) remaining: Option<String>,
     pub(super) window: String,
+    /// The reading's source and cache facts, joined for one line.
     pub(super) secondary: String,
-    pub(super) warning: Option<String>,
+    pub(super) warning: Option<&'static str>,
+}
+
+impl ContextUsagePresentation {
+    /// The meter's accessible name: every fact the popup shows.
+    pub(super) fn accessibility_label(&self) -> String {
+        [
+            self.used.as_deref(),
+            self.remaining.as_deref(),
+            Some(self.window.as_str()),
+            Some(self.secondary.as_str()),
+            self.warning,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
 }
 
 /// `catalog_window` is the selected model's limit, shown while no response has reported usage.
@@ -51,33 +67,28 @@ pub(super) fn context_usage_presentation(
 ) -> ContextUsagePresentation {
     use crate::transcript::ContextUsage;
     let count = crate::format::grouped_count;
+    let window_label = |window: Option<u64>| {
+        window.map_or_else(
+            || "Context window unknown".to_owned(),
+            |window| format!("{} token window", count(window)),
+        )
+    };
     let (snapshot, previous) = match usage {
         ContextUsage::Latest(snapshot) => (snapshot, false),
         ContextUsage::Previous(snapshot) => (snapshot, true),
         ContextUsage::Unknown => {
-            let window = catalog_window.filter(|window| *window > 0).map_or_else(
-                || "Context window unknown".to_owned(),
-                |window| format!("{} token window", count(u64::from(window))),
-            );
             return ContextUsagePresentation {
                 percent: None,
-                detail: format!(
-                    "Used: Unknown\nWindow: {}\nAwaiting a reported response",
-                    catalog_window.filter(|window| *window > 0).map_or_else(
-                        || "Unknown".to_owned(),
-                        |window| format!("{} tokens", count(u64::from(window)))
-                    )
-                ),
                 used: None,
                 remaining: None,
-                window,
+                window: window_label(catalog_window.filter(|window| *window > 0).map(u64::from)),
                 secondary: "Waiting for a reported response".to_owned(),
                 warning: None,
             };
         }
     };
     let tokens = snapshot.tokens;
-    let used = snapshot.tokens.context_total;
+    let used = tokens.context_total;
     let window = snapshot
         .context_window_tokens
         .filter(|window| *window > 0)
@@ -85,79 +96,45 @@ pub(super) fn context_usage_presentation(
     let percent = used
         .zip(window)
         .map(|(used, window)| (u128::from(used) * 100 / u128::from(window)).min(100) as u8);
-    let mut lines = vec![
-        format!(
-            "Used: {}",
-            used.map_or_else(
-                || "Unknown".to_owned(),
-                |used| format!("{} tokens", count(used))
-            )
-        ),
-        format!(
-            "Window: {}",
-            window.map_or_else(
-                || "Unknown".to_owned(),
-                |window| format!("{} tokens", count(window))
-            )
-        ),
+    let mut secondary = vec![
+        if previous {
+            "Previous reading"
+        } else {
+            "Latest response"
+        }
+        .to_owned(),
     ];
-    let mut secondary = Vec::new();
-    let remaining = if let (Some(used), Some(window)) = (used, window) {
-        let remaining = window.saturating_sub(used);
-        lines.push(format!("Remaining: {} tokens", count(remaining)));
-        Some(format!("{} remaining", count(remaining)))
-    } else if used.is_none() {
-        let uncached = format!(
+    if used.is_none() {
+        secondary.push(format!(
             "{} uncached input tokens; cached input unknown",
             count(tokens.input)
-        );
-        lines.push(uncached.clone());
-        secondary.push(uncached);
-        None
-    } else {
-        None
-    };
-    if used.is_some() && (tokens.cache_read.is_none() || tokens.cache_write.is_none()) {
-        lines.push("Cache breakdown: Unknown".to_owned());
+        ));
+    } else if tokens.cache_read.is_none() {
+        // Chat-completions providers never report cache writes, so only reads count here.
         secondary.push("Cache breakdown unknown".to_owned());
     }
     if let (Some(used), Some(read)) = (
         used.filter(|used| *used > 0),
         tokens.cache_read.filter(|read| *read > 0),
     ) {
-        lines.push(format!(
-            "Cache hit rate: {}%",
-            u128::from(read) * 100 / u128::from(used)
-        ));
         secondary.push(format!(
             "{}% cache hit",
             u128::from(read) * 100 / u128::from(used)
         ));
     }
-    let reading = if previous {
-        "Previous reading"
-    } else {
-        "Latest response"
-    };
-    lines.push(reading.to_owned());
-    secondary.insert(0, reading.to_owned());
-    let warning = percent
-        .filter(|percent| *percent >= 80)
-        .map(|_| "Compact soon to keep room for replies".to_owned());
-    lines.extend(warning.iter().cloned());
     ContextUsagePresentation {
         percent,
-        detail: lines.join("\n"),
         used: used
             .map(|used| format!("{} used", count(used)))
             .or_else(|| window.is_some().then(|| "Usage unknown".to_owned())),
-        remaining,
-        window: window.map_or_else(
-            || "Context window unknown".to_owned(),
-            |window| format!("{} token window", count(window)),
-        ),
+        remaining: used
+            .zip(window)
+            .map(|(used, window)| format!("{} remaining", count(window.saturating_sub(used)))),
+        window: window_label(window),
         secondary: secondary.join(" · "),
-        warning,
+        warning: percent
+            .filter(|percent| *percent >= 80)
+            .map(|_| "Compact soon to keep room for replies"),
     }
 }
 

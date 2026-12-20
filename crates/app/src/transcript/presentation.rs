@@ -37,6 +37,7 @@ pub(super) use tool_calls::{
     shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
 };
 
+const COMPACTING_CONTEXT: &str = "Compacting context…";
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
 pub(super) const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
@@ -154,7 +155,7 @@ impl TranscriptView {
             return Self::render_waiting(
                 "transcript-compaction-status",
                 "Compacting context".into(),
-                "Compacting context…".into(),
+                COMPACTING_CONTEXT.into(),
                 cx,
             );
         }
@@ -376,7 +377,7 @@ impl TranscriptView {
             .filter(|activity| self.run == Some(activity.run));
         let compacting = self.data.runtime.compaction(self.target.seat).is_some();
         let activity_description = if compacting {
-            Some("Compacting context…".to_owned())
+            Some(COMPACTING_CONTEXT.to_owned())
         } else {
             activity.and_then(|activity| activity.description.clone())
         };
@@ -457,7 +458,7 @@ impl TranscriptView {
         let growing = live_stretch.filter(|_| provisional_text.is_none());
         let live_step = growing.and_then(|start| {
             if compacting {
-                Some((start, "Compacting context…"))
+                Some((start, COMPACTING_CONTEXT))
             } else if has_reasoning {
                 Some((start, "Thinking"))
             } else {

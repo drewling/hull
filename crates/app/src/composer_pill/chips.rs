@@ -123,7 +123,7 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.detail.replace('\n', " · ");
+        let accessibility_label = presentation.accessibility_label();
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
@@ -202,19 +202,12 @@ impl Composer {
                     .id(format!("{id}.details"))
                     .menu_surface_style(cx)
                     .p(px(spacing::SM))
+                    .w(px(crate::theme::CONTEXT_USAGE_POPUP_WIDTH))
                     .max_w(max_width)
-                    .w(px(248.))
                     .gap(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text)
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .justify_between()
-                            .gap(px(spacing::SM))
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading)),
-                    )
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
                     .when_some(usage_bar, gpui::ParentElement::child)
                     .when_some(used, |this, used| {
                         this.child(

@@ -12,6 +12,28 @@ const NEARBY_ROWS: usize = 50;
 pub(super) const IDLE_RELEASE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 impl TranscriptView {
+    /// Shows the seat's last reading from before a restart without holding up the transcript.
+    fn restore_context_usage(&mut self, cx: &mut Context<Self>) {
+        let (target, data) = (self.target, self.data.clone());
+        cx.spawn(async move |this, cx| {
+            let restored = data
+                .restore_context_usage(target)
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "could not restore context usage"));
+            // The view may already be closed.
+            this.update(cx, |this, cx| {
+                if let Ok(Some((_, ContextUsageState::Reported(snapshot)))) = restored
+                    && this.target == target
+                    && this.context_usage == ContextUsage::Unknown
+                {
+                    this.publish_context_usage(ContextUsage::Previous(snapshot), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
             || self.history_load_state == TranscriptHistoryLoadState::Loading
@@ -19,25 +41,16 @@ impl TranscriptView {
             return;
         }
         let target = self.target;
-        let restore_usage = self.initial_history == InitialHistory::Pending;
         let data = self.data.clone();
+        if self.initial_history == InitialHistory::Pending {
+            self.restore_context_usage(cx);
+        }
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.failed_page = None;
         self.sync_error_toast(cx);
         let task = cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
-            let restored_usage = if restore_usage {
-                match data.restore_context_usage(target).await {
-                    Ok(usage) => usage,
-                    Err(error) => {
-                        tracing::warn!(%error, "could not restore context usage");
-                        None
-                    }
-                }
-            } else {
-                None
-            };
             #[cfg(test)]
             super::tests::wait_descriptor_read((target.project, target.seat)).await;
             // The view or window may already be closed.
@@ -46,11 +59,6 @@ impl TranscriptView {
                     return;
                 }
                 this.load_tasks.remove(&None);
-                if let Some((_, ContextUsageState::Reported(snapshot))) = restored_usage
-                    && this.context_usage == ContextUsage::Unknown
-                {
-                    this.publish_context_usage(ContextUsage::Previous(snapshot), cx);
-                }
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);
