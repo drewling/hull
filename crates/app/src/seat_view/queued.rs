@@ -188,32 +188,45 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (mut draft, _) =
-            super::load_seat_composer_draft(&self.draft_preferences_path, &self.data, target);
         self.data.composer_attachments().add(
             target.project,
             target.seat,
-            taken.attachments,
-            draft.schedule,
+            taken.attachments.clone(),
+            false,
         );
-        let merged = merged_draft(&draft.text, taken.text);
-        let shifted = merged.len() - draft.text.len();
-        draft.token = draft
-            .token
-            .map(|(start, end)| (start + shifted, end + shifted));
-        draft.text = merged;
-        let saved = crate::voice_preferences::save_seat_composer_draft(
-            &self.draft_preferences_path,
-            self.data.data_dir(),
-            target.project,
-            target.seat,
-            &draft,
-        );
+        let data = self.data.clone();
+        let Some(data_dir) = data.data_dir().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let text = taken.text;
+        cx.spawn(async move |this, cx| {
+            let stored = data.composer_draft(target.seat).await;
+            let result = this.update(cx, |view, cx| {
+                let mut draft = super::pending_drafts()
+                    .as_ref()
+                    .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)).cloned())
+                    .or_else(|| {
+                        stored.ok().flatten().map(|draft| crate::voice_preferences::SeatComposerDraft {
+                            text: draft.text,
+                            schedule: draft.schedule,
+                            token: draft.token,
+                        })
+                    })
+                    .unwrap_or_default();
+                let merged = merged_draft(&draft.text, text);
+                let shifted = merged.len() - draft.text.len();
+                draft.token = draft.token.map(|(start, end)| (start + shifted, end + shifted));
+                draft.text = merged;
+                super::pending_drafts()
+                    .get_or_insert_with(std::collections::HashMap::new)
+                    .insert((data_dir, target.seat), draft);
+                view.write_queued_drafts(cx);
+            });
+            if let Err(error) = result {
+                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "could not restore taken-back draft");
+            }
+        }).detach();
         let mut notice = "Your message went back to the draft of the chat it came from.".to_owned();
-        if let Err(error) = saved {
-            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to save restored message to its draft");
-            notice = "Your message could not go back to its chat's draft.".to_owned();
-        }
         if let Some(error) = missing_files_error(&taken.missing_files) {
             notice = format!("{notice} {error}");
         }

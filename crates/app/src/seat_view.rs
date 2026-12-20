@@ -1643,6 +1643,9 @@ impl SeatView {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             loop {
+                // Select after taking the same lock as quit flushing. Otherwise a worker can
+                // snapshot D1, let quit durably flush newer D2, then overwrite D2 with D1.
+                let _write = draft_write_lock().lock().await;
                 let Some(((path, seat), draft)) = pending_drafts().as_ref().and_then(|pending| {
                     pending
                         .iter()
@@ -1657,7 +1660,6 @@ impl SeatView {
                     .ok();
                     return;
                 };
-                let _write = draft_write_lock().lock().await;
                 let result = data
                     .save_composer_draft(
                         seat,
