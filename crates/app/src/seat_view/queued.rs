@@ -121,7 +121,30 @@ impl SeatView {
         let (data, target, window_handle) = (self.data.clone(), self.target, self.window_handle);
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let _write = super::draft_write_lock().lock().await;
             let taken_back = data.take_back_seat_message(run).await;
+            if let Ok(Some(taken)) = &taken_back
+                && let Some(data_dir) = data.data_dir().map(std::path::Path::to_path_buf)
+                && let Some(draft) = super::pending_drafts()
+                    .as_ref()
+                    .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)).cloned())
+            {
+                let merged = merged_draft(&draft.text, taken.text.clone());
+                let shifted = merged.len() - draft.text.len();
+                super::pending_drafts()
+                    .as_mut()
+                    .expect("pending draft was checked above")
+                    .insert(
+                        (data_dir, target.seat),
+                        crate::voice_preferences::SeatComposerDraft {
+                            text: merged,
+                            schedule: draft.schedule,
+                            token: draft
+                                .token
+                                .map(|(start, end)| (start + shifted, end + shifted)),
+                        },
+                    );
+            }
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, window, cx| {
