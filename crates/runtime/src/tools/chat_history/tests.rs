@@ -451,3 +451,20 @@ fn result_redaction_masks_configured_values_and_credential_urls_before_paging() 
     assert!(text.contains("42"));
     assert!(!text.contains("not-for-output"));
 }
+
+#[test]
+fn prefixed_credential_names_are_masked_without_hiding_token_counts() {
+    let mut value = json!({
+        "items": ["OPENAI_API_KEY=alpha-value", "AWS_SECRET_ACCESS_KEY=beta-value", "{\"token_count\":42}"],
+        "OPENAI_API_KEY": "gamma-value",
+        "AWS_SECRET_ACCESS_KEY": "delta-value",
+        "token_count": "42"
+    });
+    redact_result(&mut value, &[]);
+    let text = value.to_string();
+    for secret in ["alpha-value", "beta-value", "gamma-value", "delta-value"] {
+        assert!(!text.contains(secret));
+    }
+    assert_eq!(value["token_count"], "42");
+    assert_eq!(value["items"][2], "{\"token_count\":42}");
+}

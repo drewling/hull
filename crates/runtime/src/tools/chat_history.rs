@@ -490,7 +490,7 @@ pub(super) async fn read_result(
 
 fn redact_result(value: &mut serde_json::Value, secrets: &[String]) {
     let pattern = Regex::new(
-        r#"(?i)\b(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|password|passwd|secret|authorization|cookie|credential)["']?\s*[:=]\s*["']?[^,\s}"']+"#,
+        r#"(?i)\b[a-z0-9_-]*(?:api[_-]?key|secret[_-]?access[_-]?key|(?:access[_-]?|refresh[_-]?)?token|password|passwd|secret|authorization|cookie|credential)["']?\s*[:=]\s*["']?[^,\s}"']+"#,
     );
     fn redact(
         value: &mut serde_json::Value,
@@ -520,20 +520,9 @@ fn redact_result(value: &mut serde_json::Value, secrets: &[String]) {
                 .iter_mut()
                 .for_each(|item| redact(item, secrets, pattern)),
             serde_json::Value::Object(fields) => fields.iter_mut().for_each(|(key, item)| {
-                let sensitive = matches!(
-                    key.to_ascii_lowercase().as_str(),
-                    "api_key"
-                        | "api-key"
-                        | "token"
-                        | "access_token"
-                        | "refresh_token"
-                        | "password"
-                        | "passwd"
-                        | "secret"
-                        | "authorization"
-                        | "cookie"
-                        | "credential"
-                );
+                let sensitive = pattern
+                    .as_ref()
+                    .map_or(true, |pattern| pattern.is_match(&format!("{key}=value")));
                 if sensitive && item.is_string() {
                     *item = serde_json::Value::String("[redacted sensitive result]".into());
                 } else {
