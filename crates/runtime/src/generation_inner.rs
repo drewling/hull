@@ -506,6 +506,7 @@ impl Runtime {
                                 return Err(error);
                             }
                             self.invalidate_context_usage(owner);
+                            self.publish_context_cleared(run, attempt, &cancellation).await;
                             compaction_history.push(summary_message.clone());
                             last_anchor = compacted_anchor;
                             outbound_request = request;

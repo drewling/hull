@@ -204,7 +204,9 @@ impl ContextUsage {
                 Self::Latest(snapshot)
             }
             Some((_, ContextUsageState::Reported(snapshot))) => Self::Previous(snapshot),
-            Some((_, ContextUsageState::Unknown)) | None => Self::Unknown,
+            Some((_, ContextUsageState::Unknown | ContextUsageState::Cleared)) | None => {
+                Self::Unknown
+            }
         }
     }
 }
@@ -1378,6 +1380,7 @@ impl TranscriptView {
     /// incomplete.
     fn update_context_usage(&mut self, usage: ContextUsageState, cx: &mut Context<Self>) {
         let usage = match usage {
+            ContextUsageState::Cleared => ContextUsage::Unknown,
             ContextUsageState::Reported(snapshot)
                 if complete_context_usage(snapshot)
                     || !self

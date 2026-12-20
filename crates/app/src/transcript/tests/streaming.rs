@@ -143,6 +143,16 @@ async fn streamed_response_stays_visible_until_durable_completion(
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &queued, cx);
             assert_eq!(view.provisional_text, "streamed answer");
+            view.update_context_usage(reading, cx);
+            let cleared = ProvisionalOutput {
+                sequence: sequence + 1,
+                text: String::new(),
+                context_usage: Some(hull_runtime::ContextUsageState::Cleared),
+                ..queued.clone()
+            };
+            view.apply_provisional_event(target, run, true, Some(attempt), &cleared, cx);
+            assert_eq!(view.context_usage(), ContextUsage::Unknown);
+            assert_eq!(view.provisional_text, "streamed answer");
             let newer_attempt = attempt.next().unwrap();
             view.provisional_attempt = Some(newer_attempt);
             view.apply_provisional_event(target, run, true, None, &queued, cx);
@@ -151,7 +161,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
             view.provisional_attempt = Some(attempt);
             let next = ProvisionalOutput {
                 starts_response: true,
-                sequence: sequence + 1,
+                sequence: sequence + 2,
                 text: "next response".into(),
                 reasoning: "check\u{202e} one\nnext".into(),
                 ..queued

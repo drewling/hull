@@ -89,11 +89,53 @@ impl Runtime {
             .await
     }
 
+    /// Publish the context replacement before starting the next provider request.
+    pub(super) async fn publish_context_cleared(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+        cancellation: &CancellationToken,
+    ) {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|runs| runs.get(&run).cloned());
+        let Some(active) = active else { return };
+        let publication = StreamPublication {
+            run,
+            attempt,
+            provisional_events: active.provisional_events.clone(),
+            snapshot: active.live_response.clone(),
+            sequence: active.output_sequence.clone(),
+            active: Some(active),
+        };
+        let sequence = publication
+            .sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        self.publish_provisional(
+            &publication,
+            cancellation,
+            ProvisionalOutput {
+                starts_response: false,
+                run,
+                attempt,
+                sequence,
+                text: String::new(),
+                reasoning: String::new(),
+                context_usage: Some(ContextUsageState::Cleared),
+            },
+        )
+        .await;
+    }
+
     async fn publish_provisional(
         &self,
         publication: &StreamPublication,
         cancellation: &CancellationToken,
-        output: ProvisionalOutput,
+        mut output: ProvisionalOutput,
     ) {
         {
             let mut snapshot = publication
@@ -101,10 +143,17 @@ impl Runtime {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(snapshot) = snapshot.as_mut() {
+                if snapshot.context_usage == Some(ContextUsageState::Cleared)
+                    && output.context_usage == Some(ContextUsageState::Unknown)
+                {
+                    output.context_usage = Some(ContextUsageState::Cleared);
+                }
                 snapshot.sequence = output.sequence;
                 if output.context_usage.is_some() {
                     snapshot.context_usage = output.context_usage;
                 }
+            } else {
+                *snapshot = Some(output.clone());
             }
         }
         if let Some(active) = &publication.active {
@@ -142,19 +191,25 @@ impl Runtime {
             .map_or((RunId::new(), AttemptId::FIRST), |value| {
                 (value.run, value.attempt)
             });
-        *snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProvisionalOutput {
-            starts_response: true,
-            run,
-            attempt,
-            sequence: publication.as_ref().map_or(0, |value| {
-                value.sequence.load(std::sync::atomic::Ordering::Relaxed)
-            }),
-            text: String::new(),
-            reasoning: String::new(),
-            context_usage: None,
-        });
+        {
+            let mut current_snapshot = snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let cleared = current_snapshot
+                .as_ref()
+                .is_some_and(|value| value.context_usage == Some(ContextUsageState::Cleared));
+            *current_snapshot = Some(ProvisionalOutput {
+                starts_response: true,
+                run,
+                attempt,
+                sequence: publication.as_ref().map_or(0, |value| {
+                    value.sequence.load(std::sync::atomic::Ordering::Relaxed)
+                }),
+                text: String::new(),
+                reasoning: String::new(),
+                context_usage: cleared.then_some(ContextUsageState::Cleared),
+            });
+        }
         let mut result = self
             .collect_provider_stream_inner(
                 adapter,
