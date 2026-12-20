@@ -220,10 +220,13 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     });
     first_window.simulate_input(draft_text);
     first_window
-        .condition(&first_view, |view, _| view.draft_write_running)
-        .await;
-    first_window
-        .condition(&first_view, |view, _| !view.draft_write_running)
+        .condition(&first_view, |_, _| {
+            tokio_runtime
+                .block_on(runtime.composer_draft(seat_id))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == draft_text)
+        })
         .await;
     assert!(
         !preferences_path.exists(),
@@ -333,10 +336,13 @@ async fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::
     });
     first_window.simulate_input(draft_text);
     first_window
-        .condition(&first_view, |view, _| view.draft_write_running)
-        .await;
-    first_window
-        .condition(&first_view, |view, _| !view.draft_write_running)
+        .condition(&first_view, |_, _| {
+            tokio_runtime
+                .block_on(first_runtime.composer_draft(seat_id))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == draft_text)
+        })
         .await;
     assert_eq!(
         tokio_runtime

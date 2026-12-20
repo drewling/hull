@@ -1381,6 +1381,35 @@ impl SeatView {
                 Ok(None) => crate::voice_preferences::SeatComposerDraft::default(),
                 Err(error) => {
                     tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to read legacy seat composer draft");
+                    // A user save can complete while the legacy read is in flight. The Store is
+                    // authoritative, so give that concurrent write one last chance to restore
+                    // rather than reporting a broken obsolete file over a valid draft.
+                    if let Ok(Some(draft)) = data.composer_draft(target.seat).await {
+                        let draft = crate::voice_preferences::SeatComposerDraft {
+                            text: draft.text,
+                            schedule: draft.schedule,
+                            token: draft.token,
+                        };
+                        let restore = this.clone();
+                        window_handle.update(cx, move |_, window, cx| {
+                            restore.update(cx, |view, cx| {
+                                if view.target == target && view.draft_edit_generation == edit_generation {
+                                    view.schedule_selected = draft.schedule;
+                                    view.restoring_draft = Some(draft.text.clone());
+                                    view.editor.update(cx, |editor, cx| editor.set_value(draft.content(), window, cx));
+                                    cx.notify();
+                                }
+                            }).ok();
+                        }).ok();
+                        return;
+                    }
+                    if matches!(data.composer_draft(target.seat).await, Ok(None))
+                        && matches!(data.composer_draft_legacy_imported(target.seat).await, Ok(true))
+                    {
+                        // A concurrent clear marks the legacy source superseded without leaving
+                        // a row to restore.
+                        return;
+                    }
                     this.update(cx, |view, cx| {
                         if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
                     }).ok();
