@@ -43,16 +43,16 @@ pub(super) enum Thumbnail {
 #[derive(Clone)]
 enum ImageOrigin {
     Sent(MessageId, ArtifactRef),
-    /// A local image file a Markdown image names, under its cache key, with the live reply that
-    /// shows it when there is no message yet.
-    Shown(SharedString, PathBuf, Option<Arc<()>>),
+    /// A local image file a Markdown image names, under its cache key. The key includes the
+    /// resolved path, so a load for an earlier reply still matches the file it names.
+    Shown(SharedString, PathBuf),
 }
 
 impl ImageOrigin {
     fn key(&self) -> SharedString {
         match self {
             Self::Sent(_, artifact) => artifact.content_hash.to_string().into(),
-            Self::Shown(key, _, _) => key.clone(),
+            Self::Shown(key, _) => key.clone(),
         }
     }
 }
@@ -131,8 +131,8 @@ impl TranscriptView {
         }
     }
 
-    /// A new reply or working directory: earlier live thumbnails and in-flight reads no longer
-    /// apply, and the next sync drops them.
+    /// A new reply or working directory: the next sync drops thumbnails only the earlier reply
+    /// showed.
     pub(super) fn reset_live_image_tracking(&mut self) {
         self.live_image_keys.clear();
         self.live_image_owner = Arc::new(());
@@ -160,10 +160,6 @@ impl TranscriptView {
             return;
         }
         Rc::make_mut(&mut self.message_images).insert(key.clone(), Thumbnail::Loading);
-        let live_owner = match &origin {
-            ImageOrigin::Shown(_, _, owner) => owner.clone(),
-            ImageOrigin::Sent(..) => None,
-        };
         let load = self.image_bytes(origin);
         cx.spawn(async move |this, cx| {
             let bytes = load.await;
@@ -174,15 +170,6 @@ impl TranscriptView {
             // The transcript may close, or drop the row, while the image loads.
             this.update(cx, |this, cx| {
                 if !this.message_images.contains_key(&key) {
-                    return;
-                }
-                // A read for an earlier reply or folder frees its key for the current one.
-                if live_owner
-                    .as_ref()
-                    .is_some_and(|owner| !Arc::ptr_eq(owner, &this.live_image_owner))
-                {
-                    Rc::make_mut(&mut this.message_images).remove(&key);
-                    cx.notify();
                     return;
                 }
                 let thumbnail = small.map_or(Thumbnail::Failed, |(image, size)| {
@@ -210,7 +197,7 @@ impl TranscriptView {
         async move {
             match origin {
                 ImageOrigin::Sent(message, artifact) => data.message_image(message, artifact).await,
-                ImageOrigin::Shown(_, path, _) => {
+                ImageOrigin::Shown(_, path) => {
                     // Larger local files show their alt text and are not read.
                     data.seat_image_file(seat, path, hull_runtime::MAX_IMAGE_BYTES as u64)
                         .await
@@ -527,8 +514,7 @@ pub(super) fn markdown_image(
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
                 None => {
-                    let owner = live.then(|| live_context.1.clone());
-                    let origin = ImageOrigin::Shown(key.clone(), path, owner);
+                    let origin = ImageOrigin::Shown(key.clone(), path);
                     // Drawing cannot update the view, so the load starts after this frame.
                     cx.defer(move |cx| {
                         view.update(cx, |this, cx| {
@@ -553,11 +539,8 @@ pub(super) fn markdown_thumbnail(
 ) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
     move |url, alt, cx| {
         let view = weak.upgrade()?;
-        let live_context = {
-            let transcript = view.read(cx);
-            (transcript.target, transcript.live_image_owner.clone())
-        };
-        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(live_context.0));
+        let target = view.read(cx).target;
+        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(target));
         let path = path?;
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
@@ -568,7 +551,7 @@ pub(super) fn markdown_thumbnail(
         } else {
             format!("Open image: {}", alt.trim()).into()
         };
-        let origin = ImageOrigin::Shown(key, path, message.is_none().then_some(live_context.1));
+        let origin = ImageOrigin::Shown(key, path);
         Some(
             thumbnail_button(id, origin, (image, *size), &weak, cx)
                 .accessibility_label(label)
