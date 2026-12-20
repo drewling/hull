@@ -834,7 +834,7 @@ impl DecisionsView {
                     let window_handle = window.window_handle();
                     cx.spawn(async move |this, cx| {
                         let result = data.set_inbox_dismissal(request, !aside).await;
-                        let _ = cx.update_window(window_handle, |_, window, cx| {
+                        let _ = cx.update_window(window_handle, |_, _, cx| {
                             this.update(cx, |view, cx| match result {
                                 Ok(()) => view.reload(false, cx),
                                 Err(error) => {

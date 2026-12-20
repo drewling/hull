@@ -202,40 +202,6 @@ impl VoicePreferences {
         })
     }
 
-    pub(crate) fn save_set_aside(
-        &mut self,
-        ids: std::collections::HashSet<hull_core::DecisionId>,
-    ) -> Result<(), String> {
-        update_preferences(&self.path, |prefs| {
-            prefs.insert("set_aside".into(), serde_json::json!(&ids));
-            Ok(())
-        })?;
-        self.set_aside = ids;
-        Ok(())
-    }
-
-    pub(crate) fn save_cleared_results(
-        &mut self,
-        project: hull_core::ProjectId,
-        filter: hull_core::ClearedResults,
-    ) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            let map = preferences
-                .entry("cleared_results")
-                .or_insert_with(|| serde_json::json!({}))
-                .as_object_mut()
-                .ok_or("Couldn’t read cleared results.")?;
-            if filter == Default::default() {
-                map.remove(&project.to_string());
-            } else {
-                map.insert(project.to_string(), serde_json::json!(&filter));
-            }
-            Ok(())
-        })?;
-        self.cleared_results.insert(project, filter);
-        Ok(())
-    }
-
     pub(crate) fn set_ui_zoom(&mut self, zoom: f32) -> Result<(), String> {
         update_preferences(&self.path, |preferences| {
             preferences.insert("ui_zoom".to_owned(), zoom.into());

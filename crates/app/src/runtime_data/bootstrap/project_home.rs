@@ -118,31 +118,6 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    pub async fn set_delivered_dismissal(
-        &self,
-        task: hull_core::TaskId,
-        revision: u64,
-        dismissed: bool,
-    ) -> Result<(), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.tracker
-            .drain_operation(&self.executor, async move {
-                runtime
-                    .set_work_dismissal(
-                        Some(project),
-                        task.to_string(),
-                        revision,
-                        hull_core::WorkDismissalKind::Delivered,
-                        dismissed,
-                    )
-                    .await
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)
-    }
-
     /// Reads one authorized task's complete title for explicit Project Home detail requests.
     pub async fn project_task_title(
         &self,
