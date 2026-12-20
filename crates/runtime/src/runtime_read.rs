@@ -5,7 +5,7 @@ use super::{
     ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime,
     RuntimeError, SeatId, StoreError, TaskId,
 };
-use hull_store::WorkDismissalKind;
+use hull_core::WorkDismissalKind;
 /// Files found in a bounded project scan for the composer.
 #[derive(Default)]
 pub struct ProjectFileSuggestions {
@@ -211,18 +211,21 @@ impl Runtime {
     }
     pub async fn set_work_dismissal(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         work_id: String,
+        revision: u64,
         kind: WorkDismissalKind,
         dismissed: bool,
     ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.set_work_dismissal(project, &work_id, kind, dismissed))
-            .await
+        self.store_call(move |store| {
+            store.set_work_dismissal(project, &work_id, revision, kind, dismissed)
+        })
+        .await
     }
 
     pub async fn work_dismissal_ids(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         kind: WorkDismissalKind,
     ) -> Result<std::collections::HashSet<String>, RuntimeError> {
         self.store_call(move |store| store.work_dismissal_ids(project, kind))

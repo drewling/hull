@@ -362,8 +362,11 @@ CREATE INDEX transcripts_by_message_id ON transcripts(message_id);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
 CREATE TABLE work_dismissals(
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    scope_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
     work_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision > 0),
     kind TEXT NOT NULL CHECK(kind IN ('inbox','delivered')),
-    PRIMARY KEY(project_id,work_id,kind)
+    CHECK((scope_id = 'host' AND project_id IS NULL) OR (scope_id <> 'host' AND project_id IS NOT NULL)),
+    PRIMARY KEY(scope_id,work_id,revision,kind)
 );

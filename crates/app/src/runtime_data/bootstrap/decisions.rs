@@ -42,8 +42,7 @@ pub struct InboxLoadOutcome {
 impl RuntimeHostData {
     pub(crate) async fn set_inbox_dismissal(
         &self,
-        project: hull_core::ProjectId,
-        decision: hull_core::DecisionId,
+        request: hull_core::DecisionRequest,
         dismissed: bool,
     ) -> Result<(), ProjectLoadError> {
         let runtime = self.runtime.clone();
@@ -51,9 +50,10 @@ impl RuntimeHostData {
             .drain_operation(&self.executor, async move {
                 runtime
                     .set_work_dismissal(
-                        project,
-                        decision.to_string(),
-                        hull_store::WorkDismissalKind::Inbox,
+                        request.scope.project(),
+                        request.id.to_string(),
+                        request.revision.get(),
+                        hull_core::WorkDismissalKind::Inbox,
                         dismissed,
                     )
                     .await

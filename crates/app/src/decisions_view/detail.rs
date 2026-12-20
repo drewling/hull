@@ -822,13 +822,18 @@ impl DecisionsView {
                     }) {
                         return;
                     }
-                    let Some(project) = view.project_scope else {
+                    let Some(request) = view
+                        .state
+                        .selected()
+                        .filter(|row| row.request.id == id)
+                        .map(|row| row.request.clone())
+                    else {
                         return;
                     };
                     let data = view.data.clone();
                     let window_handle = window.window_handle();
                     cx.spawn(async move |this, cx| {
-                        let result = data.set_inbox_dismissal(project, id, !aside).await;
+                        let result = data.set_inbox_dismissal(request, !aside).await;
                         let _ = cx.update_window(window_handle, |_, window, cx| {
                             this.update(cx, |view, cx| match result {
                                 Ok(()) => view.reload(false, cx),

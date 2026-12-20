@@ -71,6 +71,7 @@ pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
 pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use hull_core::ProjectLeadProvision;
+pub use hull_core::WorkDismissalKind;
 pub use hull_core::{AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPlanInput};
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
@@ -104,7 +105,6 @@ pub use team_definition::{
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use work_creation::CreateTaskWithInput;
-pub use work_dismissals::WorkDismissalKind;
 pub use work_snapshot::MAX_WORK_EVIDENCE_BYTES;
 pub(crate) use work_validation::{
     increment_work_revision, parse_task_state, validate_evidence_obligation,

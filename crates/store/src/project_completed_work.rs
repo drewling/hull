@@ -58,7 +58,7 @@ fn load_completed_work_page(
             "WITH deliveries AS (
              -- Accepted results show, as do results of work the user requested and work that
              -- continues it. A reply goes back to its requester, so it shows once accepted.
-             SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
+             SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at, t.outcome_declared_at,
                     t.rowid AS title_row, t.mission_id AS mission, t.slice_id AS slice,
                     -- Rank public results before dismissal so clearing a revision never
                     -- revives its predecessor.
@@ -80,7 +80,8 @@ fn load_completed_work_page(
                AND (?4 IS NULL OR outcome_declared_at > ?4)
                AND id NOT IN (SELECT value FROM json_each(?5))
                AND NOT EXISTS (SELECT 1 FROM work_dismissals
-                               WHERE project_id=?1 AND work_id=id AND kind='delivered')
+                               WHERE scope_id=?1 AND work_id=id AND revision=task_revision
+                                 AND kind='delivered')
              )
              SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,

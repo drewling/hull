@@ -157,6 +157,13 @@ pub struct ClearedResults {
     pub tasks: Vec<TaskId>,
 }
 
+/// The independently dismissible Project Home work surfaces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkDismissalKind {
+    Inbox,
+    Delivered,
+}
+
 /// The current Delivered page and the first visible result for each child scope.
 #[derive(Clone, Debug)]
 pub struct ProjectCompletedWorkPage {

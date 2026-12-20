@@ -119,9 +119,9 @@ pub use work::{
     ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
     ProjectCompletedWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
     WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeIntent,
-    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkEvidenceArtifactSelection,
-    WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord,
-    WorkSnapshot,
+    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkDismissalKind,
+    WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
+    WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerDecisionInput, AnswerOrigin, BlockedWorkContext, BlockedWorkItem, CreateDecisionInput,
