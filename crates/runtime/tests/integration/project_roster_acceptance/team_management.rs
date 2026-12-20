@@ -186,8 +186,8 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-/// Staffing names every seat, the lead included, that has no standing instructions, and never one
-/// that has its own.
+/// Staffing names every seat, the lead included, that has no standing instructions (including a
+/// legacy whitespace-only prompt), and never one that has its own.
 #[tokio::test]
 async fn staffing_flags_existing_seats_without_standing_instructions() {
     let root = TempDir::new().unwrap();
@@ -222,17 +222,26 @@ async fn staffing_flags_existing_seats_without_standing_instructions() {
     save(scout, "Keep this").await;
     run_team_request(&runtime, project, lead, &RouteId::from("cheap")).await;
     save(lead, "Lead well").await;
+    // The current write path rejects blank prompts, but existing databases can contain values
+    // written before that validation. Treat all Rust whitespace as absent standing instructions.
+    rusqlite::Connection::open(root.path().join("hull.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE seats SET role_prompt=?1 WHERE project_id=?2 AND id=?3",
+            rusqlite::params!["\t\n\u{2003}", project.to_string(), scout.to_string()],
+        )
+        .unwrap();
     run_team_request(&runtime, project, lead, &RouteId::from("cheap")).await;
     provider.requests(|requests| {
-        for (request, first, lead_has_one) in [(1, "Lead", false), (3, "Offline", true)] {
+        for (request, first, lead_has_one, scout_is_listed) in
+            [(1, "Lead", false, false), (3, "Scout", true, true)]
+        {
             let results = format!("{:?}", requests[request].messages).replace('\\', "");
             let (_, notice) = results.rsplit_once("no role_prompt: ").unwrap();
             let (seats, _) = notice.split_once(". Give").unwrap();
             assert!(seats.starts_with(first), "{seats}");
-            assert!(
-                !seats.contains("Scout") && !seats.contains("Reviewer"),
-                "{seats}"
-            );
+            assert_eq!(seats.contains("Scout"), scout_is_listed, "{seats}");
+            assert!(!seats.contains("Reviewer"), "{seats}");
             let (_, row) = results.rsplit_once(&format!(r#"{{"id":"{lead}""#)).unwrap();
             let (row, _) = row.split_once('}').unwrap();
             let flag = format!(r#""has_role_prompt":{lead_has_one}"#);

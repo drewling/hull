@@ -152,17 +152,28 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
             let mut statement = transaction.prepare(
-                "SELECT id,name FROM seats
-                 WHERE project_id=?1 AND (role_prompt IS NULL OR TRIM(role_prompt)='')
-                 ORDER BY created_at,id",
+                "SELECT id,name,role_prompt FROM seats WHERE project_id=?1 ORDER BY created_at,id",
             )?;
             let seats = statement
                 .query_map([project.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
                 })?
                 .map(|seat| {
-                    let (id, name) = seat?;
-                    Ok((parse_id(&id)?, name))
+                    let (id, name, role_prompt) = seat?;
+                    Ok((parse_id(&id)?, name, role_prompt))
+                })
+                .filter_map(|seat| match seat {
+                    Ok((id, name, role_prompt))
+                        if role_prompt.is_none_or(|prompt| prompt.trim().is_empty()) =>
+                    {
+                        Some(Ok((id, name)))
+                    }
+                    Ok(_) => None,
+                    Err(error) => Some(Err(error)),
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;
             drop(statement);
