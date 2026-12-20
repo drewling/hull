@@ -118,7 +118,7 @@ pub(super) enum PendingAction {
 }
 
 impl McpSettingsView {
-    pub(super) fn edit_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_json(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self
             .data
             .as_ref()
@@ -133,21 +133,8 @@ impl McpSettingsView {
         if !path.is_absolute() || crate::format::without_control_and_bidi(label) != label {
             return;
         }
-        let response = window.prompt(
-            gpui::PromptLevel::Info,
-            "Open MCP configuration in its default app?",
-            Some(label),
-            &[
-                gpui::PromptButton::cancel("Cancel"),
-                gpui::PromptButton::new("Open"),
-            ],
-            cx,
-        );
         let context = self.context.clone();
         cx.spawn(async move |this, cx| {
-            if response.await != Ok(1) || context.is_cancelled() {
-                return;
-            }
             let file_path = path.clone();
             let result = cx
                 .background_spawn(async move { prepare_mcp_json(&file_path) })

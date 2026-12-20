@@ -160,6 +160,16 @@ async fn settings_returns_to_the_same_seat_after_roster_changes(
             shell.set_destination(AppDestination::Seats, cx);
             let selected = shell.snapshot.seats[1].seat;
             shell.open_settings(window, cx);
+            shell.open_away_briefing(window, cx);
+            shell.dismiss_away_briefing(window, cx);
+            assert_eq!(shell.destination, AppDestination::Settings);
+            assert_eq!(
+                shell
+                    .settings_return
+                    .as_ref()
+                    .and_then(|state| state.selected_seat),
+                Some((shell.snapshot.seats[1].project, selected))
+            );
             shell.snapshot.seats.remove(0);
             assert!(shell.return_from_settings(window, cx));
             assert_eq!(
