@@ -164,14 +164,6 @@ impl TranscriptView {
     }
 }
 
-pub(crate) fn context_used_tokens(snapshot: hull_runtime::ContextUsageSnapshot) -> Option<u64> {
-    snapshot.tokens.context_total
-}
-
-fn complete_context_usage(snapshot: ContextUsageSnapshot) -> bool {
-    context_used_tokens(snapshot).is_some()
-}
-
 /// What the context meter shows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ContextUsage {
@@ -204,9 +196,7 @@ impl ContextUsage {
                 Self::Latest(snapshot)
             }
             Some((_, ContextUsageState::Reported(snapshot))) => Self::Previous(snapshot),
-            Some((_, ContextUsageState::Unknown | ContextUsageState::Cleared)) | None => {
-                Self::Unknown
-            }
+            Some((_, ContextUsageState::Unknown)) | None => Self::Unknown,
         }
     }
 }
@@ -1369,24 +1359,31 @@ impl TranscriptView {
 
     /// Shows a finished run's last reading, including when the stream ended early.
     pub(crate) fn settle_context_usage(&mut self, run: RunId, cx: &mut Context<Self>) {
-        match self.data.runtime.context_usage(self.target.seat) {
-            None => self.clear_context_usage(cx),
-            Some((reported, usage)) if reported == run => self.update_context_usage(usage, cx),
-            Some(_) => self.update_context_usage(ContextUsageState::Unknown, cx),
-        }
+        let usage = self
+            .data
+            .runtime
+            .context_usage(self.target.seat)
+            .filter(|(reported, _)| *reported == run)
+            .map_or(ContextUsageState::Unknown, |(_, usage)| usage);
+        self.update_context_usage(usage, cx);
     }
 
     /// Shows a new reading, keeping a complete one as previous while the new one is unknown or
-    /// incomplete.
+    /// incomplete. Once Runtime holds no reading for the seat, as after a compaction, an unknown
+    /// reading clears the meter.
     fn update_context_usage(&mut self, usage: ContextUsageState, cx: &mut Context<Self>) {
         let usage = match usage {
-            ContextUsageState::Cleared => ContextUsage::Unknown,
+            ContextUsageState::Unknown
+                if self.data.runtime.context_usage(self.target.seat).is_none() =>
+            {
+                ContextUsage::Unknown
+            }
             ContextUsageState::Reported(snapshot)
-                if complete_context_usage(snapshot)
+                if snapshot.tokens.context_total.is_some()
                     || !self
                         .context_usage
                         .snapshot()
-                        .is_some_and(complete_context_usage) =>
+                        .is_some_and(|previous| previous.tokens.context_total.is_some()) =>
             {
                 ContextUsage::Latest(snapshot)
             }

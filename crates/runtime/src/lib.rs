@@ -346,8 +346,6 @@ pub enum ContextUsageState {
     #[default]
     Unknown,
     Reported(ContextUsageSnapshot),
-    /// The context was replaced, so earlier readings no longer apply.
-    Cleared,
 }
 
 /// Replaceable, non-durable stream data;

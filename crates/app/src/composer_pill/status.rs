@@ -77,7 +77,7 @@ pub(super) fn context_usage_presentation(
         }
     };
     let tokens = snapshot.tokens;
-    let used = crate::transcript::context_used_tokens(snapshot);
+    let used = snapshot.tokens.context_total;
     let window = snapshot
         .context_window_tokens
         .filter(|window| *window > 0)
