@@ -3,7 +3,7 @@ use hull_core::ContentHash;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
 };
@@ -141,40 +141,25 @@ pub(super) fn write_configuration<T: Serialize>(
     path: &Path,
     configuration: &T,
 ) -> Result<(), RuntimeError> {
-    let parent = path
-        .parent()
+    path.parent()
         .ok_or(RuntimeError::SkillConfigurationInvalid)?;
-    fs::create_dir_all(parent).map_err(RuntimeError::SkillConfigurationIo)?;
     let bytes = serde_json::to_vec_pretty(configuration)
         .map_err(|_| RuntimeError::SkillConfigurationInvalid)?;
     if bytes.len() as u64 > CONFIGURATION_BYTE_LIMIT {
         return Err(RuntimeError::SkillConfigurationTooLarge);
     }
-    let temporary = parent.join(format!(".skills-{}.tmp", uuid::Uuid::now_v7()));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(RuntimeError::SkillConfigurationIo)?;
-        file.write_all(&bytes)
-            .map_err(RuntimeError::SkillConfigurationIo)?;
-        file.sync_all()
-            .map_err(RuntimeError::SkillConfigurationIo)?;
+    if fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
+    {
+        return Err(RuntimeError::SkillConfigurationInvalid);
+    }
+    crate::host_config::write_atomically_checked(path, &bytes, || {
         if fs::symlink_metadata(path)
             .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
         {
-            return Err(RuntimeError::SkillConfigurationInvalid);
+            return Err(std::io::Error::other("unsafe skill configuration"));
         }
-        fs::rename(&temporary, path).map_err(RuntimeError::SkillConfigurationIo)?;
         Ok(())
-    })();
-    if result.is_err()
-        && let Err(error) = fs::remove_file(&temporary)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(%error, "could not remove temporary skill configuration file");
-    }
-    result
+    })
+    .map_err(RuntimeError::SkillConfigurationIo)
 }

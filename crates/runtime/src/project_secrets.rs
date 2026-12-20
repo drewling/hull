@@ -76,18 +76,13 @@ impl Runtime {
         Ok(())
     }
 
-    /// Returns only the variable names and whether a beta.8 search credential remains.
+    /// Returns only the current variable names.
     pub async fn project_secret_names(
         &self,
         project: ProjectId,
-    ) -> Result<(Vec<String>, bool), RuntimeError> {
-        self.blocking_call(move || {
-            let legacy = hull_keychain::read_credentials(&legacy_service(project))
-                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?
-                .is_some();
-            Ok((load(project)?.into_keys().collect(), legacy))
-        })
-        .await
+    ) -> Result<Vec<String>, RuntimeError> {
+        self.blocking_call(move || Ok(load(project)?.into_keys().collect()))
+            .await
     }
 
     /// Set one variable for future project commands, or remove it with None.

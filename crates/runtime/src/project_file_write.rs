@@ -22,6 +22,26 @@ pub(crate) struct ProjectMutationEntryIdentity {
     pub(crate) leaf_name_hex: String,
 }
 
+impl ProjectMutationEntryIdentity {
+    pub(crate) fn new(parent_device: u64, parent_inode: u64, leaf: &[u8]) -> Self {
+        Self {
+            parent_device,
+            parent_inode,
+            leaf_name_hex: leaf.iter().map(|byte| format!("{byte:02x}")).collect(),
+        }
+    }
+
+    pub(crate) fn matches(&self, parent_device: u64, parent_inode: u64, leaf: &[u8]) -> bool {
+        self.parent_device == parent_device
+            && self.parent_inode == parent_inode
+            && self.leaf_name_hex
+                == leaf
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProjectMutationTarget {
     pub(crate) absolute_path: PathBuf,
@@ -63,11 +83,8 @@ pub(crate) fn resolve_project_mutation_target(
     if !metadata.is_dir() {
         return Err(ProjectFileWriteError::InvalidPath);
     }
-    let identity = ProjectMutationEntryIdentity {
-        parent_device: metadata.dev(),
-        parent_inode: metadata.ino(),
-        leaf_name_hex: hex(leaf.as_bytes()),
-    };
+    let identity =
+        ProjectMutationEntryIdentity::new(metadata.dev(), metadata.ino(), leaf.as_bytes());
     Ok(ProjectMutationTarget {
         absolute_path,
         display_path: raw_path.to_owned(),
@@ -138,7 +155,11 @@ fn open_target_parent(
     let path = &target.absolute_path;
     let parent = path.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
     let leaf = path.file_name().ok_or(ProjectFileWriteError::InvalidPath)?;
-    if hex(leaf.as_bytes()) != target.identity.leaf_name_hex {
+    if !target.identity.matches(
+        target.identity.parent_device,
+        target.identity.parent_inode,
+        leaf.as_bytes(),
+    ) {
         return Err(ProjectFileWriteError::Conflict);
     }
     let mut options = OpenOptions::new();
@@ -151,8 +172,9 @@ fn open_target_parent(
     let metadata = directory
         .metadata()
         .map_err(|_| ProjectFileWriteError::Io)?;
-    if metadata.dev() != target.identity.parent_device
-        || metadata.ino() != target.identity.parent_inode
+    if !target
+        .identity
+        .matches(metadata.dev(), metadata.ino(), leaf.as_bytes())
     {
         return Err(ProjectFileWriteError::Conflict);
     }
@@ -172,17 +194,13 @@ pub(crate) fn verify_target_identity(
         .file_name()
         .ok_or(ProjectFileWriteError::InvalidPath)?;
     let metadata = fs::metadata(parent).map_err(|_| ProjectFileWriteError::Conflict)?;
-    if metadata.dev() != target.identity.parent_device
-        || metadata.ino() != target.identity.parent_inode
-        || hex(leaf.as_bytes()) != target.identity.leaf_name_hex
+    if !target
+        .identity
+        .matches(metadata.dev(), metadata.ino(), leaf.as_bytes())
     {
         return Err(ProjectFileWriteError::Conflict);
     }
     Ok(())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Runtime {
