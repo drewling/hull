@@ -397,6 +397,26 @@ impl Message {
         self.notes.as_ref()?.covered_up_to
     }
 
+    /// Replace tool outcomes in a prompt copy without changing the saved message or its notes.
+    pub fn project_tool_results(
+        &mut self,
+        mut replacement: impl FnMut(&ToolResult) -> Option<ToolOutcome>,
+    ) {
+        if self
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+        {
+            for block in Arc::make_mut(&mut self.content) {
+                if let ContentBlock::ToolResult(result) = block
+                    && let Some(outcome) = replacement(result)
+                {
+                    result.outcome = outcome;
+                }
+            }
+        }
+    }
+
     /// Replace attachments in a prompt copy, preserving the saved message and its notes.
     pub fn project_attachments(
         &mut self,

@@ -177,7 +177,8 @@ pub(super) async fn count_request_input(
 
 impl CountRequest {
     /// The provider request these parts make, as it is counted and sent.
-    pub(super) fn into_request(self, cache_key: Option<String>) -> ProviderRequest {
+    pub(super) fn into_request(mut self, cache_key: Option<String>) -> ProviderRequest {
+        crate::provider_dispatch::deduplicate_skills(&mut self.messages);
         let request = ProviderRequest::new(
             self.route,
             self.messages,
@@ -194,11 +195,12 @@ impl CountRequest {
 }
 
 pub(super) async fn count_outbound_request(
-    count: CountRequest,
+    mut count: CountRequest,
     cache_key: Option<String>,
     cancellation: CancellationToken,
 ) -> Result<(InputSize, ProviderRequest), RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
+    crate::provider_dispatch::deduplicate_skills(&mut count.messages);
     let estimate = estimated_tokens(&count)?;
     let adapter = count.adapter.clone();
     let request = count.into_request(cache_key);
