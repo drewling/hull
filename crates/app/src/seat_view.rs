@@ -75,15 +75,12 @@ pub(crate) async fn flush_queued_drafts(data: &RuntimeHostData) -> Result<(), St
         return Ok(());
     };
     let queued = pending_drafts()
-        .as_mut()
+        .as_ref()
         .map(|pending| {
-            let keys = pending
-                .keys()
-                .filter(|(path, _)| path == &data_dir)
-                .cloned()
-                .collect::<Vec<_>>();
-            keys.into_iter()
-                .filter_map(|key| pending.remove_entry(&key))
+            pending
+                .iter()
+                .filter(|((path, _), _)| path == &data_dir)
+                .map(|(key, draft)| (key.clone(), draft.clone()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -104,6 +101,13 @@ pub(crate) async fn flush_queued_drafts(data: &RuntimeHostData) -> Result<(), St
                 .entry(key)
                 .or_insert(draft);
             return Err(error);
+        }
+        if pending_drafts()
+            .as_ref()
+            .and_then(|pending| pending.get(&key))
+            == Some(&draft)
+        {
+            pending_drafts().as_mut().unwrap().remove(&key);
         }
     }
     Ok(())
@@ -538,7 +542,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let initial_draft = crate::voice_preferences::SeatComposerDraft::default();
-        let initial_draft_error = None;
+        let initial_draft_error: Option<String> = None;
         let seat_name = project_seat
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
@@ -1015,7 +1019,7 @@ impl SeatView {
             self.send_blocked_placeholder = false;
             self.editor.update(cx, |editor, cx| {
                 editor.set_placeholder(format!("Message {name}…"), window, cx);
-                editor.set_value(gpui_component::input::InputContent::default(), window, cx);
+                editor.set_value(gpui_component::input::InputContent::new(""), window, cx);
             });
             self.composer_error = None;
             self.load_draft(target, window, cx);
@@ -1389,8 +1393,8 @@ impl SeatView {
             return;
         };
         let Some(draft) = pending_drafts()
-            .as_mut()
-            .and_then(|pending| pending.remove(&(data_dir, self.target.seat)))
+            .as_ref()
+            .and_then(|pending| pending.get(&(data_dir.clone(), self.target.seat)).cloned())
         else {
             return;
         };
@@ -1413,14 +1417,21 @@ impl SeatView {
                 view.draft_write_running = false;
                 match result {
                     // Keys typed during the write are written next; a failure waits for the next key.
-                    Ok(()) => view.write_queued_drafts(cx),
-                    Err(error) => {
-                        if let Some(data_dir) = view.data.data_dir().map(Path::to_path_buf) {
+                    Ok(()) => {
+                        if let Some(data_dir) = view.data.data_dir().map(Path::to_path_buf)
+                            && pending_drafts()
+                                .as_ref()
+                                .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)))
+                                == Some(&draft)
+                        {
                             pending_drafts()
-                                .get_or_insert_with(HashMap::new)
-                                .entry((data_dir, target.seat))
-                                .or_insert(draft);
+                                .as_mut()
+                                .unwrap()
+                                .remove(&(data_dir, target.seat));
                         }
+                        view.write_queued_drafts(cx)
+                    }
+                    Err(error) => {
                         view.draft_save_failed(&error, cx);
                     }
                 }
