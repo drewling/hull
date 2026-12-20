@@ -20,15 +20,26 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(target))
 
 
 def filtered_packages(arguments):
-    """Explicit package scopes for one simple package filter; nextest owns everything else."""
+    """Scope one simple package or uniquely owned literal test; nextest owns everything else."""
     filters = [value for flag, value in zip(arguments, arguments[1:]) if flag in ("-E", "--filterset")]
     if len(filters) != 1:
         return []
     filterset = filters[0].strip()
-    if not (filterset.startswith("package(") and filterset.endswith(")")):
+    if filterset.startswith("package(") and filterset.endswith(")"):
+        package = filterset.removeprefix("package(").removesuffix(")").lstrip("=").strip()
+        return [package] if package.startswith("hull-") and package.replace("-", "").isalnum() else []
+    if not (filterset.startswith("test(") and filterset.endswith(")")):
         return []
-    package = filterset.removeprefix("package(").removesuffix(")").lstrip("=").strip()
-    return [package] if package.startswith("hull-") and package.replace("-", "").isalnum() else []
+    name = filterset.removeprefix("test(").removesuffix(")").lstrip("=")
+    if not name or not all(character.isalnum() or character in "_:" for character in name):
+        return []
+    files = subprocess.run(
+        ["rg", "-lF", "--glob=*.rs", f"fn {name.rsplit('::', 1)[-1]}", "crates"],
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    packages = {f"hull-{Path(file).parts[1]}" for file in files if len(Path(file).parts) > 1}
+    return sorted(packages) if len(packages) == 1 else []
 
 
 def requested_packages(arguments):
