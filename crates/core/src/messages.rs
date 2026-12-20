@@ -13,6 +13,13 @@ pub enum Role {
     Tool,
 }
 
+/// Identifies a Runtime-generated diagnostic that is retained for display but never model input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageDiagnostic {
+    InstructionWarning,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum ContentBlock {
@@ -224,6 +231,7 @@ struct MessageNotes {
     reasoning_summary: Option<String>,
     covered_up_to: Option<MessageId>,
     path_context: Option<MessagePathContext>,
+    diagnostic: Option<MessageDiagnostic>,
 }
 
 /// The stored shape of a [`Message`].
@@ -242,6 +250,8 @@ struct MessageRepr {
     covered_up_to: Option<MessageId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     path_context: Option<MessagePathContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<MessageDiagnostic>,
 }
 
 impl From<MessageRepr> for Message {
@@ -252,6 +262,7 @@ impl From<MessageRepr> for Message {
             reasoning_summary: repr.reasoning_summary,
             covered_up_to: repr.covered_up_to,
             path_context: repr.path_context,
+            diagnostic: repr.diagnostic,
         };
         Self {
             id: repr.id,
@@ -274,6 +285,7 @@ impl From<Message> for MessageRepr {
             reasoning_summary: notes.reasoning_summary,
             covered_up_to: notes.covered_up_to,
             path_context: notes.path_context,
+            diagnostic: notes.diagnostic,
         }
     }
 }
@@ -351,6 +363,17 @@ impl Message {
     #[must_use]
     pub fn display_text(&self) -> Option<&str> {
         self.notes.as_ref()?.display_text.as_deref()
+    }
+
+    #[must_use]
+    pub fn with_diagnostic(mut self, diagnostic: MessageDiagnostic) -> Self {
+        self.notes_mut().diagnostic = Some(diagnostic);
+        self
+    }
+
+    #[must_use]
+    pub fn diagnostic(&self) -> Option<MessageDiagnostic> {
+        self.notes.as_ref().and_then(|notes| notes.diagnostic)
     }
 
     #[must_use]

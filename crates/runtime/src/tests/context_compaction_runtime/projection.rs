@@ -62,7 +62,8 @@ async fn persist_history_with_filtered_target(
     let target = Message::from_text(
         Role::System,
         "Hull instruction warning: test fixture warning",
-    );
+    )
+    .with_diagnostic(hull_core::MessageDiagnostic::InstructionWarning);
     let summary = Message::from_text(
         Role::System,
         "Summary that cannot replace the filtered target.",

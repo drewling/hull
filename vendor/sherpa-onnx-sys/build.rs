@@ -126,9 +126,10 @@ fn download_prebuilt_libs() -> Result<PathBuf, DynError> {
     // Extraction lives in this build's private OUT_DIR; the archive was verified above.
     let extracted = out_dir.join("sherpa-onnx-prebuilt");
     let lib_dir = extracted.join(stem).join("lib");
-    if !lib_dir.is_dir() {
-        Archive::new(BzDecoder::new(File::open(&archive_path)?)).unpack(&extracted)?;
+    if extracted.exists() {
+        fs::remove_dir_all(&extracted)?;
     }
+    Archive::new(BzDecoder::new(File::open(&archive_path)?)).unpack(&extracted)?;
     Ok(lib_dir)
 }
 

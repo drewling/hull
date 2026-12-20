@@ -37,12 +37,19 @@ fn open_seeded_host_history(
 }
 
 #[gpui::test]
-async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpui::TestAppContext) {
+async fn instruction_warnings_display_but_internal_system_messages_stay_hidden(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let run = RunId::new();
     let system = Message::from_text(Role::System, "Internal system prompt");
+    let warning = Message::from_text(
+        Role::System,
+        "Hull instruction warning: instruction source was truncated",
+    )
+    .with_diagnostic(hull_core::MessageDiagnostic::InstructionWarning);
     let answer = Message::from_text(Role::Assistant, "Visible answer");
     let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
@@ -74,7 +81,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 hull_core::TranscriptPage {
                     project: None,
                     run,
-                    high_water_sequence: Some(2),
+                    high_water_sequence: Some(3),
                     blocks: vec![
                         TranscriptMessageBlock {
                             sequence: 1,
@@ -83,6 +90,11 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                         },
                         TranscriptMessageBlock {
                             sequence: 2,
+                            message: warning.clone(),
+                            committed_at: None,
+                        },
+                        TranscriptMessageBlock {
+                            sequence: 3,
                             message: answer.clone(),
                             committed_at: None,
                         },
@@ -102,12 +114,15 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label.contains("Internal system prompt")
-                    || label.contains("from System")))
-        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("Internal system prompt"))
+        }));
+        // The warning's row renders; its copy control names the System sender.
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("from System"))
+        }));
         assert!(!view.read(cx).rows.iter().any(|row| {
             row.message()
                 .is_some_and(|message| message.id() == system.id())
