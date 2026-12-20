@@ -49,10 +49,7 @@ impl Runtime {
         let registry = self.route_registry_snapshot()?;
         self.store_call(move |store| {
             let mut seat = store.seat_view(project, seat)?;
-            let waiting = store
-                .pending_messages(Some(project))?
-                .iter()
-                .any(|message| message.seat == seat.seat);
+            let waiting = store.has_pending_project_seat_message(project, seat.seat)?;
             if registry.host_settings.is_some()
                 && seat.execution == hull_core::ExecutionState::Idle
                 && waiting
