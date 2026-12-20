@@ -347,7 +347,7 @@ impl Runtime {
                     };
                     let over_limit = prompt_tokens > compaction_limits.compaction_target();
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
-                            let compaction_cancellation = cancellation.child_token();
+                            let compaction_cancellation = cancellation.clone();
                             let _compaction = self.begin_compaction(project, owner, crate::CompactionKind::Automatic, compaction_cancellation.clone())?;
                             let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {

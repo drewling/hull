@@ -38,6 +38,12 @@ pub(crate) struct CompactionEntry {
     cancellation: CancellationToken,
 }
 
+impl CompactionEntry {
+    pub(crate) fn is_manual(&self) -> bool {
+        self.kind == CompactionKind::Manual
+    }
+}
+
 pub(crate) struct CompactionGuard {
     runtime: Runtime,
     project: Option<ProjectId>,
@@ -107,6 +113,17 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if entries.contains_key(&seat) {
+            return Err(RuntimeError::ContextCompactionUnavailable);
+        }
+        if kind == CompactionKind::Manual
+            && self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .values()
+                .any(|run| run.owner == seat)
+        {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
         let entry = Arc::new(CompactionEntry { kind, cancellation });

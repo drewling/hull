@@ -253,6 +253,22 @@ impl Runtime {
             output_sequence: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });
         {
+            // Serialize registration with manual compaction admission without holding a lock
+            // during the provider request.
+            let compactions = self
+                .inner
+                .compactions
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if compactions
+                .get(&input.owner)
+                .is_some_and(|entry| entry.is_manual())
+            {
+                if let Some(receipt) = submission_receipt {
+                    drop(receipt.send(Err(RuntimeError::ContextCompactionUnavailable)));
+                }
+                return Err(RuntimeError::ContextCompactionUnavailable);
+            }
             let mut runs = self
                 .inner
                 .active

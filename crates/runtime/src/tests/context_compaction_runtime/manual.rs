@@ -422,6 +422,21 @@ async fn compaction_registry_notifies_cancels_and_cleans_up() {
             )
             .is_err()
     );
+    let rejected = runtime
+        .generate_with_seat_model_selection(
+            RunId::new(),
+            TaskId::new(),
+            Scope::of_project(project),
+            seat,
+            vec![Message::from_text(Role::User, "hello")],
+            None,
+            None,
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(RuntimeError::ContextCompactionUnavailable)
+    ));
     assert!(runtime.cancel_compaction(seat));
     assert!(token.is_cancelled());
     drop(guard);
