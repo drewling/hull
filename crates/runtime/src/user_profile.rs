@@ -11,6 +11,10 @@ impl Runtime {
         stop: &CancellationToken,
         attempted_revision: Option<u64>,
     ) -> Option<u64> {
+        let _rewrite = tokio::select! {
+            () = stop.cancelled() => return attempted_revision,
+            guard = self.inner.user_profile_rewrite_gate.lock() => guard,
+        };
         let Ok(profile) = self.store_call(|store| store.user_profile()).await else {
             return attempted_revision;
         };
@@ -119,6 +123,10 @@ impl Runtime {
         cancellation: CancellationToken,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let _rewrite = tokio::select! {
+            () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
+            guard = self.inner.user_profile_rewrite_gate.lock() => guard,
+        };
         let snapshot = self.store_call(|store| store.user_profile()).await?;
         if !snapshot.learning_enabled {
             return Err(RuntimeError::UserModelRewriteUnavailable);
