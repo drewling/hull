@@ -46,6 +46,10 @@ roxmltree.workspace = true
 url.workspace = true
 hull-keychain = { path = "../../vendor/hull-keychain" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "=0.10.1"
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGWindow"] }
+
 [dev-dependencies]
 hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true

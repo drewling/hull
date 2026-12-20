@@ -333,10 +333,13 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Run this tomorrow");
     window
-        .condition(&first, |view, _| view.draft_write_running)
-        .await;
-    window
-        .condition(&first, |view, _| !view.draft_write_running)
+        .condition(&first, |_, _| {
+            executor
+                .block_on(runtime.composer_draft(target.seat))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == "Run this tomorrow" && draft.schedule)
+        })
         .await;
     let saved = executor
         .block_on(runtime.composer_draft(target.seat))
@@ -409,10 +412,13 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         })
     });
     window
-        .condition(&reopened, |view, _| view.draft_write_running)
-        .await;
-    window
-        .condition(&reopened, |view, _| !view.draft_write_running)
+        .condition(&reopened, |_, _| {
+            executor
+                .block_on(runtime.composer_draft(target.seat))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == "Run this tomorrow" && !draft.schedule)
+        })
         .await;
     let saved = executor
         .block_on(runtime.composer_draft(target.seat))
@@ -421,10 +427,12 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     assert!(!saved.schedule, "explicit conversion persists");
     window.simulate_keystrokes("cmd-a backspace");
     window
-        .condition(&reopened, |view, _| view.draft_write_running)
-        .await;
-    window
-        .condition(&reopened, |view, _| !view.draft_write_running)
+        .condition(&reopened, |_, _| {
+            matches!(
+                executor.block_on(runtime.composer_draft(target.seat)),
+                Ok(None)
+            )
+        })
         .await;
     assert_eq!(
         executor

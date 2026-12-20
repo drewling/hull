@@ -1,11 +1,33 @@
 use super::{
-    MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatViewSnapshot, Store,
-    StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock, TranscriptPage,
-    parse_id, seat_view_page_in_transaction,
+    MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot,
+    Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock,
+    TranscriptPage, parse_id, seat_view_page_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
+    /// Reads one durable project seat view without enumerating the roster.
+    ///
+    /// # Errors
+    /// Returns `SeatNotFound` when the exact project/seat pair does not exist.
+    pub fn seat_view(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<hull_core::SeatView, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let page = seat_view_page_in_transaction(&transaction, project, None, 1, Some(seat))?;
+            transaction.commit()?;
+            page.snapshot
+                .seats
+                .into_iter()
+                .next()
+                .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
+        })
+    }
+
     pub fn seat_view_page(
         &self,
         project: ProjectId,
@@ -15,7 +37,8 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let page = seat_view_page_in_transaction(&transaction, project, after.as_ref(), limit)?;
+            let page =
+                seat_view_page_in_transaction(&transaction, project, after.as_ref(), limit, None)?;
             transaction.commit()?;
             Ok(page)
         })

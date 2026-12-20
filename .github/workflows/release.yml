@@ -9,10 +9,6 @@ on:
         description: Existing version tag to publish
         required: true
         type: string
-      issues:
-        description: Space-separated issue numbers shipped in this release, or none
-        required: true
-        type: string
 
 permissions:
   actions: read
@@ -21,6 +17,8 @@ permissions:
 jobs:
   release:
     name: Build and publish macOS app
+    outputs:
+      issues: ${{ steps.issues.outputs.numbers }}
     runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
     steps:
@@ -32,6 +30,15 @@ jobs:
 
       - name: Add cargo and homebrew to PATH
         run: echo "$HOME/.cargo/bin:/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+      - name: Validate the beta release tag
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || {
+            echo "Hull beta releases must use vMAJOR.MINOR.PATCH-beta.N: $TAG" >&2
+            exit 1
+          }
 
       - name: Advisories
         run: |
@@ -66,6 +73,31 @@ jobs:
           grep -aqF -- "$TAG" "$dest/hull-app" || { echo "hull-app does not embed $TAG." >&2; exit 1; }
           digest=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "release-app") | .digest')
           printf 'Published from [Rust CI run %s](%s/%s/actions/runs/%s), artifact `release-app` digest `%s`.\n' "$run" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the release PR's shipped issues
+        id: issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse "$TAG^{commit}")
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" | python3 -c '
+          import json, sys
+          title = f"chore(release): {sys.argv[1]}"
+          matches = [pr for pr in json.load(sys.stdin) if pr["merged_at"] and pr["title"] == title]
+          if len(matches) == 1:
+              print(matches[0]["number"])
+          ' "$TAG")
+          [ -n "$pr" ] || { echo "No merged release PR named chore(release): $TAG found for $sha." >&2; exit 1; }
+          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .body)
+          issues=$(printf '%s' "$body" | scripts/release-issues)
+          if [[ "$issues" != none ]]; then
+            for number in $issues; do
+              gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'if has("pull_request") then error("Release PR lists a pull request") else empty end'
+            done
+          fi
+          echo "numbers=$issues" >> "$GITHUB_OUTPUT"
 
       - name: Sign and package app
         env:
@@ -131,8 +163,9 @@ jobs:
           TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
-          # The changelog section is the release notes; a release without one does not publish.
-          awk -v h="## $TAG" '$0 == h || index($0, h " ") == 1 {on = 1; next} on && /^## / {exit} on && (seen || NF) {seen = 1; print}' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
+          # Pages and releases use the same strict heading parser.
+          scripts/build-changelog --section "$TAG" > "$RUNNER_TEMP/changelog-section.json"
+          jq -r .body "$RUNNER_TEMP/changelog-section.json" > "$RUNNER_TEMP/changes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md" || { echo "CHANGELOG.md has no section for $TAG." >&2; exit 1; }
           previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
           schema() { git show "$1:crates/store/src/lib.rs" | sed -nE 's/^pub const CURRENT_SCHEMA_VERSION: i64 = ([0-9]+);$/\1/p'; }
@@ -140,7 +173,6 @@ jobs:
           [ -n "$current_schema" ] || { echo "Could not read CURRENT_SCHEMA_VERSION." >&2; exit 1; }
           {
             printf 'Apple Silicon, macOS 26 or later. Signed with Developer ID and notarized by Apple. Read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
-            # Installed updaters treat IMPORTANT blocks about data as a reset.
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!NOTE]\n> This release changes how Hull stores data. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it.\n\n'
             fi
@@ -159,13 +191,9 @@ jobs:
           set -euo pipefail
           archive="Hull-$TAG-macos-arm64.zip"
           (cd "$RUNNER_TEMP" && shasum -a 256 "$archive" > SHA256SUMS.txt)
-          release_flags=(--verify-tag)
-          if [[ "$TAG" == *-* ]]; then
-            release_flags+=(--prerelease)
-          fi
-          name=$(awk -v h="## $TAG " -v s=" — " 'index($0, h) == 1 {if (i = index($0, s)) print substr($0, i + length(s)); exit}' CHANGELOG.md)
+          name=$(jq -r .title "$RUNNER_TEMP/changelog-section.json")
           gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
-            --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
+            --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag --prerelease
 
   homebrew:
     name: Update the Homebrew cask
@@ -190,6 +218,37 @@ jobs:
           archive="Hull-$TAG-macos-arm64.zip"
           sha=$(gh release download "$TAG" --pattern SHA256SUMS.txt --output - | awk -v f="$archive" '$2 == f {print $1}')
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "SHA256SUMS.txt has no checksum for $archive." >&2; exit 1; }
+          read -r installed_version installed_sha < <(python3 - <<'PY'
+          import re
+          cask = open("Casks/hull.rb").read()
+          version = re.search(r'^  version "([^"]+)"$', cask, re.M)
+          sha = re.search(r'^  sha256 "([0-9a-f]{64})"$', cask, re.M)
+          if not version or not sha:
+              raise SystemExit("Cask has no version and SHA-256.")
+          print(version.group(1), sha.group(1))
+          PY
+          )
+          action=$(python3 - "$installed_version" "${TAG#v}" <<'PY'
+          import re, sys
+          def version(value):
+              match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)-beta\.(\d+)', value)
+              if not match:
+                  raise SystemExit(f"Invalid Hull version: {value}")
+              return tuple(map(int, match.groups()))
+          if version(sys.argv[1]) > version(sys.argv[2]):
+              print("skip")
+          else:
+              print("update")
+          PY
+          )
+          if [[ "$action" == skip ]]; then
+            echo "Cask already points at newer $installed_version; leaving it unchanged."
+            exit 0
+          fi
+          if [[ "$installed_version" == "${TAG#v}" && "$installed_sha" != "$sha" ]]; then
+            echo "Refusing to replace the immutable $TAG cask checksum." >&2
+            exit 1
+          fi
           sed -i -E "s/^  version \".*\"$/  version \"${TAG#v}\"/; s/^  sha256 \".*\"$/  sha256 \"$sha\"/" Casks/hull.rb
           grep -qx "  version \"${TAG#v}\"" Casks/hull.rb && grep -qx "  sha256 \"$sha\"" Casks/hull.rb
           git diff --quiet && { echo "The cask already points at $TAG."; exit 0; }
@@ -201,7 +260,7 @@ jobs:
   close-issues:
     name: Update shipped issues
     needs: release
-    if: inputs.issues != 'none'
+    if: needs.release.outputs.issues != 'none'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -212,7 +271,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
-          ISSUES: ${{ inputs.issues }}
+          ISSUES: ${{ needs.release.outputs.issues }}
         run: |
           set -euo pipefail
           if ! [[ "$ISSUES" =~ ^[1-9][0-9]*(\ [1-9][0-9]*)*$ ]]; then

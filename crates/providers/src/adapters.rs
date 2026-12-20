@@ -12,6 +12,25 @@ mod openai;
 mod openai_siwc;
 mod shared;
 
+fn provider_client(
+    connect_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+    user_agent: Option<&str>,
+) -> Result<reqwest::Client, crate::ProviderError> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(connect_timeout);
+    if let Some(user_agent) = user_agent {
+        builder = builder.user_agent(user_agent);
+    }
+    if let Some(idle_timeout) = idle_timeout {
+        builder = builder.read_timeout(idle_timeout);
+    }
+    builder
+        .build()
+        .map_err(|error| crate::ProviderError::with_source(crate::FailureKind::Transient, error))
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

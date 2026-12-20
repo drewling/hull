@@ -103,19 +103,10 @@ impl AnthropicAdapter {
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(HULL_USER_AGENT)
-            .connect_timeout(connect_timeout);
-        if let Some(idle_timeout) = idle_timeout {
-            builder = builder.read_timeout(idle_timeout);
-        }
         Self {
             // Client construction can fail while initializing the TLS backend. Keep adapter
             // creation infallible, then report the redacted failure from provider operations.
-            client: builder
-                .build()
-                .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
+            client: super::provider_client(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,

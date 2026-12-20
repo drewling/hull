@@ -220,6 +220,7 @@ pub struct AppShell {
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,
+    _contrast_observer: helpers::ContrastObserver,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -504,7 +505,7 @@ impl AppShell {
         let appearance_override = cx
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .and_then(|preferences| preferences.appearance);
-        let contrast_task = watch_contrast_preference(cx);
+        let (contrast_observer, contrast_task) = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
@@ -657,6 +658,7 @@ impl AppShell {
             actionable_decisions: None,
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,
+            _contrast_observer: contrast_observer,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,

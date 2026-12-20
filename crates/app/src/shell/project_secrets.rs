@@ -19,7 +19,7 @@ struct Secrets {
     name: Entity<InputState>,
     key: Entity<InputState>,
     saved: Vec<String>,
-    legacy: bool,
+    legacy_removed: bool,
     error: Option<&'static str>,
     task: Option<Task<()>>,
 }
@@ -79,9 +79,11 @@ impl Secrets {
                     this.update(cx, |view, cx| {
                         view.task = None;
                         match result {
-                            Ok((names, legacy)) => {
+                            Ok(names) => {
                                 view.saved = names;
-                                view.legacy = legacy;
+                                if matches!(action, Action::RemoveLegacy) {
+                                    view.legacy_removed = true;
+                                }
                                 for field in [&view.name, &view.key] {
                                     field.update(cx, |input, cx| input.set_value("", window, cx));
                                 }
@@ -111,10 +113,12 @@ impl Render for Secrets {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(self.title.clone())
-            .when(self.legacy, |body| {
-                body.child(
+            .child(if self.legacy_removed {
+                div().child("Old search key removed.")
+            } else {
+                div().child(
                     action_button("legacy", ActionVariant::Quiet, ActionSize::Small)
-                        .label("Remove unused beta.8 Exa key")
+                        .label("Remove old search key")
                         .disabled(busy)
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.run(Action::RemoveLegacy, window, cx)
@@ -187,7 +191,7 @@ pub(super) fn open(
         name,
         key,
         saved: Vec::new(),
-        legacy: false,
+        legacy_removed: false,
         error: None,
         task: None,
     });

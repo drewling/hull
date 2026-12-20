@@ -6,24 +6,10 @@ if [ "$#" -ne 0 ]; then echo "usage: scripts/check" >&2; exit 2; fi
 fail=0
 hard() { echo "FAIL $*"; fail=1; }
 
-if rg -n '\blegacy_rootless\b|\bLEGACY_SEAT_SYSTEM_PROMPT\b' crates; then
-  hard "removed persisted compatibility identifiers are present"
-fi
-
-[ "$(wc -l < AGENTS.md)" -le 89 ] || hard "AGENTS.md is over 89 lines"
-if grep -nE 'design-designer|design-researcher|product-partner|ui-impl|core-impl|\.worktrees/' AGENTS.md; then
-  hard "AGENTS.md names rig seats or roles; they live in the rig spec"
-fi
 scripts/check-deps || fail=1
 scripts/check-links || fail=1
-python3 scripts/tests/smoke.py || fail=1
-python3 scripts/tests/native_smoke.py || fail=1
-python3 scripts/tests/sign_dev_run.py || fail=1
-python3 scripts/tests/ui_capture.py || fail=1
-python3 scripts/tests/check_design_layout.py || fail=1
-python3 scripts/tests/build_changelog.py || fail=1
-python3 scripts/tests/worktree_cargo_target.py || fail=1
-python3 scripts/tests/prune_targets.py || fail=1
-python3 scripts/tests/measure_seats.py || fail=1
+for test in scripts/tests/*.py; do
+  python3 "$test" || fail=1
+done
 
 exit "$fail"

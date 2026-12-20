@@ -1075,6 +1075,7 @@ impl TranscriptView {
     fn drop_armed_provisional(&mut self) {
         if self.provisional_drop_armed.take() == Some(self.provisional_sequence) {
             self.provisional_text.clear();
+            self.reset_live_image_tracking();
             self.provisional_reasoning.clear();
             self.remeasure_provisional_row();
         }

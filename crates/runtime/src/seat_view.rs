@@ -40,6 +40,29 @@ pub struct SeatTranscriptRun {
 }
 
 impl Runtime {
+    /// Reads one project seat view without paging through its teammates.
+    pub async fn seat_view(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<hull_core::SeatView, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let mut seat = self
+            .store_call(move |store| {
+                let mut seat = store.seat_view(project, seat)?;
+                flag_unavailable_models(
+                    &store,
+                    &registry,
+                    project,
+                    std::slice::from_mut(&mut seat),
+                )?;
+                Ok(seat)
+            })
+            .await?;
+        self.fill_background_runs(project, std::slice::from_mut(&mut seat));
+        Ok(seat)
+    }
+
     /// Reads the unsent composer state saved for a seat without starting work.
     pub async fn composer_draft(
         &self,
@@ -280,41 +303,58 @@ impl Runtime {
         limit: usize,
     ) -> Result<hull_core::SeatViewPage, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
-        self.store_call(move |store| {
-            let mut page = store.seat_view_page(project, after, limit)?;
-            let waiting: std::collections::HashSet<_> = store
-                .pending_messages(Some(project))?
-                .iter()
-                .map(|message| message.seat)
-                .collect();
-            for seat in &mut page.snapshot.seats {
-                if registry.host_settings.is_some()
-                    && seat.execution == hull_core::ExecutionState::Idle
-                    && waiting.contains(&seat.seat)
-                    && crate::seat_model::resolve_target_route(
-                        &registry,
-                        store
-                            .seat_model_selection(Some(project), seat.seat)?
-                            .current
-                            .as_ref(),
-                    )
-                    .is_err()
-                {
-                    seat.attention = hull_core::SeatAttention::NeedsAttention {
-                        reason: hull_core::AttentionReason::ModelUnavailable,
-                    };
-                }
-            }
-            Ok(page)
-        })
-        .await
-        .map(|mut page| {
-            let shell_tasks = &self.inner.shell_tasks;
-            for seat in &mut page.snapshot.seats {
-                seat.background_run = shell_tasks
-                    .outstanding_run(|scope, owner| scope == Some(project) && owner == seat.seat);
-            }
-            page
-        })
+        let mut page = self
+            .store_call(move |store| {
+                let mut page = store.seat_view_page(project, after, limit)?;
+                flag_unavailable_models(&store, &registry, project, &mut page.snapshot.seats)?;
+                Ok(page)
+            })
+            .await?;
+        self.fill_background_runs(project, &mut page.snapshot.seats);
+        Ok(page)
     }
+
+    fn fill_background_runs(&self, project: ProjectId, seats: &mut [hull_core::SeatView]) {
+        for seat in seats {
+            seat.background_run = self
+                .inner
+                .shell_tasks
+                .outstanding_run(|scope, owner| scope == Some(project) && owner == seat.seat);
+        }
+    }
+}
+
+/// Marks an idle seat with waiting messages whose model cannot be reached.
+fn flag_unavailable_models(
+    store: &hull_store::Store,
+    registry: &crate::RouteRegistry,
+    project: ProjectId,
+    seats: &mut [hull_core::SeatView],
+) -> Result<(), hull_store::StoreError> {
+    if registry.host_settings.is_none() {
+        return Ok(());
+    }
+    let waiting: std::collections::HashSet<_> = store
+        .pending_messages(Some(project))?
+        .iter()
+        .map(|message| message.seat)
+        .collect();
+    for seat in seats {
+        if seat.execution == hull_core::ExecutionState::Idle
+            && waiting.contains(&seat.seat)
+            && crate::seat_model::resolve_target_route(
+                registry,
+                store
+                    .seat_model_selection(Some(project), seat.seat)?
+                    .current
+                    .as_ref(),
+            )
+            .is_err()
+        {
+            seat.attention = hull_core::SeatAttention::NeedsAttention {
+                reason: hull_core::AttentionReason::ModelUnavailable,
+            };
+        }
+    }
+    Ok(())
 }

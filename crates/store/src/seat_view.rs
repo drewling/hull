@@ -144,6 +144,7 @@ fn seat_view_page_in_transaction(
     project: ProjectId,
     after: Option<&hull_core::ProjectSeatCursor>,
     limit: usize,
+    only: Option<SeatId>,
 ) -> Result<hull_core::SeatViewPage, StoreError> {
     if limit == 0
         || limit > MAX_SEAT_VIEW_LIMIT
@@ -172,6 +173,7 @@ fn seat_view_page_in_transaction(
         "SELECT seats.id,seats.name,seats.icon,pods.id,pods.name,seats.created_at
          FROM seats LEFT JOIN pods ON pods.id=seats.pod_id
          WHERE seats.project_id=?1 AND (?2 IS NULL OR (seats.created_at,seats.id)>(?2,?3))
+         AND (?6 IS NULL OR seats.id=?6)
          ORDER BY CASE WHEN ?5 THEN pods.created_at END, CASE WHEN ?5 THEN pods.id END,
                   seats.created_at,seats.id LIMIT ?4",
     )?;
@@ -182,6 +184,7 @@ fn seat_view_page_in_transaction(
             after.map(|c| c.seat.to_string()),
             limit_sql + 1,
             grouped,
+            only.map(|seat| seat.to_string()),
         ],
         |row| {
             Ok((

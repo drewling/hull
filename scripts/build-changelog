@@ -4,7 +4,7 @@
 Run in the Pages workflow, so publishing a release updates the site without copying notes.
 Locally: scripts/build-changelog (add --all to include unreleased sections).
 """
-import html, re, subprocess, sys
+import html, json, os, re, subprocess, sys
 from datetime import date
 from pathlib import Path
 
@@ -31,15 +31,28 @@ def release_sections(changelog, tags, include_all=False):
     return releases
 
 
+def section(changelog, tag):
+    matches = release_sections(changelog, {tag})
+    if len(matches) != 1:
+        raise ValueError(f"CHANGELOG.md has no valid section for {tag}.")
+    return matches[0]
+
+
 def main():
-    tags = set(
-        subprocess.run(
-            ["git", "tag", "-l", "v*"], cwd=root, capture_output=True, text=True, check=True
-        ).stdout.split()
-    )
-    releases = release_sections(
-        (root / "CHANGELOG.md").read_text(), tags, "--all" in sys.argv
-    )
+    changelog = (root / "CHANGELOG.md").read_text()
+    if len(sys.argv) == 3 and sys.argv[1] == "--section":
+        version, _, title, body = section(changelog, sys.argv[2])
+        print(json.dumps({"version": version, "title": title, "body": body}))
+        return
+    if "HULL_PUBLISHED_TAGS" in os.environ:
+        tags = set(os.environ["HULL_PUBLISHED_TAGS"].split())
+    else:
+        tags = set(
+            subprocess.run(
+                ["git", "tag", "-l", "v*"], cwd=root, capture_output=True, text=True, check=True
+            ).stdout.split()
+        )
+    releases = release_sections(changelog, tags, "--all" in sys.argv)
 
     out = []
     for version, when, title, body in releases:

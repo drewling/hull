@@ -43,7 +43,8 @@ pub(super) enum Thumbnail {
 #[derive(Clone)]
 enum ImageOrigin {
     Sent(MessageId, ArtifactRef),
-    /// A local image file a Markdown image names, under its cache key.
+    /// A local image file a Markdown image names, under its cache key. The key includes the
+    /// resolved path, so a load for an earlier reply still matches the file it names.
     Shown(SharedString, PathBuf),
 }
 
@@ -71,19 +72,16 @@ pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &Artifac
 impl TranscriptView {
     /// Drops thumbnails no loaded row shows and starts those for newly sent images.
     pub(super) fn sync_message_images(&mut self, cx: &mut Context<Self>) {
-        let state = (
-            self.rows_version,
-            self.provisional_text.clone(),
-            self.live_image_context,
-        );
-        if self.images_synced.as_ref() == Some(&state) {
+        if self.images_synced.as_ref().is_some_and(|(version, keys)| {
+            *version == self.rows_version && *keys == self.live_image_keys
+        }) {
             return;
         }
         let rows_changed = self
             .images_synced
             .as_ref()
-            .is_none_or(|(version, _, _)| *version != self.rows_version);
-        self.images_synced = Some(state);
+            .is_none_or(|(version, _)| *version != self.rows_version);
+        self.images_synced = Some((self.rows_version, self.live_image_keys.clone()));
         let sent: HashMap<SharedString, ImageOrigin> = self
             .rows
             .iter()
@@ -113,11 +111,7 @@ impl TranscriptView {
             .shown_message_images
             .iter()
             .cloned()
-            .chain(shown_image_keys(
-                None,
-                &self.provisional_text,
-                Some((self.target, self.live_image_context)),
-            ))
+            .chain(self.live_image_keys.iter().cloned())
             .collect();
         let stale: Vec<SharedString> = self
             .message_images
@@ -135,6 +129,29 @@ impl TranscriptView {
         for origin in sent.into_values() {
             self.load_thumbnail(origin, cx);
         }
+    }
+
+    /// A new reply or working directory: the next sync drops thumbnails only the earlier reply
+    /// showed.
+    pub(super) fn reset_live_image_tracking(&mut self) {
+        self.live_image_keys.clear();
+        self.live_image_owner = Arc::new(());
+        self.images_synced = None;
+    }
+
+    fn tracks_live_image(&self, context: &(SeatViewTarget, Arc<()>)) -> bool {
+        self.target == context.0 && Arc::ptr_eq(&self.live_image_owner, &context.1)
+    }
+
+    pub(super) fn track_live_image_key(
+        &mut self,
+        key: SharedString,
+        context: &(SeatViewTarget, Arc<()>),
+    ) {
+        if !self.tracks_live_image(context) {
+            return;
+        }
+        self.live_image_keys.insert(key);
     }
 
     fn load_thumbnail(&mut self, origin: ImageOrigin, cx: &mut Context<Self>) {
@@ -234,7 +251,7 @@ impl TranscriptView {
 fn shown_image_keys(
     message: Option<&Message>,
     text: &str,
-    live_context: Option<(SeatViewTarget, u64)>,
+    live_target: Option<SeatViewTarget>,
 ) -> HashSet<SharedString> {
     let Ok(blocks) = gpui_kit::base::text::editor_host::parse_markdown(text, Default::default())
     else {
@@ -243,7 +260,7 @@ fn shown_image_keys(
     let mut keys = HashSet::new();
     for block in blocks {
         block.visit_images(&mut |image| {
-            let (key, _) = shown_image(message, image.url.as_ref(), live_context);
+            let (key, _) = shown_image(message, image.url.as_ref(), live_target);
             keys.insert(key);
         });
     }
@@ -423,10 +440,10 @@ const LIVE: &str = "live";
 fn shown_image(
     message: Option<&Message>,
     url: &str,
-    live_context: Option<(SeatViewTarget, u64)>,
+    live_target: Option<SeatViewTarget>,
 ) -> (SharedString, Option<PathBuf>) {
     let owner = message.map_or_else(
-        || live_owner(live_context),
+        || live_owner(live_target),
         |message| message.id().to_string(),
     );
     let path = match super::links::resolve_link(url, None) {
@@ -455,14 +472,14 @@ fn shown_image_key(owner: &str, url: &str, path: Option<&Path>) -> SharedString 
     format!("{owner}/{source}").into()
 }
 
-fn live_owner(context: Option<(SeatViewTarget, u64)>) -> String {
-    let Some((target, generation)) = context else {
+fn live_owner(target: Option<SeatViewTarget>) -> String {
+    let Some(target) = target else {
         return LIVE.to_owned();
     };
     let project = target
         .project
         .map_or_else(|| "hull".to_owned(), |project| project.to_string());
-    format!("{LIVE}/{project}/{}/{generation}", target.seat)
+    format!("{LIVE}/{project}/{}", target.seat)
 }
 
 /// The source for a Markdown image in a message, or in the reply still arriving when there is no
@@ -481,9 +498,18 @@ pub(super) fn markdown_image(
             let view = weak.upgrade()?;
             let live_context = {
                 let transcript = view.read(cx);
-                (transcript.target, transcript.live_image_context)
+                (transcript.target, transcript.live_image_owner.clone())
             };
-            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(live_context));
+            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(live_context.0));
+            let live = message.is_none();
+            if live {
+                let view = view.clone();
+                let key = key.clone();
+                let live_context = live_context.clone();
+                cx.defer(move |cx| {
+                    view.update(cx, |this, _| this.track_live_image_key(key, &live_context))
+                });
+            }
             match view.read(cx).message_images.get(&key) {
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
@@ -491,7 +517,12 @@ pub(super) fn markdown_image(
                     let origin = ImageOrigin::Shown(key.clone(), path);
                     // Drawing cannot update the view, so the load starts after this frame.
                     cx.defer(move |cx| {
-                        view.update(cx, |this, cx| this.load_thumbnail(origin, cx));
+                        view.update(cx, |this, cx| {
+                            if live && !this.tracks_live_image(&live_context) {
+                                return;
+                            }
+                            this.load_thumbnail(origin, cx);
+                        });
                     });
                     None
                 }
@@ -508,11 +539,8 @@ pub(super) fn markdown_thumbnail(
 ) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
     move |url, alt, cx| {
         let view = weak.upgrade()?;
-        let live_context = {
-            let transcript = view.read(cx);
-            (transcript.target, transcript.live_image_context)
-        };
-        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(live_context));
+        let target = view.read(cx).target;
+        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(target));
         let path = path?;
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
@@ -589,6 +617,18 @@ mod tests {
     }
 
     #[test]
+    fn parsed_live_images_follow_markdown_not_lookalikes() {
+        let keys = shown_image_keys(
+            None,
+            "```md\n![not an image](/tmp/ignored.png)\n```\n![a [nested] label](</tmp/chart.png> \"title\")",
+            None,
+        );
+
+        assert!(keys.contains(&gpui::SharedString::from("live//tmp/chart.png")));
+        assert!(!keys.contains(&gpui::SharedString::from("live//tmp/ignored.png")));
+    }
+
+    #[test]
     fn live_markdown_image_keys_are_scoped_to_the_seat_and_project() {
         let url = "saved/chart.png";
         let project_a = hull_core::ProjectId::new();
@@ -609,19 +649,14 @@ mod tests {
             seat: seat_a,
         };
 
-        let key_a = shown_image_keys(None, &text, Some((target_a, 0)));
-        let key_different_seat = shown_image_keys(None, &text, Some((different_seat, 0)));
-        let key_different_project = shown_image_keys(None, &text, Some((different_project, 0)));
-        let refreshed_target = shown_image_keys(None, &text, Some((target_a, 1)));
+        let key_a = shown_image_keys(None, &text, Some(target_a));
+        let key_different_seat = shown_image_keys(None, &text, Some(different_seat));
+        let key_different_project = shown_image_keys(None, &text, Some(different_project));
 
         assert_ne!(key_a, key_different_seat, "a new seat reads its own file");
         assert_ne!(
             key_a, key_different_project,
             "the same seat in another project reads that project's file"
-        );
-        assert_ne!(
-            key_a, refreshed_target,
-            "a refreshed seat context cannot reuse an image resolved before its working directory changed"
         );
     }
 

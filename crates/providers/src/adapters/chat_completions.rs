@@ -89,16 +89,8 @@ impl ChatCompletionsAdapter {
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(connect_timeout);
-        if let Some(idle_timeout) = idle_timeout {
-            builder = builder.read_timeout(idle_timeout);
-        }
         Self {
-            client: builder
-                .build()
-                .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
+            client: super::provider_client(connect_timeout, idle_timeout, None),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,

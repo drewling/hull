@@ -97,15 +97,16 @@ impl Runtime {
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
-        #[cfg(target_os = "macos")]
-        if saved_enabled && name == "computer-use" {
-            crate::project_mcp_config::start_cua_perception_setup(&server, &directory);
-        }
         if !saved_enabled {
             server
                 .as_object_mut()
                 .ok_or(RuntimeError::McpRegistryChanged)?
                 .insert("enabled".into(), Value::Bool(true));
+        }
+        #[cfg(target_os = "macos")]
+        if name == "computer-use" {
+            crate::project_mcp_config::request_screen_access(&server);
+            crate::project_mcp_config::start_cua_perception_install(&server, &directory);
         }
         let (mut registrations, failures) =
             crate::project_mcp_config::load_host_mcp_servers(BTreeMap::from([(name, server)]));
@@ -279,6 +280,8 @@ impl Runtime {
         enabled: bool,
         expected_revision: String,
     ) -> Result<(), RuntimeError> {
+        #[cfg(target_os = "macos")]
+        let enable_computer_use = enabled && name == "computer-use";
         self.update_host_mcp(move |registry| {
             // A built-in server has no `mcp.json` entry until its switch writes one.
             let listed = crate::project_mcp_config::with_builtin_mcp_servers(registry.clone());
@@ -302,7 +305,21 @@ impl Runtime {
             }
             Ok(HostMcpChanges::from([(name, (saved, Some(replacement)))]))
         })
-        .await
+        .await?;
+        // Saving the switch reloads the servers, which starts the Perception install.
+        #[cfg(target_os = "macos")]
+        if enable_computer_use {
+            let directory = self.host_mcp_directory()?;
+            if let Some(server) = self
+                .blocking_call(move || read_registry(&directory))
+                .await
+                .map(crate::project_mcp_config::with_builtin_mcp_servers)?
+                .get("computer-use")
+            {
+                crate::project_mcp_config::request_screen_access(server);
+            }
+        }
+        Ok(())
     }
 
     /// Removes only the displayed revision of a host server.

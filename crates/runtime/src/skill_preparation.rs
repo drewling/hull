@@ -49,20 +49,9 @@ impl Runtime {
             .skill_user_root
             .clone()?
             .or_else(|| self.inner.shell_environment.user_root());
-        let root = self
-            .project_roster_internal(project, 1)
-            .await
-            .ok()?
-            .project
-            .root;
-        self.blocking_call(move || {
-            Ok(hull_store::validate_project_root(&root)
-                .ok()
-                .map(|()| ToolRegistration::skill_with_scope(Some(project), user_root)))
-        })
-        .await
-        .ok()
-        .flatten()
+        // Reading the root validates it.
+        self.project_root_path(project).await.ok()?;
+        Some(ToolRegistration::skill_with_scope(Some(project), user_root))
     }
 
     pub(super) async fn skill_model_index(&self, project: Option<ProjectId>) -> Option<String> {
@@ -115,13 +104,7 @@ impl Runtime {
         let (registration, project_root) = match project {
             Some(project) => (
                 self.project_skill_registration(project).await?,
-                Some(
-                    self.project_roster_internal(project, 1)
-                        .await
-                        .ok()?
-                        .project
-                        .root,
-                ),
+                Some(self.project_root_path(project).await.ok()?),
             ),
             None => (
                 self.inner.tools.get(&(None, "skill".to_owned())).cloned()?,

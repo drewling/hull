@@ -294,7 +294,8 @@ pub(super) async fn create_seat(
         }
         _ => " Model: none selected yet.".to_owned(),
     };
-    let unguided = reads::seats_without_role_prompt(runtime, project)
+    let unguided = runtime
+        .store_call(move |store| store.project_seats_without_role_prompt(project))
         .await
         .unwrap_or_default()
         .into_iter()

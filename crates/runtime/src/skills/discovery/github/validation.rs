@@ -10,12 +10,7 @@ pub(super) fn git_blob_sha(bytes: &[u8]) -> String {
     let mut hasher = sha1_smol::Sha1::new();
     hasher.update(header.as_bytes());
     hasher.update(bytes);
-    hasher
-        .digest()
-        .bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hasher.digest().to_string()
 }
 
 pub(crate) fn safe_git_path(path: &str) -> bool {

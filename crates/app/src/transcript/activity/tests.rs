@@ -3,7 +3,7 @@ use hull_core::SeatId;
 
 #[gpui::test]
 async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui::TestAppContext) {
-    use std::io::{Read, Write};
+    use std::io::Write;
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
@@ -30,32 +30,7 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
     let server = std::thread::spawn(move || {
         for turn in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-                .unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let count = socket.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-                let request = String::from_utf8_lossy(&bytes);
-                if let Some((head, body)) = request.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")?
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap_or(0);
-                    if body.len() >= length {
-                        break;
-                    }
-                }
-            }
+            crate::runtime_data::test_support::read_provider_request(&mut socket);
             let delta = if turn == 0 {
                 let arguments = serde_json::json!({"project_id":project,"command":"read line < release; printf finished"}).to_string();
                 serde_json::json!({"tool_calls":[{"index":0,"id":"held-shell","type":"function","function":{"name":"shell","arguments":arguments}}]})

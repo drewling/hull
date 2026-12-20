@@ -161,32 +161,42 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         self.assertIn("cannot sign an executable in use", result.stderr)
         self.assertNotIn("nextest run", cargo_log.read_text())
 
-    def test_name_filter_builds_only_the_package_that_owns_the_test(self):
+    def test_only_a_simple_package_filter_or_explicit_package_scopes_the_build(self):
         suite = self.runner.with_name("test")
         shutil.copy2(ROOT / "scripts/test", suite)
-        for package, test in (("store", "saves_a_row"), ("runtime", "sends_a_message")):
+        for package, tests in (("store", ("saves_a_row", "shared_name", "foo", "target_only")),
+                               ("runtime", ("sends_a_message", "shared_name", "foobar"))):
             source = self.root / "crates" / package / "src"
             source.mkdir(parents=True)
-            (source / "lib.rs").write_text(f"fn {test}() {{}}")
+            (source / "lib.rs").write_text("\n".join(f"fn {test}() {{}}" for test in tests))
+        integration = self.root / "crates" / "runtime" / "tests"
+        integration.mkdir()
+        (integration / "target_only_suffix.rs").write_text("fn unrelated() {}")
         cargo_log = self.root / "cargo.log"
         self.tool(self.root / "tools" / "cargo", '#!/bin/sh\necho "$*" >> "$FAKE_CARGO_LOG"\n')
-        for filterset, scope in (
-            ("test(tests::saves_a_row)", "-p hull-store"),
-            ("package(hull-runtime) and (test(saves_a) | test(sends_a))", "-p hull-runtime"),
-            ("test(saves_a_row) + test(=sends_a_message)", "-p hull-runtime -p hull-store"),
+        for arguments, scope in (
+            (("-E", "package(hull-runtime)"), "-p hull-runtime"),
+            (("-p", "hull-store", "-E", "test(saves_a_row)"), "-p hull-store"),
+            (("-E", "test(saves_a_row)"), "-p hull-store"),
+            (("-E", "package(hull-runtime) and test(saves_a)"), "--workspace"),
             ("not test(saves_a_row)", "--workspace"),
             ("test(/saves.*/)", "--workspace"),
+            ("test(shared_name)", "--workspace"),
+            ("test(foo)", "--workspace"),
+            ("test(target_only)", "--workspace"),
+            (("-E", "test(saves_a_row)", "-E", "test(sends_a_message)"), "--workspace"),
             ("test(missing)", "--workspace"),
         ):
-            with self.subTest(filterset):
+            arguments = arguments if isinstance(arguments, tuple) else ("-E", arguments)
+            with self.subTest(arguments=arguments):
                 cargo_log.unlink(missing_ok=True)
-                subprocess.run([suite, "-E", filterset], env=dict(
+                subprocess.run([suite, *arguments], env=dict(
                     self.env, GITHUB_ACTIONS="true", CARGO_TARGET_DIR=str(self.root),
                     FAKE_CARGO_LOG=str(cargo_log),
                 ), check=True, capture_output=True)
                 build, *_, tests = cargo_log.read_text().splitlines()
                 self.assertIn(f"--locked {scope} --list-type", build)
-                self.assertTrue(tests.endswith(f"-E {filterset}"), tests)
+                self.assertTrue(tests.endswith(" ".join(arguments)), tests)
 
     def test_signing_helpers_use_account_home_but_child_keeps_scratch_home(self):
         subprocess.run([self.runner, self.binary], env=self.env, check=True)

@@ -108,11 +108,12 @@ pub(crate) struct TranscriptView {
     message_images: images::MessageImages,
     /// Parsed Markdown image keys in loaded rows, rebuilt only when those rows change.
     shown_message_images: HashSet<gpui::SharedString>,
-    /// Rows, streaming text, and live-file context the thumbnails were last matched against.
-    images_synced: Option<(u64, String, u64)>,
-    /// Advances when the selected seat changes its working directory, so a relative image name
-    /// cannot outlive its resolved file root.
-    live_image_context: u64,
+    /// Image keys observed by the streaming Markdown renderer.
+    live_image_keys: HashSet<gpui::SharedString>,
+    /// Rows and live images the thumbnails were last matched against.
+    images_synced: Option<(u64, HashSet<gpui::SharedString>)>,
+    /// Owns parsed live-image work for this reply and working-directory context.
+    live_image_owner: std::sync::Arc<()>,
     /// Counts row edits, so work keyed to the rows can tell they changed.
     rows_version: u64,
     /// Relayed seat messages use a separate disclosure from tool-result details.
@@ -838,8 +839,9 @@ impl TranscriptView {
             expanded_message_details: HashSet::new(),
             message_images: images::MessageImages::default(),
             shown_message_images: HashSet::new(),
+            live_image_keys: HashSet::new(),
             images_synced: None,
-            live_image_context: 0,
+            live_image_owner: std::sync::Arc::new(()),
             rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
@@ -926,11 +928,9 @@ impl TranscriptView {
         self.reset_history(cx);
     }
 
-    /// Relative Markdown image paths resolve against a seat's working directory. A successful
-    /// change gets a new namespace so any earlier thumbnail or in-flight read cannot be reused.
+    /// A new owner makes late thumbnail reads from the old folder ineligible for the live row.
     pub(crate) fn invalidate_live_image_context(&mut self, cx: &mut Context<Self>) {
-        self.live_image_context = self.live_image_context.wrapping_add(1);
-        self.images_synced = None;
+        self.reset_live_image_tracking();
         cx.notify();
     }
 
@@ -974,6 +974,7 @@ impl TranscriptView {
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = None;
         self.provisional_text.clear();
+        self.reset_live_image_tracking();
         self.provisional_reasoning.clear();
         self.expanded_thinking.clear();
         self.provisional_attempt = None;
@@ -1080,6 +1081,7 @@ impl TranscriptView {
         self.sync_error_toast(cx);
         self.copied.clear();
         self.provisional_text.clear();
+        self.reset_live_image_tracking();
         self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
@@ -1253,6 +1255,7 @@ impl TranscriptView {
             return;
         }
         if event.starts_response || previous_attempt != Some(event.attempt) {
+            self.reset_live_image_tracking();
             self.provisional_reasoning.clear();
         }
         self.provisional_reasoning
@@ -1284,6 +1287,7 @@ impl TranscriptView {
         }
         self.publish_context_usage(self.context_usage.previous(), cx);
         self.provisional_text.clear();
+        self.reset_live_image_tracking();
         self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
@@ -1340,6 +1344,7 @@ impl TranscriptView {
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
         self.provisional_text = snapshot.text;
+        self.reset_live_image_tracking();
         self.provisional_reasoning =
             presentation::without_control_and_bidi_keeping_lines(&snapshot.reasoning);
         if let Some(usage) = snapshot.context_usage {

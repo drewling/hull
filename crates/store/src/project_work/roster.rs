@@ -139,6 +139,51 @@ impl Store {
         })
     }
 
+    /// Lists project seats that need persistent role instructions.
+    ///
+    /// # Errors
+    /// Returns an error if the project is absent or the read fails.
+    pub fn project_seats_without_role_prompt(
+        &self,
+        project: ProjectId,
+    ) -> Result<Vec<(SeatId, String)>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let mut statement = transaction.prepare(
+                "SELECT id,name,role_prompt FROM seats WHERE project_id=?1 ORDER BY created_at,id",
+            )?;
+            let seats = statement
+                .query_map([project.to_string()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .map(|seat| {
+                    let (id, name, role_prompt) = seat?;
+                    Ok((parse_id(&id)?, name, role_prompt))
+                })
+                .filter_map(|seat| match seat {
+                    Ok((id, name, role_prompt))
+                        if role_prompt
+                            .as_deref()
+                            .is_none_or(|prompt| prompt.trim().is_empty()) =>
+                    {
+                        Some(Ok((id, name)))
+                    }
+                    Ok(_) => None,
+                    Err(error) => Some(Err(error)),
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            drop(statement);
+            transaction.commit()?;
+            Ok(seats)
+        })
+    }
+
     /// Replaces a seat's persistent role prompt; `None` clears it so the seat inherits only
     /// Hull and project instructions. An agent's edit names the run it was made in.
     ///
@@ -402,7 +447,7 @@ impl Store {
                 validate_project_exists(&transaction, project)?;
             }
             let mut statement = transaction.prepare(
-                "SELECT id,name,role,created_at,pod_id,model_route_current_json FROM seats
+                "SELECT id,name,role,created_at,pod_id,model_route_current_json,role_prompt FROM seats
                  WHERE project_id=?1
                  AND (?2 IS NULL OR created_at>?2 OR (created_at=?2 AND id>?3))
                  ORDER BY created_at,id LIMIT ?4",
@@ -425,6 +470,7 @@ impl Store {
                         row.get::<_, String>(3)?,
                         row.get::<_, Option<String>>(4)?,
                         row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
                     ))
                 },
             )?;
@@ -432,7 +478,7 @@ impl Store {
             let mut last_key = None;
             let mut has_more = false;
             for row in rows {
-                let (id, name, role, created_at, pod, route) = row?;
+                let (id, name, role, created_at, pod, route, role_prompt) = row?;
                 if seats.len() == limit {
                     has_more = true;
                     break;
@@ -452,6 +498,7 @@ impl Store {
                     route
                         .map(|route| serde_json::from_str(&route))
                         .transpose()?,
+                    role_prompt.is_some_and(|prompt| !prompt.trim().is_empty()),
                 ));
             }
             drop(statement);

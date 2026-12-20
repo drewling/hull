@@ -743,41 +743,28 @@ impl RuntimeProjectData {
             );
         };
         let runtime = self.runtime.clone();
-        let snapshot = self
+        let (seat, requested_seat) = self
             .executor
             .spawn(async move {
-                runtime
-                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
-                    .await
+                let lead = runtime.seat_view(project, lead).await;
+                let target = match requested_seat {
+                    Some(target) => runtime
+                        .seat_view(project, target)
+                        .await
+                        .map(|seat| Some((seat.seat, seat.display_name))),
+                    None => Ok(None),
+                };
+                (lead, target)
             })
             .await
-            .map_err(|_| "Hull stopped before the project lead could be loaded.".to_owned())?
-            .map_err(|_| {
-                "The project lead could not be loaded. Keep this draft and retry.".to_owned()
-            })?;
-        if !matches!(snapshot.availability, Ok(())) {
-            return Err("Project seats could not be confirmed. Keep this draft and retry.".into());
-        }
-        let requested_seat = requested_seat
-            .map(|requested| {
-                snapshot
-                    .seats
-                    .iter()
-                    .find(|seat| seat.seat == requested && seat.project == project)
-                    .map(|seat| (seat.seat, seat.display_name.clone()))
-                    .ok_or_else(|| {
-                        "The selected target is no longer available in this project. Keep this draft and choose another target.".to_owned()
-                    })
-            })
-            .transpose()?;
-        let seat = snapshot
-            .seats
-            .into_iter()
-            .find(|seat| seat.seat == lead && seat.project == project)
-            .ok_or_else(|| {
-                "The project lead is not available in this project. Keep this draft and retry."
-                    .to_owned()
-            })?;
+            .map_err(|_| "Hull stopped before the project lead could be loaded.".to_owned())?;
+        let seat = seat.map_err(|_| {
+            "The project lead could not be loaded. Keep this draft and retry.".to_owned()
+        })?;
+        let requested_seat = requested_seat.map_err(|_| {
+            "The selected target could not be loaded. Keep this draft and retry or choose another target."
+                .to_owned()
+        })?;
         let runtime = self.runtime.clone();
         let current = self
             .executor

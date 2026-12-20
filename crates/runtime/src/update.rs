@@ -6,6 +6,7 @@
 //! app untouched.
 
 use futures_util::StreamExt;
+use hull_core::ContentHash;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -170,7 +171,7 @@ fn select_update(
     }))
 }
 
-/// The release workflow adds a `> [!IMPORTANT]` block about data when the store schema changed.
+/// Historical reset releases say explicitly that they start with a fresh database.
 fn notes_reset_data(notes: &str) -> bool {
     let mut lines = notes.lines().map(str::trim);
     while let Some(line) = lines.next() {
@@ -179,10 +180,10 @@ fn notes_reset_data(notes: &str) -> bool {
                 .by_ref()
                 .take_while(|line| line.starts_with('>'))
                 .collect();
-            if block
-                .iter()
-                .any(|line| line.to_ascii_lowercase().contains("data"))
-            {
+            if block.iter().any(|line| {
+                line.to_ascii_lowercase().contains("fresh database")
+                    || line.to_ascii_lowercase().contains("reset your database")
+            }) {
                 return true;
             }
         }
@@ -378,11 +379,9 @@ async fn download_archive(
         file.write_all(&chunk).map_err(io_error("write", path))?;
     }
     file.flush().map_err(io_error("write", path))?;
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(ContentHash::from_sha256_digest(hasher.finalize().into())
+        .as_str()
+        .to_owned())
 }
 
 /// Checks the hash, unpacks the archive and requires a valid signature from the same identity as

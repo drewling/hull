@@ -1,6 +1,6 @@
 //! The editable root instruction file shared by every seat in a project.
 
-use crate::prompt_context::{MAX_INSTRUCTION_BYTES, project_root};
+use crate::prompt_context::MAX_INSTRUCTION_BYTES;
 use crate::{Runtime, RuntimeError};
 use hull_core::{ContentHash, ProjectId};
 use std::io::{ErrorKind, Read};
@@ -23,8 +23,7 @@ impl Runtime {
         &self,
         project: ProjectId,
     ) -> Result<ProjectInstructions, RuntimeError> {
-        let roster = self.project_roster_internal(project, 1).await?;
-        let root = project_root(self, &roster.project).await?;
+        let root = self.project_root_path(project).await?;
         self.blocking_call(move || read(root)).await
     }
 
@@ -37,8 +36,7 @@ impl Runtime {
         if text.len() > MAX_INSTRUCTION_BYTES {
             return Err(RuntimeError::HullInstructionsTooLarge);
         }
-        let roster = self.project_roster_internal(project, 1).await?;
-        let root = project_root(self, &roster.project).await?;
+        let root = self.project_root_path(project).await?;
         self.blocking_call(move || {
             let _guard = SAVE_LOCK
                 .lock()

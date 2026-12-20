@@ -223,12 +223,7 @@ pub(super) fn verify_artifact_file(
     if actual_length != expected_length {
         return Err(RuntimeError::ArtifactWrite);
     }
-    let mut actual = String::with_capacity(64);
-    for byte in hash.finalize() {
-        use std::fmt::Write as _;
-        write!(&mut actual, "{byte:02x}").map_err(|_| RuntimeError::ArtifactWrite)?;
-    }
-    let actual_hash = ContentHash::new(actual).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let actual_hash = ContentHash::from_sha256_digest(hash.finalize().into());
     if actual_hash != artifact.content_hash {
         return Err(RuntimeError::ArtifactWrite);
     }

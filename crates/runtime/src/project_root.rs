@@ -160,6 +160,22 @@ fn saved_root_paths(
 }
 
 impl Runtime {
+    /// Reads and validates a project's saved root without loading its team.
+    pub(crate) async fn project_root_path(
+        &self,
+        project: ProjectId,
+    ) -> Result<PathBuf, RuntimeError> {
+        let root = self
+            .store_call(move |store| store.project_root(project))
+            .await?;
+        self.blocking_call(move || {
+            hull_store::validate_project_root(&root)
+                .map_err(|_| RuntimeError::ProjectRootChanged)?;
+            Ok(root)
+        })
+        .await
+    }
+
     /// Pins saved project roots before accepting work from a synchronously constructed Runtime.
     /// Async host constructors call this during startup. Unavailable roots remain unavailable
     /// for this Runtime lifetime rather than being silently rebound on first use.
@@ -306,7 +322,7 @@ impl Runtime {
         if !unpinned {
             return Ok(());
         }
-        let saved = self.project_roster_internal(project, 1).await?.project.root;
+        let saved = self.project_root_path(project).await?;
         if saved != observed_root {
             return Err(RuntimeError::ProjectRootChanged);
         }
@@ -336,7 +352,7 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains_key(&project);
         if !registered {
-            let path = self.project_roster_internal(project, 1).await?.project.root;
+            let path = self.project_root_path(project).await?;
             let root = Arc::new(
                 self.blocking_call(move || BoundProjectRoot::open(path))
                     .await?,

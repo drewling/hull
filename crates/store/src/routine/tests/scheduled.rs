@@ -12,32 +12,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         .definition
         .next_due
         .unwrap();
-    let scheduled_at = Timestamp::now();
-    let occurrence = Occurrence {
-        id: OccurrenceId::new(),
-        key: OccurrenceKey::Scheduled(due.nominal.clone()),
-        routine: fixture.input.routine,
-        routine_revision: RoutineRevision::FIRST,
-        timing: OccurrenceTiming::Scheduled {
-            resolution: hull_core::OccurrenceResolution::Resolved {
-                scheduled_for: due.resolved_at.unwrap(),
-                offset_seconds: 0,
-            },
-        },
-        disposition: OccurrenceDisposition::Pending,
-        task: Some(TaskId::new()),
-        wake: Some(WakeId::new()),
-        run: None,
-        created_at: scheduled_at,
-        started_at: None,
-        finished_at: None,
-        result: None,
-    };
-    let input = AdmitScheduledOccurrenceInput {
-        expected_due: due,
-        following_due: None,
-        occurrence: Some(occurrence),
-    };
+    let input = scheduled_input(&fixture, due, Timestamp::now());
 
     assert!(matches!(
         fixture
@@ -134,31 +109,7 @@ fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
         .definition
         .next_due
         .unwrap();
-    let scheduled_at = Timestamp::now();
-    let input = AdmitScheduledOccurrenceInput {
-        expected_due: due.clone(),
-        following_due: None,
-        occurrence: Some(Occurrence {
-            id: OccurrenceId::new(),
-            key: OccurrenceKey::Scheduled(due.nominal),
-            routine: fixture.input.routine,
-            routine_revision: RoutineRevision::FIRST,
-            timing: OccurrenceTiming::Scheduled {
-                resolution: hull_core::OccurrenceResolution::Resolved {
-                    scheduled_for: due.resolved_at.unwrap(),
-                    offset_seconds: 0,
-                },
-            },
-            disposition: OccurrenceDisposition::Pending,
-            task: Some(TaskId::new()),
-            wake: Some(WakeId::new()),
-            run: None,
-            created_at: scheduled_at,
-            started_at: None,
-            finished_at: None,
-            result: None,
-        }),
-    };
+    let input = scheduled_input(&fixture, due, Timestamp::now());
 
     let held = fixture.admit_scheduled(input).unwrap();
     assert!(held.is_none());

@@ -83,27 +83,10 @@ pub(crate) fn load_run(connection: &Connection, run: RunId) -> Result<RunRecord,
         .and_then(parse_run)
 }
 
-pub(crate) fn run_state_text(state: RunState) -> &'static str {
-    match state {
-        RunState::Running => "running",
-        RunState::Interrupted => "interrupted",
-        RunState::Completed => "completed",
-        RunState::Failed => "failed",
-        RunState::Cancelled => "cancelled",
-    }
-}
-
 pub(crate) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
-    match value {
-        "running" => Ok(RunState::Running),
-        "interrupted" => Ok(RunState::Interrupted),
-        "completed" => Ok(RunState::Completed),
-        "failed" => Ok(RunState::Failed),
-        "cancelled" => Ok(RunState::Cancelled),
-        _ => Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        )),
-    }
+    RunState::parse(value).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))
 }
 
 /// Links the run to its routine occurrence, if the task came from one.
@@ -209,7 +192,7 @@ pub(crate) fn end_run(
         "UPDATE runs SET state=?2,ended_at=?3,error=?4 WHERE id=?1 AND state='running'",
         params![
             context.run.to_string(),
-            run_state_text(state),
+            state.as_str(),
             timestamp_text(now),
             error
         ],

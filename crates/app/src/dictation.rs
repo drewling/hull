@@ -5,7 +5,7 @@
 //!
 //! The composer and the Inbox answer each own one.
 
-use std::{ops::Range, path::PathBuf, time::Duration};
+use std::{ops::Range, path::PathBuf};
 
 use gpui::{
     App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
@@ -44,8 +44,6 @@ mod parakeet {
     }
 }
 
-const MODEL_POLL_INTERVAL: Duration = Duration::from_secs(2);
-
 pub(crate) fn hold_to_talk_enabled(cx: &App) -> bool {
     cx.try_global::<crate::voice_preferences::VoicePreferences>()
         .is_none_or(|preferences| preferences.hold_to_talk)
@@ -69,6 +67,7 @@ pub(crate) struct Dictation {
     hold_chord: Option<gpui::Keystroke>,
     hold_task: Option<Task<()>>,
     message: Option<String>,
+    model_root: Option<PathBuf>,
     model_missing: bool,
     model_confirmed_missing: bool,
     _subscriptions: [Subscription; 3],
@@ -118,25 +117,10 @@ impl Dictation {
         }
         let root = data.data_dir().map(|dir| dir.join("artifacts"));
         let executor = data.executor();
-        let model_missing = root
-            .as_deref()
-            .is_none_or(|root| !parakeet::model_installed(root));
         let speech = cx.new(|cx| parakeet::speech_state(root.clone(), executor, cx));
         let mut dictation = Self::with_speech(editor, speech, window, cx);
-        dictation.model_missing = model_missing;
-        #[cfg(feature = "voice")]
-        {
-            dictation.model_confirmed_missing = model_missing
-                && root.as_deref().is_some_and(|root| {
-                    matches!(
-                        hull_voice::model_state(root),
-                        None | Some(hull_voice::ModelState::IncompleteManaged)
-                    )
-                });
-        }
-        if let Some(root) = root.filter(|_| model_missing) {
-            dictation.watch_for_model(root, cx);
-        }
+        dictation.model_root = root;
+        dictation.refresh_model_state(cx);
         dictation
     }
 
@@ -152,6 +136,9 @@ impl Dictation {
         let blur = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.release_hold(cx);
+            } else {
+                // An external install or removal is checked when this editor becomes usable.
+                this.refresh_model_state(cx);
             }
         });
         Self {
@@ -165,46 +152,51 @@ impl Dictation {
             hold_chord: None,
             hold_task: None,
             message: None,
+            model_root: None,
             model_missing: false,
             model_confirmed_missing: false,
             _subscriptions: [events, progress, blur],
         }
     }
 
-    /// The user installs the model in Terminal while Hull is open, so look again until it is there.
-    fn watch_for_model(&self, root: PathBuf, cx: &mut Context<Self>) {
+    /// Looks for the model off the UI thread; an install or removal outside Hull shows up the
+    /// next time this editor's window becomes active.
+    fn refresh_model_state(&mut self, cx: &mut Context<Self>) {
+        // An injected recognizer (such as the system test fixture) has no Parakeet model to
+        // inspect. A production dictation editor always supplies its artifacts root; without
+        // one, `SpeechState::has_recognizer` keeps the control hidden.
+        let Some(root) = self.model_root.clone() else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(MODEL_POLL_INTERVAL).await;
-                let present = parakeet::model_installed(&root);
-                #[cfg(feature = "voice")]
-                let confirmed_missing = matches!(
-                    hull_voice::model_state(&root),
-                    None | Some(hull_voice::ModelState::IncompleteManaged)
-                );
-                #[cfg(not(feature = "voice"))]
-                let confirmed_missing = false;
-                let waiting = this
-                    .update(cx, |this, cx| {
-                        if this.model_confirmed_missing != (!present && confirmed_missing) {
-                            this.model_confirmed_missing = !present && confirmed_missing;
-                            cx.notify();
-                        }
-                        if present {
-                            this.model_missing = false;
-                            this.model_confirmed_missing = false;
-                            if this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
-                                this.message = None;
-                            }
-                            cx.notify();
-                        }
-                        !present
-                    })
-                    .unwrap_or(false);
-                if !waiting {
-                    break;
+            let (present, confirmed_missing) = cx
+                .background_executor()
+                .spawn(async move {
+                    let present = parakeet::model_installed(&root);
+                    #[cfg(feature = "voice")]
+                    let confirmed_missing = matches!(
+                        hull_voice::model_state(&root),
+                        None | Some(hull_voice::ModelState::IncompleteManaged)
+                    );
+                    #[cfg(not(feature = "voice"))]
+                    let confirmed_missing = false;
+                    (present, confirmed_missing)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let missing = !present;
+                if (this.model_missing, this.model_confirmed_missing)
+                    != (missing, missing && confirmed_missing)
+                {
+                    this.model_missing = missing;
+                    this.model_confirmed_missing = missing && confirmed_missing;
+                    if present && this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
+                        this.message = None;
+                    }
+                    cx.notify();
                 }
-            }
+            })
+            .ok();
         })
         .detach();
     }
