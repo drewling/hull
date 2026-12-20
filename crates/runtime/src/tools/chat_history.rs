@@ -426,7 +426,7 @@ async fn read_result(
 ) -> Result<serde_json::Value, RuntimeError> {
     let owner = caller.owner;
     let project = caller.project();
-    let secrets: Vec<String> = match project {
+    let mut secrets: Vec<String> = match project {
         Some(project) => runtime
             .blocking_call(move || crate::project_secrets::load(project))
             .await?
@@ -434,6 +434,8 @@ async fn read_result(
             .collect(),
         None => Vec::new(),
     };
+    // Longest first, as shell output does, so a secret containing another is masked whole.
+    secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
     crate::store_workers::call(
         &runtime.inner.store_workers,
         runtime.inner.store.clone(),
