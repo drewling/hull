@@ -205,7 +205,6 @@ pub(crate) struct SeatView {
     target: SeatViewTarget,
     header_details: header::HeaderDetails,
     overflow_focus: FocusHandle,
-    message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
     effort_task: Option<Task<()>>,
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
@@ -775,7 +774,6 @@ impl SeatView {
             target,
             header_details: header::HeaderDetails::default(),
             overflow_focus,
-            message_task: None,
             attachment_task: None,
             effort_task: None,
             effort_retry: None,
@@ -979,7 +977,6 @@ impl SeatView {
             self.target = target;
             self.refresh_queued_messages(cx);
             self.context_usage = self.transcript.read(cx).context_usage();
-            self.message_task = None;
             self.attachment_task = None;
             self.command_task = None;
             self.command_registry = None;

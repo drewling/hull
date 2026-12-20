@@ -382,6 +382,23 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn clear_composer_draft_if_matches(
+        &self,
+        seat: SeatId,
+        expected: hull_store::ComposerDraft,
+    ) -> Result<bool, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .clear_composer_draft_if_matches(seat, expected)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn composer_draft_legacy_imported(
         &self,
         seat: SeatId,

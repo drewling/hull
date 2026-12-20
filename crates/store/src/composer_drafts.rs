@@ -125,6 +125,34 @@ impl Store {
             Ok(())
         })
     }
+
+    /// Clears a submitted draft only if the composer still contains that exact submission.
+    ///
+    /// A send receipt can arrive after its view switches seats. This compare-and-delete keeps a
+    /// newer draft written by a later visit to that seat intact.
+    pub fn clear_composer_draft_if_matches(
+        &self,
+        seat: SeatId,
+        expected: &ComposerDraft,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let (start, end) = expected.token.map_or((None, None), |(start, end)| {
+                (i64::try_from(start).ok(), i64::try_from(end).ok())
+            });
+            Ok(connection.execute(
+                "DELETE FROM composer_drafts
+                 WHERE seat_id=?1 AND text=?2 AND schedule=?3
+                   AND token_start IS ?4 AND token_end IS ?5",
+                params![
+                    seat.to_string(),
+                    expected.text,
+                    expected.schedule,
+                    start,
+                    end
+                ],
+            )? != 0)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -149,6 +177,38 @@ mod tests {
             .save_composer_draft(seat, &ComposerDraft::default())
             .unwrap();
         assert_eq!(store.composer_draft(seat).unwrap(), None);
+    }
+
+    #[test]
+    fn conditional_clear_preserves_a_newer_draft() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let seat = SeatId::HULL_LEAD;
+        let submitted = ComposerDraft {
+            text: "submitted".into(),
+            ..ComposerDraft::default()
+        };
+        let newer = ComposerDraft {
+            text: "newer draft".into(),
+            schedule: true,
+            token: Some((0, 5)),
+        };
+
+        store.save_composer_draft(seat, &submitted).unwrap();
+        assert!(
+            store
+                .clear_composer_draft_if_matches(seat, &submitted)
+                .unwrap()
+        );
+        assert_eq!(store.composer_draft(seat).unwrap(), None);
+
+        store.save_composer_draft(seat, &newer).unwrap();
+        assert!(
+            !store
+                .clear_composer_draft_if_matches(seat, &submitted)
+                .unwrap()
+        );
+        assert_eq!(store.composer_draft(seat).unwrap(), Some(newer));
     }
 
     #[test]

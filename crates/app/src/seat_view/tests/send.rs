@@ -24,11 +24,12 @@ fn send_test_fixture(
         .seats
         .pop()
         .unwrap();
-    let data = RuntimeProjectData::for_test(
+    let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
         project,
         "Seat view test project",
+        root.to_path_buf(),
     );
     let target = SeatViewTarget {
         project: Some(project),
@@ -382,6 +383,88 @@ fn switching_before_runtime_acceptance_keeps_the_composer_draft(
         .unwrap();
 }
 
+/// If Runtime admits a direct send just after navigation, the detached receipt clears its old
+/// saved submission without touching the composer now on screen.
+#[gpui::test]
+async fn late_direct_send_receipt_clears_the_switched_away_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let other_seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(data.project(), other_seat, "Other".into(), "worker".into()))
+        .unwrap();
+    let other = executor
+        .block_on(runtime.seat_view_snapshot(data.project(), 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|candidate| candidate.seat == other_seat)
+        .unwrap();
+    let submitted = crate::voice_preferences::SeatComposerDraft {
+        text: "sent before switch".into(),
+        schedule: false,
+        token: None,
+    };
+    executor
+        .block_on(runtime.save_composer_draft(
+            target.seat,
+            hull_store::ComposerDraft {
+                text: submitted.text.clone(),
+                schedule: submitted.schedule,
+                token: submitted.token,
+            },
+        ))
+        .unwrap();
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let other_target = SeatViewTarget {
+        project: target.project,
+        seat: other_seat,
+    };
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                data.host_data(),
+                other_target,
+                Some((data.clone(), other)),
+                window,
+                cx,
+            )
+            .unwrap();
+            view.clear_admitted_draft_after_switch(target, submitted.clone(), cx);
+        });
+    });
+    window
+        .condition(&view, |_, _| {
+            executor
+                .block_on(runtime.composer_draft(target.seat))
+                .unwrap()
+                .is_none()
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 #[gpui::test]
 fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -418,7 +501,6 @@ fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) 
 
             assert_eq!(view.editor.read(cx).value(), "keep this draft");
             assert!(view.composer_sending);
-            assert!(view.message_task.is_some());
         });
     });
 

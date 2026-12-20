@@ -136,7 +136,7 @@ impl SeatView {
             .filter(|_| !schedule && !message.starts_with('/'));
         let submitted_run = run;
         let window_handle = self.window_handle;
-        self.message_task = Some(cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let save_result = {
                 let _write = super::draft_write_lock().lock().await;
                 data.save_composer_draft(
@@ -225,6 +225,13 @@ impl SeatView {
                     // The view may have been released before the window.
                     this.update(cx, |this, cx| {
                         if this.target != target {
+                            if result.is_ok() {
+                                this.clear_admitted_draft_after_switch(
+                                    target,
+                                    persisted_draft.clone(),
+                                    cx,
+                                );
+                            }
                             return;
                         }
                         if result.is_ok()
@@ -239,8 +246,48 @@ impl SeatView {
                     .ok();
                 })
                 .ok();
-        }));
+        })
+        .detach();
         cx.notify();
+    }
+
+    /// A detached admission receipt can outlive a target switch. Remove only the exact draft it
+    /// admitted; any edit queued after the switch remains the newer source of truth.
+    pub(super) fn clear_admitted_draft_after_switch(
+        &mut self,
+        target: SeatViewTarget,
+        submitted: crate::voice_preferences::SeatComposerDraft,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data_dir) = self.data.data_dir().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let _write = super::draft_write_lock().lock().await;
+            if super::pending_drafts()
+                .as_ref()
+                .and_then(|pending| pending.get(&(data_dir, target.seat)))
+                .is_some_and(|draft| draft != &submitted)
+            {
+                return;
+            }
+            if let Err(error) = data
+                .clear_composer_draft_if_matches(
+                    target.seat,
+                    hull_store::ComposerDraft {
+                        text: submitted.text,
+                        schedule: submitted.schedule,
+                        token: submitted.token,
+                    },
+                )
+                .await
+            {
+                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to clear admitted composer draft after switching chats");
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     pub(super) fn record_pending_sent_draft(

@@ -59,6 +59,16 @@ impl Runtime {
             .await
     }
 
+    /// Clears an old submitted draft only when no newer composer state replaced it.
+    pub async fn clear_composer_draft_if_matches(
+        &self,
+        seat: SeatId,
+        expected: hull_store::ComposerDraft,
+    ) -> Result<bool, RuntimeError> {
+        self.store_call(move |store| store.clear_composer_draft_if_matches(seat, &expected))
+            .await
+    }
+
     pub async fn composer_draft_legacy_imported(&self, seat: SeatId) -> Result<bool, RuntimeError> {
         self.store_call(move |store| store.composer_draft_legacy_imported(seat))
             .await
