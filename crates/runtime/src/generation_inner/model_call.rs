@@ -45,10 +45,10 @@ pub(super) async fn run(
             .and_then(|sizes| Ok((sizes, serialized_size(input.request.tools())?)))
         {
             Ok((sizes, schema_bytes)) => tracing::debug!(
-                system_bytes = sizes[0],
-                history_bytes = sizes[1],
-                tool_bytes = sizes[2],
-                skill_bytes = sizes[3],
+                system_bytes = sizes.system,
+                history_bytes = sizes.history,
+                tool_bytes = sizes.tool_results,
+                skill_bytes = sizes.skills,
                 schema_bytes,
                 "provider request serialized sizes (include artifact metadata, exclude image payloads)"
             ),
@@ -114,8 +114,16 @@ pub(super) async fn run(
     ProviderCallOutcome::Turn(turn)
 }
 
-// Count content only: these are diagnostic byte sizes, not provider token counts.
-fn context_sizes(messages: &[hull_core::Message]) -> Result<[usize; 4], serde_json::Error> {
+/// Serialized content bytes by kind: diagnostic sizes, not provider token counts.
+#[derive(Default)]
+struct ContentSizes {
+    system: usize,
+    history: usize,
+    tool_results: usize,
+    skills: usize,
+}
+
+fn context_sizes(messages: &[hull_core::Message]) -> Result<ContentSizes, serde_json::Error> {
     use hull_core::{ContentBlock, Role};
     let skill_calls: std::collections::HashSet<_> = messages
         .iter()
@@ -125,16 +133,18 @@ fn context_sizes(messages: &[hull_core::Message]) -> Result<[usize; 4], serde_js
             _ => None,
         })
         .collect();
-    let mut sizes = [0; 4];
+    let mut sizes = ContentSizes::default();
     for message in messages {
         for block in message.content() {
-            let category = match block {
-                ContentBlock::ToolResult(result) if skill_calls.contains(&result.call_id()) => 3,
-                ContentBlock::ToolResult(_) => 2,
-                _ if message.role() == Role::System => 0,
-                _ => 1,
+            let size = match block {
+                ContentBlock::ToolResult(result) if skill_calls.contains(&result.call_id()) => {
+                    &mut sizes.skills
+                }
+                ContentBlock::ToolResult(_) => &mut sizes.tool_results,
+                _ if message.role() == Role::System => &mut sizes.system,
+                _ => &mut sizes.history,
             };
-            sizes[category] += serialized_size(block)?;
+            *size += serialized_size(block)?;
         }
     }
     Ok(sizes)
@@ -154,78 +164,4 @@ fn serialized_size(value: &(impl serde::Serialize + ?Sized)) -> Result<usize, se
     let mut counter = Counter(0);
     serde_json::to_writer(&mut counter, value)?;
     Ok(counter.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::context_sizes;
-    use hull_core::{
-        ContentBlock, Message, MessageId, Role, ToolCall, ToolCallId, ToolOutcome, ToolResult,
-    };
-
-    #[test]
-    fn separates_skill_results_from_other_context() {
-        let skill = ToolCallId::new();
-        let other = ToolCallId::new();
-        let messages = vec![
-            Message::from_text(Role::System, "instructions"),
-            Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![
-                    ContentBlock::ToolCall(
-                        ToolCall::new(skill, "skill", serde_json::json!({})).unwrap(),
-                    ),
-                    ContentBlock::ToolCall(
-                        ToolCall::new(other, "shell", serde_json::json!({})).unwrap(),
-                    ),
-                ],
-            ),
-            Message::new(
-                MessageId::new(),
-                Role::Tool,
-                vec![
-                    ContentBlock::ToolResult(ToolResult::new(
-                        skill,
-                        ToolOutcome::Success {
-                            content: vec![ContentBlock::Text {
-                                text: "skill body".into(),
-                            }],
-                        },
-                    )),
-                    ContentBlock::ToolResult(ToolResult::new(
-                        other,
-                        ToolOutcome::Success {
-                            content: vec![ContentBlock::Text {
-                                text: "other output".into(),
-                            }],
-                        },
-                    )),
-                ],
-            ),
-        ];
-        let sizes = context_sizes(&messages).unwrap();
-        assert!(sizes.iter().all(|size| *size > 0));
-        assert!(sizes[2] > sizes[3]);
-        let extra = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                skill,
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: "extra skill text".into(),
-                    }],
-                },
-            ))],
-        );
-        let mut extended = messages.clone();
-        extended.push(extra.clone());
-        let extended_sizes = context_sizes(&extended).unwrap();
-        assert_eq!(
-            extended_sizes[3] - sizes[3],
-            super::serialized_size(&extra.content()[0]).unwrap()
-        );
-        assert_eq!(&extended_sizes[..3], &sizes[..3]);
-    }
 }

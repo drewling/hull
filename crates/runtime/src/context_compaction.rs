@@ -12,6 +12,11 @@ use tokio_util::sync::CancellationToken;
 const UNKNOWN_MODEL_CONTEXT_TOKENS: u32 = 32_000;
 const UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS: u32 = 20_000;
 const TARGET_RECENT_TOKENS: u32 = 8_000;
+/// Most recent history a compaction keeps word for word, however large the window.
+const MAX_RECENT_TOKENS: u32 = 32_000;
+/// Compact once a prompt passes this, however large the window, so stale history is
+/// summarized early.
+const MAX_PROMPT_TOKENS: u32 = 128_000;
 /// Used only when the provider cannot count a request.
 const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
 const ESTIMATED_IMAGE_TOKENS: usize = 1_500;
@@ -92,21 +97,22 @@ impl CompactionLimits {
             max_output,
             recent_target: (context_window / 10)
                 .max(TARGET_RECENT_TOKENS.min(context_window / 4))
-                .min(32_000),
+                .min(MAX_RECENT_TOKENS),
             // A sixteenth of the window keeps a long chat's decisions and file names; small and
             // unknown windows keep the 4,000 tokens they always had.
             summary_output: (context_window / 16).max(4_000).min(max_output),
         }
     }
 
-    /// Whether the last provider-reported context size leaves at least half of the input room
-    /// free, so the next request cannot plausibly overflow and needs no count round trip.
+    /// Whether the last provider-reported context size is at most half the compaction target,
+    /// so the next request cannot plausibly need compacting and needs no count round trip.
     pub(super) fn clearly_fits(self, last_context_tokens: u64) -> bool {
         last_context_tokens <= u64::from(self.compaction_target() / 2)
     }
 
+    /// The prompt size that starts a compaction: the input limit, at most `MAX_PROMPT_TOKENS`.
     pub(super) fn compaction_target(self) -> u32 {
-        self.input_limit().min(128_000)
+        self.input_limit().min(MAX_PROMPT_TOKENS)
     }
 
     pub(super) fn input_limit(self) -> u32 {
