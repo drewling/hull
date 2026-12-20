@@ -223,18 +223,6 @@ impl VoicePreferences {
     }
 }
 
-pub(crate) async fn import_legacy(
-    runtime: &hull_runtime::Runtime,
-    legacy: LegacyPreferences,
-) -> Result<(), hull_runtime::RuntimeError> {
-    runtime
-        .import_legacy_composer_drafts(legacy.composer_drafts)
-        .await?;
-    runtime
-        .import_legacy_work_dismissals(legacy.set_aside, legacy.cleared_results)
-        .await
-}
-
 pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
     if let Some(data_dir) = data_dir {
         return data_dir.join("preferences.json");

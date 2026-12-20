@@ -195,6 +195,26 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    /// Moves drafts and dismissals saved in preferences into the Store, on the Runtime's executor.
+    pub(crate) async fn import_legacy(
+        &self,
+        legacy: crate::voice_preferences::LegacyPreferences,
+    ) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .import_legacy_composer_drafts(legacy.composer_drafts)
+                    .await?;
+                runtime
+                    .import_legacy_work_dismissals(legacy.set_aside, legacy.cleared_results)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn resolve_user_file_path(
         &self,
         project: Option<ProjectId>,

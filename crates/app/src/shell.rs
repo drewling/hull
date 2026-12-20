@@ -361,11 +361,8 @@ impl AppShell {
             self.attach_runtime_host(host, cx);
             return;
         };
-        let runtime = host.data().runtime.clone();
         cx.spawn(async move |this, cx| {
-            if let Err(error) =
-                crate::voice_preferences::import_legacy(&runtime, legacy.clone()).await
-            {
+            if let Err(error) = host.data().import_legacy(legacy.clone()).await {
                 tracing::warn!(%error, "could not import legacy dismissals and drafts; they will retry at next launch");
                 this.update(cx, |shell, cx| {
                     shell.pending_data_reset_notice = Some(
