@@ -481,7 +481,10 @@ impl FilePreview {
                     .map(|bytes| (bytes, None))
             };
             let hash = result.as_ref().ok().and_then(|(bytes, page)| {
-                (page.is_none() || page.is_some_and(|(_, next, _, _, _, _)| next.is_none()))
+                (page.is_none()
+                    || page
+                        .as_ref()
+                        .is_some_and(|(_, next, _, _, _, _)| next.is_none()))
                     .then(|| bytes_hash(bytes))
             });
             // A bare name an agent wrote may sit outside the folder it was joined to.
@@ -517,27 +520,27 @@ impl FilePreview {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
                     let content = match result {
                         Ok((file, page)) => {
-                            if let Some((offset, Some(next), first_line, line_count, ends_with_newline, ref identity)) = page {
+                            if let Some((offset, Some(next), first_line, line_count, ends_with_newline, identity)) = page.as_ref() {
                                 this.text_pages = vec![TextPage {
-                                    offset,
-                                    next: Some(next),
-                                    first_line,
-                                    last_line: first_line + line_count - 1,
-                                    ends_with_newline,
+                                    offset: *offset,
+                                    next: Some(*next),
+                                    first_line: *first_line,
+                                    last_line: *first_line + *line_count - 1,
+                                    ends_with_newline: *ends_with_newline,
                                 }];
                                 this.text_page = Some(0);
                                 this.text_identity = Some(identity.clone());
                             }
-                            let displayed_lines = page.and_then(|(_, _, first, count, _, _)| {
+                            let displayed_lines = page.as_ref().and_then(|(_, _, first, count, _, _)| {
                                 lines.as_ref().and_then(|cited| {
-                                    let last = first + count - 1;
-                                    cited_lines_in_page(cited, first, last)
+                                    let last = *first + *count - 1;
+                                    cited_lines_in_page(cited, *first, last)
                                 })
                             });
                             if let (Some(cited), Some((_, next, first, count, _, _))) =
-                                (&lines, page)
+                                (&lines, page.as_ref())
                             {
-                                let last = first + count - 1;
+                                let last = *first + *count - 1;
                                 this.stale = (last < *cited.end()).then(|| {
                                     if next.is_some() {
                                         format!(
@@ -559,7 +562,9 @@ impl FilePreview {
                                 lines.clone()
                             };
                             let render_markdown = page.is_none()
-                                || page.is_some_and(|(_, next, _, _, _, _)| next.is_none());
+                                || page
+                                    .as_ref()
+                                    .is_some_and(|(_, next, _, _, _, _)| next.is_none());
                             file.content(&path, content_lines, render_markdown, window, cx)
                         }
                         Err(reason) => FileContent::Error(reason.into()),

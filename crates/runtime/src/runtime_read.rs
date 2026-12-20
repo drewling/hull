@@ -31,6 +31,7 @@ pub struct UserConfirmedFileIdentity {
     device: u64,
     inode: u64,
     modified: Option<std::time::SystemTime>,
+    changed: (i64, i64),
 }
 
 impl UserConfirmedFileIdentity {
@@ -137,6 +138,7 @@ fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
         device: metadata.dev(),
         inode: metadata.ino(),
         modified: metadata.modified().ok(),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
     }
 }
 
@@ -802,12 +804,15 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("large.txt");
         std::fs::write(&path, "first").unwrap();
+        set_fixed_mtime(&path);
         let first = read_file_page(path.clone(), 0, 1).unwrap();
         let replacement_path = directory.path().join("replacement.txt");
         std::fs::write(&replacement_path, "other").unwrap();
+        set_fixed_mtime(&replacement_path);
         std::fs::rename(&replacement_path, &path).unwrap();
         let replacement = read_file_page(path.clone(), 0, 1).unwrap();
         assert_eq!(first.bytes.len(), replacement.bytes.len());
+        assert_eq!(first.identity.modified, replacement.identity.modified);
         assert_ne!(first.identity, replacement.identity);
         std::fs::remove_file(&path).unwrap();
         assert!(read_file_page(path, 0, 1).is_err());
@@ -826,9 +831,42 @@ mod tests {
         assert!(read_file_page_at_missing_line(path).is_err());
     }
 
+    #[test]
+    fn page_identity_detects_same_inode_edit_with_restored_mtime() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.txt");
+        std::fs::write(&path, "first").unwrap();
+        set_fixed_mtime(&path);
+        let first = read_file_page(path.clone(), 0, 1).unwrap();
+        std::fs::write(&path, "other").unwrap();
+        set_fixed_mtime(&path);
+        let changed = read_file_page(path, 0, 1).unwrap();
+        assert_eq!(first.identity.length, changed.identity.length);
+        assert_eq!(first.identity.device, changed.identity.device);
+        assert_eq!(first.identity.inode, changed.identity.inode);
+        assert_eq!(first.identity.modified, changed.identity.modified);
+        assert_ne!(first.identity.changed, changed.identity.changed);
+        assert_ne!(first.identity, changed.identity);
+    }
+
     fn read_file_page_at_missing_line(path: std::path::PathBuf) -> std::io::Result<()> {
         let mut file = open_user_file(path)?;
         let _ = file_offset_for_line(&mut file, 5)?;
         Ok(())
+    }
+
+    #[cfg(unix)]
+    fn set_fixed_mtime(path: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let time = libc::timeval {
+            tv_sec: 1_700_000_000,
+            tv_usec: 123_456,
+        };
+        // This test controls both temporary files and sets both access and modification times.
+        assert_eq!(
+            unsafe { libc::utimes(path.as_ptr(), [time, time].as_ptr()) },
+            0
+        );
     }
 }
