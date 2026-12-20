@@ -235,13 +235,18 @@ fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
 }
 
 fn known_file_name_at<'a>(text: &str, known_file_names: &'a [&str]) -> Option<&'a str> {
-    known_file_names.iter().copied().find(|name| {
-        text.starts_with(name)
-            && text[name.len()..]
-                .chars()
-                .next()
-                .is_none_or(file_name_boundary)
-    })
+    known_file_names
+        .iter()
+        .copied()
+        .filter(|name| {
+            !name.is_empty()
+                && text.starts_with(name)
+                && text[name.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(file_name_boundary)
+        })
+        .max_by_key(|name| name.len())
 }
 
 fn file_name_boundary(character: char) -> bool {
@@ -306,6 +311,9 @@ fn linkify_plain(
 pub(crate) fn path_ranges(text: &str, known_file_names: &[&str]) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     for name in known_file_names {
+        if name.is_empty() {
+            continue;
+        }
         for (start, _) in text.match_indices(name) {
             let end = start + name.len();
             if text[..start]
@@ -318,6 +326,16 @@ pub(crate) fn path_ranges(text: &str, known_file_names: &[&str]) -> Vec<std::ops
             }
         }
     }
+    ranges.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut last_end = 0;
+    ranges.retain(|range| {
+        if range.start < last_end {
+            false
+        } else {
+            last_end = range.end;
+            true
+        }
+    });
     let mut offset = 0;
     for word in text.split_inclusive(char::is_whitespace) {
         let start = offset;
@@ -785,6 +803,15 @@ mod tests {
                 ],
             ),
             "Open [_draft.md](<_draft.md>), [report.webp](<report.webp>), [My design.figcraft](<My design.figcraft>), [document.verylongextension](<document.verylongextension>) and [README](<README>)"
+        );
+        let names = ["", "report", "report.final.pdf"];
+        assert_eq!(
+            linkify_paths("See report.final.pdf.", &names),
+            "See [report.final.pdf](<report.final.pdf>)."
+        );
+        assert_eq!(
+            super::path_ranges("See report.final.pdf.", &names),
+            vec![4..20]
         );
         for unchanged in [
             "and/or e.g. 1/2 v1.2 Node.js example.com",
