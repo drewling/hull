@@ -69,10 +69,14 @@ pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &Artifac
 impl TranscriptView {
     /// Drops thumbnails no loaded row shows and starts those for newly sent images.
     pub(super) fn sync_message_images(&mut self, cx: &mut Context<Self>) {
-        let state = (self.rows_version, self.provisional_text.len());
-        if self.images_synced == Some(state) {
+        let state = (self.rows_version, self.provisional_text.clone());
+        if self.images_synced.as_ref() == Some(&state) {
             return;
         }
+        let rows_changed = self
+            .images_synced
+            .as_ref()
+            .is_none_or(|(version, _)| *version != self.rows_version);
         self.images_synced = Some(state);
         let sent: HashMap<SharedString, ImageOrigin> = self
             .rows
@@ -85,20 +89,26 @@ impl TranscriptView {
                 })
             })
             .collect();
-        let loaded: HashSet<String> = self
-            .rows
+        if rows_changed {
+            self.shown_message_images = self
+                .rows
+                .iter()
+                .filter_map(|row| row.message())
+                .flat_map(|message| {
+                    shown_image_keys(Some(message), &super::presentation::message_text(message))
+                })
+                .collect();
+        }
+        let shown: HashSet<SharedString> = self
+            .shown_message_images
             .iter()
-            .filter_map(|row| row.message().map(|message| message.id().to_string()))
+            .cloned()
+            .chain(shown_image_keys(None, &self.provisional_text))
             .collect();
-        let shown = |key: &SharedString| match key.split_once('/') {
-            Some((LIVE, url)) => self.provisional_text.contains(url),
-            Some((message, _)) => loaded.contains(message),
-            None => false,
-        };
         let stale: Vec<SharedString> = self
             .message_images
             .keys()
-            .filter(|key| !sent.contains_key(*key) && !shown(key))
+            .filter(|key| !sent.contains_key(*key) && !shown.contains(*key))
             .cloned()
             .collect();
         for key in stale {
@@ -204,6 +214,22 @@ impl TranscriptView {
         })
         .detach();
     }
+}
+
+/// Image cache keys from the Markdown parser the transcript uses to render this row.
+fn shown_image_keys(message: Option<&Message>, text: &str) -> HashSet<SharedString> {
+    let Ok(blocks) = gpui_kit::base::text::editor_host::parse_markdown(text, Default::default())
+    else {
+        return HashSet::new();
+    };
+    let mut keys = HashSet::new();
+    for block in blocks {
+        block.visit_images(&mut |image| {
+            let (key, _) = shown_image(message, image.url.as_ref());
+            keys.insert(key);
+        });
+    }
+    keys
 }
 
 /// An image whose decoded pixels are freed with its last viewer.
@@ -452,7 +478,7 @@ pub(super) fn markdown_thumbnail(
 
 #[cfg(test)]
 mod tests {
-    use super::message_images;
+    use super::{message_images, shown_image_keys};
     use hull_core::{
         ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
         ToolCallId, ToolOutcome, ToolResult,
@@ -494,5 +520,15 @@ mod tests {
             super::super::transcript_message_without_paired_results(&message, run, &pairs).unwrap();
         assert_eq!(visible.id(), message.id());
         assert_eq!(message_images(&visible).collect::<Vec<_>>(), [&artifact]);
+    }
+
+    #[test]
+    fn parsed_markdown_images_do_not_match_url_prefixes() {
+        let short = "saved/chart.png";
+        let long = "saved/chart.png.backup";
+        let keys = shown_image_keys(None, &format!("![chart]({long})"));
+
+        assert!(keys.contains(&gpui::SharedString::from(format!("live/{long}"))));
+        assert!(!keys.contains(&gpui::SharedString::from(format!("live/{short}"))));
     }
 }

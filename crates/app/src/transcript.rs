@@ -106,8 +106,10 @@ pub(crate) struct TranscriptView {
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     message_images: images::MessageImages,
+    /// Parsed Markdown image keys in loaded rows, rebuilt only when those rows change.
+    shown_message_images: HashSet<gpui::SharedString>,
     /// Rows and streaming text the thumbnails were last matched against.
-    images_synced: Option<(u64, usize)>,
+    images_synced: Option<(u64, String)>,
     /// Counts row edits, so work keyed to the rows can tell they changed.
     rows_version: u64,
     /// Relayed seat messages use a separate disclosure from tool-result details.
@@ -832,6 +834,7 @@ impl TranscriptView {
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             message_images: images::MessageImages::default(),
+            shown_message_images: HashSet::new(),
             images_synced: None,
             rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
