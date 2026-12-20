@@ -89,6 +89,8 @@ pub(crate) struct VoicePreferences {
     pub keep_awake: bool,
     /// Why the last Keep Mac awake save failed, for every surface that toggles it.
     pub keep_awake_error: Option<String>,
+    /// A broken preferences file remains untouched until the person repairs it.
+    pub load_error: Option<String>,
     /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
     pub quick_entry_shortcut: bool,
     /// Lets other local apps use the running team through `hull mcp`. Off until the user opts in;
@@ -110,8 +112,10 @@ impl gpui::Global for VoicePreferences {}
 impl VoicePreferences {
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
         let path = preferences_path(data_dir);
-        // An unreadable or malformed file gives every setting its default.
-        let preferences = read_preferences(&path).unwrap_or_default();
+        let (preferences, load_error) = match read_preferences(&path) {
+            Ok(preferences) => (preferences, None),
+            Err(error) => (serde_json::json!({}), Some(error)),
+        };
         let flag = |key: &str, default: bool| {
             preferences
                 .get(key)
@@ -131,6 +135,7 @@ impl VoicePreferences {
             appearance,
             keep_awake: flag("keep_awake", false),
             keep_awake_error: None,
+            load_error,
             quick_entry_shortcut: flag("quick_entry_shortcut", true),
             hull_mcp_server: flag("hull_mcp_server", false),
             steer_busy_messages: flag("steer_busy_messages", true),
@@ -726,8 +731,11 @@ mod tests {
         assert!(preferences.keep_awake);
         assert!(preferences.quick_entry_shortcut);
         fs::write(&path, b"{not json").unwrap();
-        let preferences = VoicePreferences::load(Some(root.path()));
+        let mut preferences = VoicePreferences::load(Some(root.path()));
         assert!(preferences.hold_to_talk && !preferences.keep_awake);
+        assert!(preferences.load_error.is_some());
+        assert!(preferences.set_keep_awake(true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
     }
 
     #[test]
