@@ -10,7 +10,7 @@ impl Drop for ContrastObserver {
 
         // SAFETY: this token came from this notification center and has not been removed.
         unsafe {
-            let observer: &objc2::runtime::AnyObject = (&*self.0).as_ref();
+            let observer: &objc2::runtime::AnyObject = (*self.0).as_ref();
             NSWorkspace::sharedWorkspace()
                 .notificationCenter()
                 .removeObserver(observer);
@@ -171,7 +171,9 @@ pub(super) fn watch_contrast_preference(
                 None,
                 Some(&NSOperationQueue::mainQueue()),
                 &RcBlock::new(move |_| {
-                    let _ = changed.send(());
+                    if changed.send(()).is_err() {
+                        return;
+                    }
                 }),
             )
     };

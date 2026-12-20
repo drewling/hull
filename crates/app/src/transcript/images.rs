@@ -526,10 +526,8 @@ pub(super) fn markdown_image(
                     // Drawing cannot update the view, so the load starts after this frame.
                     cx.defer(move |cx| {
                         view.update(cx, |this, cx| {
-                            if live {
-                                if !this.tracks_live_image(&live_context) {
-                                    return;
-                                }
+                            if live && !this.tracks_live_image(&live_context) {
+                                return;
                             }
                             this.load_thumbnail(origin, cx);
                         });
@@ -564,7 +562,7 @@ pub(super) fn markdown_thumbnail(
         } else {
             format!("Open image: {}", alt.trim()).into()
         };
-        let origin = ImageOrigin::Shown(key, path, message.is_none().then(|| live_context.1));
+        let origin = ImageOrigin::Shown(key, path, message.is_none().then_some(live_context.1));
         Some(
             thumbnail_button(id, origin, (image, *size), &weak, cx)
                 .accessibility_label(label)
