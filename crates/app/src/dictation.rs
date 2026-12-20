@@ -159,32 +159,46 @@ impl Dictation {
         }
     }
 
+    /// Looks for the model off the UI thread; an install or removal outside Hull shows up the
+    /// next time this editor's window becomes active.
     fn refresh_model_state(&mut self, cx: &mut Context<Self>) {
         // An injected recognizer (such as the system test fixture) has no Parakeet model to
         // inspect. A production dictation editor always supplies its artifacts root; without
         // one, `SpeechState::has_recognizer` keeps the control hidden.
-        let Some(root) = self.model_root.as_deref() else {
+        let Some(root) = self.model_root.clone() else {
             return;
         };
-        let present = parakeet::model_installed(root);
-        #[cfg(feature = "voice")]
-        let confirmed_missing = matches!(
-            hull_voice::model_state(root),
-            None | Some(hull_voice::ModelState::IncompleteManaged)
-        );
-        #[cfg(not(feature = "voice"))]
-        let confirmed_missing = false;
-        let missing = !present;
-        if (self.model_missing, self.model_confirmed_missing)
-            != (missing, missing && confirmed_missing)
-        {
-            self.model_missing = missing;
-            self.model_confirmed_missing = missing && confirmed_missing;
-            if present && self.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
-                self.message = None;
-            }
-            cx.notify();
-        }
+        cx.spawn(async move |this, cx| {
+            let (present, confirmed_missing) = cx
+                .background_executor()
+                .spawn(async move {
+                    let present = parakeet::model_installed(&root);
+                    #[cfg(feature = "voice")]
+                    let confirmed_missing = matches!(
+                        hull_voice::model_state(&root),
+                        None | Some(hull_voice::ModelState::IncompleteManaged)
+                    );
+                    #[cfg(not(feature = "voice"))]
+                    let confirmed_missing = false;
+                    (present, confirmed_missing)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let missing = !present;
+                if (this.model_missing, this.model_confirmed_missing)
+                    != (missing, missing && confirmed_missing)
+                {
+                    this.model_missing = missing;
+                    this.model_confirmed_missing = missing && confirmed_missing;
+                    if present && this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
+                        this.message = None;
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn is_active(&self, cx: &App) -> bool {
@@ -271,7 +285,6 @@ impl Dictation {
         if self.preview.is_some() {
             return;
         }
-        self.refresh_model_state(cx);
         if self.control_state(cx) != VoiceControlState::Ready {
             return;
         }
