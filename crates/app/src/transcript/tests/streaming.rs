@@ -6,7 +6,7 @@ use hull_runtime::ProvisionalOutput;
 async fn streamed_response_stays_visible_until_durable_completion(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -21,32 +21,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     let (begin, wait_for_attach) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
-        let mut bytes = Vec::new();
-        let mut buffer = [0; 4096];
-        loop {
-            let count = socket.read(&mut buffer).unwrap();
-            assert_ne!(count, 0);
-            bytes.extend_from_slice(&buffer[..count]);
-            let request = String::from_utf8_lossy(&bytes);
-            if let Some((head, body)) = request.split_once("\r\n\r\n") {
-                let length = head
-                    .lines()
-                    .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length:")?
-                            .trim()
-                            .parse::<usize>()
-                            .ok()
-                    })
-                    .unwrap_or(0);
-                if body.len() >= length {
-                    break;
-                }
-            }
-        }
+        crate::runtime_data::test_support::read_provider_request(&mut socket);
         wait_for_attach
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();

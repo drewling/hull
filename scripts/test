@@ -3,7 +3,6 @@
 import fcntl
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -20,27 +19,20 @@ target.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))
 
 
-def owners(term):
-    """The packages one package() or test() filter term can match."""
-    kind, name = term.groups()
-    if kind == "package":
-        return repr({name})
-    # Every test or module name appears in its package's source, so its last segment finds the owner.
-    files = subprocess.run(["grep", "-rlF", "--include=*.rs", name.strip(":").split("::")[-1], "crates"],
-                           capture_output=True, text=True).stdout.splitlines()
-    return repr({f"hull-{file.split('/')[1]}" for file in files})
-
-
 def filtered_packages(arguments):
-    """Packages to build for one -E filter of names, or none to build the workspace."""
+    """Explicit package scopes for one simple package filter; nextest owns everything else."""
     filters = [value for flag, value in zip(arguments, arguments[1:]) if flag in ("-E", "--filterset")]
     if len(filters) != 1:
         return []
-    term = re.compile(r"\b(package|test)\(=?([\w:-]+)\)")
-    if not re.fullmatch(r"(?:\s|[&|+()]|\band\b|\bor\b)*", term.sub("", filters[0])):
+    filterset = filters[0].strip()
+    if not (filterset.startswith("package(") and filterset.endswith(")")):
         return []
-    sets = re.sub(r"\bor\b|\+", "|", re.sub(r"\band\b", "&", term.sub(owners, filters[0])))
-    return sorted(eval(sets))
+    package = filterset.removeprefix("package(").removesuffix(")").lstrip("=").strip()
+    return [package] if package.startswith("hull-") and package.replace("-", "").isalnum() else []
+
+
+def requested_packages(arguments):
+    return [value for flag, value in zip(arguments, arguments[1:]) if flag in ("-p", "--package")]
 
 
 # Local worktrees share this target. Keep its binaries unchanged from signing through execution.
@@ -54,7 +46,7 @@ with (target / ".hull-test.lock").open("a") as lock, tempfile.TemporaryDirectory
 
     scratch = Path(directory).resolve()
     binaries = scratch / "binaries.json"
-    packages = filtered_packages(sys.argv[1:])
+    packages = requested_packages(sys.argv[1:]) or filtered_packages(sys.argv[1:])
     scope = [part for package in packages for part in ("-p", package)] or ["--workspace"]
     with binaries.open("w") as output:
         run("cargo", "nextest", "list", "--locked", *scope, "--list-type", "binaries-only",
