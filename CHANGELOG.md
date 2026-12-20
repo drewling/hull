@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Conversation summaries no longer treat work in newer messages as missing just because it isn't in the older history being summarized.
+- `/compact` on a conversation that still fits in recent context now says there is nothing to compact yet, instead of writing a summary that calls recent work missing.
 
 ## v0.1.1-beta.36 (2026-12-20) — Room to Think
 

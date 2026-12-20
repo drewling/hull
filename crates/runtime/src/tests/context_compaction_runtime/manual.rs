@@ -112,7 +112,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     .map(|text| {
         Message::from_text(
             Role::User,
-            format!("{text} {}", "historical detail ".repeat(900)),
+            format!("{text} {}", "historical detail ".repeat(1_400)),
         )
     })
     .collect::<Vec<_>>();
@@ -349,6 +349,36 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             }
         }
     }
+    // Compacting again needs more than the recent target left uncovered.
+    let later_run = RunId::new();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: later_run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "scripted-route".to_owned(),
+                model: "previous-model".to_owned(),
+            })?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    runtime
+        .persist_transcript(
+            later_run,
+            attempt,
+            Message::from_text(Role::User, "later detail ".repeat(2_500)),
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.finish_run(later_run, RunState::Completed, seat, None)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let again = CompactContextInput {
         project: Some(project),
         seat,
@@ -435,6 +465,26 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             "cleared context was reintroduced by /compact: {old_context}"
         );
     }
+    // The one short message left still fits in recent context.
+    assert!(matches!(
+        runtime
+            .compact_context(CompactContextInput {
+                project: Some(project),
+                seat,
+                route: RouteId::from("scripted-route"),
+                what_to_keep: None,
+                effort: None,
+                max_output_tokens: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await,
+        Err(RuntimeError::NothingToCompact)
+    ));
+    assert_eq!(
+        observed_requests.lock().unwrap().len(),
+        4,
+        "nothing to compact makes no summary call"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

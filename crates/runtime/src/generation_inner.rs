@@ -368,6 +368,7 @@ impl Runtime {
                                     history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
                                     max_tokens: compaction_limits.kept_limit().min(compaction_limits.compaction_target().saturating_sub(compaction_limits.summary_output)),
+                                    force_prefix: true,
                                 },
                                 cancellation.clone(),
                             )

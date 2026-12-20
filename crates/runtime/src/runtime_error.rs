@@ -251,6 +251,8 @@ pub enum RuntimeError {
     },
     #[error("context compaction is unavailable for this provider request")]
     ContextCompactionUnavailable,
+    #[error("Nothing to compact yet. The whole conversation still fits in recent context.")]
+    NothingToCompact,
     #[error("provider output exceeded the permitted byte limit")]
     ProviderOutputLimitExceeded,
     #[error("Wait for the run to finish, then clear")]
