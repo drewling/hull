@@ -296,7 +296,6 @@ impl AppShell {
         self.startup_retry_allowed = true;
         self.runtime_startup_toast_dismissed = None;
         let provider_data = host.data();
-        Self::import_legacy_work_dismissals(provider_data.runtime.clone(), cx);
         if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
             self.start_destination_storage(root, cx);
         }
@@ -349,15 +348,21 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Moves the old preference-backed dismissals once their durable records can be written.
-    fn import_legacy_work_dismissals(runtime: hull_runtime::Runtime, cx: &mut Context<Self>) {
+    /// Imports before attaching the host, so no Inbox or Delivered view can read stale preferences.
+    fn attach_runtime_host_after_legacy_dismissal_import(
+        &mut self,
+        host: Arc<RuntimeHost>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(dismissals) = cx
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .and_then(crate::voice_preferences::VoicePreferences::legacy_work_dismissals)
         else {
+            self.attach_runtime_host(host, cx);
             return;
         };
-        cx.spawn(async move |cx| {
+        let runtime = host.data().runtime.clone();
+        cx.spawn(async move |this, cx| {
             if let Err(error) = crate::voice_preferences::import_legacy_work_dismissals(
                 &runtime,
                 dismissals.clone(),
@@ -365,24 +370,36 @@ impl AppShell {
             .await
             {
                 tracing::warn!(%error, "could not import legacy work dismissals; they will retry at next launch");
+                this.update(cx, |shell, cx| {
+                    shell.pending_data_reset_notice = Some(
+                        "Couldn’t move saved Inbox and Delivered dismissals. Your saved choices are safe; restart Hull to retry."
+                            .to_owned(),
+                    );
+                    shell.attach_runtime_host(host, cx);
+                })
+                .ok();
                 return;
             }
-            let _ = cx.update(|cx| {
-                let Some(preferences) = cx.try_global::<crate::voice_preferences::VoicePreferences>()
-                else {
+            this.update(cx, |shell, cx| {
+                let Some(preferences) = cx.try_global::<crate::voice_preferences::VoicePreferences>() else {
+                    shell.attach_runtime_host(host, cx);
                     return;
                 };
                 // A concurrent legacy change is another complete import unit; leave it for retry.
-                if preferences.legacy_work_dismissals().as_ref() != Some(&dismissals) {
-                    return;
-                }
-                if let Err(error) = cx
-                    .global_mut::<crate::voice_preferences::VoicePreferences>()
-                    .clear_legacy_work_dismissals()
+                if preferences.legacy_work_dismissals().as_ref() == Some(&dismissals)
+                    && let Err(error) = cx
+                        .global_mut::<crate::voice_preferences::VoicePreferences>()
+                        .clear_legacy_work_dismissals()
                 {
                     tracing::warn!(%error, "legacy work dismissals were imported but could not be removed from preferences");
+                    shell.pending_data_reset_notice = Some(
+                        "Saved Inbox and Delivered dismissals were moved, but cleanup will retry when Hull restarts."
+                            .to_owned(),
+                    );
                 }
-            });
+                shell.attach_runtime_host(host, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -741,7 +758,7 @@ impl AppShell {
         }
         match self.use_global_runtime_host(cx) {
             Ok(Some(host)) => {
-                self.attach_runtime_host(host, cx);
+                self.attach_runtime_host_after_legacy_dismissal_import(host, cx);
                 return;
             }
             Ok(None) => {}
@@ -785,7 +802,7 @@ impl AppShell {
                                 return;
                             }
                         };
-                        shell.attach_runtime_host(host, cx);
+                        shell.attach_runtime_host_after_legacy_dismissal_import(host, cx);
                         eprintln!("hull: runtime host attached to shell");
                     }
                     Err(error) => {
