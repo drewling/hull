@@ -390,7 +390,7 @@ impl CompletedResults {
         };
         cx.spawn(async move |this, cx| {
             let result = if undo {
-                data.set_delivered_dismissals(last_dismissals, false)
+                data.set_delivered_dismissals(last_dismissals.clone(), false)
                     .await
                     .map(|_| std::collections::HashSet::new())
             } else if restore {
