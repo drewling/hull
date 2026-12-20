@@ -90,3 +90,5 @@ These are learn-only visual references, not authority or feature requirements. C
 
 - Missions in the sidebar (pods are shown as labels), pod counts or pod rows you can select, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
 - Conversational voice is not designed yet. It will be a mode of the Hull conversation and needs its own spec first.
+
+- **Context compaction:** In the existing [conversation](previews/transcript-bottom-edge-light.png) show a quiet “Compacting context…” status while the selected seat compacts. Manual compaction uses the existing Stop control; automatic compaction follows the running turn. Remove the status when compaction ends.

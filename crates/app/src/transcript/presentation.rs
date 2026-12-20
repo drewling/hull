@@ -875,6 +875,21 @@ impl Render for TranscriptView {
                     .children(follow_latest)
                     .children(floating_toolbar),
             )
+            .when(
+                self.data.runtime.compaction(self.target.seat).is_some(),
+                |view| {
+                    view.child(
+                        div()
+                            .id("transcript-compaction-status")
+                            .role(gpui::Role::Status)
+                            .aria_label("Compacting context")
+                            .px_4()
+                            .py_2()
+                            .text_color(theme.text_muted)
+                            .child("Compacting context…"),
+                    )
+                },
+            )
             .children(self.render_rewind_confirmation(cx))
     }
 }

@@ -342,6 +342,11 @@ impl SeatView {
 
     /// Stops the seat's current run; false when nothing is running.
     pub(crate) fn stop_active_run(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.data.runtime.compaction(self.target.seat)
+            == Some(hull_runtime::CompactionKind::Manual)
+        {
+            return self.data.runtime.cancel_compaction(self.target.seat);
+        }
         let Some(run) = self.stoppable_run() else {
             return false;
         };
@@ -1086,6 +1091,10 @@ impl SeatView {
                                 return;
                             }
                             Some(RuntimeChange::Data { project, .. }) => {
+                                if project == target.project {
+                                    view.transcript.update(cx, |_, cx| cx.notify());
+                                    cx.notify();
+                                }
                                 if project.is_some() && project == target.project {
                                     view.file_preview.update(cx, |preview, cx| {
                                         preview.refresh_project_folders(cx)
