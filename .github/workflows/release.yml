@@ -31,6 +31,15 @@ jobs:
       - name: Add cargo and homebrew to PATH
         run: echo "$HOME/.cargo/bin:/opt/homebrew/bin" >> "$GITHUB_PATH"
 
+      - name: Validate the beta release tag
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || {
+            echo "Hull beta releases must use vMAJOR.MINOR.PATCH-beta.N: $TAG" >&2
+            exit 1
+          }
+
       - name: Advisories
         run: |
           command -v cargo-deny >/dev/null || cargo install --locked cargo-deny
