@@ -1318,11 +1318,24 @@ impl SeatView {
     fn load_draft(&mut self, target: SeatViewTarget, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let preferences_path = self.draft_preferences_path.clone();
-        let (legacy, _) = load_seat_composer_draft(&preferences_path, &data, target);
-        let legacy_needs_cleanup = !legacy.text.is_empty();
+        let legacy_preferences_path = preferences_path.clone();
+        let data_dir = data.data_dir().map(Path::to_path_buf);
         let edit_generation = self.draft_edit_generation;
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
+            let legacy = cx
+                .background_spawn(async move {
+                    crate::voice_preferences::load_seat_composer_draft(
+                        &legacy_preferences_path,
+                        data_dir.as_deref(),
+                        target.project,
+                        target.seat,
+                    )
+                })
+                .await
+                .unwrap_or_default()
+                .unwrap_or_default();
+            let legacy_needs_cleanup = !legacy.text.is_empty();
             let imported = data.composer_draft_legacy_imported(target.seat).await.unwrap_or(false);
             let draft = match data.composer_draft(target.seat).await {
                 Ok(Some(draft)) => crate::voice_preferences::SeatComposerDraft {
