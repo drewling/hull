@@ -406,6 +406,19 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn import_legacy_composer_draft(
+        &self,
+        seat: SeatId,
+        draft: hull_store::ComposerDraft,
+    ) -> Result<bool, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.import_legacy_composer_draft(seat, draft).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn list_user_directory(
         &self,
         project: Option<ProjectId>,

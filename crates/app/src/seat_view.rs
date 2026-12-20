@@ -1337,7 +1337,7 @@ impl SeatView {
                         schedule: legacy.schedule,
                         token: legacy.token,
                     };
-                    if let Err(error) = data.save_composer_draft(target.seat, stored).await {
+                    if let Err(error) = data.import_legacy_composer_draft(target.seat, stored).await {
                         tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to import legacy seat composer draft");
                         this.update(cx, |view, cx| {
                             if view.target == target {
@@ -1345,10 +1345,6 @@ impl SeatView {
                                 cx.notify();
                             }
                         }).ok();
-                        return;
-                    }
-                    if let Err(error) = data.mark_composer_draft_legacy_imported(target.seat).await {
-                        tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to mark legacy seat composer draft import");
                         return;
                     }
                     if let Err(error) = crate::voice_preferences::save_seat_composer_draft(

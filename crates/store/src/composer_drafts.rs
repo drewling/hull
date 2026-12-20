@@ -9,6 +9,23 @@ pub struct ComposerDraft {
 }
 
 impl Store {
+    pub fn import_legacy_composer_draft(
+        &self,
+        seat: SeatId,
+        draft: &ComposerDraft,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction()?;
+            let imported: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM composer_draft_legacy_imports WHERE seat_id=?1)", [seat.to_string()], |row| row.get(0))?;
+            if imported { return Ok(false); }
+            if !draft.text.is_empty() {
+                transaction.execute("INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(seat_id) DO NOTHING", params![seat.to_string(), draft.text, draft.schedule, draft.token.map(|token| i64::try_from(token.0).ok()).flatten(), draft.token.map(|token| i64::try_from(token.1).ok()).flatten()])?;
+            }
+            transaction.execute("INSERT INTO composer_draft_legacy_imports(seat_id) VALUES(?1)", [seat.to_string()])?;
+            transaction.commit()?;
+            Ok(true)
+        })
+    }
     /// Whether legacy file-backed state for this seat has been imported into the Store.
     pub fn composer_draft_legacy_imported(&self, seat: SeatId) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
