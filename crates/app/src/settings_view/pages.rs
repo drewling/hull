@@ -143,6 +143,7 @@ impl SettingsView {
             self.scroll.set_offset(gpui::Point::default());
             self.sync_learned_active(cx);
             self.reload_hooks(cx);
+            self.load_active_page_data(cx);
             cx.notify();
         }
     }

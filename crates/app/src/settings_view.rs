@@ -268,18 +268,11 @@ impl SettingsView {
             self.builtin_tools_failed = None;
         }
         self.runtime_data = data.clone();
-        self.refresh_web_search_status(cx);
-        if self.builtin_tools_failed.is_none() {
-            self.load_builtin_tools(cx);
-        }
         let mcp_data = data.clone();
         self.mcp.update(cx, |view, cx| {
             view.set_context(mcp_data, runtime_starting, cx)
         });
         self.provider_profiles.set_data(data.clone(), cx);
-        let instructions_data = data.clone();
-        self.instructions
-            .update(cx, |view, cx| view.set_data(instructions_data, cx));
         #[cfg(feature = "voice")]
         if self.voice_install.is_none()
             && let Some(data) = &data
@@ -322,7 +315,25 @@ impl SettingsView {
             (None, _) => self.learned = None,
         }
         self.reload_hooks(cx);
+        self.load_active_page_data(cx);
         cx.notify();
+    }
+
+    pub(super) fn load_active_page_data(&mut self, cx: &mut Context<Self>) {
+        match self.page {
+            SettingsPage::Tools => {
+                self.refresh_web_search_status(cx);
+                if self.builtin_tools_failed.is_none() {
+                    self.load_builtin_tools(cx);
+                }
+            }
+            SettingsPage::Instructions => {
+                let data = self.runtime_data.clone();
+                self.instructions
+                    .update(cx, |view, cx| view.set_data(data, cx));
+            }
+            _ => {}
+        }
     }
 
     /// Keyboard focus moves to the sidebar entry of the page being shown, so Up and Down work as soon
