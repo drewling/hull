@@ -163,8 +163,7 @@ impl ProviderProfiles {
                                             .as_ref()
                                             .is_some_and(|current| Rc::ptr_eq(current, &failure))
                                     {
-                                        let data = view.provider_profiles.data.clone();
-                                        view.provider_profiles.set_data(data, cx);
+                                        view.provider_profiles.reload_profiles(cx);
                                     }
                                 })
                                 .ok();

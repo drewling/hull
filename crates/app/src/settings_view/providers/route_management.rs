@@ -229,8 +229,7 @@ impl RouteManagement {
                     .apply_add_result(result, window, cx);
                 if added {
                     // Rows are built from the saved routes, so rebuild them to show Connect.
-                    let data = view.provider_profiles.data.clone();
-                    view.provider_profiles.set_data(data, cx);
+                    view.provider_profiles.reload_profiles(cx);
                 }
             })
             .ok();

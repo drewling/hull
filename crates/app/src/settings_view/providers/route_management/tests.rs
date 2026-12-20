@@ -3,7 +3,7 @@ use crate::{
     test_wait::RealCondition as _,
 };
 use gpui::{AppContext, Focusable, KeyDownEvent, KeyUpEvent, TestAppContext, VisualTestContext};
-use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind};
+use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind, auth::AuthProvider};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -128,6 +128,73 @@ async fn reentering_settings_keeps_provider_edits_but_a_new_host_reloads_them(
     .await;
 
     crate::runtime_data::test_support::shutdown_test_host(&mut replacement);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn retrying_provider_profiles_recovers_after_the_route_file_is_repaired(
+    test_cx: &mut TestAppContext,
+) {
+    let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let route_path = hull_runtime::host_provider_routes_path(root.path());
+    let saved = std::fs::read(&route_path).expect("provider route settings are saved");
+    std::fs::write(&route_path, "{").expect("make the provider route settings unreadable");
+
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| view.provider_profiles.reload_profiles(cx));
+    });
+    window.update(|_, cx| {
+        assert!(
+            settings.read(cx).provider_profiles.load_error.is_some(),
+            "an unreadable route file exposes a retryable provider-profile error"
+        );
+    });
+
+    std::fs::write(&route_path, saved).expect("repair provider route settings");
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| view.provider_profiles.reload_profiles(cx));
+    });
+    window.update(|_, cx| {
+        let profiles = &settings.read(cx).provider_profiles;
+        assert!(
+            profiles.load_error.is_none(),
+            "an explicit retry clears the repaired profile-read error"
+        );
+        assert!(
+            !profiles.rows.is_empty(),
+            "the repaired retry rebuilds provider connection rows"
+        );
+    });
+
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn adding_subscription_rebuilds_provider_connection_rows(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.route_management.add_subscription(
+                AuthProvider::OpenAi,
+                window,
+                cx,
+            );
+        });
+    });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "a saved subscription appears as a provider connection row",
+        |view| {
+            view.provider_profiles
+                .rows
+                .iter()
+                .any(|row| row.option.provider == AuthProvider::OpenAi)
+        },
+    )
+    .await;
+
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

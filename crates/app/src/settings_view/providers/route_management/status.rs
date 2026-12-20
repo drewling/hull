@@ -42,7 +42,7 @@ pub(in crate::settings_view::providers) fn render_status(
                         && let (Some(data), Some(host)) = (&profiles.data, &host)
                         && data.same_host(host)
                     {
-                        profiles.set_data(Some(data.clone()), cx);
+                        profiles.reload_profiles(cx);
                     }
                 }),
                 cx,
