@@ -110,8 +110,8 @@ pub(crate) struct TranscriptView {
     shown_message_images: HashSet<gpui::SharedString>,
     /// Rows, streaming text, and live-file context the thumbnails were last matched against.
     images_synced: Option<(u64, String, u64)>,
-    /// Advances when the selected seat is refreshed, so a relative image name cannot outlive a
-    /// changed working directory for that same seat.
+    /// Advances when the selected seat changes its working directory, so a relative image name
+    /// cannot outlive its resolved file root.
     live_image_context: u64,
     /// Counts row edits, so work keyed to the rows can tell they changed.
     rows_version: u64,
@@ -902,11 +902,6 @@ impl TranscriptView {
     ) {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
-        // The same seat can receive a new working directory without changing its target or
-        // active run. Give provisional image reads a fresh cache namespace before any old read
-        // may complete against that new directory.
-        self.live_image_context = self.live_image_context.wrapping_add(1);
-        self.images_synced = None;
         if selection_matches && self.target == target && self.run == run {
             self.data = data;
             self.seat_name = seat_name;
@@ -929,6 +924,14 @@ impl TranscriptView {
             self.publish_context_usage(ContextUsage::of_seat(&self.data, target.seat, run), cx);
         }
         self.reset_history(cx);
+    }
+
+    /// Relative Markdown image paths resolve against a seat's working directory. A successful
+    /// change gets a new namespace so any earlier thumbnail or in-flight read cannot be reused.
+    pub(crate) fn invalidate_live_image_context(&mut self, cx: &mut Context<Self>) {
+        self.live_image_context = self.live_image_context.wrapping_add(1);
+        self.images_synced = None;
+        cx.notify();
     }
 
     /// Drops what is shown and reloads, so a cleared chat starts empty.

@@ -403,6 +403,9 @@ pub enum RuntimeChange {
         project: Option<ProjectId>,
         seat: SeatId,
     },
+    /// One seat's relative file root changed. Readers that cache files resolved against that root
+    /// must discard only that seat's derived data.
+    SeatWorkingDirectory { project: ProjectId, seat: SeatId },
     /// A committed transcript row affects only readers of this conversation.
     Transcript(RunChange),
     /// A run hint. Only a terminal state is a finalization barrier.

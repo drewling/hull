@@ -1153,6 +1153,19 @@ impl SeatView {
                         let target = view.target;
                         let change = match event {
                             Some(RuntimeChange::Tools { .. }) => return,
+                            Some(RuntimeChange::SeatWorkingDirectory { project, seat }) => {
+                                if target
+                                    == (SeatViewTarget {
+                                        project: Some(project),
+                                        seat,
+                                    })
+                                {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.invalidate_live_image_context(cx)
+                                    });
+                                }
+                                return;
+                            }
                             Some(RuntimeChange::Data { project, .. }) => {
                                 if project.is_some() && project == target.project {
                                     view.file_preview.update(cx, |preview, cx| {
