@@ -632,8 +632,10 @@ fn build_summary_request(
     request: &[Message],
     what_to_keep: Option<&str>,
 ) -> Result<Vec<Message>, RuntimeError> {
+    let mut summary_history = older.to_vec();
+    crate::provider_dispatch::deduplicate_skills(&mut summary_history);
     let history = serde_json::to_string(
-        &older
+        &summary_history
             .iter()
             .filter(|message| message.role() != Role::HookNote)
             .collect::<Vec<_>>(),
