@@ -161,10 +161,8 @@ impl Runtime {
         offset: u64,
     ) -> Result<UserConfirmedFilePage, RuntimeError> {
         let path = self.resolve_user_file_path(project, path).await?;
-        self.blocking_call(move || {
-            read_file_page(path, offset).map_err(RuntimeError::UserFileRead)
-        })
-        .await
+        self.blocking_call(move || read_file_page(path, offset).map_err(RuntimeError::UserFileRead))
+            .await
     }
 
     /// Reads a bounded text page beginning at a requested one-based source line.

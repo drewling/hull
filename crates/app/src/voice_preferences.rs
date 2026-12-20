@@ -84,7 +84,7 @@ impl VoicePreferences {
             keep_awake_error: None,
             load_error,
             quick_entry_shortcut: flag("quick_entry_shortcut", true),
-            hull_mcp_server: hull_core::hull_mcp_server_enabled(&path),
+            hull_mcp_server: flag("hull_mcp_server", false),
             steer_busy_messages: flag("steer_busy_messages", true),
             dismissed_away_briefing: preferences
                 .get("dismissed_away_briefing")

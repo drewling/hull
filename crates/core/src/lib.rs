@@ -24,29 +24,6 @@ pub mod user_profile;
 pub mod work;
 pub mod workflows;
 
-#[must_use]
-pub fn hull_mcp_server_enabled(path: &std::path::Path) -> bool {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|preferences| preferences["hull_mcp_server"] == true)
-}
-
-#[cfg(test)]
-mod preference_tests {
-    #[test]
-    fn mcp_access_is_off_for_missing_or_broken_preferences() {
-        let path = std::env::temp_dir().join(format!("hull-preferences-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        assert!(!super::hull_mcp_server_enabled(&path));
-        std::fs::write(&path, b"{").unwrap();
-        assert!(!super::hull_mcp_server_enabled(&path));
-        std::fs::write(&path, br#"{"hull_mcp_server":true,"other":"kept"}"#).unwrap();
-        assert!(super::hull_mcp_server_enabled(&path));
-        std::fs::remove_file(path).unwrap();
-    }
-}
-
 pub use away::{
     AwayBriefing, AwayBriefingInput, AwayBriefingPage, AwayBriefingPageInput, AwayInterval,
     AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingItem, BriefingKind,
