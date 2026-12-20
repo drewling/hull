@@ -81,6 +81,10 @@ impl Store {
         draft: &ComposerDraft,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
+            connection.execute(
+                "INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)",
+                [seat.to_string()],
+            )?;
             if draft.text.is_empty() {
                 connection.execute(
                     "DELETE FROM composer_drafts WHERE seat_id=?1",
