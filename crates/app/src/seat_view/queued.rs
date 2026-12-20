@@ -173,7 +173,18 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let missing = missing_files_error(&taken.missing_files);
-        self.restore_message(taken.text, taken.attachments, window, cx);
+        self.data.composer_attachments().add(
+            self.target.project,
+            self.target.seat,
+            taken.attachments,
+            self.schedule_selected,
+        );
+        // Runtime already merged this text into the Store transaction that removed the queued
+        // message. Reflect it locally without queueing a second merge over the durable draft.
+        let merged = merged_draft(&self.editor.read(cx).value(), taken.text);
+        self.editor
+            .update(cx, |editor, cx| editor.set_value(merged, window, cx));
+        self.focus_composer(window, cx);
         if let Some(error) = missing {
             self.composer_error = Some(error.into());
         }
@@ -188,58 +199,9 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let data = self.data.clone();
-        let Some(data_dir) = data.data_dir().map(std::path::Path::to_path_buf) else {
-            return;
-        };
-        let text = taken.text;
-        let attachments = taken.attachments;
-        cx.spawn(async move |this, cx| {
-            // Serialize the read/merge/enqueue with writers and quit flushing. A newly typed
-            // origin draft either remains pending for us to merge or is already visible in Store.
-            let _write = super::draft_write_lock().lock().await;
-            let stored = match data.composer_draft(target.seat).await {
-                Ok(stored) => stored,
-                Err(error) => {
-                    this.update(cx, |view, cx| {
-                        view.composer_error = Some(DRAFT_SAVE_ERROR.into());
-                        cx.notify();
-                    }).ok();
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "could not read draft before restoring taken-back message");
-                    return;
-                }
-            };
-            let result = this.update(cx, |view, cx| {
-                let mut draft = super::pending_drafts()
-                    .as_ref()
-                    .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)).cloned())
-                    .or_else(|| {
-                        stored.map(|draft| crate::voice_preferences::SeatComposerDraft {
-                            text: draft.text,
-                            schedule: draft.schedule,
-                            token: draft.token,
-                        })
-                    })
-                    .unwrap_or_default();
-                let merged = merged_draft(&draft.text, text);
-                let shifted = merged.len() - draft.text.len();
-                draft.token = draft.token.map(|(start, end)| (start + shifted, end + shifted));
-                draft.text = merged;
-                view.data.composer_attachments().add(
-                    target.project,
-                    target.seat,
-                    attachments,
-                    draft.schedule,
-                );
-                super::pending_drafts()
-                    .get_or_insert_with(std::collections::HashMap::new)
-                    .insert((data_dir, target.seat), draft);
-                view.write_queued_drafts(cx);
-            });
-            if let Err(error) = result {
-                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "could not restore taken-back draft");
-            }
-        }).detach();
+        self.data
+            .composer_attachments()
+            .add(target.project, target.seat, taken.attachments, false);
         let mut notice = "Your message went back to the draft of the chat it came from.".to_owned();
         if let Some(error) = missing_files_error(&taken.missing_files) {
             notice = format!("{notice} {error}");
