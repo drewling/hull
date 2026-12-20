@@ -40,6 +40,25 @@ pub struct SeatTranscriptRun {
 }
 
 impl Runtime {
+    /// Reads the unsent composer state saved for a seat without starting work.
+    pub async fn composer_draft(
+        &self,
+        seat: SeatId,
+    ) -> Result<Option<hull_store::ComposerDraft>, RuntimeError> {
+        self.store_call(move |store| store.composer_draft(seat))
+            .await
+    }
+
+    /// Saves the unsent composer state for a seat without changing its transcript or work.
+    pub async fn save_composer_draft(
+        &self,
+        seat: SeatId,
+        draft: hull_store::ComposerDraft,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.save_composer_draft(seat, &draft))
+            .await
+    }
+
     /// Sets a seat's persistent role prompt, or clears it with `None` so the seat inherits only
     /// Hull and project instructions. Takes effect on the seat's next run.
     ///

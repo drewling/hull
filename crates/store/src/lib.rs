@@ -1,6 +1,7 @@
 pub use chat_history_search::{
     ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun, RunScope,
 };
+pub use composer_drafts::ComposerDraft;
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
@@ -23,6 +24,7 @@ mod away;
 mod briefing;
 mod chat_history_search;
 mod chat_reset;
+mod composer_drafts;
 mod cursor_signing;
 mod decision;
 mod file_replace;

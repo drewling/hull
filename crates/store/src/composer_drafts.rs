@@ -1,0 +1,63 @@
+use super::{OptionalExtension, SeatId, Store, StoreError, params};
+
+/// The unsent composer state owned by one durable seat.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ComposerDraft {
+    pub text: String,
+    pub schedule: bool,
+    pub token: Option<(usize, usize)>,
+}
+
+impl Store {
+    /// Reads the durable unsent composer state for one seat.
+    pub fn composer_draft(&self, seat: SeatId) -> Result<Option<ComposerDraft>, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT text,schedule,token_start,token_end FROM composer_drafts WHERE seat_id=?1",
+                    [seat.to_string()],
+                    |row| {
+                        let start: Option<i64> = row.get(2)?;
+                        let end: Option<i64> = row.get(3)?;
+                        Ok(ComposerDraft {
+                            text: row.get(0)?,
+                            schedule: row.get(1)?,
+                            token: start.zip(end).and_then(|(start, end)| {
+                                Some((usize::try_from(start).ok()?, usize::try_from(end).ok()?))
+                            }),
+                        })
+                    },
+                )
+                .optional()
+                .map_err(StoreError::from)
+        })
+    }
+
+    /// Saves or clears the unsent composer state for one existing seat.
+    pub fn save_composer_draft(
+        &self,
+        seat: SeatId,
+        draft: &ComposerDraft,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            if draft.text.is_empty() {
+                connection.execute(
+                    "DELETE FROM composer_drafts WHERE seat_id=?1",
+                    [seat.to_string()],
+                )?;
+                return Ok(());
+            }
+            let (start, end) = draft.token.map_or((None, None), |(start, end)| {
+                (i64::try_from(start).ok(), i64::try_from(end).ok())
+            });
+            connection.execute(
+                "INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end)
+                 VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,
+                 token_start=excluded.token_start,token_end=excluded.token_end",
+                params![seat.to_string(), draft.text, draft.schedule, start, end],
+            )?;
+            Ok(())
+        })
+    }
+}
