@@ -19,8 +19,6 @@ pub struct UserConfirmedFilePage {
     pub bytes: Vec<u8>,
     pub offset: u64,
     pub next_offset: Option<u64>,
-    /// The one-based source line at the start of this page.
-    pub first_line: usize,
     pub identity: UserConfirmedFileIdentity,
 }
 
@@ -86,18 +84,15 @@ fn file_offset_for_line(file: &mut std::fs::File, first_line: usize) -> std::io:
     Ok(offset)
 }
 
-fn read_file_page(
-    path: std::path::PathBuf,
-    offset: u64,
-    first_line: usize,
-) -> std::io::Result<UserConfirmedFilePage> {
-    read_file_page_from_file(open_user_file(path)?, offset, first_line)
+fn read_file_page(path: std::path::PathBuf, offset: u64) -> std::io::Result<UserConfirmedFilePage> {
+    read_file_page_from_file(open_user_file(path)?, offset)
 }
 
+/// Reads up to one page from `offset`, ending before a UTF-8 character it would split. Other
+/// bytes come back as read, so the viewer can tell a binary file from text.
 fn read_file_page_from_file(
     mut file: std::fs::File,
     offset: u64,
-    first_line: usize,
 ) -> std::io::Result<UserConfirmedFilePage> {
     use std::io::{Read as _, Seek as _};
     let metadata = file.metadata()?;
@@ -115,18 +110,11 @@ fn read_file_page_from_file(
     while std::str::from_utf8(&bytes).is_err_and(|error| error.error_len().is_none()) {
         bytes.pop();
     }
-    if std::str::from_utf8(&bytes).is_err() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "not UTF-8 text",
-        ));
-    }
     let end = offset + bytes.len() as u64;
     Ok(UserConfirmedFilePage {
         bytes,
         offset,
         next_offset: (end < length).then_some(end),
-        first_line,
         identity: file_identity(&metadata),
     })
 }
@@ -174,7 +162,7 @@ impl Runtime {
     ) -> Result<UserConfirmedFilePage, RuntimeError> {
         let path = self.resolve_user_file_path(project, path).await?;
         self.blocking_call(move || {
-            read_file_page(path, offset, 1).map_err(RuntimeError::UserFileRead)
+            read_file_page(path, offset).map_err(RuntimeError::UserFileRead)
         })
         .await
     }
@@ -194,7 +182,7 @@ impl Runtime {
             open_user_file(path)
                 .and_then(|mut file| {
                     let offset = file_offset_for_line(&mut file, first_line)?;
-                    read_file_page_from_file(file, offset, first_line)
+                    read_file_page_from_file(file, offset)
                 })
                 .map_err(RuntimeError::UserFileRead)
         })
@@ -853,17 +841,17 @@ mod tests {
         let path = directory.path().join("large.txt");
         std::fs::write(&path, "first").unwrap();
         set_fixed_mtime(&path);
-        let first = read_file_page(path.clone(), 0, 1).unwrap();
+        let first = read_file_page(path.clone(), 0).unwrap();
         let replacement_path = directory.path().join("replacement.txt");
         std::fs::write(&replacement_path, "other").unwrap();
         set_fixed_mtime(&replacement_path);
         std::fs::rename(&replacement_path, &path).unwrap();
-        let replacement = read_file_page(path.clone(), 0, 1).unwrap();
+        let replacement = read_file_page(path.clone(), 0).unwrap();
         assert_eq!(first.bytes.len(), replacement.bytes.len());
         assert_eq!(first.identity.modified, replacement.identity.modified);
         assert_ne!(first.identity, replacement.identity);
         std::fs::remove_file(&path).unwrap();
-        assert!(read_file_page(path, 0, 1).is_err());
+        assert!(read_file_page(path, 0).is_err());
     }
 
     #[test]
@@ -873,8 +861,7 @@ mod tests {
         std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
         let mut file = open_user_file(path.clone()).unwrap();
         assert_eq!(file_offset_for_line(&mut file, 3).unwrap(), 8);
-        let page = read_file_page_from_file(file, 8, 3).unwrap();
-        assert_eq!(page.first_line, 3);
+        let page = read_file_page_from_file(file, 8).unwrap();
         assert_eq!(page.bytes, b"three\n");
         assert!(read_file_page_at_missing_line(path).is_err());
     }
@@ -886,10 +873,10 @@ mod tests {
         let path = directory.path().join("large.txt");
         std::fs::write(&path, "first").unwrap();
         set_fixed_mtime(&path);
-        let first = read_file_page(path.clone(), 0, 1).unwrap();
+        let first = read_file_page(path.clone(), 0).unwrap();
         std::fs::write(&path, "other").unwrap();
         set_fixed_mtime(&path);
-        let changed = read_file_page(path, 0, 1).unwrap();
+        let changed = read_file_page(path, 0).unwrap();
         assert_eq!(first.identity.length, changed.identity.length);
         assert_eq!(first.identity.device, changed.identity.device);
         assert_eq!(first.identity.inode, changed.identity.inode);

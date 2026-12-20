@@ -275,3 +275,117 @@ async fn reopening_a_file_invalidates_the_previous_refresh_identity(cx: &mut gpu
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+#[gpui::test]
+async fn paged_text_numbers_its_gutter_from_the_file_and_binary_stays_unsupported(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_wait::RealCondition as _;
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().canonicalize().unwrap();
+    // 100-byte lines put lines 1–656 on the first 64 KiB page and 656–1311 on the second, so
+    // only numbering from the file gives the second page a four-digit gutter.
+    let text = folder.join("long.txt");
+    std::fs::write(&text, format!("{}\n", "x".repeat(99)).repeat(1400)).unwrap();
+    let binary = folder.join("data.bin");
+    std::fs::write(&binary, [0xff_u8, 0xfe, 0, 1].repeat(40_000)).unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    let gutter = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let preview = preview(&view, cx).read(cx);
+            let Some(FileContent::Source(editor)) =
+                preview.file_viewer.as_ref().map(|viewer| &viewer.content)
+            else {
+                panic!("text opens as source");
+            };
+            let page = preview
+                .text_page
+                .and_then(|index| preview.text_pages.get(index));
+            (
+                page.map(|page| (page.first_line, page.last_line)),
+                editor.read(cx).line_number_width(),
+            )
+        })
+    };
+    let open = |window: &mut gpui::VisualTestContext, path: &PathBuf, lines| {
+        window.update(|window, cx| {
+            preview(&view, cx).update(cx, |preview, cx| {
+                preview.open_confirmed_file(path.clone(), lines, window, cx)
+            })
+        });
+    };
+    let loaded = |name: &'static str, page: usize| {
+        move |view: &mut SeatView, cx: &mut gpui::Context<SeatView>| {
+            let preview = view.file_preview.read(cx);
+            preview.text_page == Some(page)
+                && preview.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.path.ends_with(name) && matches!(viewer.content, FileContent::Source(_))
+                })
+        }
+    };
+    let wait = std::time::Duration::from_secs(10);
+
+    open(&mut *window, &text, None);
+    window
+        .real_condition_for(&view, wait, "first page", loaded("long.txt", 0))
+        .await;
+    let (first_page, first_width) = gutter(&mut *window);
+    assert_eq!(first_page, Some((1, 656)));
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |preview, cx| preview.turn_text_page(1, window, cx))
+    });
+    window
+        .real_condition_for(&view, wait, "second page", loaded("long.txt", 1))
+        .await;
+    let (second_page, second_width) = gutter(&mut *window);
+    assert_eq!(second_page, Some((656, 1311)));
+    assert!(
+        second_width > first_width,
+        "the second page numbers its gutter from line 656, not 1"
+    );
+
+    let mut cited_widths = Vec::new();
+    for (lines, page) in [(1..=2, (1, 656)), (600..=601, (600, 1255))] {
+        open(&mut *window, &text, Some(lines));
+        window
+            .real_condition_for(&view, wait, "cited page", loaded("long.txt", 0))
+            .await;
+        let (cited_page, width) = gutter(&mut *window);
+        assert_eq!(cited_page, Some(page));
+        cited_widths.push(width);
+    }
+    assert!(
+        cited_widths[1] > cited_widths[0],
+        "a page opened at a citation numbers its gutter from that line"
+    );
+
+    open(&mut *window, &binary, None);
+    window
+        .real_condition_for(&view, wait, "binary file", |view, cx| {
+            let preview = view.file_preview.read(cx);
+            preview.file_viewer.as_ref().is_some_and(|viewer| {
+                viewer.path == binary && matches!(viewer.content, FileContent::Unsupported)
+            }) && preview.text_page.is_none()
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}

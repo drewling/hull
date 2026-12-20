@@ -2017,7 +2017,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         // Reserve three digits for small documents, then follow the actual
         // line count up to seven digits.
         let line_number_len = if state.mode.line_number() {
-            line_number_len(text.lines_len())
+            line_number_len(text.lines_len().saturating_add(state.first_line_number - 1))
         } else {
             0
         };
@@ -4678,7 +4678,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 };
 
                 let line_no = self.line_number_renderer.shape_line_number(
-                    displayed_line_number(buffer_line + 1),
+                    displayed_line_number(buffer_line.saturating_add(state.first_line_number)),
                     is_active,
                     number_style,
                     window,
