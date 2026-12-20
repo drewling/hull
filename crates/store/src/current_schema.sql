@@ -361,6 +361,15 @@ CREATE INDEX runs_by_project_state ON runs(project_id,state);
 CREATE INDEX transcripts_by_message_id ON transcripts(message_id);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
+CREATE TABLE composer_drafts(
+    seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    schedule INTEGER NOT NULL CHECK(schedule IN (0,1)),
+    token_start INTEGER,
+    token_end INTEGER,
+    CHECK((token_start IS NULL) = (token_end IS NULL)),
+    CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
+);
 CREATE TABLE work_dismissals(
     scope_id TEXT NOT NULL,
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,

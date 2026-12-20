@@ -563,6 +563,15 @@ UPDATE wake_intents SET stop_reason='cancelled'
         CHECK((scope_id = 'host' AND project_id IS NULL) OR (scope_id <> 'host' AND project_id IS NOT NULL)),
         PRIMARY KEY(scope_id,work_id,revision,kind)
     );",
+    "CREATE TABLE composer_drafts(
+        seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        schedule INTEGER NOT NULL CHECK(schedule IN (0,1)),
+        token_start INTEGER,
+        token_end INTEGER,
+        CHECK((token_start IS NULL) = (token_end IS NULL)),
+        CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
+    );",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

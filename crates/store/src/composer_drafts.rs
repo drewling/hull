@@ -61,3 +61,28 @@ impl Store {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ComposerDraft, Store};
+    use hull_core::SeatId;
+
+    #[test]
+    fn drafts_are_saved_by_seat_and_clear_when_empty() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let seat = SeatId::HULL_LEAD;
+        let draft = ComposerDraft {
+            text: "keep this".into(),
+            schedule: true,
+            token: Some((0, 4)),
+        };
+
+        store.save_composer_draft(seat, &draft).unwrap();
+        assert_eq!(store.composer_draft(seat).unwrap(), Some(draft));
+        store
+            .save_composer_draft(seat, &ComposerDraft::default())
+            .unwrap();
+        assert_eq!(store.composer_draft(seat).unwrap(), None);
+    }
+}
