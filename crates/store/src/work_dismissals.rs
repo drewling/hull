@@ -1,7 +1,7 @@
 use crate::{ProjectId, Store, StoreError, Timestamp, validate_project_exists};
-use hull_core::{WorkDismissalIdentity, WorkDismissalKind};
+use hull_core::{ClearedResults, DecisionId, WorkDismissalIdentity, WorkDismissalKind};
 use rusqlite::{TransactionBehavior, params};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 fn kind_text(kind: WorkDismissalKind) -> &'static str {
     match kind {
@@ -15,6 +15,84 @@ fn scope_id(project: Option<ProjectId>) -> String {
 }
 
 impl Store {
+    /// Imports the old preference-backed dismissals in one transaction.
+    /// Missing or ended work is intentionally ignored; a failed write rolls back every import.
+    pub fn import_legacy_work_dismissals(
+        &self,
+        set_aside: &HashSet<DecisionId>,
+        cleared_results: &HashMap<ProjectId, ClearedResults>,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for decision in set_aside {
+                let record: Option<(Option<String>, i64)> = transaction
+                    .query_row(
+                        "SELECT project_id,revision FROM decisions WHERE decision_id=?1 AND state='open'",
+                        params![decision.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((project, revision)) = record {
+                    let scope = project.clone().unwrap_or_else(|| "host".to_owned());
+                    transaction.execute(
+                        "INSERT OR IGNORE INTO work_dismissals(scope_id,project_id,work_id,revision,kind)
+                         VALUES (?1,?2,?3,?4,'inbox')",
+                        params![scope, project, decision.to_string(), revision],
+                    )?;
+                }
+            }
+            for (project, cleared) in cleared_results {
+                validate_project_exists(&transaction, *project)?;
+                for task in &cleared.tasks {
+                    let record: Option<(String, i64)> = transaction
+                        .query_row(
+                            "SELECT id,revision FROM tasks
+                             WHERE project_id=?1 AND id=?2 AND state='completed' AND outcome_revision IS NOT NULL",
+                            params![project.to_string(), task.to_string()],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()?;
+                    if let Some((work_id, revision)) = record {
+                        transaction.execute(
+                            "INSERT OR IGNORE INTO work_dismissals(scope_id,project_id,work_id,revision,kind)
+                             VALUES (?1,?2,?3,?4,'delivered')",
+                            params![project.to_string(), project.to_string(), work_id, revision],
+                        )?;
+                    }
+                }
+                if let Some(through) = cleared.through {
+                    let mut rows = transaction.prepare(
+                        "WITH deliveries AS (
+                             SELECT t.id,t.revision,t.outcome_declared_at,
+                                    ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
+                                        ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision
+                             FROM (SELECT *,rowid,reply_message_id IS NOT NULL
+                                          AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
+                                   FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
+                             WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply)
+                         ) SELECT id,revision FROM deliveries
+                         WHERE newest_revision=1 AND outcome_declared_at <= ?2",
+                    )?;
+                    let deliveries = rows
+                        .query_map(params![project.to_string(), through.to_string()], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    drop(rows);
+                    for (work_id, revision) in deliveries {
+                        transaction.execute(
+                            "INSERT OR IGNORE INTO work_dismissals(scope_id,project_id,work_id,revision,kind)
+                             VALUES (?1,?2,?3,?4,'delivered')",
+                            params![project.to_string(), project.to_string(), work_id, revision],
+                        )?;
+                    }
+                }
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Dismisses the deliveries that were visible when the user chose a Delivered cursor.
     ///
     /// The cursor is resolved to concrete task ids inside the same write transaction. Later
@@ -23,7 +101,7 @@ impl Store {
         &self,
         project: ProjectId,
         through: Timestamp,
-    ) -> Result<HashSet<String>, StoreError> {
+    ) -> Result<HashSet<WorkDismissalIdentity>, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_exists(&transaction, project)?;
@@ -55,7 +133,14 @@ impl Store {
                 )?;
             }
             transaction.commit()?;
-            Ok(ids.into_iter().map(|(work_id, _)| work_id).collect())
+            ids.into_iter()
+                .map(|(work_id, revision)| {
+                    let revision = u64::try_from(revision).map_err(|_| {
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord)
+                    })?;
+                    Ok(WorkDismissalIdentity { work_id, revision })
+                })
+                .collect()
         })
     }
 
@@ -89,6 +174,39 @@ impl Store {
                 }
             }
             Ok(transaction.commit()?)
+        })
+    }
+
+    pub fn set_work_dismissal_identities(
+        &self,
+        project: Option<ProjectId>,
+        dismissals: &HashSet<WorkDismissalIdentity>,
+        kind: WorkDismissalKind,
+        dismissed: bool,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(project) = project {
+                validate_project_exists(&transaction, project)?;
+            }
+            for dismissal in dismissals {
+                let revision = i64::try_from(dismissal.revision)
+                    .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
+                if dismissed {
+                    transaction.execute(
+                        "INSERT OR IGNORE INTO work_dismissals(scope_id,project_id,work_id,revision,kind)
+                         VALUES (?1,?2,?3,?4,?5)",
+                        params![scope_id(project), project.map(|id| id.to_string()), dismissal.work_id, revision, kind_text(kind)],
+                    )?;
+                } else {
+                    transaction.execute(
+                        "DELETE FROM work_dismissals WHERE scope_id=?1 AND work_id=?2 AND revision=?3 AND kind=?4",
+                        params![scope_id(project), dismissal.work_id, revision, kind_text(kind)],
+                    )?;
+                }
+            }
+            transaction.commit()?;
+            Ok(())
         })
     }
 

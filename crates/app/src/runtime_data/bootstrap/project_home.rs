@@ -67,12 +67,35 @@ impl RuntimeProjectData {
     pub async fn dismiss_delivered_through(
         &self,
         through: hull_core::Timestamp,
-    ) -> Result<std::collections::HashSet<String>, ProjectLoadError> {
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
                 runtime.dismiss_delivered_through(project, through).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub async fn set_delivered_dismissals(
+        &self,
+        dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+        dismissed: bool,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime
+                    .set_work_dismissal_identities(
+                        Some(project),
+                        dismissals,
+                        hull_core::WorkDismissalKind::Delivered,
+                        dismissed,
+                    )
+                    .await
             })
             .await
             .map_err(ProjectLoadError::from)?

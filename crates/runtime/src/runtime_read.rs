@@ -250,9 +250,33 @@ impl Runtime {
         &self,
         project: ProjectId,
         through: hull_core::Timestamp,
-    ) -> Result<std::collections::HashSet<String>, RuntimeError> {
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, RuntimeError> {
         self.store_call(move |store| store.dismiss_delivered_through(project, through))
             .await
+    }
+
+    pub async fn set_work_dismissal_identities(
+        &self,
+        project: Option<ProjectId>,
+        dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+        kind: WorkDismissalKind,
+        dismissed: bool,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| {
+            store.set_work_dismissal_identities(project, &dismissals, kind, dismissed)
+        })
+        .await
+    }
+
+    pub async fn import_legacy_work_dismissals(
+        &self,
+        set_aside: std::collections::HashSet<hull_core::DecisionId>,
+        cleared_results: std::collections::HashMap<hull_core::ProjectId, hull_core::ClearedResults>,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| {
+            store.import_legacy_work_dismissals(&set_aside, &cleared_results)
+        })
+        .await
     }
 
     /// Resolves a link for user confirmation without opening or inspecting the target file.
