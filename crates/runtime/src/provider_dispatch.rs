@@ -60,6 +60,9 @@ pub(super) fn deduplicate_skills(messages: &mut [Message]) {
         }
     }
     for message in messages {
+        if !message.content().iter().any(|block| matches!(block, ContentBlock::ToolResult(result) if duplicate.contains(&result.call_id()))) {
+            continue;
+        }
         message.project_tool_results(|result| {
             duplicate
                 .contains(&result.call_id())
