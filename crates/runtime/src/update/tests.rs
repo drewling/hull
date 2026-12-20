@@ -138,9 +138,12 @@ fn a_current_version_that_is_not_a_tag_is_an_error() {
 }
 
 #[test]
-fn only_an_important_block_about_data_is_a_reset() {
+fn only_an_explicit_database_reset_warning_is_a_reset() {
     let reset = "intro\n\n> [!IMPORTANT]\n> This release changes how Hull stores data.\n\n- change";
-    assert!(notes_reset_data(reset));
+    assert!(!notes_reset_data(reset));
+    assert!(notes_reset_data(
+        "> [!IMPORTANT]\n> This release starts with a fresh database."
+    ));
     assert!(!notes_reset_data("> [!NOTE]\n> Stores data differently."));
     assert!(!notes_reset_data(
         "> [!IMPORTANT]\n> Needs macOS 26.\n\nSaves your data nowhere."

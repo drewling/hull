@@ -131,8 +131,9 @@ jobs:
           TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
-          # The changelog section is the release notes; a release without one does not publish.
-          awk -v h="## $TAG" '$0 == h || index($0, h " ") == 1 {on = 1; next} on && /^## / {exit} on && (seen || NF) {seen = 1; print}' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
+          # Pages and releases use the same strict heading parser.
+          scripts/build-changelog --section "$TAG" > "$RUNNER_TEMP/changelog-section.json"
+          jq -r .body "$RUNNER_TEMP/changelog-section.json" > "$RUNNER_TEMP/changes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md" || { echo "CHANGELOG.md has no section for $TAG." >&2; exit 1; }
           previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
           schema() { git show "$1:crates/store/src/lib.rs" | sed -nE 's/^pub const CURRENT_SCHEMA_VERSION: i64 = ([0-9]+);$/\1/p'; }
@@ -140,7 +141,6 @@ jobs:
           [ -n "$current_schema" ] || { echo "Could not read CURRENT_SCHEMA_VERSION." >&2; exit 1; }
           {
             printf 'Apple Silicon, macOS 26 or later. Signed with Developer ID and notarized by Apple. Read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
-            # Installed updaters treat IMPORTANT blocks about data as a reset.
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!NOTE]\n> This release changes how Hull stores data. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it.\n\n'
             fi
@@ -163,7 +163,7 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
-          name=$(awk -v h="## $TAG " -v s=" — " 'index($0, h) == 1 {if (i = index($0, s)) print substr($0, i + length(s)); exit}' CHANGELOG.md)
+          name=$(jq -r .title "$RUNNER_TEMP/changelog-section.json")
           gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
             --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
 
@@ -190,6 +190,38 @@ jobs:
           archive="Hull-$TAG-macos-arm64.zip"
           sha=$(gh release download "$TAG" --pattern SHA256SUMS.txt --output - | awk -v f="$archive" '$2 == f {print $1}')
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "SHA256SUMS.txt has no checksum for $archive." >&2; exit 1; }
+          read -r installed_version installed_sha < <(python3 - <<'PY'
+          import re
+          cask = open("Casks/hull.rb").read()
+          version = re.search(r'^  version "([^"]+)"$', cask, re.M)
+          sha = re.search(r'^  sha256 "([0-9a-f]{64})"$', cask, re.M)
+          if not version or not sha:
+              raise SystemExit("Cask has no version and SHA-256.")
+          print(version.group(1), sha.group(1))
+          PY
+          )
+          action=$(python3 - "$installed_version" "${TAG#v}" <<'PY'
+          import re, sys
+          def version(value):
+              match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?', value)
+              if not match:
+                  raise SystemExit(f"Invalid Hull version: {value}")
+              major, minor, patch, beta = match.groups()
+              return int(major), int(minor), int(patch), beta is None, int(beta or 0)
+          if version(sys.argv[1]) > version(sys.argv[2]):
+              print("skip")
+          else:
+              print("update")
+          PY
+          )
+          if [[ "$action" == skip ]]; then
+            echo "Cask already points at newer $installed_version; leaving it unchanged."
+            exit 0
+          fi
+          if [[ "$installed_version" == "${TAG#v}" && "$installed_sha" != "$sha" ]]; then
+            echo "Refusing to replace the immutable $TAG cask checksum." >&2
+            exit 1
+          fi
           sed -i -E "s/^  version \".*\"$/  version \"${TAG#v}\"/; s/^  sha256 \".*\"$/  sha256 \"$sha\"/" Casks/hull.rb
           grep -qx "  version \"${TAG#v}\"" Casks/hull.rb && grep -qx "  sha256 \"$sha\"" Casks/hull.rb
           git diff --quiet && { echo "The cask already points at $TAG."; exit 0; }
