@@ -29,9 +29,14 @@ pub(super) fn turn_failure_message(
         Ok(Err(hull_runtime::RuntimeError::AttachmentUnavailable)) => {
             Some("File unavailable. Attach it again.".to_owned())
         }
-        Ok(Err(hull_runtime::RuntimeError::PromptInstructionSourceTooLarge(_))) => Some(
-            "Instruction file is over 1 MiB. Shorten the file shown in the transcript.".to_owned(),
-        ),
+        Ok(Err(hull_runtime::RuntimeError::PromptInstructionSourceTooLarge(path))) => {
+            Some(format!(
+                "{} is over 1 MiB. Shorten it.",
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+            ))
+        }
         Ok(Err(
             error @ (hull_runtime::RuntimeError::ImagesUnsupported { .. }
             | hull_runtime::RuntimeError::ImagePreparation { .. }

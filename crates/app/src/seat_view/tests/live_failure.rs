@@ -12,7 +12,7 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
             "/a/very/long/project/path/AGENTS.md".into(),
         ))))
         .as_deref(),
-        Some("Instruction file is over 1 MiB. Shorten the file shown in the transcript.")
+        Some("AGENTS.md is over 1 MiB. Shorten it.")
     );
     let notice = turn_failure_message(&Ok(Err(RuntimeError::ProjectRootChanged)));
     assert_eq!(

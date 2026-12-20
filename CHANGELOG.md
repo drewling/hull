@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- When an instruction file is too large, the send failure notice explains what to do and points to the full path in the conversation.
+- When an instruction file is too large, the send failure notice names the file and says to shorten it, instead of a cut-off path.
 
 ## v0.1.1-beta.33 (2026-12-20) — Clear Limits
 
