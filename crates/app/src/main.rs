@@ -602,11 +602,16 @@ fn begin_graceful_quit(cx: &mut App) {
 }
 
 pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+    let host = cx.update(|cx| {
+        cx.try_global::<shell::RuntimeHostGlobal>()
+            .map(|host| host.0.data())
+    });
     loop {
-        let saved = cx
-            .background_spawn(async move { voice_preferences::write_all_queued_seat_drafts() })
-            .await;
-        if saved.is_ok() && voice_preferences::drafts_saved() {
+        let saved = match host.as_ref() {
+            Some(host) => crate::seat_view::flush_queued_drafts(host).await,
+            None => voice_preferences::write_all_queued_seat_drafts(),
+        };
+        if saved.is_ok() && host.as_ref().is_none_or(crate::seat_view::drafts_saved) {
             break;
         }
         let Err(error) = saved else { continue };
