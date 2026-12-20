@@ -361,3 +361,9 @@ CREATE INDEX runs_by_project_state ON runs(project_id,state);
 CREATE INDEX transcripts_by_message_id ON transcripts(message_id);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
+CREATE TABLE work_dismissals(
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    work_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('inbox','delivered')),
+    PRIMARY KEY(project_id,work_id,kind)
+);

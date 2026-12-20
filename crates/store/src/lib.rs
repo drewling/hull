@@ -57,6 +57,7 @@ mod wake_commands;
 mod wake_queries;
 mod work_activity;
 mod work_creation;
+mod work_dismissals;
 mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
@@ -103,6 +104,7 @@ pub use team_definition::{
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use work_creation::CreateTaskWithInput;
+pub use work_dismissals::WorkDismissalKind;
 pub use work_snapshot::MAX_WORK_EVIDENCE_BYTES;
 pub(crate) use work_validation::{
     increment_work_revision, parse_task_state, validate_evidence_obligation,
@@ -116,7 +118,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 129;
+pub const CURRENT_SCHEMA_VERSION: i64 = 130;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

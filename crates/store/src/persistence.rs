@@ -554,6 +554,7 @@ DROP TABLE wake_intents_before_cancelled_stop_reason;
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 UPDATE wake_intents SET stop_reason='cancelled'
  WHERE stop_reason='attempts_exhausted' AND last_failure='cancelled';",
+    "CREATE TABLE work_dismissals(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, work_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('inbox','delivered')), PRIMARY KEY(project_id,work_id,kind));",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
