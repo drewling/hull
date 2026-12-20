@@ -12,6 +12,28 @@ const NEARBY_ROWS: usize = 50;
 pub(super) const IDLE_RELEASE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 impl TranscriptView {
+    /// Shows the seat's last reading from before a restart without holding up the transcript.
+    fn restore_context_usage(&mut self, cx: &mut Context<Self>) {
+        let (target, data) = (self.target, self.data.clone());
+        cx.spawn(async move |this, cx| {
+            let restored = data
+                .restore_context_usage(target)
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "could not restore context usage"));
+            // The view may already be closed.
+            this.update(cx, |this, cx| {
+                if let Ok(Some((_, ContextUsageState::Reported(snapshot)))) = restored
+                    && this.target == target
+                    && this.context_usage == ContextUsage::Unknown
+                {
+                    this.publish_context_usage(ContextUsage::Previous(snapshot), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
             || self.history_load_state == TranscriptHistoryLoadState::Loading
@@ -20,6 +42,9 @@ impl TranscriptView {
         }
         let target = self.target;
         let data = self.data.clone();
+        if self.initial_history == InitialHistory::Pending {
+            self.restore_context_usage(cx);
+        }
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.failed_page = None;

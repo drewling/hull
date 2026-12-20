@@ -152,7 +152,9 @@ impl Runtime {
                 hull_store::RunErrorKind::InvalidTransition,
             ))) => RuntimeError::ContextClearWhileRunActive,
             error => error,
-        })
+        })?;
+        self.invalidate_context_usage(seat);
+        Ok(())
     }
 
     /// Ends a seat's chat at `message`. The next turn reads the chat as it stood there, also
@@ -171,16 +173,19 @@ impl Runtime {
         message: hull_core::MessageId,
     ) -> Result<Option<Message>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change(project, None, move |store| {
-            store.rewind_chat(project, seat, message)
-        })
-        .await
-        .map_err(|error| match error {
-            RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Run(
-                hull_store::RunErrorKind::InvalidTransition,
-            ))) => RuntimeError::RewindWhileRunActive,
-            error => error,
-        })
+        let rewound = self
+            .store_change(project, None, move |store| {
+                store.rewind_chat(project, seat, message)
+            })
+            .await
+            .map_err(|error| match error {
+                RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Run(
+                    hull_store::RunErrorKind::InvalidTransition,
+                ))) => RuntimeError::RewindWhileRunActive,
+                error => error,
+            })?;
+        self.invalidate_context_usage(seat);
+        Ok(rewound)
     }
 
     /// Lists a seat's runs newest first. `None` selects the project-free Hull lead.

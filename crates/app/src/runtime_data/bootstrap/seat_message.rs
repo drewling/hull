@@ -204,6 +204,13 @@ impl super::RuntimeHostData {
                 let route = super::RuntimeModelData::new(self.clone(), None)
                     .resolve_seat_route(target.seat)
                     .await?;
+                if attachments.is_empty()
+                    && let Some(compact) = hull_runtime::commands::parse_compact_command(&text)
+                {
+                    self.compact_context(None, target.seat, compact, route)
+                        .await?;
+                    return Ok(SeatMessageResult::Compacted);
+                }
                 let mut blocks = if text.is_empty() {
                     Vec::new()
                 } else {

@@ -164,21 +164,6 @@ impl TranscriptView {
     }
 }
 
-pub(crate) fn context_used_tokens(snapshot: hull_runtime::ContextUsageSnapshot) -> Option<u64> {
-    snapshot
-        .tokens
-        .cache_read
-        .zip(snapshot.tokens.cache_write)
-        .and_then(|(read, write)| snapshot.tokens.input.checked_add(read)?.checked_add(write))
-}
-
-fn complete_context_usage(snapshot: ContextUsageSnapshot) -> bool {
-    context_used_tokens(snapshot).is_some()
-        && snapshot
-            .context_window_tokens
-            .is_some_and(|window| window > 0)
-}
-
 /// What the context meter shows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ContextUsage {
@@ -1384,15 +1369,21 @@ impl TranscriptView {
     }
 
     /// Shows a new reading, keeping a complete one as previous while the new one is unknown or
-    /// incomplete.
+    /// incomplete. Once Runtime holds no reading for the seat, as after a compaction, an unknown
+    /// reading clears the meter.
     fn update_context_usage(&mut self, usage: ContextUsageState, cx: &mut Context<Self>) {
         let usage = match usage {
+            ContextUsageState::Unknown
+                if self.data.runtime.context_usage(self.target.seat).is_none() =>
+            {
+                ContextUsage::Unknown
+            }
             ContextUsageState::Reported(snapshot)
-                if complete_context_usage(snapshot)
+                if snapshot.tokens.context_total.is_some()
                     || !self
                         .context_usage
                         .snapshot()
-                        .is_some_and(complete_context_usage) =>
+                        .is_some_and(|previous| previous.tokens.context_total.is_some()) =>
             {
                 ContextUsage::Latest(snapshot)
             }

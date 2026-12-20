@@ -324,3 +324,105 @@ async fn instruction_budget_names_only_files_and_excludes_skill_index() {
         matches!(error, RuntimeError::InstructionsExceedBudget { files, tokens: 10, .. } if files == "AGENTS.md, sub/CLAUDE.md")
     );
 }
+
+#[test]
+fn large_models_compact_before_the_hard_limit() {
+    let limits = CompactionLimits::new(
+        Some(ModelLimits {
+            context_window: 1_000_000,
+            max_output: Some(128_000),
+        }),
+        None,
+    );
+    assert_eq!(limits.compaction_target(), 128_000);
+    assert!(limits.input_limit() > limits.compaction_target());
+    assert!(!limits.clearly_fits(100_000));
+    assert_eq!(limits.recent_target, 32_000);
+}
+
+#[tokio::test]
+async fn split_reserves_space_for_a_summary_under_the_soft_target() {
+    let history = (0..8)
+        .map(|index| text_message(&format!("message-{index}")))
+        .collect::<Vec<_>>();
+    let split = split_for_compaction(
+        SplitRequest {
+            count: CountRequest {
+                adapter: Arc::new(CountingProvider { started: None }),
+                route: count_route(),
+                messages: Vec::new(),
+                tools: Arc::default(),
+                max_output_tokens: None,
+                effort: None,
+                images: Vec::new(),
+            },
+            protected_context: vec![text_message(&"fixed".repeat(10))],
+            history,
+            recent_token_target: 100,
+            max_tokens: 16,
+        },
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(!split.0.is_empty());
+    assert!(split.1.is_empty());
+}
+
+#[tokio::test]
+async fn count_and_summary_use_the_same_visible_skill_projection() {
+    let skill = |body: &str| {
+        let call = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "skill",
+            json!({"name":"design"}),
+        )
+        .unwrap();
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call.clone())],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    call.id(),
+                    ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: body.to_owned(),
+                        }],
+                    },
+                ))],
+            ),
+        ]
+    };
+    let mut history = skill("complete skill instructions");
+    history.extend(skill("complete skill instructions"));
+    let request = CountRequest {
+        adapter: Arc::new(CountingProvider { started: None }),
+        route: count_route(),
+        messages: history.clone(),
+        tools: Arc::default(),
+        max_output_tokens: None,
+        effort: None,
+        images: Vec::new(),
+    };
+    let fast = request.clone().into_request(None);
+    let (_, counted) = super::count_outbound_request(request, None, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(fast.messages(), counted.messages());
+    let sent = format!("{:?}", counted.messages());
+    assert_eq!(sent.matches("complete skill instructions").count(), 1);
+    assert!(sent.contains("Identical skill instructions"));
+    let summary = super::build_summary_request(&history, &[], None).unwrap();
+    let text = format!("{:?}", summary);
+    assert_eq!(text.matches("complete skill instructions").count(), 1);
+    assert!(text.contains("Identical skill instructions"));
+    let prefix = super::build_summary_request(&history[..2], &[], None).unwrap();
+    let text = format!("{:?}", prefix);
+    assert_eq!(text.matches("complete skill instructions").count(), 1);
+    assert!(!text.contains("Identical skill instructions"));
+}

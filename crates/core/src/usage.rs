@@ -5,6 +5,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub struct TokenUsage {
     pub input: u64,
     pub output: u64,
+    /// Trustworthy total input tokens, including cached tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_total: Option<u64>,
     /// Provider-reported cached input tokens. `None` means the provider omitted this field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_read: Option<u64>,

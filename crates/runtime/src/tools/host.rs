@@ -198,9 +198,7 @@ async fn execute(
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
         "add_project" => add_project(runtime, call).await,
-        "search_chat_history" => {
-            super::chat_history::search(runtime, context.run.project(), call).await
-        }
+        "search_chat_history" => super::chat_history::search(runtime, &context.run, call).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.create_pod"
         | "project.create_seat"

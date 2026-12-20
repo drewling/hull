@@ -478,12 +478,28 @@ impl Runtime {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                     + 1;
                 let usage = turn.tokens.filter(|usage| {
-                    usage.input > 0
+                    usage.context_total.is_some()
+                        || usage.input > 0
                         || usage.cache_read.is_some()
                         || usage.cache_write.is_some()
                         || usage.cache_write_details.is_some()
                 });
-                let context_usage = match usage {
+                let selected = match &publication.active {
+                    Some(active) => self
+                        .reads_selected_model(
+                            active.project,
+                            active.owner,
+                            route.id.as_str(),
+                            &route.model,
+                        )
+                        .await
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "could not check the seat's selected model");
+                            false
+                        }),
+                    None => false,
+                };
+                let context_usage = match usage.filter(|_| selected) {
                     None => ContextUsageState::Unknown,
                     Some(tokens) => ContextUsageState::Reported(ContextUsageSnapshot {
                         tokens,

@@ -1,6 +1,6 @@
 use super::{
     ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError, TranscriptRecord,
-    parse_id, parse_run, raw_run, validate_project_seat,
+    parse_id, parse_run, raw_run,
 };
 use hull_core::{Message, MessageId, Role};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -38,6 +38,7 @@ impl Store {
                   WHERE id=?1",
                 [seat.to_string()],
             )?;
+            crate::usage::forget_context_readings(&transaction, seat)?;
             transaction.commit()?;
             Ok(())
         })
@@ -95,6 +96,7 @@ impl Store {
                     found.run,
                 ],
             )?;
+            crate::usage::forget_context_readings(&transaction, seat)?;
             if is_user {
                 // A task's saved input replays on its next run, so the rewound message and the
                 // input after it go too.
@@ -192,32 +194,32 @@ impl Store {
         })
     }
 
-    /// Returns the seat's latest completed run, attempt and route: the place a compaction
+    /// Returns the seat's latest finished run and attempt: the place a compaction
     /// summary is appended. The active-run check runs in the same read snapshot.
     ///
     /// # Errors
     /// Returns `InvalidTransition` when the seat has an active run and `RunNotFound` when it has
-    /// no completed run.
+    /// no finished run.
     pub fn manual_compaction_target(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<RunRecord, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            if seat_has_active_run(&transaction, Some(project), seat)? {
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             transaction
                 .query_row(
                     &format!(
                         "SELECT {RUN_COLUMNS} FROM runs
-                          WHERE project_id=?1 AND seat_id=?2 AND state='completed' AND NOT rewound
+                          WHERE project_id IS ?1 AND seat_id=?2 AND state IN ('completed','failed','cancelled','interrupted') AND NOT rewound
                           ORDER BY rowid DESC LIMIT 1"
                     ),
-                    params![project.to_string(), seat.to_string()],
+                    params![project.map(|project| project.to_string()), seat.to_string()],
                     raw_run,
                 )
                 .optional()?
@@ -380,7 +382,7 @@ fn find_summary_target(
     let mut candidates = transaction.prepare(
         "SELECT r.rowid,t.sequence,t.message_json FROM transcripts t
            JOIN runs r ON r.id=t.run_id
-          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state IN ('completed','failed','cancelled','interrupted')
             AND NOT r.rewound AND NOT t.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
             AND instr(t.message_json, '\"covered_up_to\":')>0
@@ -389,7 +391,7 @@ fn find_summary_target(
     let mut target = transaction.prepare(
         "SELECT r.id,r.rowid,t.sequence FROM transcripts t
            JOIN runs r ON r.id=t.run_id
-          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state IN ('completed','failed','cancelled','interrupted')
             AND NOT r.rewound AND NOT t.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
             AND t.message_id=?5 AND (r.rowid,t.sequence) < (?6,?7)

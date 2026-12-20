@@ -73,7 +73,8 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     )));
     assert!(events.iter().any(|item| matches!(item,
         ProviderEvent::Usage(usage)
-            if usage.input == 7
+            if usage.context_total == Some(13)
+                && usage.input == 7
                 && usage.output == 3
                 && usage.cache_read == Some(4)
                 && usage.cache_write == Some(2)
@@ -132,6 +133,9 @@ async fn thinking_blocks_stream_their_summary_without_the_signature() {
         })
         .collect();
     assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+    assert!(events.iter().any(
+        |event| matches!(event, ProviderEvent::Usage(usage) if usage.context_total.is_none())
+    ));
 }
 
 #[test]

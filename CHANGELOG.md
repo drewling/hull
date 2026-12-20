@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.36 (2026-12-20) — Room to Think
+
+### Improved
+
+- Long conversations compact older context sooner while keeping the transcript available.
+- Hull shows when a conversation is being compacted, and `/compact` now works in Hull chat.
+- The context usage popup makes used and remaining space easier to scan.
+- Agents load only the skill references they need, and a skill loaded twice in one conversation is sent to the model once.
+
+### Fixed
+
+- The context meter keeps trustworthy readings when a provider omits optional cache details.
+- Tile resize handles work on the first drag without changing the selected conversation.
+
 ## v0.1.1-beta.35 (2026-12-20) — Safe Returns
 
 ### Fixed

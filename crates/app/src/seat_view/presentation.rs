@@ -299,7 +299,9 @@ impl SeatView {
             host_unavailable: false,
             notice,
             sending: self.composer_sending,
-            stop_active: self.stoppable_run().is_some(),
+            stop_active: self.stoppable_run().is_some()
+                || self.data.runtime.compaction(self.target.seat)
+                    == Some(hull_runtime::CompactionKind::Manual),
             stop_disabled: self.stop_requested_for.is_some(),
             context_usage: Some(self.context_usage),
             context_window_tokens: picker.and_then(|picker| picker.context_window_tokens()),
@@ -412,9 +414,7 @@ impl SeatView {
                 self.save_effort(route.clone(), effort.clone(), window, cx);
             }
             ComposerEvent::Stop => {
-                if let Some(run) = self.stoppable_run() {
-                    self.stop_run(self.target, run, super::StopKind::Stop, cx);
-                }
+                self.stop_active_run(cx);
             }
             ComposerEvent::RecoveryAction(index, identity)
                 if self.recovery_notice(window, cx).is_some_and(|notice| {

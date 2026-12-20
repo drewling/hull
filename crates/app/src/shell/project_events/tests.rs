@@ -365,6 +365,43 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     let (selected, chat) = recipient(window).unwrap();
     assert_eq!(selected, second, "clicking a tile selects its seat");
     assert!(window.debug_bounds("seat-replying-to").is_some());
+    // The first drag on another tile's grip resizes it and keeps the recipient.
+    let first_tile = window.debug_bounds(tile(first)).unwrap();
+    let grip = point(first_tile.right() - px(2.), first_tile.center().y);
+    let widened = point(grip.x + first_tile.size.width, grip.y);
+    window.simulate_event(gpui::MouseMoveEvent {
+        position: grip,
+        ..Default::default()
+    });
+    window.simulate_event(gpui::MouseDownEvent {
+        position: grip,
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+        ..Default::default()
+    });
+    for position in [point(grip.x + px(8.), grip.y), widened] {
+        window.simulate_event(gpui::MouseMoveEvent {
+            position,
+            pressed_button: Some(gpui::MouseButton::Left),
+            ..Default::default()
+        });
+    }
+    window.simulate_event(gpui::MouseUpEvent {
+        position: widened,
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+        ..Default::default()
+    });
+    draw(window);
+    assert_eq!(
+        recipient(window).unwrap().0,
+        second,
+        "resizing another tile keeps the recipient"
+    );
+    assert!(
+        window.debug_bounds(tile(first)).unwrap().size.width > first_tile.size.width,
+        "the first drag resizes the tile"
+    );
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Message for the second seat");
 

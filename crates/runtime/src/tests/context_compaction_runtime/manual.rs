@@ -86,7 +86,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         target: hull_core::RunTarget::Project { project, task },
         seat,
         route_id: "scripted-route".to_owned(),
-        model: "test-model".to_owned(),
+        model: "previous-model".to_owned(),
     };
     runtime
         .store_call(move |store| {
@@ -136,8 +136,42 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         })
         .await
         .unwrap();
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.record_usage(&hull_core::ResponseUsage {
+                run,
+                attempt,
+                seat,
+                project: Some(project),
+                mission: None,
+                model: "test-model".into(),
+                tokens: hull_core::TokenUsage {
+                    input: 100,
+                    context_total: Some(100),
+                    ..Default::default()
+                },
+                cost_microusd: None,
+            })
+        })
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let input = CompactContextInput {
-        project,
+        project: Some(project),
         seat,
         route: RouteId::from("scripted-route"),
         what_to_keep: Some("Preserve the decision and next action".into()),
@@ -147,6 +181,14 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     };
     let covered_message_count = runtime.compact_context(input).await.unwrap();
     assert!(covered_message_count > 0);
+    assert!(runtime.context_usage(seat).is_none());
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let usage = runtime
         .usage_totals(project, hull_core::UsageBy::Seat)
@@ -155,12 +197,25 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     assert_eq!(
         usage
             .iter()
-            .filter(|totals| totals.responses == 1
-                && totals.input_tokens == 7
+            .filter(|totals| totals.responses == 2
+                && totals.input_tokens == 107
                 && totals.output_tokens == 3)
             .count(),
         1,
         "successful manual compaction records one provider usage row"
+    );
+
+    let usage_model: String = rusqlite::Connection::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT model FROM usage WHERE run_id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        usage_model, "test-model",
+        "summary usage belongs to the selected model, not the previous run's model"
     );
 
     let durable_history_after = runtime.load_transcript_history(run).await.unwrap();
@@ -295,7 +350,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }
     }
     let again = CompactContextInput {
-        project,
+        project: Some(project),
         seat,
         route: RouteId::from("scripted-route"),
         what_to_keep: None,
@@ -327,7 +382,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         durable_transcript
     );
     let compact_after_clear = CompactContextInput {
-        project,
+        project: Some(project),
         seat,
         route: RouteId::from("scripted-route"),
         what_to_keep: None,
@@ -381,4 +436,139 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         );
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn compaction_registry_notifies_cancels_and_cleans_up() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            observed_requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+    );
+    let seat = SeatId::new();
+    let project = ProjectId::new();
+    let token = CancellationToken::new();
+    let mut changes = runtime.subscribe_changes();
+    let run = RunId::new();
+    let guard = runtime
+        .begin_compaction(
+            Some(project),
+            seat,
+            run,
+            crate::manual_compaction::CompactionEntry::Manual(token.clone()),
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.compaction(seat),
+        Some(crate::CompactionKind::Manual)
+    );
+    let seat_change = RuntimeChange::Run(crate::RunChange {
+        project: Some(project),
+        owner: seat,
+        run,
+        state: None,
+    });
+    assert_eq!(changes.try_recv().ok(), Some(seat_change));
+    assert!(
+        runtime
+            .begin_compaction(
+                Some(project),
+                seat,
+                run,
+                crate::manual_compaction::CompactionEntry::Automatic,
+            )
+            .is_err()
+    );
+    let rejected = runtime
+        .generate_with_seat_model_selection(
+            RunId::new(),
+            TaskId::new(),
+            Scope::of_project(project),
+            seat,
+            vec![Message::from_text(Role::User, "hello")],
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(
+        rejected.err().and_then(|error| error.store_error_kind()),
+        Some(crate::RuntimeStoreErrorKind::OwnerBusy),
+        "a manual compaction makes the seat busy, so callers wait and retry"
+    );
+    assert!(runtime.cancel_compaction(seat));
+    assert!(token.is_cancelled());
+    drop(guard);
+    assert_eq!(runtime.compaction(seat), None);
+    assert!(!runtime.cancel_compaction(seat));
+    assert_eq!(changes.try_recv().ok(), Some(seat_change));
+}
+
+#[tokio::test]
+async fn manual_compaction_supports_hull_chat() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(1));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: calls.clone(),
+            observed_requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+    );
+    let run = RunId::new();
+    let seat = SeatId::HULL_LEAD;
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Host,
+                seat,
+                route_id: "scripted-route".into(),
+                model: "model".into(),
+            })?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for text in ["Goal", "Decision", "Next"] {
+        runtime
+            .persist_transcript(
+                run,
+                AttemptId::FIRST,
+                Message::from_text(Role::User, format!("{text} {}", "history ".repeat(1800))),
+            )
+            .await
+            .unwrap();
+    }
+    runtime
+        .store_call(move |store| {
+            store.finish_run(run, RunState::Cancelled, seat, None)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let count = runtime
+        .compact_context(CompactContextInput {
+            project: None,
+            seat,
+            route: RouteId::from("scripted-route"),
+            what_to_keep: None,
+            effort: None,
+            max_output_tokens: None,
+            cancellation: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+    assert!(count > 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(
+        runtime
+            .load_transcript_history(run)
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.covered_up_to().is_some())
+    );
 }

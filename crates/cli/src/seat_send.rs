@@ -234,7 +234,7 @@ async fn compact_seat(
     super::compact::dispatch(
         runtime,
         hull_runtime::CompactContextInput {
-            project,
+            project: Some(project),
             seat,
             route,
             what_to_keep: compact.what_to_keep,

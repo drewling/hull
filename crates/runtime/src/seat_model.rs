@@ -413,6 +413,7 @@ impl Runtime {
                 .await
             }
         }?;
+        self.invalidate_context_usage(seat);
         // Messages the old model could not start go out now.
         self.deliver_saved_messages(project).await;
         Ok(selection)

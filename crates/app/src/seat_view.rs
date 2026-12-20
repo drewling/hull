@@ -342,6 +342,11 @@ impl SeatView {
 
     /// Stops the seat's current run; false when nothing is running.
     pub(crate) fn stop_active_run(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.data.runtime.compaction(self.target.seat)
+            == Some(hull_runtime::CompactionKind::Manual)
+        {
+            return self.data.runtime.cancel_compaction(self.target.seat);
+        }
         let Some(run) = self.stoppable_run() else {
             return false;
         };

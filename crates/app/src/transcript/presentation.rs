@@ -37,6 +37,7 @@ pub(super) use tool_calls::{
     shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
 };
 
+const COMPACTING_CONTEXT: &str = "Compacting context…";
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
 pub(super) const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
@@ -150,6 +151,14 @@ impl TranscriptView {
         weak: &gpui::WeakEntity<Self>,
         rail_gutter: bool,
     ) -> gpui::Div {
+        if self.rows.is_empty() && self.data.runtime.compaction(self.target.seat).is_some() {
+            return Self::render_waiting(
+                "transcript-compaction-status",
+                "Compacting context".into(),
+                COMPACTING_CONTEXT.into(),
+                cx,
+            );
+        }
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
@@ -366,11 +375,17 @@ impl TranscriptView {
             .tool_activity
             .as_ref()
             .filter(|activity| self.run == Some(activity.run));
-        let activity_description = activity.and_then(|activity| activity.description.clone());
+        let compacting = self.data.runtime.compaction(self.target.seat).is_some();
+        let activity_description = if compacting {
+            Some(COMPACTING_CONTEXT.to_owned())
+        } else {
+            activity.and_then(|activity| activity.description.clone())
+        };
         let retrying = activity_description.is_some()
             && activity
                 .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Pending);
-        let activity_visible = self.run_waiting()
+        let activity_visible = compacting
+            || self.run_waiting()
             || activity.is_some_and(|activity| {
                 activity.phase != hull_runtime::ToolActivityPhase::Finished
             });
@@ -442,7 +457,9 @@ impl TranscriptView {
         let live_stretch = tool_groups.live(&rows, self.run);
         let growing = live_stretch.filter(|_| provisional_text.is_none());
         let live_step = growing.and_then(|start| {
-            if has_reasoning {
+            if compacting {
+                Some((start, COMPACTING_CONTEXT))
+            } else if has_reasoning {
                 Some((start, "Thinking"))
             } else {
                 activity_visible.then_some((start, "Working"))

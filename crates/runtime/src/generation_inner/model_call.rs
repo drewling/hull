@@ -40,6 +40,21 @@ pub(super) async fn run(
     input: ProviderCallInput<'_>,
     state: ProviderCallState<'_>,
 ) -> ProviderCallOutcome {
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        match context_sizes(input.request.messages())
+            .and_then(|sizes| Ok((sizes, serialized_size(input.request.tools())?)))
+        {
+            Ok((sizes, schema_bytes)) => tracing::debug!(
+                system_bytes = sizes.system,
+                history_bytes = sizes.history,
+                tool_bytes = sizes.tool_results,
+                skill_bytes = sizes.skills,
+                schema_bytes,
+                "provider request serialized sizes (include artifact metadata, exclude image payloads)"
+            ),
+            Err(_) => tracing::warn!("could not measure provider request content sizes"),
+        }
+    }
     let turn = runtime
         .run_provider(
             input.context.run,
@@ -64,7 +79,14 @@ pub(super) async fn run(
             *state.final_reasoning = partial.reasoning;
             if partial.tokens.is_some() {
                 runtime
-                    .record_response_usage(input.usage_source, partial.tokens)
+                    // A failed response's usage is no context reading.
+                    .record_response_usage(
+                        input.usage_source,
+                        partial.tokens.map(|tokens| hull_core::TokenUsage {
+                            context_total: None,
+                            ..tokens
+                        }),
+                    )
                     .await;
             }
             if retryable_context_error && !partial.activity_started {
@@ -90,4 +112,56 @@ pub(super) async fn run(
         .record_response_usage(input.usage_source, turn.tokens)
         .await;
     ProviderCallOutcome::Turn(turn)
+}
+
+/// Serialized content bytes by kind: diagnostic sizes, not provider token counts.
+#[derive(Default)]
+struct ContentSizes {
+    system: usize,
+    history: usize,
+    tool_results: usize,
+    skills: usize,
+}
+
+fn context_sizes(messages: &[hull_core::Message]) -> Result<ContentSizes, serde_json::Error> {
+    use hull_core::{ContentBlock, Role};
+    let skill_calls: std::collections::HashSet<_> = messages
+        .iter()
+        .flat_map(|m| m.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name() == "skill" => Some(call.id()),
+            _ => None,
+        })
+        .collect();
+    let mut sizes = ContentSizes::default();
+    for message in messages {
+        for block in message.content() {
+            let size = match block {
+                ContentBlock::ToolResult(result) if skill_calls.contains(&result.call_id()) => {
+                    &mut sizes.skills
+                }
+                ContentBlock::ToolResult(_) => &mut sizes.tool_results,
+                _ if message.role() == Role::System => &mut sizes.system,
+                _ => &mut sizes.history,
+            };
+            *size += serialized_size(block)?;
+        }
+    }
+    Ok(sizes)
+}
+
+fn serialized_size(value: &(impl serde::Serialize + ?Sized)) -> Result<usize, serde_json::Error> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
 }

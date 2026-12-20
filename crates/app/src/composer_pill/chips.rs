@@ -7,7 +7,10 @@ use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
-use gpui_component::{Disableable, Icon, IconName, Sizable, progress::ProgressCircle};
+use gpui_component::{
+    Disableable, Icon, IconName, Sizable,
+    progress::{Progress, ProgressCircle},
+};
 
 impl Composer {
     pub(super) fn emit(cx: &Context<Self>, event: ComposerEvent) -> Listener {
@@ -120,13 +123,12 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let detail = presentation.detail;
-        let accessibility_label = detail.replace('\n', " · ");
+        let accessibility_label = presentation.accessibility_label();
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
             .accessibility_id(id.clone())
-            .accessibility_label(accessibility_label)
+            .accessibility_label(accessibility_label.clone())
             .small()
             .rounded(px(CONTROL_RADIUS))
             .tab_stop(false)
@@ -169,6 +171,24 @@ impl Composer {
             Some(percent) => format!("Context usage · {percent}%"),
             None => "Context usage".to_owned(),
         };
+        let has_usage = presentation.used.is_some();
+        let used = presentation.used;
+        let remaining = presentation.remaining;
+        let usage_bar = presentation.percent.map(|percent| {
+            Progress::new(format!("{id}.usage"))
+                .value(f32::from(percent))
+                .color(color)
+                .small()
+                .accessibility_label(accessibility_label.clone())
+                .w_full()
+        });
+        let window_label = presentation.window;
+        let secondary = presentation.secondary;
+        let warning_active = presentation.warning.is_some();
+        let supporting = presentation.warning.map_or_else(
+            || format!("{window_label} · {secondary}"),
+            |warning| format!("{window_label} · {secondary} · {warning}"),
+        );
         let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
             .anchor(gpui::Anchor::BottomRight)
             .open_delay(std::time::Duration::ZERO)
@@ -181,12 +201,44 @@ impl Composer {
                     .debug_selector(|| "context-usage-details".to_owned())
                     .id(format!("{id}.details"))
                     .menu_surface_style(cx)
-                    .p(px(spacing::COMPACT))
+                    .p(px(spacing::SM))
+                    .w(px(crate::theme::CONTEXT_USAGE_POPUP_WIDTH))
                     .max_w(max_width)
+                    .gap(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text)
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
-                    .child(detail)
+                    .when_some(usage_bar, gpui::ParentElement::child)
+                    .when_some(used, |this, used| {
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_baseline()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(used)
+                                .children(remaining.map(|remaining| {
+                                    div().text_color(theme.text_muted).child(remaining)
+                                })),
+                        )
+                    })
+                    .when(has_usage, |this| {
+                        this.child(
+                            div()
+                                .text_color(if warning_active {
+                                    theme.status_waiting
+                                } else {
+                                    theme.text_muted
+                                })
+                                .child(supporting),
+                        )
+                    })
+                    .when(!has_usage, |this| {
+                        this.child(div().text_color(theme.text_muted).child(secondary))
+                            .child(div().text_color(theme.text_muted).child(window_label))
+                    })
             });
         Some(card.into_any_element())
     }

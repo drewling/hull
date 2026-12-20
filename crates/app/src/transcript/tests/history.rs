@@ -37,6 +37,32 @@ fn open_seeded_host_history(
 }
 
 #[gpui::test]
+async fn initial_history_restores_usage_without_a_tokio_context_on_the_ui_thread(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.hull_seat_id(),
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).context_usage(),
+            crate::transcript::ContextUsage::Unknown
+        )
+    });
+}
+
+#[gpui::test]
 async fn instruction_warnings_display_but_internal_system_messages_stay_hidden(
     test_cx: &mut gpui::TestAppContext,
 ) {

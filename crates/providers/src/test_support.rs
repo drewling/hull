@@ -68,6 +68,7 @@ pub fn with_usage(mut turn: Turn, input: u64, output: u64) -> Turn {
         cache_read: Some(0),
         cache_write: Some(0),
         cache_write_details: None,
+        context_total: Some(input),
     };
     turn.insert(
         turn.len().saturating_sub(1),

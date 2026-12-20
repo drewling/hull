@@ -3,9 +3,20 @@ use hull_core::{AttemptId, Message, MessageId, RunId, RunState, RunTarget, TaskI
 use hull_store::{CreateTaskWithInput, NewRun};
 use serde_json::{Value, json};
 
+fn caller(project: Option<ProjectId>) -> hull_core::RunContext {
+    hull_core::RunContext {
+        run: RunId::new(),
+        owner: SeatId::new(),
+        target: project.map_or(RunTarget::Host, |project| RunTarget::Project {
+            project,
+            task: TaskId::new(),
+        }),
+    }
+}
+
 async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -> Value {
     let call = ToolCall::new(ToolCallId::new(), "search_chat_history", arguments).unwrap();
-    let outcome = search(runtime, project, &call).await;
+    let outcome = search(runtime, &caller(project), &call).await;
     let ToolOutcome::Success { content } = outcome else {
         panic!("{outcome:?}")
     };
@@ -79,7 +90,10 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
                     Role::Tool,
                     vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
                         hidden.id(),
-                        super::super::tool_success("Kelvin_100% tool result".into()),
+                        super::super::tool_success(format!(
+                            "Kelvin_100% tool result token_count:42 {} end",
+                            "x".repeat(5_000)
+                        )),
                     ))],
                 ),
             )?;
@@ -91,6 +105,49 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         .clear_transcript_context(Some(project), seat)
         .await
         .unwrap();
+
+    let call = ToolCall::new(
+        ToolCallId::new(),
+        "search_chat_history",
+        json!({"run_id": run, "sequence": 2}),
+    )
+    .unwrap();
+    let caller = hull_core::RunContext {
+        run,
+        owner: seat,
+        target: RunTarget::Project { project, task },
+    };
+    let outcome = search(&runtime, &caller, &call).await;
+    assert!(
+        matches!(outcome, ToolOutcome::Success { ref content } if format!("{content:?}").contains("Kelvin_100% tool result"))
+    );
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("result read failed")
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("expected text")
+    };
+    let first: Value = serde_json::from_str(text).unwrap();
+    assert!(first["text"].as_str().unwrap().contains("token_count:42"));
+    assert_eq!(first["next_offset"], 4000);
+    let next = ToolCall::new(
+        ToolCallId::new(),
+        "search_chat_history",
+        json!({"run_id":run, "sequence":2, "offset": first["next_offset"]}),
+    )
+    .unwrap();
+    let ToolOutcome::Success { content } = search(&runtime, &caller, &next).await else {
+        panic!("next page failed")
+    };
+    assert!(format!("{content:?}").contains("end"));
+    let other = hull_core::RunContext {
+        owner: SeatId::new(),
+        ..caller
+    };
+    assert!(matches!(
+        search(&runtime, &other, &call).await,
+        ToolOutcome::Error { .. }
+    ));
 
     let args = json!({"query":"kelvin_100%"});
     let first = page(&runtime, None, args.clone()).await;
@@ -378,7 +435,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
             && !everything.contains("word word")
     );
     // Another project cannot read it; neither can a missing run.
-    for (caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
+    for (project_caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
         let call = ToolCall::new(
             ToolCallId::new(),
             "search_chat_history",
@@ -386,7 +443,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
         )
         .unwrap();
         assert!(matches!(
-            search(&runtime, caller, &call).await,
+            search(&runtime, &caller(project_caller), &call).await,
             ToolOutcome::Error { .. }
         ));
     }

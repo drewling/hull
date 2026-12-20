@@ -345,8 +345,14 @@ impl Runtime {
                     } else {
                         size.tokens.max(u32::try_from(last_context_tokens.unwrap_or(0)).unwrap_or(u32::MAX))
                     };
-                    let over_limit = compaction_limits.budget(prompt_tokens).needs_compaction;
+                    let over_limit = prompt_tokens > compaction_limits.compaction_target();
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
+                            let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
+                            let fixed_context = context_compaction::complete_projection(
+                                &protected_context, &[], &messages, &current_transcript_ids,
+                                (!final_landing_turn).then(|| todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor))).flatten(),
+                                stop_continuation.as_ref(),
+                            );
                             let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
                                     count: context_compaction::CountRequest {
@@ -358,19 +364,16 @@ impl Runtime {
                                         effort: effort.clone(),
                                         images: images.clone(),
                                     },
-                                    protected_context: protected_context.iter()
-                                        .chain(stop_continuation.iter().flat_map(|(_, pair)| pair))
-                                        .cloned()
-                                        .collect(),
+                                    protected_context: fixed_context,
                                     history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
-                                    max_tokens: compaction_limits.kept_limit(),
+                                    max_tokens: compaction_limits.kept_limit().min(compaction_limits.compaction_target().saturating_sub(compaction_limits.summary_output)),
                                 },
                                 cancellation.clone(),
                             )
                             .await?;
                             if source_prefix.is_empty() {
-                                if !size.counted || context_window_retry_pending {
+                                if !size.counted || context_window_retry_pending || !compaction_limits.budget(prompt_tokens).needs_compaction {
                                     break 'prepare_compaction;
                                 }
                                 provider_error = Some(RuntimeError::PromptExceedsBudget {
@@ -498,6 +501,8 @@ impl Runtime {
                                 }
                                 return Err(error);
                             }
+                            // The compacted request's first event then clears the live meter.
+                            self.invalidate_context_usage(owner);
                             compaction_history.push(summary_message.clone());
                             last_anchor = compacted_anchor;
                             outbound_request = request;

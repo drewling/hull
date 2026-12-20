@@ -34,6 +34,7 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
                 context_window_calls: Vec::new(),
                 second_tool_call: None,
                 transient_summary_call: None,
+                fail_after_summary: false,
                 fixed_input_tokens: None,
                 saved_plan: None,
                 plan_read_started: Arc::new(AtomicUsize::new(0)),

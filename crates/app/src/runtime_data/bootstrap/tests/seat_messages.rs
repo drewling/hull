@@ -182,3 +182,64 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
 }
+
+#[test]
+fn compaction_refuses_unavailable_seat_model_even_when_host_has_a_default() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        fixture
+            .runtime
+            .create_seat(
+                fixture.project,
+                fixture.owner,
+                "Reviewer".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+        let selected = hull_core::SeatModelRoute::new("composer-start-proof-route").unwrap();
+        fixture
+            .runtime
+            .request_seat_model_change(fixture.project, fixture.owner, selected)
+            .await
+            .unwrap();
+        let mut settings = fixture
+            .runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap();
+        let mut replacement = settings.route_summaries[0].clone();
+        replacement.id = hull_runtime::RouteId::from("different-default");
+        settings.default_route = Some(replacement.id.clone());
+        settings.configured_routes = vec![replacement.id.clone()];
+        settings.route_summaries[0].enabled = false;
+        settings.route_summaries.push(replacement);
+        fixture
+            .runtime
+            .set_initial_host_provider_route_settings(settings)
+            .unwrap();
+        let seat = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == fixture.owner)
+            .unwrap();
+        let error = fixture
+            .data
+            .compact_seat_context(
+                seat,
+                hull_runtime::commands::CompactCommand { what_to_keep: None },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "The selected model is unavailable. Check provider settings."
+        );
+        assert_eq!(fixture.provider.request_count(), 0);
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}

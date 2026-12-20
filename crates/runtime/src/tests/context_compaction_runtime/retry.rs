@@ -32,6 +32,7 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
                 context_window_calls: vec![1, 4],
                 second_tool_call: Some(3),
                 transient_summary_call: None,
+                fail_after_summary: false,
                 fixed_input_tokens: Some(100),
                 saved_plan: None,
                 plan_read_started: Arc::new(AtomicUsize::new(0)),

@@ -95,7 +95,7 @@ pub(crate) fn apply_chat_reset(
              context_start=(SELECT context_start_id FROM seats WHERE id=seat_id) WHERE id=?1",
         params![reset, run.to_string(), shown_from],
     )?;
-    Ok(())
+    crate::usage::forget_context_readings(connection, seat)
 }
 
 /// A chat the user clears is already fresh, so a request that was still waiting goes with it.

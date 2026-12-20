@@ -1642,7 +1642,7 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "description": "Load an installed skill's instructions by name, then follow them to do the task. Omit name to list the installed skills.",
+                "description": "Load an installed skill's instructions by name and follow them. Reuse an available result; read referenced material as needed for the task. Omit name to list skills.",
                 "properties": {
                     "name": {
                         "type": "string",

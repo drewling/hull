@@ -916,7 +916,7 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     state.at_line_start = bytes.ends_with(b"\n");
 }
 
-fn redact_text(text: &str, redactions: &[String]) -> String {
+pub(crate) fn redact_text(text: &str, redactions: &[String]) -> String {
     redactions
         .iter()
         .filter(|value| !value.is_empty())

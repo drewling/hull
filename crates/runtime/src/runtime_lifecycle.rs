@@ -90,6 +90,80 @@ impl Runtime {
             .and_then(|readings| readings.get(&seat).copied())
     }
 
+    pub(crate) fn invalidate_context_usage(&self, seat: SeatId) {
+        if let Ok(mut readings) = self.inner.context_usage.lock() {
+            readings.remove(&seat);
+        }
+    }
+
+    /// Whether a reading from `route_id` and `model` belongs to the seat's selected model, the
+    /// only model whose context the meter shows. A run still on the model the seat left, or on
+    /// another route, reports no reading.
+    pub(crate) async fn reads_selected_model(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        route_id: &str,
+        model: &str,
+    ) -> Result<bool, RuntimeError> {
+        Ok(matches!(
+            self.seat_model_selection(project, seat).await?.current_route,
+            crate::SeatModelRouteStatus::Configured { route_id: selected, model: selected_model, .. }
+                if selected.as_str() == route_id && selected_model == model
+        ))
+    }
+
+    /// Restores the latest trustworthy reading for the selected model after a restart.
+    ///
+    /// # Errors
+    /// Returns an error if the stored reading or seat selection cannot be read.
+    pub async fn restore_context_usage(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(RunId, crate::ContextUsageState)>, RuntimeError> {
+        if let Some(reading) = self.context_usage(seat) {
+            return Ok(Some(reading));
+        }
+        let Some(reading) = self
+            .store_call(move |store| store.latest_context_reading(seat))
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !self
+            .reads_selected_model(project, seat, &reading.route_id, &reading.model)
+            .await?
+        {
+            return Ok(None);
+        }
+        let route = self
+            .route_registry_snapshot()?
+            .routes
+            .get(&hull_providers::RouteId::from(reading.route_id.as_str()))
+            .cloned();
+        let window = if let Some(route) = route {
+            self.route_model_limits(&route)
+                .await
+                .map(|limits| limits.context_window)
+        } else {
+            None
+        };
+        let reading = (
+            reading.run,
+            crate::ContextUsageState::Reported(crate::ContextUsageSnapshot {
+                tokens: reading.tokens,
+                context_window_tokens: window,
+            }),
+        );
+        let mut readings = self
+            .inner
+            .context_usage
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(Some(*readings.entry(seat).or_insert(reading)))
+    }
+
     /// Subscribes one observer to changes in an active run's live response.
     /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
     ///

@@ -14,6 +14,7 @@ fn usage(
         cache_read: Some(cache_read),
         cache_write: Some(cache_write),
         cache_write_details,
+        context_total: None,
     }
 }
 
@@ -104,6 +105,7 @@ fn omitted_cache_counters_are_zero_only_for_cost_estimates() {
         cache_read: None,
         cache_write: None,
         cache_write_details: None,
+        context_total: None,
     };
     let openai = TokenUsage {
         input: 100_000,
@@ -111,6 +113,7 @@ fn omitted_cache_counters_are_zero_only_for_cost_estimates() {
         cache_read: None,
         cache_write: None,
         cache_write_details: None,
+        context_total: None,
     };
 
     assert_eq!(

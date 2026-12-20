@@ -22,6 +22,8 @@ struct Search {
     query: Option<String>,
     seat_id: Option<SeatId>,
     run_id: Option<RunId>,
+    sequence: Option<u64>,
+    offset: Option<usize>,
     cursor: Option<String>,
 }
 
@@ -34,32 +36,47 @@ struct Cursor {
 
 pub(super) async fn search(
     runtime: &Runtime,
-    project: Option<ProjectId>,
+    caller: &hull_core::RunContext,
     call: &ToolCall,
 ) -> ToolOutcome {
     let Ok(request) = serde_json::from_value::<Search>(call.arguments().clone()) else {
         return super::invalid_tool_arguments();
     };
-    let result = match (request.query, request.seat_id, request.run_id) {
-        (None, None, Some(run)) => runtime
+    let project = caller.project();
+    let result = match (
+        request.query,
+        request.seat_id,
+        request.run_id,
+        request.sequence,
+    ) {
+        (None, None, Some(run), Some(sequence)) => {
+            read_result(runtime, caller, run, sequence, request.offset.unwrap_or(0)).await
+        }
+        (None, None, Some(run), None) if request.offset.is_none() => runtime
             .run_activity(project, run, request.cursor)
             .await
             .map(|page| json!(page)),
-        (_, _, Some(_)) => {
+        (_, _, Some(_), _) | (_, _, None, Some(_)) => {
             return super::tool_error(
                 "invalid_tool_arguments",
-                "Pass `run_id` alone (with its cursor) to read one run's actions.",
+                "Pass `run_id` alone (with its cursor) to read one run's actions, or `run_id` and `sequence` (with `offset`) to read one of your tool results.",
             );
         }
-        (Some(query), seat, None) => runtime
+        _ if request.offset.is_some() => {
+            return super::tool_error(
+                "invalid_tool_arguments",
+                "Pass `offset` with `run_id` and `sequence`.",
+            );
+        }
+        (Some(query), seat, None, None) => runtime
             .search_chat_history(project, seat, query, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, Some(seat), None) => runtime
+        (None, Some(seat), None, None) => runtime
             .recent_seat_activity(project, seat, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, None, None) => {
+        (None, None, None, None) => {
             return super::tool_error(
                 "invalid_tool_arguments",
                 "Pass `query` to search text, `seat_id` alone for that seat's recent runs, or `run_id` alone for one run's actions.",
@@ -83,8 +100,10 @@ pub(super) fn schema() -> hull_core::ToolSchema {
         "search_chat_history",
         json!({
             "type": "object",
-                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call searches up to 512 history records to find matches. Pass next_cursor as cursor to continue when present. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. Result bodies are not returned. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
+                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call searches up to 512 history records to find matches. Pass next_cursor as cursor to continue when present. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. To read a tool result from your own run, pass run_id and its message sequence, and optionally offset (characters); repeat with next_offset. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
             "properties": {
+                "sequence": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647},
                 "query": {"type": "string", "minLength": 1},
                 "seat_id": {"type": "string"},
                 "run_id": {"type": "string"},
@@ -395,3 +414,80 @@ fn excerpt(text: &str, hit: usize) -> &str {
 
 #[cfg(test)]
 mod tests;
+
+/// Reads one of the caller's own tool results from `run` in 4,000-character pages, masking the
+/// project's secret values as shell output does.
+async fn read_result(
+    runtime: &Runtime,
+    caller: &hull_core::RunContext,
+    run: RunId,
+    sequence: u64,
+    offset: usize,
+) -> Result<serde_json::Value, RuntimeError> {
+    let owner = caller.owner;
+    let project = caller.project();
+    let mut secrets: Vec<String> = match project {
+        Some(project) => runtime
+            .blocking_call(move || crate::project_secrets::load(project))
+            .await?
+            .into_values()
+            .collect(),
+        None => Vec::new(),
+    };
+    // Longest first, as shell output does, so a secret containing another is masked whole.
+    secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    crate::store_workers::call(
+        &runtime.inner.store_workers,
+        runtime.inner.store.clone(),
+        move |store| {
+            let scope = store.run_scope(run).map_err(RuntimeError::from_store)?;
+            if !scope.is_some_and(|scope| scope.seat == owner && scope.project == project) {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the run was not found in your conversation".into(),
+                ));
+            }
+            let record = store
+                .run_transcript_after(run, sequence.checked_sub(1), 1)
+                .map_err(RuntimeError::from_store)?
+                .into_iter()
+                .next()
+                .filter(|record| record.sequence == sequence)
+                .ok_or_else(|| {
+                    RuntimeError::InvalidChatHistoryQuery("the message was not found".into())
+                })?;
+            let mut results: Vec<_> = record
+                .message
+                .content()
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => serde_json::to_value(result).ok(),
+                    _ => None,
+                })
+                .collect();
+            if results.is_empty() {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the message has no tool result".into(),
+                ));
+            }
+            results
+                .iter_mut()
+                .for_each(|result| redact(result, &secrets));
+            let text = serde_json::Value::Array(results).to_string();
+            let chunk: String = text.chars().skip(offset).take(4000).collect();
+            let next = offset.saturating_add(chunk.chars().count());
+            Ok(json!({"text": chunk, "next_offset": (next < text.chars().count()).then_some(next)}))
+        },
+    )
+    .await
+}
+
+fn redact(value: &mut serde_json::Value, secrets: &[String]) {
+    match value {
+        serde_json::Value::String(text) => *text = crate::shell::redact_text(text, secrets),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
+        serde_json::Value::Object(fields) => {
+            fields.values_mut().for_each(|item| redact(item, secrets));
+        }
+        _ => {}
+    }
+}

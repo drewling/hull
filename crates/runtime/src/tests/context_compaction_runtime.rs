@@ -31,6 +31,7 @@ struct CompactionProviderOptions {
     /// The model call that asks for the tool a second time.
     second_tool_call: Option<usize>,
     transient_summary_call: Option<usize>,
+    fail_after_summary: bool,
     fixed_input_tokens: Option<u32>,
     saved_plan: Option<Vec<TodoItem>>,
     plan_read_started: Arc<AtomicUsize>,
@@ -74,6 +75,9 @@ impl CountingCompactionProvider {
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
+        if self.options.fail_after_summary && invocation == 2 {
+            return Err(ProviderError::Protocol);
+        }
         if self.options.context_window_calls.contains(&invocation) {
             return Err(ProviderError::ContextWindowExceeded);
         }
@@ -152,6 +156,7 @@ impl CountingCompactionProvider {
                 cache_read: Some(0),
                 cache_write: Some(0),
                 cache_write_details: None,
+                context_total: None,
             })),
             Ok(ProviderEvent::Completed),
         ])))
@@ -238,6 +243,7 @@ impl Provider for ManualSummaryProvider {
                     cache_read: Some(0),
                     cache_write: Some(0),
                     cache_write_details: None,
+                    context_total: None,
                 })),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
@@ -356,6 +362,7 @@ fn compaction_runtime_with_tool(
             context_window_calls: context_window_call.into_iter().collect(),
             second_tool_call: None,
             transient_summary_call: None,
+            fail_after_summary: false,
             fixed_input_tokens,
             saved_plan: None,
             plan_read_started: Arc::new(AtomicUsize::new(0)),

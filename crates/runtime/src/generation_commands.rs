@@ -253,6 +253,27 @@ impl Runtime {
             output_sequence: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });
         {
+            // A manual compaction makes the owner busy. Holding its lock while registering
+            // keeps a compaction from starting in between.
+            let compactions = self
+                .inner
+                .compactions
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if matches!(
+                compactions.get(&input.owner).map(|entry| &**entry),
+                Some(crate::manual_compaction::CompactionEntry::Manual(_))
+            ) {
+                let busy = || {
+                    RuntimeError::from_store(hull_store::StoreError::Run(
+                        hull_store::RunErrorKind::OwnerBusy,
+                    ))
+                };
+                if let Some(receipt) = submission_receipt {
+                    drop(receipt.send(Err(busy())));
+                }
+                return Err(busy());
+            }
             let mut runs = self
                 .inner
                 .active

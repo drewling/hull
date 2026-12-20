@@ -328,8 +328,13 @@ async fn streams_text_and_usage_with_bearer_key() {
         panic!("usage event missing");
     };
     assert_eq!(
-        (usage.input, usage.output, usage.cache_read),
-        (5, 3, Some(2))
+        (
+            usage.input,
+            usage.output,
+            usage.cache_read,
+            usage.context_total
+        ),
+        (5, 3, Some(2), Some(7))
     );
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
