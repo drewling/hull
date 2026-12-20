@@ -2,15 +2,30 @@
 //! sleep, and an explicit Sleep or a closed lid still sleeps the Mac. Hull ends the activity as
 //! soon as work stops, the setting turns off or the power cord comes out.
 
-use std::time::Duration;
+use std::sync::OnceLock;
 
-use core_foundation::{base::TCFType as _, string::CFString};
+use core_foundation::{
+    base::TCFType as _,
+    runloop::{CFRunLoop, CFRunLoopSource, CFRunLoopSourceRef, kCFRunLoopCommonModes},
+    string::CFString,
+};
 use gpui::App;
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
 
 use crate::{shell::RuntimeHostGlobal, voice_preferences::VoicePreferences};
 
-const POLL: Duration = Duration::from_secs(5);
+fn desktop_changes() -> &'static tokio::sync::watch::Sender<()> {
+    static CHANGES: OnceLock<tokio::sync::watch::Sender<()>> = OnceLock::new();
+    CHANGES.get_or_init(|| tokio::sync::watch::channel(()).0)
+}
+
+pub(crate) fn notify_desktop_changed() {
+    desktop_changes().send_replace(());
+}
+
+pub(crate) fn subscribe_desktop_changes() -> tokio::sync::watch::Receiver<()> {
+    desktop_changes().subscribe()
+}
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
@@ -18,6 +33,14 @@ unsafe extern "C" {
     fn IOPSGetProvidingPowerSourceType(
         snapshot: core_foundation::base::CFTypeRef,
     ) -> core_foundation::string::CFStringRef;
+    fn IOPSNotificationCreateRunLoopSource(
+        callback: extern "C" fn(*mut std::ffi::c_void),
+        context: *mut std::ffi::c_void,
+    ) -> CFRunLoopSourceRef;
+}
+
+extern "C" fn power_changed(_: *mut std::ffi::c_void) {
+    notify_desktop_changed();
 }
 
 fn on_external_power() -> bool {
@@ -34,12 +57,29 @@ fn on_external_power() -> bool {
     }
 }
 
-/// Polls every few seconds so unplugging, ending work and flipping the setting all release the
-/// hold through the same path.
+/// Observe work, preference and external power changes.
 pub(crate) fn start(cx: &mut App) {
+    // SAFETY: the callback does not dereference its null context; the Create rule transfers
+    // ownership of the returned source to the wrapper.
+    let source =
+        unsafe { IOPSNotificationCreateRunLoopSource(power_changed, std::ptr::null_mut()) };
+    if source.is_null() {
+        tracing::error!("could not observe power source changes");
+        return;
+    }
+    // SAFETY: the source is non-null and owned; the system-defined common modes live forever.
+    let source = unsafe { CFRunLoopSource::wrap_under_create_rule(source) };
+    let run_loop = CFRunLoop::get_main();
+    unsafe { run_loop.add_source(&source, kCFRunLoopCommonModes) };
+    let mut preferences = subscribe_desktop_changes();
     cx.spawn(async move |cx| {
         let mut held = None;
+        let mut changes = None;
         loop {
+            if changes.is_none() {
+                changes = cx.update(|cx| cx.try_global::<RuntimeHostGlobal>()
+                    .map(|host| host.0.data().subscribe_changes()));
+            }
             let wanted = cx.update(|cx| {
                 cx.try_global::<VoicePreferences>()
                     .is_some_and(|preferences| preferences.keep_awake)
@@ -64,8 +104,22 @@ pub(crate) fn start(cx: &mut App) {
                 }
                 (false, None) => {}
             }
-            cx.background_executor().timer(POLL).await;
+            tokio::select! {
+                result = async {
+                    match changes.as_mut() {
+                        Some(changes) => changes.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => if matches!(result, Err(tokio::sync::broadcast::error::RecvError::Closed)) { break; },
+                result = preferences.changed() => if result.is_err() { break; },
+            }
         }
+        if let Some(activity) = held {
+            // SAFETY: the activity was created above and has not yet been ended.
+            unsafe { NSProcessInfo::processInfo().endActivity(&activity) }
+        }
+        // SAFETY: the source was registered on this run loop above.
+        unsafe { run_loop.remove_source(&source, kCFRunLoopCommonModes) };
     })
     .detach();
 }

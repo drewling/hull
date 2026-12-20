@@ -83,6 +83,7 @@ pub(crate) fn start(cx: &mut App) {
         unsafe { msg_send![super(this), init] }
     };
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    let mut preferences = crate::keep_awake::subscribe_desktop_changes();
     cx.spawn(async move |cx| {
         let mut shown = None;
         let mut names = BTreeMap::new();
@@ -135,20 +136,31 @@ pub(crate) fn start(cx: &mut App) {
                 render(mtm, &item, &target, &snapshot, &names);
                 shown = Some(snapshot);
             }
-            let Some(changes) = changes.as_mut() else {
-                return;
+            let received = tokio::select! {
+                received = async {
+                    match changes.as_mut() {
+                        Some(changes) => changes.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => Some(received),
+                changed = preferences.changed() => {
+                    if changed.is_err() { return; }
+                    shown = None;
+                    None
+                },
             };
-            match changes.recv().await {
-                Ok(hull_runtime::RuntimeChange::Data {
+            match received {
+                None => {}
+                Some(Ok(hull_runtime::RuntimeChange::Data {
                     project: None,
                     decision: None,
-                })
-                | Err(RecvError::Lagged(_)) => {
+                }))
+                | Some(Err(RecvError::Lagged(_))) => {
                     names.clear();
                     shown = None;
                 }
-                Ok(_) => shown = None,
-                Err(RecvError::Closed) => return,
+                Some(Ok(_)) => shown = None,
+                Some(Err(RecvError::Closed)) => return,
             }
         }
     })

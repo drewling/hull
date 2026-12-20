@@ -247,6 +247,8 @@ impl VoicePreferences {
             self.keep_awake = enabled;
         }
         self.keep_awake_error = saved.as_ref().err().cloned();
+        #[cfg(target_os = "macos")]
+        crate::keep_awake::notify_desktop_changed();
         saved
     }
 

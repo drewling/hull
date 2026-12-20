@@ -394,6 +394,8 @@ impl AppShell {
             }
             None => {
                 cx.set_global(RuntimeHostGlobal(host.clone()));
+                #[cfg(target_os = "macos")]
+                crate::keep_awake::notify_desktop_changed();
                 crate::skill_install_notice::install(host.data().runtime.clone(), cx);
                 Ok(host)
             }
