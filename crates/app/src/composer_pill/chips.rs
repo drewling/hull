@@ -171,6 +171,7 @@ impl Composer {
             Some(percent) => format!("Context usage · {percent}%"),
             None => "Context usage".to_owned(),
         };
+        let has_usage = presentation.used.is_some();
         let used = presentation.used;
         let remaining = presentation.remaining;
         let usage_bar = presentation.percent.map(|percent| {
@@ -183,7 +184,6 @@ impl Composer {
         });
         let window_label = presentation.window;
         let secondary = presentation.secondary;
-        let has_usage = presentation.used.is_some();
         let warning_active = presentation.warning.is_some();
         let supporting = presentation.warning.map_or_else(
             || format!("{window_label} · {secondary}"),
