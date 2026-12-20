@@ -164,6 +164,13 @@ pub enum WorkDismissalKind {
     Delivered,
 }
 
+/// The immutable work revision a dismissal applies to.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct WorkDismissalIdentity {
+    pub work_id: String,
+    pub revision: u64,
+}
+
 /// The current Delivered page and the first visible result for each child scope.
 #[derive(Clone, Debug)]
 pub struct ProjectCompletedWorkPage {

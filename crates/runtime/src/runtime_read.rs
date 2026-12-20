@@ -237,12 +237,21 @@ impl Runtime {
         .await
     }
 
-    pub async fn work_dismissal_ids(
+    pub async fn work_dismissals(
         &self,
         project: Option<ProjectId>,
         kind: WorkDismissalKind,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, RuntimeError> {
+        self.store_call(move |store| store.work_dismissals(project, kind))
+            .await
+    }
+
+    pub async fn dismiss_delivered_through(
+        &self,
+        project: ProjectId,
+        through: hull_core::Timestamp,
     ) -> Result<std::collections::HashSet<String>, RuntimeError> {
-        self.store_call(move |store| store.work_dismissal_ids(project, kind))
+        self.store_call(move |store| store.dismiss_delivered_through(project, through))
             .await
     }
 

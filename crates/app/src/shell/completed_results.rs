@@ -1,5 +1,4 @@
 use super::*;
-use crate::voice_preferences::VoicePreferences;
 use hull_core::ClearedResults;
 use std::collections::HashMap;
 
@@ -107,11 +106,7 @@ impl CompletedResults {
             data,
             items: CompletedResultsPage::Loading,
             offset: 0,
-            cleared: cx
-                .try_global::<VoicePreferences>()
-                .and_then(|prefs| prefs.cleared_results.get(&selection.project()))
-                .cloned()
-                .unwrap_or_default(),
+            cleared: Default::default(),
             undo: None,
             expanded: Default::default(),
             loading_offset: None,
@@ -386,22 +381,47 @@ impl CompletedResults {
         if self.task.is_some() || self.accepting.is_some() || self.action_context.is_cancelled() {
             return;
         }
-        if let Err(error) = cx
-            .global_mut::<VoicePreferences>()
-            .save_cleared_results(self.selection.project(), filter.clone())
-        {
-            self.error = Some(error);
-            cx.notify();
-            return;
-        }
-        self.undo = if self.undo.as_ref() == Some(&filter) {
-            None
-        } else {
-            Some(self.cleared.clone())
+        let data = self.data.clone();
+        self.notice = Some("Clearing results…".to_owned());
+        cx.notify();
+        let visible = match &self.items {
+            CompletedResultsPage::Ready(page) => page.items.clone(),
+            _ => Vec::new(),
         };
-        self.cleared = filter;
-        self.notice = None;
-        self.load_page(0, cx);
+        cx.spawn(async move |this, cx| {
+            let result = if let Some(through) = filter.through {
+                data.dismiss_delivered_through(through).await.map(|_| ())
+            } else {
+                let targets = visible
+                    .into_iter()
+                    .filter(|item| filter.tasks.contains(&item.task))
+                    .map(|item| (item.task, item.task_revision))
+                    .collect::<Vec<_>>();
+                if targets.len() != filter.tasks.len() {
+                    Err(ProjectLoadError::Busy)
+                } else {
+                    for (task, revision) in targets {
+                        data.set_delivered_dismissal(task, revision, true).await?;
+                    }
+                    Ok(())
+                }
+            };
+            this.update(cx, |view, cx| match result {
+                Ok(_) => {
+                    view.undo = Some(view.cleared.clone());
+                    view.cleared = filter;
+                    view.notice = None;
+                    view.load_page(0, cx);
+                }
+                Err(error) => {
+                    view.error = Some(error.to_string());
+                    view.notice = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {

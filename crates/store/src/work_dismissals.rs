@@ -1,5 +1,5 @@
 use crate::{ProjectId, Store, StoreError, Timestamp, validate_project_exists};
-use hull_core::WorkDismissalKind;
+use hull_core::{WorkDismissalIdentity, WorkDismissalKind};
 use rusqlite::{TransactionBehavior, params};
 use std::collections::HashSet;
 
@@ -103,22 +103,34 @@ impl Store {
         self.set_work_dismissals(project, &[work_id.to_owned()], revision, kind, dismissed)
     }
 
-    pub fn work_dismissal_ids(
+    pub fn work_dismissals(
         &self,
         project: Option<ProjectId>,
         kind: WorkDismissalKind,
-    ) -> Result<HashSet<String>, StoreError> {
+    ) -> Result<HashSet<WorkDismissalIdentity>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             if let Some(project) = project {
                 validate_project_exists(&transaction, project)?;
             }
-            let mut statement = transaction
-                .prepare("SELECT work_id FROM work_dismissals WHERE scope_id=?1 AND kind=?2")?;
+            let mut statement = transaction.prepare(
+                "SELECT work_id,revision FROM work_dismissals WHERE scope_id=?1 AND kind=?2",
+            )?;
             let ids = statement
                 .query_map(params![scope_id(project), kind_text(kind)], |row| {
-                    row.get(0)
+                    let revision = row.get::<_, i64>(1)?;
+                    let revision = u64::try_from(revision).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Integer,
+                            Box::new(error),
+                        )
+                    })?;
+                    Ok(WorkDismissalIdentity {
+                        work_id: row.get(0)?,
+                        revision,
+                    })
                 })?
                 .collect::<Result<HashSet<_>, _>>()?;
             drop(statement);

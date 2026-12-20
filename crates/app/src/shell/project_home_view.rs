@@ -113,15 +113,6 @@ impl ProjectHomeView {
 impl super::AppShell {
     /// Keeps Project Home interaction state aligned with its latest model outside rendering.
     pub(super) fn sync_project_home_rows(&mut self, cx: &mut Context<Self>) {
-        if let Some(model) = self.project_home.as_mut()
-            && let crate::project_home::ProjectHomeSection::Ready(rows) = &mut model.needs_you
-            && let Some(prefs) = cx.try_global::<crate::voice_preferences::VoicePreferences>()
-        {
-            rows.retain(|row| {
-                !prefs.set_aside.contains(&row.request.id)
-                    || !crate::decisions::InboxState::can_set_aside(&row.request)
-            });
-        }
         let model = self.project_home.as_ref();
         self.project_home_view
             .update(cx, |view, cx| view.sync(model, cx));
