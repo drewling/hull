@@ -101,21 +101,14 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
     window.run_until_parked();
     let scratch = data_dir.join("preferences.json");
     assert!(
-        std::fs::read_to_string(&scratch)
-            .unwrap()
-            .contains("isolated draft"),
-        "scratch data directory owns its draft"
+        !scratch.exists(),
+        "typing keeps drafts out of preferences.json"
     );
     let mut voice = crate::voice_preferences::VoicePreferences::load(Some(&data_dir));
     voice.set_hold_to_talk(false).unwrap();
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&scratch).unwrap()).unwrap();
     assert_eq!(saved["hold_to_talk"], false);
-    assert!(
-        std::fs::read_to_string(&scratch)
-            .unwrap()
-            .contains("isolated draft")
-    );
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
     drop(host);
@@ -129,35 +122,10 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
     window.update(|window, cx| {
-        assert_eq!(
-            view.read(cx).composer_error.as_deref(),
-            Some(DRAFT_LOAD_ERROR)
-        );
+        assert!(view.read(cx).composer_error.is_none());
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
-    window.simulate_input("do not overwrite");
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).composer_error.as_deref(),
-            Some(DRAFT_SAVE_ERROR)
-        )
-    });
-    let first_error = window.update(|_, cx| view.read(cx).composer_error.clone().unwrap());
-    window.simulate_input(" again");
-    window.update(|_, cx| {
-        let current_error = view.read(cx).composer_error.clone().unwrap();
-        assert!(!std::sync::Arc::ptr_eq(&first_error, &current_error));
-        let composer = view.read(cx).composer.clone();
-        composer.update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
-                crate::composer_pill::ComposerErrorAction::SaveDraft(first_error),
-            ));
-        });
-        assert!(std::sync::Arc::ptr_eq(
-            view.read(cx).composer_error.as_ref().unwrap(),
-            &current_error,
-        ));
-    });
+    window.simulate_input("still durable");
     assert_eq!(std::fs::read(&scratch).unwrap(), b"{}trailing corruption");
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
@@ -283,6 +251,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     reopened_window
         .condition(&reopened_view, |view, cx| {
             crate::transcript::tests::has_load_error(view.transcript.read(cx))
+                && view.editor.read(cx).value() == draft_text
         })
         .await;
     reopened_window.update(|_, cx| {
