@@ -815,7 +815,7 @@ impl DecisionsView {
             action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
                 .label(if aside { "Restore" } else { "Set aside" })
                 .disabled(self.state.answer_in_flight || self.state.selected_has_pending_answer())
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, _, _, cx| {
                     if !view.state.selected().is_some_and(|row| {
                         row.request.id == id
                             && crate::decisions::InboxState::can_set_aside(&row.request)
@@ -831,19 +831,17 @@ impl DecisionsView {
                         return;
                     };
                     let data = view.data.clone();
-                    let window_handle = window.window_handle();
                     cx.spawn(async move |this, cx| {
                         let result = data.set_inbox_dismissal(request, !aside).await;
-                        let _ = cx.update_window(window_handle, |_, _, cx| {
-                            this.update(cx, |view, cx| match result {
-                                Ok(()) => view.reload(false, cx),
-                                Err(error) => {
-                                    view.state.answer_status = Some(error.to_string());
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        });
+                        // The view may be gone; nothing is left to show.
+                        this.update(cx, |view, cx| match result {
+                            Ok(()) => view.reload(false, cx),
+                            Err(error) => {
+                                view.state.answer_status = Some(error.to_string());
+                                cx.notify();
+                            }
+                        })
+                        .ok();
                     })
                     .detach();
                 }))

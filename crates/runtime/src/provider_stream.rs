@@ -292,6 +292,11 @@ impl Runtime {
                         state.sequence = sequence;
                     }
                     if let Some(publication) = &publication {
+                        let (text, reasoning) = if is_text {
+                            (delta, String::new())
+                        } else {
+                            (String::new(), delta)
+                        };
                         self.publish_provisional(
                             publication,
                             &cancellation,
@@ -300,8 +305,8 @@ impl Runtime {
                                 run: publication.run,
                                 attempt: publication.attempt,
                                 sequence,
-                                text: is_text.then(|| delta.clone()).unwrap_or_default(),
-                                reasoning: (!is_text).then_some(delta).unwrap_or_default(),
+                                text,
+                                reasoning,
                                 context_usage: None,
                             },
                         )

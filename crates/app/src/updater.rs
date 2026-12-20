@@ -18,8 +18,6 @@ use crate::{
     shell::RuntimeHostGlobal,
 };
 
-/// How often to look for active work to end once an update is downloaded.
-
 /// Longest wait between About repaints while the archive downloads.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
