@@ -172,7 +172,7 @@ pub(super) fn watch_contrast_preference(
                 Some(&NSOperationQueue::mainQueue()),
                 &RcBlock::new(move |_| {
                     // The receiver is closed when the window stops observing.
-                    drop(changed.send(()));
+                    let _receiver_closed = changed.send(()).is_err();
                 }),
             )
     };
