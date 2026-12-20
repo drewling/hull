@@ -521,7 +521,8 @@ async fn http_connection_error_does_not_probe_legacy_sse() {
         CancellationToken::new(),
     )
     .await
-    .unwrap_err();
+    .err()
+    .expect("the server rejected the connection");
 
     assert_eq!(
         error.cause(),
