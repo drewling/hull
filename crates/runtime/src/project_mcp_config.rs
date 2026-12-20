@@ -242,28 +242,6 @@ fn default_enabled() -> bool {
     true
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cua_setup_only_accepts_the_enabled_bundled_driver() {
-        let driver = Path::new("/Applications/Hull.app/Contents/MacOS/cua-driver");
-        assert!(is_enabled_cua_driver(
-            &serde_json::json!({ "command": driver, "enabled": true }),
-            driver,
-        ));
-        assert!(!is_enabled_cua_driver(
-            &serde_json::json!({ "command": "/usr/local/bin/computer-use", "enabled": true }),
-            driver,
-        ));
-        assert!(!is_enabled_cua_driver(
-            &serde_json::json!({ "command": driver, "enabled": false }),
-            driver,
-        ));
-    }
-}
-
 pub(crate) fn validate_host_mcp_import(name: &str, value: &serde_json::Value) -> bool {
     let Some(mut server) = value.as_object().cloned() else {
         return false;

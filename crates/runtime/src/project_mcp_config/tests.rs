@@ -2,6 +2,24 @@ use super::validate_host_mcp_import;
 use serde_json::json;
 use std::process::Command;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn cua_setup_only_accepts_the_enabled_bundled_driver() {
+    let driver = std::path::Path::new("/Applications/Hull.app/Contents/MacOS/cua-driver");
+    assert!(super::is_enabled_cua_driver(
+        &json!({ "command": driver, "enabled": true }),
+        driver
+    ));
+    assert!(!super::is_enabled_cua_driver(
+        &json!({ "command": "/usr/local/bin/computer-use", "enabled": true }),
+        driver
+    ));
+    assert!(!super::is_enabled_cua_driver(
+        &json!({ "command": driver, "enabled": false }),
+        driver
+    ));
+}
+
 #[test]
 fn host_mcp_never_expands_a_process_environment_value() {
     // Set a synthetic value in the child without mutating the concurrent test process.
