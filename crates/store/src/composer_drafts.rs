@@ -126,4 +126,22 @@ mod tests {
             .unwrap();
         assert_eq!(store.composer_draft(seat).unwrap(), None);
     }
+
+    #[test]
+    fn imported_legacy_draft_cannot_return_after_a_later_clear() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let seat = SeatId::HULL_LEAD;
+        let legacy = ComposerDraft {
+            text: "legacy".into(),
+            ..ComposerDraft::default()
+        };
+
+        assert!(store.import_legacy_composer_draft(seat, &legacy).unwrap());
+        store
+            .save_composer_draft(seat, &ComposerDraft::default())
+            .unwrap();
+        assert!(!store.import_legacy_composer_draft(seat, &legacy).unwrap());
+        assert_eq!(store.composer_draft(seat).unwrap(), None);
+    }
 }
