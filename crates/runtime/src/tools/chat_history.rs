@@ -22,6 +22,8 @@ struct Search {
     query: Option<String>,
     seat_id: Option<SeatId>,
     run_id: Option<RunId>,
+    sequence: Option<u64>,
+    offset: Option<usize>,
     cursor: Option<String>,
 }
 
@@ -34,32 +36,47 @@ struct Cursor {
 
 pub(super) async fn search(
     runtime: &Runtime,
-    project: Option<ProjectId>,
+    caller: &hull_core::RunContext,
     call: &ToolCall,
 ) -> ToolOutcome {
     let Ok(request) = serde_json::from_value::<Search>(call.arguments().clone()) else {
         return super::invalid_tool_arguments();
     };
-    let result = match (request.query, request.seat_id, request.run_id) {
-        (None, None, Some(run)) => runtime
+    let project = caller.project();
+    let result = match (
+        request.query,
+        request.seat_id,
+        request.run_id,
+        request.sequence,
+    ) {
+        (None, None, Some(run), Some(sequence)) => {
+            read_result(runtime, caller, run, sequence, request.offset.unwrap_or(0)).await
+        }
+        (None, None, Some(run), None) if request.offset.is_none() => runtime
             .run_activity(project, run, request.cursor)
             .await
             .map(|page| json!(page)),
-        (_, _, Some(_)) => {
+        (_, _, Some(_), _) | (_, _, None, Some(_)) => {
             return super::tool_error(
                 "invalid_tool_arguments",
-                "Pass `run_id` alone (with its cursor) to read one run's actions.",
+                "Pass `run_id` alone (with its cursor) to read one run's actions, or `run_id` and `sequence` (with `offset`) to read one of your tool results.",
             );
         }
-        (Some(query), seat, None) => runtime
+        _ if request.offset.is_some() => {
+            return super::tool_error(
+                "invalid_tool_arguments",
+                "Pass `offset` with `run_id` and `sequence`.",
+            );
+        }
+        (Some(query), seat, None, None) => runtime
             .search_chat_history(project, seat, query, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, Some(seat), None) => runtime
+        (None, Some(seat), None, None) => runtime
             .recent_seat_activity(project, seat, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, None, None) => {
+        (None, None, None, None) => {
             return super::tool_error(
                 "invalid_tool_arguments",
                 "Pass `query` to search text, `seat_id` alone for that seat's recent runs, or `run_id` alone for one run's actions.",
@@ -398,69 +415,50 @@ fn excerpt(text: &str, hit: usize) -> &str {
 #[cfg(test)]
 mod tests;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResultRequest {
-    run_id: RunId,
-    sequence: u64,
-    #[serde(default)]
-    offset: usize,
-}
-
-pub(super) async fn read_result(
+/// Reads one of the caller's own tool results from `run` in 4,000-character pages, masking the
+/// project's secret values as shell output does.
+async fn read_result(
     runtime: &Runtime,
     caller: &hull_core::RunContext,
-    call: &ToolCall,
-) -> ToolOutcome {
-    let Ok(request) = serde_json::from_value::<ResultRequest>(call.arguments().clone()) else {
-        return super::invalid_tool_arguments();
-    };
+    run: RunId,
+    sequence: u64,
+    offset: usize,
+) -> Result<serde_json::Value, RuntimeError> {
     let owner = caller.owner;
     let project = caller.project();
-    let mut secrets = if let Some(project) = project {
-        match runtime
+    let secrets: Vec<String> = match project {
+        Some(project) => runtime
             .blocking_call(move || crate::project_secrets::load(project))
-            .await
-        {
-            Ok(secrets) => secrets.into_values().collect::<Vec<_>>(),
-            Err(_) => {
-                return super::tool_error("search_failed", "Project secrets could not be read.");
-            }
-        }
-    } else {
-        Vec::new()
+            .await?
+            .into_values()
+            .collect(),
+        None => Vec::new(),
     };
-    secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    let result = crate::store_workers::call(
+    crate::store_workers::call(
         &runtime.inner.store_workers,
         runtime.inner.store.clone(),
         move |store| {
-            let scope = store
-                .run_scope(request.run_id)
-                .map_err(RuntimeError::from_store)?;
+            let scope = store.run_scope(run).map_err(RuntimeError::from_store)?;
             if !scope.is_some_and(|scope| scope.seat == owner && scope.project == project) {
                 return Err(RuntimeError::InvalidChatHistoryQuery(
                     "the run was not found in your conversation".into(),
                 ));
             }
-            let after = request.sequence.checked_sub(1);
-            let records = store
-                .run_transcript_after(request.run_id, after, 1)
-                .map_err(RuntimeError::from_store)?;
-            let Some(record) = records
-                .first()
-                .filter(|record| record.sequence == request.sequence)
-            else {
-                return Err(RuntimeError::InvalidChatHistoryQuery(
-                    "the message was not found".into(),
-                ));
-            };
-            let results: Vec<_> = record
+            let record = store
+                .run_transcript_after(run, sequence.checked_sub(1), 1)
+                .map_err(RuntimeError::from_store)?
+                .into_iter()
+                .next()
+                .filter(|record| record.sequence == sequence)
+                .ok_or_else(|| {
+                    RuntimeError::InvalidChatHistoryQuery("the message was not found".into())
+                })?;
+            let mut results: Vec<_> = record
                 .message
                 .content()
                 .iter()
                 .filter_map(|block| match block {
-                    ContentBlock::ToolResult(result) => Some(result),
+                    ContentBlock::ToolResult(result) => serde_json::to_value(result).ok(),
                     _ => None,
                 })
                 .collect();
@@ -469,68 +467,25 @@ pub(super) async fn read_result(
                     "the message has no tool result".into(),
                 ));
             }
-            let mut value = serde_json::to_value(&results).map_err(|_| {
-                RuntimeError::InvalidChatHistoryQuery("the result could not be serialized".into())
-            })?;
-            redact_result(&mut value, &secrets);
-            let text = serde_json::to_string(&value).map_err(|_| {
-                RuntimeError::InvalidChatHistoryQuery("the result could not be serialized".into())
-            })?;
-            let chunk: String = text.chars().skip(request.offset).take(4000).collect();
-            let next = request.offset.saturating_add(chunk.chars().count());
+            results
+                .iter_mut()
+                .for_each(|result| redact(result, &secrets));
+            let text = serde_json::Value::Array(results).to_string();
+            let chunk: String = text.chars().skip(offset).take(4000).collect();
+            let next = offset.saturating_add(chunk.chars().count());
             Ok(json!({"text": chunk, "next_offset": (next < text.chars().count()).then_some(next)}))
         },
     )
-    .await;
-    match result {
-        Ok(page) => super::tool_success(page.to_string()),
-        Err(error) => super::tool_error("search_failed", error.to_string()),
-    }
+    .await
 }
 
-fn redact_result(value: &mut serde_json::Value, secrets: &[String]) {
-    let pattern = Regex::new(
-        r#"(?i)\b[a-z0-9_-]*(?:api[_-]?key|secret[_-]?access[_-]?key|(?:access[_-]?|refresh[_-]?)?token|password|passwd|secret|authorization|cookie|credential)["']?\s*[:=]\s*["']?[^,\s}"']+"#,
-    );
-    fn redact(
-        value: &mut serde_json::Value,
-        secrets: &[String],
-        pattern: &Result<Regex, regex::Error>,
-    ) {
-        match value {
-            serde_json::Value::String(text) => {
-                *text = crate::shell::redact_text(text, secrets);
-                // Credentials embedded in URL authority are not necessarily named as secrets.
-                if text.split_whitespace().any(|part| {
-                    part.split_once("://").is_some_and(|(_, rest)| {
-                        rest.split('/')
-                            .next()
-                            .is_some_and(|authority| authority.contains('@'))
-                    })
-                }) {
-                    *text = "[redacted credential URL]".into();
-                } else if pattern
-                    .as_ref()
-                    .map_or(true, |pattern| pattern.is_match(text))
-                {
-                    *text = "[redacted sensitive result]".into();
-                }
-            }
-            serde_json::Value::Array(items) => items
-                .iter_mut()
-                .for_each(|item| redact(item, secrets, pattern)),
-            serde_json::Value::Object(fields) => fields.iter_mut().for_each(|(key, item)| {
-                let sensitive = pattern
-                    .as_ref()
-                    .map_or(true, |pattern| pattern.is_match(&format!("{key}=value")));
-                if sensitive && item.is_string() {
-                    *item = serde_json::Value::String("[redacted sensitive result]".into());
-                } else {
-                    redact(item, secrets, pattern);
-                }
-            }),
-            _ => {}
+fn redact(value: &mut serde_json::Value, secrets: &[String]) {
+    match value {
+        serde_json::Value::String(text) => *text = crate::shell::redact_text(text, secrets),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
+        serde_json::Value::Object(fields) => {
+            fields.values_mut().for_each(|item| redact(item, secrets));
         }
+        _ => {}
     }
-    redact(value, secrets, &pattern);
 }

@@ -3,9 +3,20 @@ use hull_core::{AttemptId, Message, MessageId, RunId, RunState, RunTarget, TaskI
 use hull_store::{CreateTaskWithInput, NewRun};
 use serde_json::{Value, json};
 
+fn caller(project: Option<ProjectId>) -> hull_core::RunContext {
+    hull_core::RunContext {
+        run: RunId::new(),
+        owner: SeatId::new(),
+        target: project.map_or(RunTarget::Host, |project| RunTarget::Project {
+            project,
+            task: TaskId::new(),
+        }),
+    }
+}
+
 async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -> Value {
     let call = ToolCall::new(ToolCallId::new(), "search_chat_history", arguments).unwrap();
-    let outcome = search(runtime, project, &call).await;
+    let outcome = search(runtime, &caller(project), &call).await;
     let ToolOutcome::Success { content } = outcome else {
         panic!("{outcome:?}")
     };
@@ -106,7 +117,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         owner: seat,
         target: RunTarget::Project { project, task },
     };
-    let outcome = read_result(&runtime, &caller, &call).await;
+    let outcome = search(&runtime, &caller, &call).await;
     assert!(
         matches!(outcome, ToolOutcome::Success { ref content } if format!("{content:?}").contains("Kelvin_100% tool result"))
     );
@@ -125,7 +136,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         json!({"run_id":run, "sequence":2, "offset": first["next_offset"]}),
     )
     .unwrap();
-    let ToolOutcome::Success { content } = read_result(&runtime, &caller, &next).await else {
+    let ToolOutcome::Success { content } = search(&runtime, &caller, &next).await else {
         panic!("next page failed")
     };
     assert!(format!("{content:?}").contains("end"));
@@ -134,7 +145,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         ..caller
     };
     assert!(matches!(
-        read_result(&runtime, &other, &call).await,
+        search(&runtime, &other, &call).await,
         ToolOutcome::Error { .. }
     ));
 
@@ -424,7 +435,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
             && !everything.contains("word word")
     );
     // Another project cannot read it; neither can a missing run.
-    for (caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
+    for (project_caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
         let call = ToolCall::new(
             ToolCallId::new(),
             "search_chat_history",
@@ -432,39 +443,9 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
         )
         .unwrap();
         assert!(matches!(
-            search(&runtime, caller, &call).await,
+            search(&runtime, &caller(project_caller), &call).await,
             ToolOutcome::Error { .. }
         ));
     }
     runtime.shutdown(crate::ShutdownMode::Drain).await.ok();
-}
-
-#[test]
-fn result_redaction_masks_configured_values_and_credential_urls_before_paging() {
-    let mut value = json!({"items": ["prefix a\"b suffix", "DATABASE_URL=postgres://alice:hunter2@db.example/app", "ordinary result", "{\"token_count\":42}", "api_key=not-for-output"], "token_count": 42, "password": "not-for-output"});
-    redact_result(&mut value, &["a\"b".into()]);
-    let text = value.to_string();
-    assert!(!text.contains("hunter2"));
-    assert!(!text.contains("a\\\"b"));
-    assert!(text.contains("ordinary result"));
-    assert!(text.contains("token_count"));
-    assert!(text.contains("42"));
-    assert!(!text.contains("not-for-output"));
-}
-
-#[test]
-fn prefixed_credential_names_are_masked_without_hiding_token_counts() {
-    let mut value = json!({
-        "items": ["OPENAI_API_KEY=alpha-value", "AWS_SECRET_ACCESS_KEY=beta-value", "{\"token_count\":42}"],
-        "OPENAI_API_KEY": "gamma-value",
-        "AWS_SECRET_ACCESS_KEY": "delta-value",
-        "token_count": "42"
-    });
-    redact_result(&mut value, &[]);
-    let text = value.to_string();
-    for secret in ["alpha-value", "beta-value", "gamma-value", "delta-value"] {
-        assert!(!text.contains(secret));
-    }
-    assert_eq!(value["token_count"], "42");
-    assert_eq!(value["items"][2], "{\"token_count\":42}");
 }
