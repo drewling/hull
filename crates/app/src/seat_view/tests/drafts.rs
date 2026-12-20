@@ -230,15 +230,25 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     tokio_runtime
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
-    drop(tokio_runtime);
-    // Dropping the test executor makes the reopened transcript page read fail predictably.
+    let reopened_runtime = tokio_runtime
+        .block_on(Runtime::open_local(directory.path()))
+        .unwrap();
+    let reopened_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        reopened_runtime,
+        tokio_runtime.handle().clone(),
+        project,
+        "Draft proof",
+        directory.path().to_path_buf(),
+    );
     let mut reopened_seat = seat.clone();
+    // The run is absent in the freshly opened Runtime, making transcript history fail while the
+    // independently durable composer row remains available.
     reopened_seat.current_run = Ok(Some(RunId::new()));
     let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
-            data.host_data(),
+            reopened_data.host_data(),
             target,
-            Some((data.clone(), reopened_seat.clone())),
+            Some((reopened_data.clone(), reopened_seat.clone())),
             preferences_path.clone(),
             None,
             window,
