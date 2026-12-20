@@ -452,28 +452,33 @@ async fn compaction_registry_notifies_cancels_and_cleans_up() {
     let project = ProjectId::new();
     let token = CancellationToken::new();
     let mut changes = runtime.subscribe_changes();
+    let run = RunId::new();
     let guard = runtime
         .begin_compaction(
             Some(project),
             seat,
-            crate::CompactionKind::Manual,
-            token.clone(),
+            run,
+            crate::manual_compaction::CompactionEntry::Manual(token.clone()),
         )
         .unwrap();
     assert_eq!(
         runtime.compaction(seat),
         Some(crate::CompactionKind::Manual)
     );
-    assert!(
-        matches!(changes.try_recv(), Ok(RuntimeChange::Data { project: Some(id), .. }) if id == project)
-    );
+    let seat_change = RuntimeChange::Run(crate::RunChange {
+        project: Some(project),
+        owner: seat,
+        run,
+        state: None,
+    });
+    assert_eq!(changes.try_recv().ok(), Some(seat_change));
     assert!(
         runtime
             .begin_compaction(
                 Some(project),
                 seat,
-                crate::CompactionKind::Automatic,
-                CancellationToken::new()
+                run,
+                crate::manual_compaction::CompactionEntry::Automatic,
             )
             .is_err()
     );
@@ -488,18 +493,17 @@ async fn compaction_registry_notifies_cancels_and_cleans_up() {
             None,
         )
         .await;
-    assert!(matches!(
-        rejected,
-        Err(RuntimeError::ContextCompactionUnavailable)
-    ));
+    assert_eq!(
+        rejected.err().and_then(|error| error.store_error_kind()),
+        Some(crate::RuntimeStoreErrorKind::OwnerBusy),
+        "a manual compaction makes the seat busy, so callers wait and retry"
+    );
     assert!(runtime.cancel_compaction(seat));
     assert!(token.is_cancelled());
     drop(guard);
     assert_eq!(runtime.compaction(seat), None);
     assert!(!runtime.cancel_compaction(seat));
-    assert!(
-        matches!(changes.try_recv(), Ok(RuntimeChange::Data { project: Some(id), .. }) if id == project)
-    );
+    assert_eq!(changes.try_recv().ok(), Some(seat_change));
 }
 
 #[tokio::test]

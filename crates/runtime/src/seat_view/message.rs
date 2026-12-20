@@ -663,6 +663,9 @@ impl Runtime {
     }
 
     fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
+        if self.compaction(key.1) == Some(crate::CompactionKind::Manual) {
+            return Ok(true);
+        }
         let active = self
             .inner
             .active
@@ -725,6 +728,7 @@ impl Runtime {
         let input_ref = input.as_ref().ok_or(RuntimeError::StoreWorkerFailed)?;
         let run = input_ref.execution.run;
         let key = (input_ref.project(), input_ref.seat);
+        let compacting = self.compaction(key.1) == Some(crate::CompactionKind::Manual);
         let active = self.inner.active.lock().map_err(|_| {
             RuntimeError::from_store(hull_store::StoreError::Persistence(
                 hull_store::PersistenceError::Poisoned,
@@ -735,9 +739,10 @@ impl Runtime {
                 hull_store::PersistenceError::Poisoned,
             ))
         })?;
-        let seat_is_active = active
-            .values()
-            .any(|active| active.project == key.0 && active.owner == key.1);
+        let seat_is_active = compacting
+            || active
+                .values()
+                .any(|active| active.project == key.0 && active.owner == key.1);
         if !seat_is_active && !queues.contains_key(&key) {
             return Ok(None);
         }
@@ -849,12 +854,13 @@ impl Runtime {
             tokio::pin!(notified);
             notified.as_mut().enable();
 
-            let seat_is_active = match self.inner.active.lock() {
-                Ok(active) => active
-                    .values()
-                    .any(|active| active.project == key.0 && active.owner == key.1),
-                Err(_) => return,
-            };
+            let seat_is_active = self.compaction(key.1) == Some(crate::CompactionKind::Manual)
+                || match self.inner.active.lock() {
+                    Ok(active) => active
+                        .values()
+                        .any(|active| active.project == key.0 && active.owner == key.1),
+                    Err(_) => return,
+                };
             if seat_is_active {
                 notified.await;
                 continue;

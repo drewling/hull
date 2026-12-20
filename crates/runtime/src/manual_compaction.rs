@@ -33,26 +33,31 @@ pub enum CompactionKind {
     Automatic,
 }
 
-pub(crate) struct CompactionEntry {
-    kind: CompactionKind,
-    cancellation: CancellationToken,
+/// A running compaction. Only a manual one has its own cancellation; an automatic one stops
+/// with its run.
+pub(crate) enum CompactionEntry {
+    Manual(CancellationToken),
+    Automatic,
 }
 
 impl CompactionEntry {
-    pub(crate) fn is_manual(&self) -> bool {
-        self.kind == CompactionKind::Manual
+    fn kind(&self) -> CompactionKind {
+        match self {
+            Self::Manual(_) => CompactionKind::Manual,
+            Self::Automatic => CompactionKind::Automatic,
+        }
     }
 }
 
 pub(crate) struct CompactionGuard {
     runtime: Runtime,
-    project: Option<ProjectId>,
-    seat: SeatId,
+    change: crate::RunChange,
     entry: Arc<CompactionEntry>,
 }
 
 impl Drop for CompactionGuard {
     fn drop(&mut self) {
+        let seat = self.change.owner;
         let mut entries = self
             .runtime
             .inner
@@ -60,15 +65,22 @@ impl Drop for CompactionGuard {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if entries
-            .get(&self.seat)
+            .get(&seat)
             .is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
         {
-            entries.remove(&self.seat);
+            entries.remove(&seat);
             drop(entries);
-            drop(self.runtime.inner.changes.send(crate::RuntimeChange::Data {
-                project: self.project,
-                decision: None,
-            }));
+            drop(
+                self.runtime
+                    .inner
+                    .changes
+                    .send(crate::RuntimeChange::Run(self.change)),
+            );
+            // Work that waited while the seat looked busy can start now.
+            self.runtime
+                .inner
+                .notify_queued_seat_messages((self.change.project, seat));
+            self.runtime.inner.routine_scheduler_changed.notify_one();
         }
     }
 }
@@ -81,31 +93,34 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&seat)
-            .map(|entry| entry.kind)
+            .map(|entry| entry.kind())
     }
 
-    /// Requests cancellation of the seat's current compaction.
+    /// Requests cancellation of the seat's manual compaction.
     pub fn cancel_compaction(&self, seat: SeatId) -> bool {
-        if let Some(entry) = self
+        let entries = self
             .inner
             .compactions
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&seat)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(CompactionEntry::Manual(cancellation)) =
+            entries.get(&seat).map(|entry| &**entry)
         {
-            entry.cancellation.cancel();
+            cancellation.cancel();
             true
         } else {
             false
         }
     }
 
+    /// Marks the seat as compacting `run`'s context. While a manual compaction runs, the seat
+    /// looks busy, so new work waits for it.
     pub(crate) fn begin_compaction(
         &self,
         project: Option<ProjectId>,
         seat: SeatId,
-        kind: CompactionKind,
-        cancellation: CancellationToken,
+        run: RunId,
+        entry: CompactionEntry,
     ) -> Result<CompactionGuard, RuntimeError> {
         let mut entries = self
             .inner
@@ -115,7 +130,7 @@ impl Runtime {
         if entries.contains_key(&seat) {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
-        if kind == CompactionKind::Manual
+        if matches!(entry, CompactionEntry::Manual(_))
             && self
                 .inner
                 .active
@@ -126,17 +141,20 @@ impl Runtime {
         {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
-        let entry = Arc::new(CompactionEntry { kind, cancellation });
+        let entry = Arc::new(entry);
         entries.insert(seat, entry.clone());
         drop(entries);
-        drop(self.inner.changes.send(crate::RuntimeChange::Data {
+        // Only this seat's views reread, to show or hide the compaction status.
+        let change = crate::RunChange {
             project,
-            decision: None,
-        }));
+            owner: seat,
+            run,
+            state: None,
+        };
+        drop(self.inner.changes.send(crate::RuntimeChange::Run(change)));
         Ok(CompactionGuard {
             runtime: self.clone(),
-            project,
-            seat,
+            change,
             entry,
         })
     }
@@ -173,14 +191,18 @@ impl Runtime {
     pub async fn compact_context(&self, input: CompactContextInput) -> Result<usize, RuntimeError> {
         let _runtime_operation = self.begin_public_operation()?;
         ensure_not_cancelled(&input.cancellation)?;
+        let (project, seat) = (input.project, input.seat);
+        let record = self
+            .store_call(move |store| store.manual_compaction_target(project, seat))
+            .await?;
         let _compaction = self.begin_compaction(
-            input.project,
-            input.seat,
-            CompactionKind::Manual,
-            input.cancellation.clone(),
+            project,
+            seat,
+            record.context.run,
+            CompactionEntry::Manual(input.cancellation.clone()),
         )?;
 
-        let prepared = self.prepare_manual_compaction(&input).await?;
+        let prepared = self.prepare_manual_compaction(&input, &record).await?;
         let (summary, summary_usage) = self
             .summarize_history_prefix(SummaryRequest {
                 run: prepared.target.run,
@@ -225,11 +247,9 @@ impl Runtime {
     async fn prepare_manual_compaction(
         &self,
         input: &CompactContextInput,
+        record: &hull_core::RunRecord,
     ) -> Result<PreparedManualCompaction, RuntimeError> {
         let (project, seat) = (input.project, input.seat);
-        let record = self
-            .store_call(move |store| store.manual_compaction_target(project, seat))
-            .await?;
         let target = CompactionTarget {
             run: record.context.run,
             attempt: record.attempt,

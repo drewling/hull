@@ -364,13 +364,15 @@ impl Runtime {
                     .await;
             }
         };
-        if self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .values()
-            .any(|active| active.project == Some(project) && active.owner == seat)
+        // Checked first, so the compaction lock is never taken while holding active runs.
+        if self.compaction(seat) == Some(crate::CompactionKind::Manual)
+            || self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .values()
+                .any(|active| active.project == Some(project) && active.owner == seat)
         {
             return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::OwnerBusy,
@@ -592,13 +594,15 @@ impl Runtime {
         {
             return Ok(Some(WakeUnavailableReason::Backoff));
         }
-        if self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .values()
-            .any(|active| active.project == project && active.owner == seat)
+        // Checked first, so the compaction lock is never taken while holding active runs.
+        if self.compaction(seat) == Some(crate::CompactionKind::Manual)
+            || self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .values()
+                .any(|active| active.project == project && active.owner == seat)
         {
             return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::OwnerBusy,
