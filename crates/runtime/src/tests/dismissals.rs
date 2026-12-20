@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::{WorkDismissalIdentity, WorkDismissalKind};
 use std::collections::{HashMap, HashSet};
 
 /// Dismissal writes are durable data changes, so every open Inbox and Project Home can reload.
