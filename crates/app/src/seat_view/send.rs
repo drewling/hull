@@ -493,9 +493,16 @@ impl SeatView {
                 });
                 if can_clear {
                     let editor = editor.clone();
-                    let window_handle = window_handle;
                     let pending = pending.clone();
                     entity.update(cx, |view, cx| {
+                        // Admission has accepted this exact message. Free the composer now;
+                        // waiting for the Store write here lets the next keystrokes append to
+                        // the submitted message. The persistence callback below is still
+                        // generation-guarded, so later typing wins on disk as well.
+                        view.schedule_selected = false;
+                        editor.update(cx, |editor, editor_cx| {
+                            editor.set_value(String::new(), window, editor_cx);
+                        });
                         view.persist_draft("", cx, move |view, cx| {
                             // A write can wait behind another seat. Do not erase text typed
                             // while it waited, even if that text happens to match the old value.
@@ -508,16 +515,7 @@ impl SeatView {
                             {
                                 return;
                             }
-                            view.schedule_selected = false;
                             cx.notify();
-                            let result = window_handle.update(cx, |_, window, cx| {
-                                editor.update(cx, |editor, editor_cx| {
-                                    editor.set_value(String::new(), window, editor_cx);
-                                });
-                            });
-                            if let Err(error) = result {
-                                tracing::warn!(%error, "Seat composer window was unavailable after draft save");
-                            }
                         });
                     });
                 }
