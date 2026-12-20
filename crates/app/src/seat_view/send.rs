@@ -136,6 +136,7 @@ impl SeatView {
             .filter(|_| !schedule && !message.starts_with('/'));
         let submitted_run = run;
         let window_handle = self.window_handle;
+        let receipt_data = data.clone();
         cx.spawn(async move |this, cx| {
             let save_result = {
                 let _write = super::draft_write_lock().lock().await;
@@ -227,6 +228,7 @@ impl SeatView {
                         if this.target != target {
                             if result.is_ok() {
                                 this.clear_admitted_draft_after_switch(
+                                    receipt_data.clone(),
                                     target,
                                     persisted_draft.clone(),
                                     cx,
@@ -255,14 +257,14 @@ impl SeatView {
     /// admitted; any edit queued after the switch remains the newer source of truth.
     pub(super) fn clear_admitted_draft_after_switch(
         &mut self,
+        data: crate::runtime_data::RuntimeHostData,
         target: SeatViewTarget,
         submitted: crate::voice_preferences::SeatComposerDraft,
         cx: &mut Context<Self>,
     ) {
-        let Some(data_dir) = self.data.data_dir().map(std::path::Path::to_path_buf) else {
+        let Some(data_dir) = data.data_dir().map(std::path::Path::to_path_buf) else {
             return;
         };
-        let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let _write = super::draft_write_lock().lock().await;
             if super::pending_drafts()

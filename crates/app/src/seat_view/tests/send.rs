@@ -397,17 +397,43 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
         .build()
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let other_seat = hull_core::SeatId::new();
-    executor
-        .block_on(runtime.create_seat(data.project(), other_seat, "Other".into(), "worker".into()))
+    let other_root = tempfile::tempdir().unwrap();
+    let other_runtime = executor
+        .block_on(Runtime::open_local(other_root.path()))
         .unwrap();
-    let other = executor
-        .block_on(runtime.seat_view_snapshot(data.project(), 10))
+    let other_project = hull_core::ProjectId::new();
+    executor
+        .block_on(other_runtime.create_project(
+            other_project,
+            "Other profile project".into(),
+            other_root.path().to_owned(),
+        ))
+        .unwrap();
+    executor
+        .block_on(other_runtime.create_seat(
+            other_project,
+            target.seat,
+            "Other profile seat".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    let other_data = RuntimeProjectData::for_test_with_data_dir(
+        other_runtime.clone(),
+        executor.handle().clone(),
+        other_project,
+        "Other profile project",
+        other_root.path().to_path_buf(),
+    );
+    let other_seat = executor
+        .block_on(other_runtime.seat_view_snapshot(other_project, 10))
         .unwrap()
         .seats
-        .into_iter()
-        .find(|candidate| candidate.seat == other_seat)
+        .pop()
         .unwrap();
+    let other_target = SeatViewTarget {
+        project: Some(other_project),
+        seat: target.seat,
+    };
     let submitted = crate::voice_preferences::SeatComposerDraft {
         text: "sent before switch".into(),
         schedule: false,
@@ -415,6 +441,16 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
     };
     executor
         .block_on(runtime.save_composer_draft(
+            target.seat,
+            hull_store::ComposerDraft {
+                text: submitted.text.clone(),
+                schedule: submitted.schedule,
+                token: submitted.token,
+            },
+        ))
+        .unwrap();
+    executor
+        .block_on(other_runtime.save_composer_draft(
             target.seat,
             hull_store::ComposerDraft {
                 text: submitted.text.clone(),
@@ -435,21 +471,17 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    let other_target = SeatViewTarget {
-        project: target.project,
-        seat: other_seat,
-    };
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.set_target(
-                data.host_data(),
+                other_data.host_data(),
                 other_target,
-                Some((data.clone(), other)),
+                Some((other_data.clone(), other_seat)),
                 window,
                 cx,
             )
             .unwrap();
-            view.clear_admitted_draft_after_switch(target, submitted.clone(), cx);
+            view.clear_admitted_draft_after_switch(data.host_data(), target, submitted.clone(), cx);
         });
     });
     window
@@ -460,8 +492,20 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
                 .is_none()
         })
         .await;
+    assert_eq!(
+        executor
+            .block_on(other_runtime.composer_draft(target.seat))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
+        Some("sent before switch"),
+        "a receipt from the old profile cannot clear the current profile's draft"
+    );
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    executor
+        .block_on(other_runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
 }
 
