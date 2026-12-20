@@ -163,3 +163,27 @@ pub(super) fn write_configuration<T: Serialize>(
     })
     .map_err(RuntimeError::SkillConfigurationIo)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{read_configuration, write_configuration};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn configuration_write_reloads_the_saved_settings() {
+        let scratch = tempfile::TempDir::new().unwrap();
+        let path = scratch.path().join("skill-sources.json");
+        let mut settings = BTreeMap::new();
+        settings.insert(
+            "source".to_owned(),
+            "https://example.test/skills".to_owned(),
+        );
+
+        write_configuration(&path, &settings).unwrap();
+
+        assert_eq!(
+            read_configuration::<BTreeMap<String, String>>(&path).unwrap(),
+            settings
+        );
+    }
+}
