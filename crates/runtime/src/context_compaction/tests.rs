@@ -89,6 +89,15 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
 }
 
 #[test]
+fn summary_prompt_does_not_treat_the_older_prefix_as_the_whole_conversation() {
+    let instruction = super::summary_instruction(None);
+
+    assert!(instruction.contains("more recent messages may remain verbatim"));
+    assert!(instruction.contains("Do not infer that work is missing, unfinished, or a next step"));
+    assert!(instruction.contains("Do not claim work that is not evidenced."));
+}
+
+#[test]
 fn summarizing_a_summary_again_keeps_the_messages_it_left_out() {
     let (covered, recent) = (text_message("covered"), text_message("recent"));
     let first = text_message("summary").with_covered_up_to(covered.id());
