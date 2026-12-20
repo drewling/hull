@@ -10,7 +10,7 @@
   {"command":"text.set","params":{"id":9972914189591,"text":"Context usage · 5%"}},
   {"command":"node.create","params":{"type":"frame","parent":9972914189590,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#E4E4E7","cornerRadius":3,"clip":true},"children":[{"type":"rectangle","name":"Used","x":0,"y":0,"width":11,"height":6,"props":{"fill":"#71717A","cornerRadius":3,"absolute":true}}]}},
   {"command":"node.create","params":{"type":"text","parent":9972914189590,"name":"Context figures","text":"10,000 used · 190,000 remaining","props":{"fontSize":12,"fontWeight":600}}},
-  {"command":"node.create","params":{"type":"text","parent":9972914189590,"name":"Context status","text":"200,000 token window · Latest response","props":{"fontSize":12,"fill":"#71717A"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189590,"name":"Context status","width":224,"text":"200,000 token window · Latest response · 40% cache hit","props":{"fontSize":12,"textAutoResize":"height","fill":"#71717A"}}},
 
   {"command":"node.set","params":{"id":9972914189607,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
   {"command":"text.set","params":{"id":9972914189608,"text":"Context usage · 0%"}},
@@ -33,7 +33,7 @@
   {"command":"text.set","params":{"id":9972914189677,"text":"Context usage · 5%"}},
   {"command":"node.create","params":{"type":"frame","parent":9972914189676,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#3F3F46","cornerRadius":3,"clip":true},"children":[{"type":"rectangle","name":"Used","x":0,"y":0,"width":11,"height":6,"props":{"fill":"#A1A1AA","cornerRadius":3,"absolute":true}}]}},
   {"command":"node.create","params":{"type":"text","parent":9972914189676,"name":"Context figures","text":"10,000 used · 190,000 remaining","props":{"fontSize":12,"fontWeight":600,"fill":"#F4F4F5"}}},
-  {"command":"node.create","params":{"type":"text","parent":9972914189676,"name":"Context status","text":"200,000 token window · Latest response","props":{"fontSize":12,"fill":"#A1A1AA"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189676,"name":"Context status","width":224,"text":"200,000 token window · Latest response · 40% cache hit","props":{"fontSize":12,"textAutoResize":"height","fill":"#A1A1AA"}}},
 
   {"command":"node.set","params":{"id":9972914189693,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
   {"command":"text.set","params":{"id":9972914189694,"text":"Context usage · 0%"}},

@@ -1,0 +1,7 @@
+[
+  {"command":"page.select","params":{"id":68719480651}},
+  {"command":"node.set","params":{"id":9972914284159,"width":224,"textAutoResize":"height"}},
+  {"command":"text.set","params":{"id":9972914284159,"text":"200,000 token window · Latest response · 40% cache hit"}},
+  {"command":"node.set","params":{"id":9972914284172,"width":224,"textAutoResize":"height"}},
+  {"command":"text.set","params":{"id":9972914284172,"text":"200,000 token window · Latest response · 40% cache hit"}}
+]
