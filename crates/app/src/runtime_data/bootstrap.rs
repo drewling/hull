@@ -759,11 +759,10 @@ impl RuntimeProjectData {
             .await
             .map_err(|_| "Hull stopped before the project lead could be loaded.".to_owned())?;
         let seat = seat.map_err(|_| {
-            "The project lead is not available in this project. Keep this draft and retry."
-                .to_owned()
+            "The project lead could not be loaded. Keep this draft and retry.".to_owned()
         })?;
         let requested_seat = requested_seat.map_err(|_| {
-            "The selected target is no longer available in this project. Keep this draft and choose another target."
+            "The selected target could not be loaded. Keep this draft and retry or choose another target."
                 .to_owned()
         })?;
         let runtime = self.runtime.clone();

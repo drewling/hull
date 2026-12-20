@@ -32,13 +32,7 @@ impl ProjectMutationEntryIdentity {
     }
 
     pub(crate) fn matches(&self, parent_device: u64, parent_inode: u64, leaf: &[u8]) -> bool {
-        self.parent_device == parent_device
-            && self.parent_inode == parent_inode
-            && self.leaf_name_hex
-                == leaf
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
+        *self == Self::new(parent_device, parent_inode, leaf)
     }
 }
 
@@ -155,13 +149,6 @@ fn open_target_parent(
     let path = &target.absolute_path;
     let parent = path.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
     let leaf = path.file_name().ok_or(ProjectFileWriteError::InvalidPath)?;
-    if !target.identity.matches(
-        target.identity.parent_device,
-        target.identity.parent_inode,
-        leaf.as_bytes(),
-    ) {
-        return Err(ProjectFileWriteError::Conflict);
-    }
     let mut options = OpenOptions::new();
     options
         .read(true)

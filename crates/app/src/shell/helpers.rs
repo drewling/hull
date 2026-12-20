@@ -163,6 +163,8 @@ pub(super) fn watch_contrast_preference(
     use objc2_foundation::NSOperationQueue;
 
     let (changed, mut changes) = tokio::sync::mpsc::unbounded_channel();
+    // SAFETY: the block only sends on a channel, runs on the main queue, and the returned token is
+    // removed from this notification center when `ContrastObserver` drops.
     let observer = unsafe {
         NSWorkspace::sharedWorkspace()
             .notificationCenter()
