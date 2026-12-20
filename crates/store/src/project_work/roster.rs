@@ -139,6 +139,38 @@ impl Store {
         })
     }
 
+    /// Lists project seats that need persistent role instructions.
+    ///
+    /// # Errors
+    /// Returns an error if the project is absent or the read fails.
+    pub fn project_seats_without_role_prompt(
+        &self,
+        project: ProjectId,
+    ) -> Result<Vec<(SeatId, String)>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let mut statement = transaction.prepare(
+                "SELECT id,name FROM seats
+                 WHERE project_id=?1 AND (role_prompt IS NULL OR TRIM(role_prompt)='')
+                 ORDER BY created_at,id",
+            )?;
+            let seats = statement
+                .query_map([project.to_string()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .map(|seat| {
+                    let (id, name) = seat?;
+                    Ok((parse_id(&id)?, name))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            drop(statement);
+            transaction.commit()?;
+            Ok(seats)
+        })
+    }
+
     /// Replaces a seat's persistent role prompt; `None` clears it so the seat inherits only
     /// Hull and project instructions. An agent's edit names the run it was made in.
     ///

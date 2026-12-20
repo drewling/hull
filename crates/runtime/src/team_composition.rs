@@ -294,30 +294,24 @@ pub(super) async fn create_seat(
         }
         _ => " Model: none selected yet.".to_owned(),
     };
-    let lead_needs_role_prompt = match runtime
-        .project_lead_designation(project)
+    let unguided = runtime
+        .store_call(move |store| store.project_seats_without_role_prompt(project))
         .await
-        .ok()
-        .and_then(|designation| designation.seat)
-        .filter(|lead| *lead != seat)
-    {
-        Some(lead) => reads::role_prompts(runtime, project, vec![lead])
-            .await
-            .map(|prompts| {
-                prompts
-                    .get(&lead)
-                    .is_none_or(|prompt| prompt.trim().is_empty())
-            })
-            .unwrap_or(false),
-        None => false,
-    };
-    let lead_role = if lead_needs_role_prompt {
-        " The lead has no role_prompt; give it lasting instructions with project.seat_role_prompt."
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| *id != seat)
+        .map(|(id, name)| format!("{name} ({id})"))
+        .collect::<Vec<_>>();
+    let unguided = if unguided.is_empty() {
+        String::new()
     } else {
-        ""
+        format!(
+            " Existing seats with no role_prompt: {}. Give each one that keeps working here lasting instructions with project.seat_role_prompt.",
+            unguided.join(", ")
+        )
     };
     success(format!(
-        "Created seat {name} ({seat}). No work was started. Its brief goes with its first task only. Use send_message to assign work.{role}{model}{checkout}{lead_role}"
+        "Created seat {name} ({seat}). No work was started. Its brief goes with its first task only. Use send_message to assign work.{role}{model}{checkout}{unguided}"
     ))
 }
 
