@@ -46,8 +46,20 @@ impl RuntimeProjectData {
             return Err("Select a seat in this project before compacting.".to_owned());
         }
         let route = self.resolve_start_route()?;
-        let project = self.project;
-        let seat_id = seat.seat;
+        self.host_data()
+            .compact_context(Some(self.project), seat.seat, compact, route)
+            .await
+    }
+}
+
+impl super::RuntimeHostData {
+    pub(super) async fn compact_context(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat_id: hull_core::SeatId,
+        compact: CompactCommand,
+        route: super::provider_routes::ResolvedStartRoute,
+    ) -> Result<(), String> {
         let runtime = self.runtime.clone();
         self.tracker
             .drain_operation(&self.executor, async move {
