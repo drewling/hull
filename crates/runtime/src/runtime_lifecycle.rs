@@ -96,6 +96,23 @@ impl Runtime {
         }
     }
 
+    /// Whether a reading from `route_id` and `model` belongs to the seat's selected model, the
+    /// only model whose context the meter shows. A run still on the model the seat left, or on
+    /// another route, reports no reading.
+    pub(crate) async fn reads_selected_model(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        route_id: &str,
+        model: &str,
+    ) -> Result<bool, RuntimeError> {
+        Ok(matches!(
+            self.seat_model_selection(project, seat).await?.current_route,
+            crate::SeatModelRouteStatus::Configured { route_id: selected, model: selected_model, .. }
+                if selected.as_str() == route_id && selected_model == model
+        ))
+    }
+
     /// Restores the latest trustworthy reading for the selected model after a restart.
     ///
     /// # Errors
@@ -114,22 +131,16 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        let selection = self.seat_model_selection(project, seat).await?;
-        let crate::SeatModelRouteStatus::Configured {
-            route_id: selected,
-            model: selected_model,
-            ..
-        } = selection.current_route
-        else {
-            return Ok(None);
-        };
-        if selected.as_str() != reading.route_id || selected_model != reading.model {
+        if !self
+            .reads_selected_model(project, seat, &reading.route_id, &reading.model)
+            .await?
+        {
             return Ok(None);
         }
         let route = self
             .route_registry_snapshot()?
             .routes
-            .get(&selected)
+            .get(&hull_providers::RouteId::from(reading.route_id.as_str()))
             .cloned();
         let window = if let Some(route) = route {
             self.route_model_limits(&route)
