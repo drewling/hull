@@ -49,11 +49,7 @@ fn try_main() -> Result<(), DynError> {
         None => download_prebuilt_libs()?,
     };
     if !lib_dir.is_dir() {
-        return Err(format!(
-            "sherpa-onnx lib dir is not a directory: {}",
-            lib_dir.display()
-        )
-        .into());
+        return Err(format!("sherpa-onnx lib dir is not a directory: {}", lib_dir.display()).into());
     }
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
@@ -87,9 +83,7 @@ fn pinned_archive() -> Result<(String, &'static str), DynError> {
 
 fn download_prebuilt_libs() -> Result<PathBuf, DynError> {
     let (archive_name, expected_sha256) = pinned_archive()?;
-    let stem = archive_name
-        .strip_suffix(".tar.bz2")
-        .unwrap_or(&archive_name);
+    let stem = archive_name.strip_suffix(".tar.bz2").unwrap_or(&archive_name);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let cache_root = target_dir_from_out_dir(&out_dir).join("sherpa-onnx-prebuilt");
@@ -150,11 +144,7 @@ fn sha256_hex(path: &Path) -> Result<String, DynError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Shared across profiles so the archive downloads once. OUT_DIR is

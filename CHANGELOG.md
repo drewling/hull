@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Instruction warnings identify the affected file and no longer cause real instructions to be omitted.
+- Hull now shows a warning in the conversation when instructions are cut short, naming the file's full path.
 
 ## v0.1.1-beta.31 (2026-12-20) — Steady Signals
 
