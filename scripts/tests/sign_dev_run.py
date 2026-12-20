@@ -164,11 +164,14 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
     def test_only_a_simple_package_filter_or_explicit_package_scopes_the_build(self):
         suite = self.runner.with_name("test")
         shutil.copy2(ROOT / "scripts/test", suite)
-        for package, tests in (("store", ("saves_a_row", "shared_name", "foo")),
+        for package, tests in (("store", ("saves_a_row", "shared_name", "foo", "target_only")),
                                ("runtime", ("sends_a_message", "shared_name", "foobar"))):
             source = self.root / "crates" / package / "src"
             source.mkdir(parents=True)
             (source / "lib.rs").write_text("\n".join(f"fn {test}() {{}}" for test in tests))
+        integration = self.root / "crates" / "runtime" / "tests"
+        integration.mkdir()
+        (integration / "target_only_suffix.rs").write_text("fn unrelated() {}")
         cargo_log = self.root / "cargo.log"
         self.tool(self.root / "tools" / "cargo", '#!/bin/sh\necho "$*" >> "$FAKE_CARGO_LOG"\n')
         for arguments, scope in (
@@ -180,6 +183,7 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
             ("test(/saves.*/)", "--workspace"),
             ("test(shared_name)", "--workspace"),
             ("test(foo)", "--workspace"),
+            ("test(target_only)", "--workspace"),
             (("-E", "test(saves_a_row)", "-E", "test(sends_a_message)"), "--workspace"),
             ("test(missing)", "--workspace"),
         ):

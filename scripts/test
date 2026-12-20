@@ -38,6 +38,13 @@ def filtered_packages(arguments):
         capture_output=True,
         text=True,
     ).stdout.splitlines()
+    files.extend(
+        file
+        for file in subprocess.run(
+            ["rg", "--files", "-g=*.rs", "crates"], capture_output=True, text=True
+        ).stdout.splitlines()
+        if name.rsplit("::", 1)[-1] in file
+    )
     packages = {f"hull-{Path(file).parts[1]}" for file in files if len(Path(file).parts) > 1}
     return sorted(packages) if len(packages) == 1 else []
 
