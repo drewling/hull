@@ -43,7 +43,8 @@ pub(super) enum Thumbnail {
 #[derive(Clone)]
 enum ImageOrigin {
     Sent(MessageId, ArtifactRef),
-    /// A local image file a Markdown image names, under its cache key.
+    /// A local image file a Markdown image names, under its cache key, with the live reply that
+    /// shows it when there is no message yet.
     Shown(SharedString, PathBuf, Option<Arc<()>>),
 }
 
@@ -52,14 +53,6 @@ impl ImageOrigin {
         match self {
             Self::Sent(_, artifact) => artifact.content_hash.to_string().into(),
             Self::Shown(key, _, _) => key.clone(),
-        }
-    }
-
-    /// Keeps a live reply's identity allocated until its pending thumbnail callback finishes.
-    fn live_owner(&self) -> Option<Arc<()>> {
-        match self {
-            Self::Shown(_, _, owner) => owner.clone(),
-            Self::Sent(_, _) => None,
         }
     }
 }
@@ -79,15 +72,16 @@ pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &Artifac
 impl TranscriptView {
     /// Drops thumbnails no loaded row shows and starts those for newly sent images.
     pub(super) fn sync_message_images(&mut self, cx: &mut Context<Self>) {
-        let state = (self.rows_version, self.live_image_keys.clone());
-        if self.images_synced.as_ref() == Some(&state) {
+        if self.images_synced.as_ref().is_some_and(|(version, keys)| {
+            *version == self.rows_version && *keys == self.live_image_keys
+        }) {
             return;
         }
         let rows_changed = self
             .images_synced
             .as_ref()
             .is_none_or(|(version, _)| *version != self.rows_version);
-        self.images_synced = Some(state);
+        self.images_synced = Some((self.rows_version, self.live_image_keys.clone()));
         let sent: HashMap<SharedString, ImageOrigin> = self
             .rows
             .iter()
@@ -137,9 +131,12 @@ impl TranscriptView {
         }
     }
 
+    /// A new reply or working directory: earlier live thumbnails and in-flight reads no longer
+    /// apply, and the next sync drops them.
     pub(super) fn reset_live_image_tracking(&mut self) {
         self.live_image_keys.clear();
         self.live_image_owner = Arc::new(());
+        self.images_synced = None;
     }
 
     fn tracks_live_image(&self, context: &(SeatViewTarget, Arc<()>)) -> bool {
@@ -163,7 +160,10 @@ impl TranscriptView {
             return;
         }
         Rc::make_mut(&mut self.message_images).insert(key.clone(), Thumbnail::Loading);
-        let live_owner = origin.live_owner();
+        let live_owner = match &origin {
+            ImageOrigin::Shown(_, _, owner) => owner.clone(),
+            ImageOrigin::Sent(..) => None,
+        };
         let load = self.image_bytes(origin);
         cx.spawn(async move |this, cx| {
             let bytes = load.await;
@@ -176,15 +176,21 @@ impl TranscriptView {
                 if !this.message_images.contains_key(&key) {
                     return;
                 }
+                // A read for an earlier reply or folder frees its key for the current one.
+                if live_owner
+                    .as_ref()
+                    .is_some_and(|owner| !Arc::ptr_eq(owner, &this.live_image_owner))
+                {
+                    Rc::make_mut(&mut this.message_images).remove(&key);
+                    cx.notify();
+                    return;
+                }
                 let thumbnail = small.map_or(Thumbnail::Failed, |(image, size)| {
                     Thumbnail::Ready(image, size)
                 });
                 Rc::make_mut(&mut this.message_images).insert(key, thumbnail);
                 this.list.remeasure();
                 cx.notify();
-                // `live_owner` must outlive the cache update: a replacement reply can otherwise
-                // receive the old owner's address while this completion is still pending.
-                drop(live_owner);
             })
             .ok();
         })
@@ -258,7 +264,7 @@ impl TranscriptView {
 fn shown_image_keys(
     message: Option<&Message>,
     text: &str,
-    live_context: Option<(SeatViewTarget, Arc<()>)>,
+    live_target: Option<SeatViewTarget>,
 ) -> HashSet<SharedString> {
     let Ok(blocks) = gpui_kit::base::text::editor_host::parse_markdown(text, Default::default())
     else {
@@ -267,7 +273,7 @@ fn shown_image_keys(
     let mut keys = HashSet::new();
     for block in blocks {
         block.visit_images(&mut |image| {
-            let (key, _) = shown_image(message, image.url.as_ref(), live_context.clone());
+            let (key, _) = shown_image(message, image.url.as_ref(), live_target);
             keys.insert(key);
         });
     }
@@ -447,10 +453,10 @@ const LIVE: &str = "live";
 fn shown_image(
     message: Option<&Message>,
     url: &str,
-    live_context: Option<(SeatViewTarget, Arc<()>)>,
+    live_target: Option<SeatViewTarget>,
 ) -> (SharedString, Option<PathBuf>) {
     let owner = message.map_or_else(
-        || live_owner(live_context),
+        || live_owner(live_target),
         |message| message.id().to_string(),
     );
     let path = match super::links::resolve_link(url, None) {
@@ -479,14 +485,14 @@ fn shown_image_key(owner: &str, url: &str, path: Option<&Path>) -> SharedString 
     format!("{owner}/{source}").into()
 }
 
-fn live_owner(context: Option<(SeatViewTarget, Arc<()>)>) -> String {
-    let Some((target, owner)) = context else {
+fn live_owner(target: Option<SeatViewTarget>) -> String {
+    let Some(target) = target else {
         return LIVE.to_owned();
     };
     let project = target
         .project
         .map_or_else(|| "hull".to_owned(), |project| project.to_string());
-    format!("{LIVE}/{project}/{}/{:p}", target.seat, Arc::as_ptr(&owner))
+    format!("{LIVE}/{project}/{}", target.seat)
 }
 
 /// The source for a Markdown image in a message, or in the reply still arriving when there is no
@@ -507,7 +513,7 @@ pub(super) fn markdown_image(
                 let transcript = view.read(cx);
                 (transcript.target, transcript.live_image_owner.clone())
             };
-            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(live_context.clone()));
+            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(live_context.0));
             let live = message.is_none();
             if live {
                 let view = view.clone();
@@ -551,7 +557,7 @@ pub(super) fn markdown_thumbnail(
             let transcript = view.read(cx);
             (transcript.target, transcript.live_image_owner.clone())
         };
-        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(live_context.clone()));
+        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(live_context.0));
         let path = path?;
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
@@ -578,7 +584,6 @@ mod tests {
         ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
         SeatId, ToolCallId, ToolOutcome, ToolResult,
     };
-    use std::sync::Arc;
 
     #[test]
     fn tool_result_images_reach_the_transcript_thumbnail_and_click_path() {
@@ -661,52 +666,15 @@ mod tests {
             seat: seat_a,
         };
 
-        let owner = Arc::new(());
-        let key_a = shown_image_keys(None, &text, Some((target_a, owner.clone())));
-        let key_different_seat =
-            shown_image_keys(None, &text, Some((different_seat, owner.clone())));
-        let key_different_project =
-            shown_image_keys(None, &text, Some((different_project, owner.clone())));
-        let replacement_reply = shown_image_keys(None, &text, Some((target_a, Arc::new(()))));
+        let key_a = shown_image_keys(None, &text, Some(target_a));
+        let key_different_seat = shown_image_keys(None, &text, Some(different_seat));
+        let key_different_project = shown_image_keys(None, &text, Some(different_project));
 
         assert_ne!(key_a, key_different_seat, "a new seat reads its own file");
         assert_ne!(
             key_a, key_different_project,
             "the same seat in another project reads that project's file"
         );
-        assert_ne!(
-            key_a, replacement_reply,
-            "a replacement reply or working directory cannot accept an earlier thumbnail load"
-        );
-    }
-
-    #[test]
-    fn pending_live_image_load_keeps_its_owner_until_completion() {
-        let owner = Arc::new(());
-        let weak_owner = Arc::downgrade(&owner);
-        let origin = super::ImageOrigin::Shown(
-            "live/image".into(),
-            std::path::PathBuf::from("chart.png"),
-            Some(owner.clone()),
-        );
-        let (started_send, started) = std::sync::mpsc::channel();
-        let (finish_send, finish) = std::sync::mpsc::channel();
-        let read = std::thread::spawn(move || {
-            let owner = origin.live_owner();
-            started_send.send(()).unwrap();
-            finish.recv().unwrap();
-            drop(owner);
-        });
-
-        drop(owner);
-        started.recv().unwrap();
-        assert!(
-            weak_owner.upgrade().is_some(),
-            "a replacement reply must not reuse an in-flight read's owner address"
-        );
-        finish_send.send(()).unwrap();
-        read.join().unwrap();
-        assert!(weak_owner.upgrade().is_none());
     }
 
     #[test]
