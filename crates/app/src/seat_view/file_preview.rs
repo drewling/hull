@@ -480,7 +480,10 @@ impl FilePreview {
                     .await
                     .map(|bytes| (bytes, None))
             };
-            let hash = result.as_ref().ok().and_then(|(bytes, page)| page.is_none().then(|| bytes_hash(bytes)));
+            let hash = result.as_ref().ok().and_then(|(bytes, page)| {
+                (page.is_none() || page.is_some_and(|(_, next, _, _, _, _)| next.is_none()))
+                    .then(|| bytes_hash(bytes))
+            });
             // A bare name an agent wrote may sit outside the folder it was joined to.
             let result = match result {
                 Err(reason) => {
@@ -514,16 +517,16 @@ impl FilePreview {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
                     let content = match result {
                         Ok((file, page)) => {
-                            if let Some((offset, next, first_line, line_count, ends_with_newline, identity)) = page {
+                            if let Some((offset, Some(next), first_line, line_count, ends_with_newline, ref identity)) = page {
                                 this.text_pages = vec![TextPage {
                                     offset,
-                                    next,
+                                    next: Some(next),
                                     first_line,
                                     last_line: first_line + line_count - 1,
                                     ends_with_newline,
                                 }];
                                 this.text_page = Some(0);
-                                this.text_identity = Some(identity);
+                                this.text_identity = Some(identity.clone());
                             }
                             let displayed_lines = page.and_then(|(_, _, first, count, _, _)| {
                                 lines.as_ref().and_then(|cited| {
@@ -531,12 +534,33 @@ impl FilePreview {
                                     cited_lines_in_page(cited, first, last)
                                 })
                             });
+                            if let (Some(cited), Some((_, next, first, count, _, _))) =
+                                (&lines, page)
+                            {
+                                let last = first + count - 1;
+                                this.stale = (last < *cited.end()).then(|| {
+                                    if next.is_some() {
+                                        format!(
+                                            "Cited lines continue after Lines {first}–{last}; use Next to keep reading."
+                                        )
+                                        .into()
+                                    } else {
+                                        format!(
+                                            "This file ends at line {last}; the cited range ends at {}.",
+                                            cited.end()
+                                        )
+                                        .into()
+                                    }
+                                });
+                            }
                             let content_lines = if page.is_some() {
                                 displayed_lines
                             } else {
                                 lines.clone()
                             };
-                            file.content(&path, content_lines, page.is_none(), window, cx)
+                            let render_markdown = page.is_none()
+                                || page.is_some_and(|(_, next, _, _, _, _)| next.is_none());
+                            file.content(&path, content_lines, render_markdown, window, cx)
                         }
                         Err(reason) => FileContent::Error(reason.into()),
                     };
@@ -657,8 +681,18 @@ impl FilePreview {
                         return;
                     }
                     match refreshed {
-                        Ok(refreshed) if refreshed == identity => this.stale = None,
-                        Ok(_) => this.turn_text_page(0, window, cx),
+                        Ok(refreshed) if refreshed == identity && refreshed.is_reliable() => {
+                            this.stale = None
+                        }
+                        Ok(_) => {
+                            // An insert before this chunk invalidates its byte offset and every
+                            // cached line range. Start over rather than showing mislabeled text.
+                            let lines = this
+                                .file_viewer
+                                .as_ref()
+                                .and_then(|viewer| viewer.lines.clone());
+                            this.open_confirmed_file(path.clone(), lines, window, cx);
+                        }
                         Err(reason) => {
                             this.stale = Some(
                                 format!("Couldn’t refresh; showing the last version. {reason}")
@@ -1063,7 +1097,22 @@ impl FilePreview {
                     }
                     this.text_page = Some(target_index);
                     this.text_identity = Some(page.identity);
-                    this.stale = None;
+                    this.stale = viewer.lines.as_ref().and_then(|cited| {
+                        (last_line < *cited.end()).then(|| {
+                            if page.next_offset.is_some() {
+                                format!(
+                                    "Cited lines continue after Lines {first_line}–{last_line}; use Next to keep reading."
+                                )
+                                .into()
+                            } else {
+                                format!(
+                                    "This file ends at line {last_line}; the cited range ends at {}.",
+                                    cited.end()
+                                )
+                                .into()
+                            }
+                        })
+                    });
                     cx.notify();
                 }
             })

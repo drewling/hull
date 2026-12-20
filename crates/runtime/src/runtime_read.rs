@@ -27,7 +27,15 @@ pub struct UserConfirmedFilePage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UserConfirmedFileIdentity {
     length: u64,
+    device: u64,
+    inode: u64,
     modified: Option<std::time::SystemTime>,
+}
+
+impl UserConfirmedFileIdentity {
+    pub fn is_reliable(&self) -> bool {
+        self.modified.is_some()
+    }
 }
 
 const FILE_VIEWER_PAGE_BYTES: usize = 64 * 1024;
@@ -117,11 +125,18 @@ fn read_file_page_from_file(
         offset,
         next_offset: (end < length).then_some(end),
         first_line,
-        identity: UserConfirmedFileIdentity {
-            length,
-            modified: metadata.modified().ok(),
-        },
+        identity: file_identity(&metadata),
     })
+}
+
+fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
+    use std::os::unix::fs::MetadataExt as _;
+    UserConfirmedFileIdentity {
+        length: metadata.len(),
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        modified: metadata.modified().ok(),
+    }
 }
 
 impl ProjectFileSuggestions {
@@ -187,10 +202,7 @@ impl Runtime {
                         "not a regular file",
                     ));
                 }
-                Ok(UserConfirmedFileIdentity {
-                    length: metadata.len(),
-                    modified: metadata.modified().ok(),
-                })
+                Ok(file_identity(&metadata))
             });
             identity.map_err(RuntimeError::UserFileRead)
         })
@@ -767,8 +779,11 @@ mod tests {
         let path = directory.path().join("large.txt");
         std::fs::write(&path, "first").unwrap();
         let first = read_file_page(path.clone(), 0, 1).unwrap();
-        std::fs::write(&path, "replacement is longer").unwrap();
+        let replacement_path = directory.path().join("replacement.txt");
+        std::fs::write(&replacement_path, "other").unwrap();
+        std::fs::rename(&replacement_path, &path).unwrap();
         let replacement = read_file_page(path.clone(), 0, 1).unwrap();
+        assert_eq!(first.bytes.len(), replacement.bytes.len());
         assert_ne!(first.identity, replacement.identity);
         std::fs::remove_file(&path).unwrap();
         assert!(read_file_page(path, 0, 1).is_err());
