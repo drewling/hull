@@ -91,3 +91,32 @@ fn previous_reading_is_labeled_without_changing_usage() {
     assert_eq!(presentation.percent, Some(10));
     assert!(presentation.detail.ends_with("Previous reading"));
 }
+
+#[test]
+fn visual_summary_keeps_exact_usage_cache_and_reading_state() {
+    let presentation = context_usage_presentation(
+        ContextUsage::Previous(reported(6_000, Some(4_000), Some(200_000))),
+        None,
+    );
+
+    assert_eq!(presentation.used.as_deref(), Some("10,000 used"));
+    assert_eq!(presentation.remaining.as_deref(), Some("190,000 remaining"));
+    assert_eq!(presentation.window, "200,000 token window");
+    assert_eq!(presentation.secondary, "Previous reading · 40% cache hit");
+    assert!(presentation.warning.is_none());
+
+    let unknown = context_usage_presentation(ContextUsage::Unknown, Some(200_000));
+    assert!(unknown.used.is_none());
+    assert_eq!(unknown.window, "200,000 token window");
+    assert_eq!(unknown.secondary, "Waiting for a reported response");
+
+    let partial =
+        context_usage_presentation(ContextUsage::Latest(reported(80, None, Some(200))), None);
+    assert_eq!(partial.used.as_deref(), Some("Usage unknown"));
+    assert_eq!(partial.remaining, None);
+    assert_eq!(partial.window, "200 token window");
+    assert_eq!(
+        partial.secondary,
+        "Latest response · 80 uncached input tokens; cached input unknown"
+    );
+}

@@ -183,7 +183,12 @@ impl Composer {
         });
         let window_label = presentation.window;
         let secondary = presentation.secondary;
-        let warning = presentation.warning;
+        let has_usage = presentation.used.is_some();
+        let warning_active = presentation.warning.is_some();
+        let supporting = presentation.warning.map_or_else(
+            || format!("{window_label} · {secondary}"),
+            |warning| format!("{window_label} · {warning}"),
+        );
         let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
             .anchor(gpui::Anchor::BottomRight)
             .open_delay(std::time::Duration::ZERO)
@@ -196,7 +201,7 @@ impl Composer {
                     .debug_selector(|| "context-usage-details".to_owned())
                     .id(format!("{id}.details"))
                     .menu_surface_style(cx)
-                    .p(px(spacing::COMPACT))
+                    .p(px(spacing::SM))
                     .max_w(max_width)
                     .w(px(248.))
                     .gap(px(spacing::XS))
@@ -210,29 +215,37 @@ impl Composer {
                             .gap(px(spacing::SM))
                             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading)),
                     )
-                    .when_some(usage_bar, |this, usage_bar| {
-                        this.child(usage_bar).when_some(used, |this, used| {
-                            this.child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_baseline()
-                                    .justify_between()
-                                    .gap(px(spacing::SM))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(used)
-                                    .children(remaining.map(|remaining| {
-                                        div().text_color(theme.text_muted).child(remaining)
-                                    })),
-                            )
-                        })
+                    .when_some(usage_bar, gpui::ParentElement::child)
+                    .when_some(used, |this, used| {
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_baseline()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(used)
+                                .children(remaining.map(|remaining| {
+                                    div().text_color(theme.text_muted).child(remaining)
+                                })),
+                        )
                     })
-                    .child(div().text_color(theme.text_muted).child(window_label))
-                    .child(div().text_color(theme.text_muted).child(secondary))
-                    .children(
-                        warning
-                            .map(|warning| div().text_color(theme.status_waiting).child(warning)),
-                    )
+                    .when(has_usage, |this| {
+                        this.child(
+                            div()
+                                .text_color(if warning_active {
+                                    theme.status_waiting
+                                } else {
+                                    theme.text_muted
+                                })
+                                .child(supporting),
+                        )
+                    })
+                    .when(!has_usage, |this| {
+                        this.child(div().text_color(theme.text_muted).child(secondary))
+                            .child(div().text_color(theme.text_muted).child(window_label))
+                    })
             });
         Some(card.into_any_element())
     }

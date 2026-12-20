@@ -101,20 +101,22 @@ pub(super) fn context_usage_presentation(
             )
         ),
     ];
+    let mut secondary = Vec::new();
     let remaining = if let (Some(used), Some(window)) = (used, window) {
         let remaining = window.saturating_sub(used);
         lines.push(format!("Remaining: {} tokens", count(remaining)));
         Some(format!("{} remaining", count(remaining)))
     } else if used.is_none() {
-        lines.push(format!(
+        let uncached = format!(
             "{} uncached input tokens; cached input unknown",
             count(tokens.input)
-        ));
+        );
+        lines.push(uncached.clone());
+        secondary.push(uncached);
         None
     } else {
         None
     };
-    let mut secondary = Vec::new();
     if used.is_some() && (tokens.cache_read.is_none() || tokens.cache_write.is_none()) {
         lines.push("Cache breakdown: Unknown".to_owned());
         secondary.push("Cache breakdown unknown".to_owned());
@@ -146,7 +148,9 @@ pub(super) fn context_usage_presentation(
     ContextUsagePresentation {
         percent,
         detail: lines.join("\n"),
-        used: used.map(|used| format!("{} used", count(used))),
+        used: used
+            .map(|used| format!("{} used", count(used)))
+            .or_else(|| window.is_some().then(|| "Usage unknown".to_owned())),
         remaining,
         window: window.map_or_else(
             || "Context window unknown".to_owned(),
