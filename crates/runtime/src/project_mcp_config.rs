@@ -53,11 +53,15 @@ fn cua_driver() -> Option<PathBuf> {
 fn cua_driver() -> Option<std::path::PathBuf> {
     None
 }
-const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
-
-fn is_enabled_cua_driver(computer_use: &serde_json::Value, driver: &Path) -> bool {
-    computer_use["command"] == driver.to_string_lossy().as_ref() && computer_use["enabled"] != false
+/// The bundled driver when `computer_use` is the enabled built-in server rather than a custom one.
+#[cfg(target_os = "macos")]
+fn bundled_cua_driver(computer_use: &serde_json::Value) -> Option<PathBuf> {
+    cua_driver().filter(|driver| {
+        computer_use["command"] == driver.to_string_lossy().as_ref()
+            && computer_use["enabled"] != false
+    })
 }
+const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 
 /// The host MCP servers from `mcp.json`.
 pub(crate) fn host_mcp_servers(
@@ -65,26 +69,24 @@ pub(crate) fn host_mcp_servers(
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
+    #[cfg(target_os = "macos")]
+    if let Some(server) = servers.get("computer-use") {
+        start_cua_perception_install(server, data_dir);
+    }
     Ok(load_host_mcp_servers(servers))
 }
 
-/// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
-/// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
-/// access is undecided, and the user answers it in System Settings.
+/// Installs Cua Perception in the background for the enabled built-in computer-use server, once
+/// per process. A failed download retries on the next registry read. It never asks for access.
 #[cfg(target_os = "macos")]
-pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_dir: &Path) {
+pub(super) fn start_cua_perception_install(computer_use: &serde_json::Value, data_dir: &Path) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
-    static ACCESS_REQUESTED: AtomicBool = AtomicBool::new(false);
-    if let Some(driver) = cua_driver()
-        && is_enabled_cua_driver(computer_use, &driver)
+    if let Some(driver) = bundled_cua_driver(computer_use)
         && !STARTED.swap(true, Ordering::AcqRel)
     {
         let data_dir = data_dir.to_owned();
         std::thread::spawn(move || {
-            if !ACCESS_REQUESTED.swap(true, Ordering::AcqRel) {
-                request_screen_access();
-            }
             if let Err(error) = install_cua_perception(&driver, &data_dir) {
                 tracing::warn!(%error, "could not install Cua Perception");
                 STARTED.store(false, Ordering::Release);
@@ -93,8 +95,14 @@ pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_
     }
 }
 
+/// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
+/// computer-use server needs, only when the user enables or tests that server. It returns at once;
+/// macOS shows its own prompt only while access is undecided.
 #[cfg(target_os = "macos")]
-fn request_screen_access() {
+pub(super) fn request_screen_access(computer_use: &serde_json::Value) {
+    if bundled_cua_driver(computer_use).is_none() {
+        return;
+    }
     use core_foundation::{
         base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString,
     };
