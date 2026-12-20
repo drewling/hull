@@ -62,17 +62,12 @@ const ROW_MIN_HEIGHT: f32 = 52.0;
 const KEY_INPUT_WIDTH: f32 = 220.0;
 
 fn tool_category(name: &str) -> &'static str {
-    if name.starts_with("project.") {
-        "Project seats"
-    } else if matches!(name, "shell" | "web_search" | "web_fetch") {
-        "Files and web"
-    } else if matches!(
-        name,
-        "skill" | "github_skill_install" | "mcp_servers" | "code_mode"
-    ) {
-        "Skills and integrations"
-    } else {
-        "Hull"
+    match name {
+        "shell" | "web_search" | "web_fetch" | "project.read_file" | "project.write_file"
+        | "project.edit" | "project.grep" | "project.glob" | "project.list_dir" => "Files and web",
+        "skill" | "github_skill_install" | "mcp_servers" | "code_mode" => "Skills and integrations",
+        _ if name.starts_with("project.") => "Project seats",
+        _ => "Hull",
     }
 }
 
@@ -603,6 +598,7 @@ mod tests {
             tool_category("project.read_routine_status"),
             "Project seats"
         );
+        assert_eq!(tool_category("project.read_file"), "Files and web");
         assert_eq!(
             tool_title("project.read_routine_status"),
             "Read Routine Status"

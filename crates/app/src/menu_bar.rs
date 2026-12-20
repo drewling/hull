@@ -17,7 +17,7 @@ use objc2_app_kit::{
     NSVariableStatusItemLength,
 };
 use objc2_foundation::{MainThreadMarker, NSString, ns_string};
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     shell::RuntimeHostGlobal, sidebar::PROJECT_PAGE_SIZE, voice_preferences::VoicePreferences,
@@ -98,22 +98,6 @@ pub(crate) fn start(cx: &mut App) {
             if let Some(data) = &data {
                 changes.get_or_insert_with(|| data.subscribe_changes());
             }
-            let mut renamed = false;
-            while let Some(received) = changes.as_mut().map(|receiver| receiver.try_recv()) {
-                match received {
-                    Ok(hull_runtime::RuntimeChange::Data {
-                        project: None,
-                        decision: None,
-                    })
-                    | Err(TryRecvError::Lagged(_)) => renamed = true,
-                    Ok(_) => {}
-                    Err(_) => break,
-                }
-            }
-            if renamed {
-                names.clear();
-                shown = None;
-            }
             if shown.as_ref() != Some(&snapshot) {
                 if snapshot
                     .working
@@ -159,7 +143,8 @@ pub(crate) fn start(cx: &mut App) {
                     names.clear();
                     shown = None;
                 }
-                Some(Ok(_)) => shown = None,
+                // Other changes show up in the next snapshot, which is compared before rendering.
+                Some(Ok(_)) => {}
                 Some(Err(RecvError::Closed)) => return,
             }
         }

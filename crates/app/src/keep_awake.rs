@@ -63,14 +63,21 @@ pub(crate) fn start(cx: &mut App) {
     // ownership of the returned source to the wrapper.
     let source =
         unsafe { IOPSNotificationCreateRunLoopSource(power_changed, std::ptr::null_mut()) };
-    if source.is_null() {
+    // Keep awake still follows work and the preference without this; plugging in or unplugging
+    // is then noticed at the next change.
+    let source = (!source.is_null()).then(|| {
+        // SAFETY: the source is non-null and owned; the system-defined common modes live forever.
+        let source = unsafe { CFRunLoopSource::wrap_under_create_rule(source) };
+        unsafe { CFRunLoop::get_main().add_source(&source, kCFRunLoopCommonModes) };
+        source
+    });
+    if source.is_none() {
         tracing::error!("could not observe power source changes");
-        return;
+        if cx.has_global::<VoicePreferences>() {
+            cx.global_mut::<VoicePreferences>().keep_awake_error =
+                Some("Keep awake can’t watch the charger; it updates when work changes.".into());
+        }
     }
-    // SAFETY: the source is non-null and owned; the system-defined common modes live forever.
-    let source = unsafe { CFRunLoopSource::wrap_under_create_rule(source) };
-    let run_loop = CFRunLoop::get_main();
-    unsafe { run_loop.add_source(&source, kCFRunLoopCommonModes) };
     let mut preferences = subscribe_desktop_changes();
     cx.spawn(async move |cx| {
         let mut held = None;
@@ -118,8 +125,10 @@ pub(crate) fn start(cx: &mut App) {
             // SAFETY: the activity was created above and has not yet been ended.
             unsafe { NSProcessInfo::processInfo().endActivity(&activity) }
         }
-        // SAFETY: the source was registered on this run loop above.
-        unsafe { run_loop.remove_source(&source, kCFRunLoopCommonModes) };
+        if let Some(source) = source {
+            // SAFETY: the source was registered on the main run loop above.
+            unsafe { CFRunLoop::get_main().remove_source(&source, kCFRunLoopCommonModes) };
+        }
     })
     .detach();
 }
