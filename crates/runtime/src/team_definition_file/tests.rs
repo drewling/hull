@@ -241,7 +241,9 @@ async fn existing_lead_does_not_read_the_team_export() {
         .ensure_default_project_lead(project)
         .await
         .expect("create lead");
-    assert!(first.created);
+    // Project creation now initializes the default lead, which is precisely the
+    // existing-lead case this test needs before the export becomes unreadable.
+    assert!(!first.created);
     fs::write(root.join(TEAM_DEFINITION_FILE_PATH), "not = [valid TOML")
         .expect("corrupt team file");
 
