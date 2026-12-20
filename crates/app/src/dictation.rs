@@ -160,17 +160,18 @@ impl Dictation {
     }
 
     fn refresh_model_state(&mut self, cx: &mut Context<Self>) {
-        let present = self
-            .model_root
-            .as_deref()
-            .is_some_and(parakeet::model_installed);
+        // An injected recognizer (such as the system test fixture) has no Parakeet model to
+        // inspect. A production dictation editor always supplies its artifacts root; without
+        // one, `SpeechState::has_recognizer` keeps the control hidden.
+        let Some(root) = self.model_root.as_deref() else {
+            return;
+        };
+        let present = parakeet::model_installed(root);
         #[cfg(feature = "voice")]
-        let confirmed_missing = self.model_root.as_deref().is_some_and(|root| {
-            matches!(
-                hull_voice::model_state(root),
-                None | Some(hull_voice::ModelState::IncompleteManaged)
-            )
-        });
+        let confirmed_missing = matches!(
+            hull_voice::model_state(root),
+            None | Some(hull_voice::ModelState::IncompleteManaged)
+        );
         #[cfg(not(feature = "voice"))]
         let confirmed_missing = false;
         let missing = !present;
