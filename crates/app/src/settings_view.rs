@@ -124,7 +124,7 @@ pub(crate) struct SettingsView {
     /// An export or import in progress; the sidebar's setup actions wait for it.
     setup_task: Option<gpui::Task<()>>,
     setup_review: Option<setup_transfer::SetupReview>,
-    builtin_tools: Option<Vec<String>>,
+    builtin_tools: Option<Vec<hull_runtime::BuiltinTool>>,
     builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     builtin_tools_task: Option<gpui::Task<()>>,
     web_search_keys: Vec<tools::WebSearchRow>,

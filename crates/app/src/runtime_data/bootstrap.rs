@@ -431,7 +431,7 @@ impl RuntimeHostData {
         Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
     }
 
-    pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
+    pub(crate) async fn builtin_tools(&self) -> Result<Vec<hull_runtime::BuiltinTool>, String> {
         #[cfg(feature = "offscreen-capture")]
         {
             let mode = std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR");
@@ -453,7 +453,7 @@ impl RuntimeHostData {
         }
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.builtin_tool_names().await })
+            .spawn(async move { runtime.builtin_tools().await })
             .await
             .map_err(|error| format!("Could not read built-in tools: {error}"))?
             .map_err(|error| format!("Could not read built-in tools: {error}"))
