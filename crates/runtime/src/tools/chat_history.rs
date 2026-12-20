@@ -476,7 +476,6 @@ pub(super) async fn read_result(
             let text = serde_json::to_string(&value).map_err(|_| {
                 RuntimeError::InvalidChatHistoryQuery("the result could not be serialized".into())
             })?;
-            let text = crate::hooks::redact_sensitive_text(&text);
             let chunk: String = text.chars().skip(request.offset).take(4000).collect();
             let next = request.offset.saturating_add(chunk.chars().count());
             Ok(json!({"text": chunk, "next_offset": (next < text.chars().count()).then_some(next)}))
@@ -490,26 +489,59 @@ pub(super) async fn read_result(
 }
 
 fn redact_result(value: &mut serde_json::Value, secrets: &[String]) {
-    match value {
-        serde_json::Value::String(text) => {
-            *text = crate::shell::redact_text(text, secrets);
-            // Credentials embedded in URL authority are not necessarily named as secrets.
-            if text.split_whitespace().any(|part| {
-                part.split_once("://").is_some_and(|(_, rest)| {
-                    rest.split('/')
-                        .next()
-                        .is_some_and(|authority| authority.contains('@'))
-                })
-            }) {
-                *text = "[redacted credential URL]".into();
+    let pattern = Regex::new(
+        r#"(?i)\b(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|password|passwd|secret|authorization|cookie|credential)["']?\s*[:=]\s*["']?[^,\s}"']+"#,
+    );
+    fn redact(
+        value: &mut serde_json::Value,
+        secrets: &[String],
+        pattern: &Result<Regex, regex::Error>,
+    ) {
+        match value {
+            serde_json::Value::String(text) => {
+                *text = crate::shell::redact_text(text, secrets);
+                // Credentials embedded in URL authority are not necessarily named as secrets.
+                if text.split_whitespace().any(|part| {
+                    part.split_once("://").is_some_and(|(_, rest)| {
+                        rest.split('/')
+                            .next()
+                            .is_some_and(|authority| authority.contains('@'))
+                    })
+                }) {
+                    *text = "[redacted credential URL]".into();
+                } else if pattern
+                    .as_ref()
+                    .map_or(true, |pattern| pattern.is_match(text))
+                {
+                    *text = "[redacted sensitive result]".into();
+                }
             }
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .for_each(|item| redact(item, secrets, pattern)),
+            serde_json::Value::Object(fields) => fields.iter_mut().for_each(|(key, item)| {
+                let sensitive = matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "api_key"
+                        | "api-key"
+                        | "token"
+                        | "access_token"
+                        | "refresh_token"
+                        | "password"
+                        | "passwd"
+                        | "secret"
+                        | "authorization"
+                        | "cookie"
+                        | "credential"
+                );
+                if sensitive && item.is_string() {
+                    *item = serde_json::Value::String("[redacted sensitive result]".into());
+                } else {
+                    redact(item, secrets, pattern);
+                }
+            }),
+            _ => {}
         }
-        serde_json::Value::Array(items) => items
-            .iter_mut()
-            .for_each(|item| redact_result(item, secrets)),
-        serde_json::Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|item| redact_result(item, secrets)),
-        _ => {}
     }
+    redact(value, secrets, &pattern);
 }

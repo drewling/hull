@@ -80,7 +80,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
                     vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
                         hidden.id(),
                         super::super::tool_success(format!(
-                            "Kelvin_100% tool result{} end",
+                            "Kelvin_100% tool result token_count:42 {} end",
                             "x".repeat(5_000)
                         )),
                     ))],
@@ -117,6 +117,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         panic!("expected text")
     };
     let first: Value = serde_json::from_str(text).unwrap();
+    assert!(first["text"].as_str().unwrap().contains("token_count:42"));
     assert_eq!(first["next_offset"], 4000);
     let next = ToolCall::new(
         ToolCallId::new(),
@@ -440,10 +441,13 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
 
 #[test]
 fn result_redaction_masks_configured_values_and_credential_urls_before_paging() {
-    let mut value = json!({"items": ["prefix a\"b suffix", "DATABASE_URL=postgres://alice:hunter2@db.example/app", "ordinary result"]});
+    let mut value = json!({"items": ["prefix a\"b suffix", "DATABASE_URL=postgres://alice:hunter2@db.example/app", "ordinary result", "{\"token_count\":42}", "api_key=not-for-output"], "token_count": 42, "password": "not-for-output"});
     redact_result(&mut value, &["a\"b".into()]);
     let text = value.to_string();
     assert!(!text.contains("hunter2"));
     assert!(!text.contains("a\\\"b"));
     assert!(text.contains("ordinary result"));
+    assert!(text.contains("token_count"));
+    assert!(text.contains("42"));
+    assert!(!text.contains("not-for-output"));
 }
