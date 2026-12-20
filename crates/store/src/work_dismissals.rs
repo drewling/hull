@@ -1,6 +1,6 @@
 use crate::{ProjectId, Store, StoreError, Timestamp, validate_project_exists};
 use hull_core::{ClearedResults, DecisionId, WorkDismissalIdentity, WorkDismissalKind};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 use std::collections::{HashMap, HashSet};
 
 fn kind_text(kind: WorkDismissalKind) -> &'static str {
