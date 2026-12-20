@@ -79,10 +79,7 @@ async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
 // The Settings switch lives in the app's preferences file; read it per call so a change applies
 // to the next tool call without restarting the client.
 fn access_enabled(data_dir: &Path) -> bool {
-    std::fs::read(data_dir.join("preferences.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|preferences| preferences["hull_mcp_server"] == true)
+    hull_core::hull_mcp_server_enabled(&data_dir.join("preferences.json"))
 }
 
 fn tools() -> Value {

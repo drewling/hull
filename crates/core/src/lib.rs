@@ -24,6 +24,14 @@ pub mod user_profile;
 pub mod work;
 pub mod workflows;
 
+#[must_use]
+pub fn hull_mcp_server_enabled(path: &std::path::Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|preferences| preferences["hull_mcp_server"] == true)
+}
+
 pub use away::{
     AwayBriefing, AwayBriefingInput, AwayBriefingPage, AwayBriefingPageInput, AwayInterval,
     AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingItem, BriefingKind,
