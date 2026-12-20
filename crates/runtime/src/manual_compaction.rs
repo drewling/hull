@@ -320,12 +320,13 @@ impl Runtime {
                 history: input.history,
                 recent_token_target: input.limits.recent_target,
                 max_tokens: input.limits.kept_limit(),
+                force_prefix: false,
             },
             input.cancellation.clone(),
         )
         .await?;
         if older.is_empty() {
-            return Err(RuntimeError::ContextCompactionUnavailable);
+            return Err(RuntimeError::NothingToCompact);
         }
         Ok(older)
     }

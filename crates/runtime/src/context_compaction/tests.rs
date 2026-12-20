@@ -189,6 +189,7 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
             history,
             recent_token_target: 24,
             max_tokens: 1_000,
+            force_prefix: false,
         },
         CancellationToken::new(),
     )
@@ -197,6 +198,35 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
 
     assert_eq!(split.1.len(), 2);
     assert_eq!(split.0.len(), 6);
+
+    // Everything fits: no prefix unless a reported size the count cannot see forces one.
+    for (force_prefix, prefix_len) in [(false, 0), (true, 1)] {
+        let history = (0..3)
+            .map(|index| text_message(&format!("m{index}")))
+            .collect();
+        let split = split_for_compaction(
+            SplitRequest {
+                count: CountRequest {
+                    adapter: Arc::new(CountingProvider { started: None }),
+                    route: count_route(),
+                    messages: Vec::new(),
+                    tools: Arc::default(),
+                    max_output_tokens: None,
+                    effort: None,
+                    images: Vec::new(),
+                },
+                protected_context: Vec::new(),
+                history,
+                recent_token_target: 1_000,
+                max_tokens: 1_000,
+                force_prefix,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((split.0.len(), split.1.len()), (prefix_len, 3 - prefix_len));
+    }
 }
 
 #[tokio::test]
@@ -360,6 +390,7 @@ async fn split_reserves_space_for_a_summary_under_the_soft_target() {
             history,
             recent_token_target: 100,
             max_tokens: 16,
+            force_prefix: true,
         },
         CancellationToken::new(),
     )

@@ -262,6 +262,8 @@ pub(super) struct SplitRequest {
     pub recent_token_target: u32,
     /// Most the prompt, tools and recent messages may take together.
     pub max_tokens: u32,
+    /// Summarize at least the oldest group even when everything fits: automatic compaction acts on provider-reported usage the count can't see.
+    pub force_prefix: bool,
 }
 
 pub(super) async fn split_for_compaction(
@@ -307,7 +309,7 @@ pub(super) async fn split_for_compaction(
         }
     }
     let split = match selected {
-        Some(0) if !history.is_empty() => split_points
+        Some(0) if request.force_prefix && !history.is_empty() => split_points
             .iter()
             .copied()
             .find(|split| *split > 0)

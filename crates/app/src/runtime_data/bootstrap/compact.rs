@@ -83,7 +83,10 @@ impl super::RuntimeHostData {
                 }
                 _ => "Hull stopped before returning the compaction result.".to_owned(),
             })?
-            .map_err(|error| format!("Compaction failed: {error}"))?;
+            .map_err(|error| match error {
+                RuntimeError::NothingToCompact => error.to_string(),
+                _ => format!("Compaction failed: {error}"),
+            })?;
         Ok(())
     }
 }

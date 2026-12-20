@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.37 (2026-12-20) — Clear Memory
+
+### Fixed
+
+- `/compact` on a conversation that still fits in recent context now says there is nothing to compact yet, instead of writing a summary that calls recent work missing.
+
 ## v0.1.1-beta.36 (2026-12-20) — Room to Think
 
 ### Improved
