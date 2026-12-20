@@ -117,6 +117,21 @@ impl Runtime {
             .await
     }
 
+    /// Rewrites only when the shared profile cadence says a rebuild is due.
+    pub async fn rewrite_due_user_profile_with_route(
+        &self,
+        route_id: RouteId,
+        cancellation: CancellationToken,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let _rewrite = tokio::select! {
+            () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
+            guard = self.inner.user_profile_rewrite_gate.lock() => guard,
+        };
+        let Some((route_id, snapshot)) = self.profile_rewrite_input(Some(route_id), false, None).await? else { return Ok(()); };
+        self.rewrite_profile_snapshot(route_id, cancellation, snapshot).await
+    }
+
     async fn profile_rewrite_input(
         &self,
         route: Option<RouteId>,
