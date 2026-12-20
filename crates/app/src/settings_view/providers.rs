@@ -138,6 +138,13 @@ impl ProviderProfiles {
             .as_ref()
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
+        // Re-entering Settings supplies a fresh RuntimeHostData handle for the same host.  Keep
+        // the page's current rows, edits, errors, and route request in that case: replacing them
+        // would both re-read the route file and make an unsaved provider edit disappear.
+        if same_host {
+            completion::schedule_toasts(cx);
+            return;
+        }
         if !same_host {
             self.model_page = None;
             self.model_drafts.clear();

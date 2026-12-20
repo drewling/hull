@@ -384,6 +384,10 @@ impl SettingsView {
             if let Some(skills) = &self.skills {
                 skills.update(cx, |skills, cx| skills.set_project(project, cx));
             }
+            // Hooks are the project-scoped Settings data. Reload the active page immediately
+            // rather than waiting for an unrelated Runtime update after the project changes.
+            self.reload_hooks(cx);
+            cx.notify();
         }
     }
 }
