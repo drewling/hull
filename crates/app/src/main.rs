@@ -521,26 +521,29 @@ fn quit(_: &Quit, cx: &mut App) {
         return;
     }
 
-    let window = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next());
-    if let Some(window) = window
-        && let Err(error) = window.update(cx, |_, window, cx| {
-            if active_response {
-                show_quit_warning(window, cx);
-            } else {
-                use crate::toast_stack::ToastWindowExt as _;
-                window.push_toast(
-                    toast_stack::Notice::default()
-                        .id::<QuitWarningState>()
-                        .message("Press ⌘Q again to quit Hull"),
-                    cx,
-                );
-            }
-        })
-    {
-        tracing::warn!(%error, "could not show quit confirmation");
-    }
+    // The action may be dispatched from this window while it is already being updated.
+    cx.defer(move |cx| {
+        let window = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next());
+        if let Some(window) = window
+            && let Err(error) = window.update(cx, |_, window, cx| {
+                if active_response {
+                    show_quit_warning(window, cx);
+                } else {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        toast_stack::Notice::default()
+                            .id::<QuitWarningState>()
+                            .message("Press ⌘Q again to quit Hull"),
+                        cx,
+                    );
+                }
+            })
+        {
+            tracing::warn!(%error, "could not show quit confirmation");
+        }
+    });
 }
 
 fn has_outstanding_work(cx: &App) -> bool {
@@ -742,5 +745,23 @@ mod tests {
         let mut main_context = VisualTestContext::from_window(main.into(), cx);
         assert!(!main_context.simulate_close());
         assert!(!state.begin_shutdown(), "shutdown has already started");
+    }
+
+    #[gpui::test]
+    fn quit_from_a_window_shows_the_confirmation(cx: &mut TestAppContext) {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(QuitWarningState::default());
+            cx.on_action(super::quit);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| TestRoot);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        window.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+        window.run_until_parked();
+        window.update(|window, cx| assert!(window.has_toast::<QuitWarningState>(cx)));
     }
 }
