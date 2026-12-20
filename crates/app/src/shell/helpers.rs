@@ -1,5 +1,4 @@
 use super::*;
-use std::time::Duration;
 
 pub(super) struct ContrastObserver(
     objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
@@ -11,9 +10,10 @@ impl Drop for ContrastObserver {
 
         // SAFETY: this token came from this notification center and has not been removed.
         unsafe {
+            let observer: &objc2::runtime::AnyObject = self.0.as_ref().as_ref();
             NSWorkspace::sharedWorkspace()
                 .notificationCenter()
-                .removeObserver(self.0.as_ref().as_ref());
+                .removeObserver(observer);
         }
     }
 }
