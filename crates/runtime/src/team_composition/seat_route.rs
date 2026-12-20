@@ -53,6 +53,8 @@ pub(crate) struct ModelChoice {
     pub(crate) efforts: Vec<String>,
     /// A signed-in route already runs this model; otherwise it is only listed by the catalog.
     pub(crate) configured: bool,
+    /// The configured route's saved effort takes precedence over the new-seat preference.
+    saved_effort: Option<String>,
     pub(crate) context_window_tokens: Option<u32>,
 }
 
@@ -63,7 +65,9 @@ impl ModelChoice {
 
     /// The effort a seat gets on this model when its creator names none.
     pub(crate) fn default_effort(&self, preference: SeatPreference) -> Option<String> {
-        preference.effort(&self.efforts)
+        self.saved_effort
+            .clone()
+            .or_else(|| preference.effort(&self.efforts))
     }
 }
 
@@ -100,6 +104,11 @@ impl Runtime {
                 continue;
             }
             let source_route = route.credential_route.clone().unwrap_or(route.id.clone());
+            let saved_effort = settings
+                .request_defaults
+                .iter()
+                .find(|(id, _)| id == &route.id)
+                .and_then(|(_, defaults)| defaults.effort.clone());
             let recorded = self.recorded_models(&source_route).await?;
             let mut models: Vec<(&hull_providers::ProviderModel, bool)> =
                 if route.credential_route.is_none() {
@@ -134,6 +143,9 @@ impl Runtime {
                     .find(|choice| choice.model == model.id && choice.source_route == source_route)
                 {
                     existing.configured |= configured;
+                    if configured && existing.saved_effort.is_none() {
+                        existing.saved_effort = saved_effort.clone();
+                    }
                 } else {
                     choices.push(ModelChoice {
                         model: model.id.clone(),
@@ -144,6 +156,7 @@ impl Runtime {
                             Vec::new()
                         },
                         configured,
+                        saved_effort: configured.then(|| saved_effort.clone()).flatten(),
                         context_window_tokens: model.context_window_tokens,
                     });
                 }
@@ -270,7 +283,7 @@ impl Runtime {
             let preference = (self.inner.data_dir.as_deref())
                 .map(|dir| self.seat_preference(dir))
                 .unwrap_or_default();
-            preference.effort(&choice.efforts)
+            choice.default_effort(preference)
         });
         let usable = |route: &&crate::ConfiguredRouteSummary| {
             signed_in_and_resolvable(&registry, route)
@@ -317,4 +330,25 @@ fn signed_in_and_resolvable(
     };
     (route.oauth_provider.is_none() || route.has_credential_metadata)
         && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_model_keeps_its_saved_effort() {
+        let choice = ModelChoice {
+            model: "model".into(),
+            source_route: RouteId::from("route"),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            configured: true,
+            saved_effort: Some("high".into()),
+            context_window_tokens: None,
+        };
+        assert_eq!(
+            choice.default_effort(SeatPreference::Balanced).as_deref(),
+            Some("high")
+        );
+    }
 }
