@@ -3878,6 +3878,7 @@ dependencies = [
 name = "hull-runtime"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.10.1",
  "dom_smoothie",
  "futures-util",
  "globset",
@@ -3895,6 +3896,7 @@ dependencies = [
  "image",
  "jiff 0.2.38",
  "libc",
+ "objc2-core-graphics",
  "regex",
  "reqwest 0.13.5",
  "roxmltree 0.21.2",
