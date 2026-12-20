@@ -1603,8 +1603,11 @@ impl SeatView {
                         .map(|((path, seat), draft)| ((path.clone(), *seat), draft.clone()))
                 }) else {
                     // A dropped view must not stop a started worker from draining its profile.
-                    this.update(cx, |view, _| view.draft_write_running = false)
-                        .ok();
+                    this.update(cx, |view, cx| {
+                        view.draft_write_running = false;
+                        cx.notify();
+                    })
+                    .ok();
                     return;
                 };
                 let _write = draft_write_lock().lock().await;

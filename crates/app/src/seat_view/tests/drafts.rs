@@ -220,6 +220,9 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     });
     first_window.simulate_input(draft_text);
     first_window
+        .condition(&first_view, |view, _| view.draft_write_running)
+        .await;
+    first_window
         .condition(&first_view, |view, _| !view.draft_write_running)
         .await;
     assert!(
@@ -330,6 +333,9 @@ async fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::
     });
     first_window.simulate_input(draft_text);
     first_window
+        .condition(&first_view, |view, _| view.draft_write_running)
+        .await;
+    first_window
         .condition(&first_view, |view, _| !view.draft_write_running)
         .await;
     assert_eq!(
@@ -436,6 +442,9 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Run this tomorrow");
     window
+        .condition(&first, |view, _| view.draft_write_running)
+        .await;
+    window
         .condition(&first, |view, _| !view.draft_write_running)
         .await;
     let saved = executor
@@ -505,6 +514,9 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         })
     });
     window
+        .condition(&reopened, |view, _| view.draft_write_running)
+        .await;
+    window
         .condition(&reopened, |view, _| !view.draft_write_running)
         .await;
     let saved = executor
@@ -513,6 +525,9 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         .unwrap();
     assert!(!saved.schedule, "explicit conversion persists");
     window.simulate_keystrokes("cmd-a backspace");
+    window
+        .condition(&reopened, |view, _| view.draft_write_running)
+        .await;
     window
         .condition(&reopened, |view, _| !view.draft_write_running)
         .await;
@@ -582,6 +597,9 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         )
     });
     window.simulate_input("draft for Hull");
+    window
+        .condition(&view, |view, _| view.draft_write_running)
+        .await;
     window
         .condition(&view, |view, _| !view.draft_write_running)
         .await;
