@@ -44,11 +44,14 @@ def main():
         version, _, title, body = section(changelog, sys.argv[2])
         print(json.dumps({"version": version, "title": title, "body": body}))
         return
-    tags = set(os.environ.get("HULL_PUBLISHED_TAGS", "").split()) or set(
-        subprocess.run(
-            ["git", "tag", "-l", "v*"], cwd=root, capture_output=True, text=True, check=True
-        ).stdout.split()
-    )
+    if "HULL_PUBLISHED_TAGS" in os.environ:
+        tags = set(os.environ["HULL_PUBLISHED_TAGS"].split())
+    else:
+        tags = set(
+            subprocess.run(
+                ["git", "tag", "-l", "v*"], cwd=root, capture_output=True, text=True, check=True
+            ).stdout.split()
+        )
     releases = release_sections(changelog, tags, "--all" in sys.argv)
 
     out = []

@@ -73,22 +73,10 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(git rev-parse "$TAG^{commit}")
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')
-          [ -n "$pr" ] || { echo "No merged release PR found for $TAG at $sha." >&2; exit 1; }
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq --arg title "chore(release): $TAG" '[.[] | select(.merged_at != null and .title == $title)] | if length == 1 then .[0].number else empty end')
+          [ -n "$pr" ] || { echo "No merged release PR named chore(release): $TAG found for $sha." >&2; exit 1; }
           body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .body)
-          issues=$(python3 - <<'PY' "$body"
-          import re, sys
-          lines = [line for line in sys.argv[1].splitlines() if line.lower().startswith("issues:")]
-          if len(lines) != 1:
-              raise SystemExit("Release PR must have one `Issues: #123, #456` line.")
-          numbers = re.findall(r"(?<!\w)#([1-9]\d*)\b", lines[0])
-          if not numbers and lines[0].split(":", 1)[1].strip().lower() != "none":
-              raise SystemExit("Issues line must contain issue numbers or `none`.")
-          if len(numbers) != len(set(numbers)):
-              raise SystemExit("Issues line repeats an issue number.")
-          print(" ".join(numbers) or "none")
-          PY
-          )
+          issues=$(printf '%s' "$body" | scripts/release-issues)
           if [[ "$issues" != none ]]; then
             for number in $issues; do
               gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'if has("pull_request") then error("Release PR lists a pull request") else empty end'
