@@ -991,7 +991,23 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    let correction = user_input(ids, text("use the staging database"));
+    // Command expansion keeps an internal instruction layer in the message while exposing only
+    // the original command as `display_text`. Taking it back must restore what the user typed,
+    // never the hidden instruction layer.
+    let mut correction = user_input(
+        ids,
+        vec![
+            ContentBlock::Text {
+                text: "Internal command instruction: apply the database playbook.".into(),
+            },
+            ContentBlock::Text {
+                text: "/staging-database".into(),
+            },
+        ],
+    );
+    correction.message = correction
+        .message
+        .with_display_text("/staging-database".into());
     let correction_run = correction.execution.run;
     runtime
         .send_to_seat_with_cancellation(correction, CancellationToken::new())
@@ -1064,6 +1080,15 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         .unwrap()
         .unwrap();
     assert_eq!(taken, waiting[0].message);
+    assert_eq!(
+        runtime
+            .composer_draft(ids.bravo)
+            .await
+            .unwrap()
+            .map(|draft| draft.text),
+        Some("/staging-database".into()),
+        "take-back restores the command the user typed, not its private expansion"
+    );
     let saved = runtime
         .store_call(move |store| store.pending_messages(Some(ids.project)))
         .await

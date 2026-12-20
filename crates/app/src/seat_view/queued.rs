@@ -128,8 +128,26 @@ impl SeatView {
                     this.update(cx, |this, cx| {
                         if this.target == target {
                             this.finish_take_back(run, taken_back, window, cx);
-                        } else if let Ok(Some(taken)) = taken_back {
-                            this.restore_to_saved_draft(target, taken, window, cx);
+                        } else {
+                            // The receipt belongs to the origin view even when it is no longer
+                            // mounted. Clear its local receipt state before reporting the
+                            // outcome for the already-durable cross-seat restoration.
+                            this.taking_back.remove(&run);
+                            this.queued_sends.retain(|queued| queued.pending.run != run);
+                            this.pending_sent_drafts
+                                .retain(|pending| pending.run != run);
+                            match taken_back {
+                                Ok(Some(taken)) => {
+                                    this.restore_to_saved_draft(target, taken, window, cx);
+                                }
+                                Ok(None) => this.push_queue_notice(
+                                    format!("{} already picked this up.", this.seat_name()),
+                                    window,
+                                    cx,
+                                ),
+                                Err(error) => this.composer_error = Some(error.into()),
+                            }
+                            this.refresh_queued_messages(cx);
                         }
                     })
                     .ok();
@@ -173,7 +191,19 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let missing = missing_files_error(&taken.missing_files);
-        self.restore_message(taken.text, taken.attachments, window, cx);
+        self.data.composer_attachments().add(
+            self.target.project,
+            self.target.seat,
+            taken.attachments,
+            self.schedule_selected,
+        );
+        // Runtime saved the message ahead of the saved draft. Queue what the composer shows, so
+        // text typed since that save is kept too.
+        let merged = merged_draft(&self.editor.read(cx).value(), taken.text);
+        self.editor
+            .update(cx, |editor, cx| editor.set_value(&merged, window, cx));
+        self.queue_draft(&merged, cx);
+        self.focus_composer(window, cx);
         if let Some(error) = missing {
             self.composer_error = Some(error.into());
         }
@@ -188,32 +218,10 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (mut draft, _) =
-            super::load_seat_composer_draft(&self.draft_preferences_path, &self.data, target);
-        self.data.composer_attachments().add(
-            target.project,
-            target.seat,
-            taken.attachments,
-            draft.schedule,
-        );
-        let merged = merged_draft(&draft.text, taken.text);
-        let shifted = merged.len() - draft.text.len();
-        draft.token = draft
-            .token
-            .map(|(start, end)| (start + shifted, end + shifted));
-        draft.text = merged;
-        let saved = crate::voice_preferences::save_seat_composer_draft(
-            &self.draft_preferences_path,
-            self.data.data_dir(),
-            target.project,
-            target.seat,
-            &draft,
-        );
+        self.data
+            .composer_attachments()
+            .add(target.project, target.seat, taken.attachments, false);
         let mut notice = "Your message went back to the draft of the chat it came from.".to_owned();
-        if let Err(error) = saved {
-            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to save restored message to its draft");
-            notice = "Your message could not go back to its chat's draft.".to_owned();
-        }
         if let Some(error) = missing_files_error(&taken.missing_files) {
             notice = format!("{notice} {error}");
         }

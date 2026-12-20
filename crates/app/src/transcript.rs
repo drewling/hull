@@ -106,8 +106,13 @@ pub(crate) struct TranscriptView {
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     message_images: images::MessageImages,
-    /// Rows and streaming text the thumbnails were last matched against.
-    images_synced: Option<(u64, usize)>,
+    /// Parsed Markdown image keys in loaded rows, rebuilt only when those rows change.
+    shown_message_images: HashSet<gpui::SharedString>,
+    /// Rows, streaming text, and live-file context the thumbnails were last matched against.
+    images_synced: Option<(u64, String, u64)>,
+    /// Advances when the selected seat changes its working directory, so a relative image name
+    /// cannot outlive its resolved file root.
+    live_image_context: u64,
     /// Counts row edits, so work keyed to the rows can tell they changed.
     rows_version: u64,
     /// Relayed seat messages use a separate disclosure from tool-result details.
@@ -832,7 +837,9 @@ impl TranscriptView {
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             message_images: images::MessageImages::default(),
+            shown_message_images: HashSet::new(),
             images_synced: None,
+            live_image_context: 0,
             rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
@@ -898,6 +905,7 @@ impl TranscriptView {
         if selection_matches && self.target == target && self.run == run {
             self.data = data;
             self.seat_name = seat_name;
+            cx.notify();
             return;
         }
 
@@ -916,6 +924,14 @@ impl TranscriptView {
             self.publish_context_usage(ContextUsage::of_seat(&self.data, target.seat, run), cx);
         }
         self.reset_history(cx);
+    }
+
+    /// Relative Markdown image paths resolve against a seat's working directory. A successful
+    /// change gets a new namespace so any earlier thumbnail or in-flight read cannot be reused.
+    pub(crate) fn invalidate_live_image_context(&mut self, cx: &mut Context<Self>) {
+        self.live_image_context = self.live_image_context.wrapping_add(1);
+        self.images_synced = None;
+        cx.notify();
     }
 
     /// Drops what is shown and reloads, so a cleared chat starts empty.

@@ -460,6 +460,45 @@ enum BlockTextKind {
 }
 
 impl BlockNode {
+    /// Calls `visit` for each parsed image in this block and its children.
+    pub fn visit_images(&self, visit: &mut impl FnMut(&ImageNode)) {
+        match self {
+            Self::Root { children, .. }
+            | Self::Blockquote { children, .. }
+            | Self::Surface { children, .. }
+            | Self::List { children, .. }
+            | Self::ListItem { children, .. } => {
+                for child in children {
+                    child.visit_images(visit);
+                }
+            }
+            Self::Paragraph(paragraph) | Self::Heading { children: paragraph, .. } => {
+                for inline in paragraph.children() {
+                    if let Some(image) = inline.as_image() {
+                        visit(image);
+                    }
+                }
+            }
+            Self::Table(table) => {
+                for row in &table.children {
+                    for cell in &row.children {
+                        for inline in cell.children.children() {
+                            if let Some(image) = inline.as_image() {
+                                visit(image);
+                            }
+                        }
+                    }
+                }
+            }
+            Self::CodeBlock(_)
+            | Self::Custom { .. }
+            | Self::Break { .. }
+            | Self::HorizontalRule { .. }
+            | Self::Definition { .. }
+            | Self::Unknown => {}
+        }
+    }
+
     pub(super) fn is_list_item(&self) -> bool {
         matches!(self, Self::ListItem { .. })
     }

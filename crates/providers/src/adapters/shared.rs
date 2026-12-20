@@ -295,12 +295,7 @@ fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
 
 /// Whether a streamed event shows the model has started answering.
 pub(super) fn is_answer_activity(event: &Result<ProviderEvent, ProviderError>) -> bool {
-    matches!(
-        event,
-        Ok(ProviderEvent::TextDelta(_)
-            | ProviderEvent::ReasoningSummaryDelta(_)
-            | ProviderEvent::ToolCallStarted { .. })
-    )
+    event.as_ref().is_ok_and(ProviderEvent::starts_answer)
 }
 
 /// The error for a stream that closed before its finish event.

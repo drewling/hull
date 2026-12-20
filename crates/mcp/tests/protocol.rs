@@ -484,6 +484,8 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
         ("MCP_TRANSPORT", "sse".as_ref()),
         ("MCP_LIFECYCLE", "initialize".as_ref()),
         ("MCP_CALL_LOG", call_log.as_os_str()),
+        // Legacy servers reject the Streamable HTTP POST with any 4xx, not only 405.
+        ("MCP_LEGACY_POST_STATUS", "404".as_ref()),
     ])
     .await;
 
@@ -501,6 +503,42 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
     let call = discover_and_call(port, "/sse", headers, &call_log).await;
 
     assert_eq!(call["arguments"]["text"], "hello");
+}
+
+#[tokio::test]
+async fn http_connection_error_does_not_probe_legacy_sse() {
+    let root = temp_root();
+    let requests = root.join("requests.log");
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_REFUSE_POST", "503".as_ref()),
+        ("MCP_REQUEST_LOG", requests.as_os_str()),
+    ])
+    .await;
+
+    let error = McpSession::connect_http(
+        session_key(ProjectId::new()),
+        format!("http://127.0.0.1:{port}/mcp"),
+        hull_mcp::HttpHeaders::default(),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .err()
+    .expect("the server rejected the connection");
+
+    assert_eq!(
+        error.cause(),
+        Some(hull_mcp::FailureCause::HttpStatus(
+            http::StatusCode::SERVICE_UNAVAILABLE.as_u16()
+        ))
+    );
+    assert_eq!(
+        fs::read_to_string(requests)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["POST"]
+    );
 }
 
 /// Opens `url` the way a browser would: follows the authorization server's redirect back to

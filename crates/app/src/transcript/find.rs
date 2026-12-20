@@ -162,6 +162,7 @@ impl TranscriptView {
             let Some((role, body)) = presentation::transcript_display_message(message) else {
                 continue;
             };
+            let file_names = super::links::attached_file_names(message);
             let key = row.key();
             let mut code_index = 0;
             for (index, segment) in presentation::transcript_segments(&body)
@@ -188,7 +189,10 @@ impl TranscriptView {
                 let rich = markdown.then(|| {
                     kept.unwrap_or_else(|| {
                         cx.new(|cx| {
-                            TextViewState::markdown(&super::links::linkify_paths(&text), cx)
+                            TextViewState::markdown(
+                                &super::links::linkify_paths(&text, &file_names),
+                                cx,
+                            )
                         })
                     })
                 });

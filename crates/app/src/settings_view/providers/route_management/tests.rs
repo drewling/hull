@@ -1,6 +1,9 @@
-use crate::{settings_view::SettingsView, test_wait::RealCondition as _};
+use crate::{
+    settings_view::{SettingsView, pages::SettingsPage},
+    test_wait::RealCondition as _,
+};
 use gpui::{AppContext, Focusable, KeyDownEvent, KeyUpEvent, TestAppContext, VisualTestContext};
-use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind};
+use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind, auth::AuthProvider};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -54,6 +57,174 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
         before,
         "cancel does not persist a route"
     );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn reentering_settings_keeps_provider_edits_but_a_new_host_reloads_them(
+    test_cx: &mut TestAppContext,
+) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+
+    focus_and_activate_add_provider(&mut window, "enter");
+    focus_and_activate_control(&mut window, "OpenAI. Connect with an API key");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider setup opens before Settings is re-entered",
+        |view| view.provider_profiles.route_management.flow.is_some(),
+    )
+    .await;
+    set_synthetic_api_key(&mut window, &settings);
+
+    let same_host = host.data();
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.set_runtime_state(Some(same_host), false, cx)
+        });
+    });
+    window.update(|_, cx| {
+        let flow = settings
+            .read(cx)
+            .provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .expect("same-host settings refresh keeps the unsaved provider setup");
+        assert_eq!(
+            flow.api_key.read(cx).value(),
+            "synthetic-key-not-saved",
+            "same-host refresh does not replace the in-progress provider edit"
+        );
+    });
+
+    let replacement_root = tempfile::tempdir().expect("replacement host directory");
+    let mut replacement =
+        crate::runtime_data::test_support::start_test_host(replacement_root.path().to_owned())
+            .expect("replacement host starts");
+    let replacement_data = replacement.data();
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.set_runtime_state(Some(replacement_data), false, cx)
+        });
+    });
+    window.update(|_, cx| {
+        assert!(
+            settings
+                .read(cx)
+                .provider_profiles
+                .route_management
+                .flow
+                .is_none(),
+            "a real host change clears an edit scoped to the previous host"
+        );
+    });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider routes reload after a real host change",
+        |view| view.provider_profiles.route_management.is_loaded(),
+    )
+    .await;
+
+    crate::runtime_data::test_support::shutdown_test_host(&mut replacement);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn retrying_provider_profiles_recovers_after_the_route_file_is_repaired(
+    test_cx: &mut TestAppContext,
+) {
+    let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let route_path = hull_runtime::host_provider_routes_path(root.path());
+    let saved = std::fs::read(&route_path).expect("provider route settings are saved");
+    std::fs::write(&route_path, "{").expect("make the provider route settings unreadable");
+
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| view.provider_profiles.reload_profiles(cx));
+    });
+    window.update(|_, cx| {
+        assert!(
+            settings.read(cx).provider_profiles.load_error.is_some(),
+            "an unreadable route file exposes a retryable provider-profile error"
+        );
+    });
+
+    std::fs::write(&route_path, saved).expect("repair provider route settings");
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| view.provider_profiles.reload_profiles(cx));
+    });
+    window.update(|_, cx| {
+        let profiles = &settings.read(cx).provider_profiles;
+        assert!(
+            profiles.load_error.is_none(),
+            "an explicit retry clears the repaired profile-read error"
+        );
+        assert!(
+            !profiles.rows.is_empty(),
+            "the repaired retry rebuilds provider connection rows"
+        );
+    });
+
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn adding_subscription_rebuilds_provider_connection_rows(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.route_management.add_subscription(
+                AuthProvider::OpenAi,
+                window,
+                cx,
+            );
+        });
+    });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "a saved subscription appears as a provider connection row",
+        |view| {
+            view.provider_profiles
+                .rows
+                .iter()
+                .any(|row| row.option.provider == AuthProvider::OpenAi)
+        },
+    )
+    .await;
+
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn project_change_refreshes_the_active_hooks_page(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let project = crate::runtime_data::test_support::create_host_project(&host);
+
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.select_page(SettingsPage::Hooks, cx);
+            view.enter(cx);
+            view.set_project_context(Some((project.project(), "Test project".to_owned())), cx);
+        });
+    });
+    window.update(|_, cx| {
+        assert!(
+            settings.read(cx).hooks_task.is_some(),
+            "changing projects starts the active page's project-scoped hooks read"
+        );
+    });
+    window
+        .real_condition_for(
+            &settings,
+            Duration::from_secs(30),
+            "project hooks load after the project changes",
+            |view, _| view.hooks.is_some(),
+        )
+        .await;
+
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

@@ -2,6 +2,7 @@ pub use chat_history_search::{
     ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun, RunScope,
 };
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
+pub use hull_core::ComposerDraft;
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
 pub use hull_core::SeatWorkingDirectory;
@@ -23,6 +24,7 @@ mod away;
 mod briefing;
 mod chat_history_search;
 mod chat_reset;
+mod composer_drafts;
 mod cursor_signing;
 mod decision;
 mod file_replace;
@@ -57,6 +59,7 @@ mod wake_commands;
 mod wake_queries;
 mod work_activity;
 mod work_creation;
+mod work_dismissals;
 mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
@@ -70,6 +73,7 @@ pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
 pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use hull_core::ProjectLeadProvision;
+pub use hull_core::WorkDismissalKind;
 pub use hull_core::{AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPlanInput};
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
@@ -116,7 +120,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 129;
+pub const CURRENT_SCHEMA_VERSION: i64 = 131;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

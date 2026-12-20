@@ -59,246 +59,37 @@ use crate::theme::{
 };
 
 const ROW_MIN_HEIGHT: f32 = 52.0;
+const TOOL_ROW_MIN_HEIGHT: f32 = 36.0;
 const KEY_INPUT_WIDTH: f32 = 220.0;
 
-/// Built-in tools by group, in display order: runtime name, title, one-line summary.
-/// ponytail: a tool missing here still shows, under Other, by its runtime name.
-/// Runtime name, title, one-line summary.
-type ToolEntry = (&'static str, &'static str, &'static str);
+fn tool_category(name: &str) -> &'static str {
+    match name {
+        "shell" | "web_search" | "web_fetch" | "project.read_file" | "project.write_file"
+        | "project.edit" | "project.grep" | "project.glob" | "project.list_dir" => "Files and web",
+        "skill" | "github_skill_install" | "mcp_servers" | "code_mode" => "Skills and integrations",
+        _ if name.starts_with("project.") => "Project seats",
+        _ => "Hull",
+    }
+}
 
-const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
-    (
-        "Files and shell",
-        &[
-            (
-                "project.read_file",
-                "Read file",
-                "Read a project file, or one page of a large one.",
-            ),
-            (
-                "project.write_file",
-                "Write file",
-                "Create a file or replace its contents.",
-            ),
-            (
-                "project.edit",
-                "Edit file",
-                "Replace exact text in a file it has read.",
-            ),
-            (
-                "project.apply_patch",
-                "Apply patch",
-                "Change several files in one patch.",
-            ),
-            (
-                "project.claim_file",
-                "Claim file",
-                "Mark a shared file as being edited so other seats see who has it.",
-            ),
-            (
-                "project.grep",
-                "Search file contents",
-                "Find text or patterns across project files.",
-            ),
-            (
-                "project.glob",
-                "Find files",
-                "List files whose paths match a pattern.",
-            ),
-            (
-                "project.list_dir",
-                "List folder",
-                "Show what a folder contains.",
-            ),
-            (
-                "shell",
-                "Shell",
-                "Run a command in the seat’s working folder.",
-            ),
-        ],
-    ),
-    (
-        "Web",
-        &[
-            (
-                "web_search",
-                "Web search",
-                "Search the web with the model’s own search or your keys.",
-            ),
-            ("web_fetch", "Fetch page", "Read a web page as text."),
-        ],
-    ),
-    (
-        "Skills, MCP and memory",
-        &[
-            (
-                "skill",
-                "Use skill",
-                "Load a skill’s instructions when a task calls for it.",
-            ),
-            (
-                "github_skill_install",
-                "Install skill from GitHub",
-                "Add a skill from a GitHub repository. Turned on in Skills.",
-            ),
-            (
-                "mcp_servers",
-                "Manage MCP servers",
-                "Add, change or remove the MCP servers every seat shares.",
-            ),
-            (
-                "code_mode",
-                "Code mode",
-                "Call and chain MCP tools from a short script.",
-            ),
-            (
-                "todo",
-                "To-do list",
-                "Keep a checklist for the current task.",
-            ),
-            (
-                "search_chat_history",
-                "Search chat history",
-                "Find past messages, including cleared history.",
-            ),
-        ],
-    ),
-    (
-        "Team",
-        &[
-            (
-                "send_message",
-                "Send message",
-                "Message another seat or a project lead.",
-            ),
-            (
-                "project.ask_user",
-                "Ask you",
-                "Ask you a question and wait for your answer.",
-            ),
-            (
-                "withdraw_question",
-                "Withdraw question",
-                "Take back its own question when it no longer needs an answer.",
-            ),
-            (
-                "answer_decision",
-                "Answer for you",
-                "Make an ordinary decision for you while you’re Away.",
-            ),
-            (
-                "list_projects",
-                "List projects",
-                "See your projects and their leads.",
-            ),
-            (
-                "add_project",
-                "Add project",
-                "Add a folder as a project with its lead.",
-            ),
-            (
-                "project.list_seats",
-                "List seats",
-                "See the seats in a project.",
-            ),
-            (
-                "project.create_seat",
-                "Add seat",
-                "Create a seat with a role and first instructions.",
-            ),
-            (
-                "project.rename_seat",
-                "Rename seat",
-                "Give a seat a new name.",
-            ),
-            (
-                "project.seat_role_prompt",
-                "Seat instructions",
-                "Read or change how a seat always works.",
-            ),
-            (
-                "project.start_seat_fresh",
-                "Fresh start",
-                "Begin a seat's next task without its earlier conversation.",
-            ),
-            (
-                "project.remove_seat",
-                "Remove seat",
-                "Take an idle seat off the team.",
-            ),
-            (
-                "project.create_pod",
-                "Add pod",
-                "Create a pod to group seats.",
-            ),
-            ("project.rename_pod", "Rename pod", "Give a pod a new name."),
-            (
-                "project.set_seat_pod",
-                "Move seat",
-                "Put a seat in a pod or take it out.",
-            ),
-            (
-                "project.set_working_directory",
-                "Set working folder",
-                "Choose the project folder a seat works in.",
-            ),
-            (
-                "project.update_lead_seat_instructions",
-                "Update own instructions",
-                "Rewrite the seat’s standing instruction file.",
-            ),
-        ],
-    ),
-    (
-        "Work and routines",
-        &[
-            (
-                "project.list_active_work",
-                "Active work",
-                "See what each seat is working on.",
-            ),
-            (
-                "project.read_work_outcome",
-                "Read work outcome",
-                "Read how a piece of work ended.",
-            ),
-            (
-                "project.create_mission",
-                "Start mission",
-                "Set a larger goal for the team.",
-            ),
-            (
-                "project.list_missions",
-                "List missions",
-                "See the project’s missions.",
-            ),
-            (
-                "project.create_routine",
-                "Add routine",
-                "Schedule one-off or repeating work for a seat.",
-            ),
-            (
-                "project.list_own_routines",
-                "List own routines",
-                "See the routines it has scheduled.",
-            ),
-            (
-                "project.cancel_own_routine",
-                "Cancel own routine",
-                "Stop a routine it scheduled.",
-            ),
-            (
-                "project.cancel_work",
-                "Cancel work",
-                "Record a whole task as canceled, with a reason.",
-            ),
-        ],
-    ),
-];
+fn tool_title(name: &str) -> String {
+    name.rsplit('.')
+        .next()
+        .unwrap_or(name)
+        .split('_')
+        .map(|word| {
+            let mut characters = word.chars();
+            characters.next().map_or_else(String::new, |first| {
+                format!("{}{rest}", first.to_uppercase(), rest = characters.as_str())
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 pub(super) fn tool_group(
     title: &'static str,
-    rows: Vec<(String, &'static str)>,
+    rows: Vec<(String, String)>,
     cx: &gpui::App,
 ) -> gpui::Div {
     settings_group(
@@ -388,6 +179,9 @@ pub(super) fn settings_row_meta(meta: impl IntoElement, cx: &gpui::App) -> gpui:
 
 impl SettingsView {
     pub(super) fn refresh_web_search_status(&mut self, cx: &mut Context<Self>) {
+        if self.web_search_loaded || self.web_search_task.is_some() {
+            return;
+        }
         let Some(dir) = self.runtime_data.as_ref().and_then(|data| data.data_dir()) else {
             self.web_search_task = None;
             return;
@@ -401,6 +195,8 @@ impl SettingsView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.web_search_task = None;
+                view.web_search_loaded = true;
                 for (row, saved) in view.web_search_keys.iter_mut().zip(saved) {
                     (row.saved, row.unavailable) = match saved {
                         Ok(saved) => (saved, false),
@@ -568,7 +364,7 @@ impl SettingsView {
     }
 
     pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
-        if self.builtin_tools_task.is_some() {
+        if self.builtin_tools.is_some() || self.builtin_tools_task.is_some() {
             return;
         }
         let Some(host) = self.runtime_data.clone() else {
@@ -576,7 +372,7 @@ impl SettingsView {
             return;
         };
         self.builtin_tools_task = Some(cx.spawn(async move |this, cx| {
-            let result = host.builtin_tool_names().await;
+            let result = host.builtin_tools().await;
             this.update(cx, |view, cx| {
                 view.builtin_tools_task = None;
                 view.builtin_tools_failed = result.is_err().then(|| Rc::new(Cell::new(false)));
@@ -688,28 +484,18 @@ impl SettingsView {
     }
 
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let names = self.builtin_tools.as_deref().unwrap_or_default();
-        let mut groups = TOOL_GROUPS
-            .iter()
-            .map(|(title, tools)| {
-                let rows = tools
-                    .iter()
-                    .filter(|(name, ..)| names.iter().any(|item| item == name))
-                    .map(|(_, title, summary)| ((*title).to_owned(), *summary))
-                    .collect::<Vec<_>>();
-                (*title, rows)
-            })
-            .collect::<Vec<_>>();
-        let other = names
-            .iter()
-            .filter(|name| {
-                !TOOL_GROUPS
-                    .iter()
-                    .any(|(_, tools)| tools.iter().any(|(known, ..)| known == name))
-            })
-            .map(|name| (name.clone(), "Built-in tool."))
-            .collect::<Vec<_>>();
-        groups.push(("Other", other));
+        let tools = self.builtin_tools.as_deref().unwrap_or_default();
+        let mut groups = std::collections::BTreeMap::<&str, Vec<String>>::new();
+        for tool in tools {
+            let mut title = tool_title(&tool.name);
+            if tool.seat_only {
+                title.push_str(" (project seat)");
+            }
+            groups
+                .entry(tool_category(&tool.name))
+                .or_default()
+                .push(title);
+        }
         let theme = cx.hull_theme();
         let builtin = div()
             .w_full()
@@ -772,12 +558,17 @@ impl SettingsView {
                     ))
                 },
             )
-            .children(
-                groups
-                    .into_iter()
-                    .filter(|(_, rows)| !rows.is_empty())
-                    .map(|(title, rows)| tool_group(title, rows, cx)),
-            );
+            .children(groups.into_iter().map(|(group, titles)| {
+                // Names only: schema descriptions are written for agents, not the user.
+                settings_group(
+                    group,
+                    titles.into_iter().map(|title| {
+                        settings_row_shell(TOOL_ROW_MIN_HEIGHT, cx)
+                            .child(settings_row_title(title, cx))
+                    }),
+                    cx,
+                )
+            }));
         let content = div()
             .w_full()
             .flex()
@@ -801,5 +592,23 @@ impl SettingsView {
             },
         ))
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{tool_category, tool_title};
+
+    #[test]
+    fn registered_project_tools_keep_a_readable_title_and_group() {
+        assert_eq!(
+            tool_category("project.read_routine_status"),
+            "Project seats"
+        );
+        assert_eq!(tool_category("project.read_file"), "Files and web");
+        assert_eq!(
+            tool_title("project.read_routine_status"),
+            "Read Routine Status"
+        );
     }
 }

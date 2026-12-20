@@ -89,7 +89,7 @@ pub use pull_request::{
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
-pub use runtime_read::ProjectFileSuggestions;
+pub use runtime_read::{ProjectFileSuggestions, UserConfirmedFileIdentity, UserConfirmedFilePage};
 mod seat_checkout;
 mod seat_messages;
 pub mod seat_model;
@@ -217,9 +217,9 @@ pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
-    ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
-    NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
-    ToolRegistration, ToolRegistrationError,
+    BuiltinTool, ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration,
+    McpTransportConfig, NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext,
+    ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,
@@ -403,6 +403,9 @@ pub enum RuntimeChange {
         project: Option<ProjectId>,
         seat: SeatId,
     },
+    /// One seat's relative file root changed. Readers that cache files resolved against that root
+    /// must discard only that seat's derived data.
+    SeatWorkingDirectory { project: ProjectId, seat: SeatId },
     /// A committed transcript row affects only readers of this conversation.
     Transcript(RunChange),
     /// A run hint. Only a terminal state is a finalization barrier.
@@ -423,6 +426,7 @@ pub(crate) struct RouteRegistry {
     pub(crate) routes: HashMap<RouteId, Route>,
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,
     pub(crate) host_settings: Option<HostProviderRouteSettings>,
+    pub(crate) seat_preference: SeatPreference,
 }
 
 #[derive(Clone)]

@@ -15,7 +15,7 @@ use gpui_kit::TestSupportExt;
 use std::rc::Rc;
 
 use super::completed_results::{
-    ContinuationError, OutcomeContentState, OutcomeContinuation, TitleContinuation,
+    ClearResults, ContinuationError, OutcomeContentState, OutcomeContinuation, TitleContinuation,
     evidence::render_outcome_status,
 };
 
@@ -62,7 +62,7 @@ fn render_ready(
 ) -> gpui::AnyElement {
     let items = &page.items;
     if items.is_empty()
-        && model.cleared == Default::default()
+        && model.dismissed.is_empty()
         && model.undo.is_none()
         && model.error.is_none()
         && model.offset == 0
@@ -77,39 +77,37 @@ fn render_ready(
     } else {
         model.status(items)
     };
-    let action = |label: &'static str, filter: hull_core::ClearedResults| {
+    let action = |label: &'static str, clear: ClearResults| {
         action_button(label, ActionVariant::Quiet, ActionSize::Small)
             .label(label)
             .disabled(model.task.is_some() || model.accepting.is_some())
-            .on_click(cx.listener(move |view, _, _, cx| view.set_cleared(filter.clone(), cx)))
+            .on_click(cx.listener(move |view, _, _, cx| view.clear(clear.clone(), cx)))
     };
     let toolbar = h_flex()
         .gap(px(spacing::XS))
         .child(div().flex_1().child(section_heading("Delivered", None, cx)))
-        .when_some(model.undo.clone(), |row, filter| {
-            row.child(action("Undo", filter))
+        .when(model.undo.is_some(), |row| {
+            row.child(action("Undo", ClearResults::Undo))
         })
+        // Undo already restores everything after the first clear.
         .when(
             model.scope.mission().is_none()
-                && model.cleared != Default::default()
-                && model.undo.as_ref() != Some(&Default::default()),
-            |row| row.child(action("Restore cleared", Default::default())),
+                && !model.dismissed.is_empty()
+                && model.undo.as_ref() != Some(&model.dismissed),
+            |row| row.child(action("Restore cleared", ClearResults::Restore)),
         )
         .when_some(items.first(), |row, item| {
-            let scoped = model.scope.mission().is_some();
-            row.child(action(
-                if scoped { "Clear shown" } else { "Clear all" },
-                if scoped {
-                    let mut filter = model.cleared.clone();
-                    filter.tasks.extend(items.iter().map(|item| item.task));
-                    filter
-                } else {
-                    hull_core::ClearedResults {
-                        through: Some(item.latest_delivery),
-                        tasks: vec![],
-                    }
-                },
-            ))
+            if model.scope.mission().is_some() {
+                row.child(action(
+                    "Clear shown",
+                    ClearResults::Items(items.iter().map(dismissal).collect()),
+                ))
+            } else {
+                row.child(action(
+                    "Clear all",
+                    ClearResults::Through(item.latest_delivery),
+                ))
+            }
         });
     div()
         .w_full()
@@ -123,6 +121,14 @@ fn render_ready(
         })
         .child(completed_work_status(status, &model.focus, window, cx))
         .into_any_element()
+}
+
+/// The exact revision a clear hides, so a later revision of the same work still shows.
+fn dismissal(item: &hull_core::ProjectCompletedWorkItem) -> hull_core::WorkDismissalIdentity {
+    hull_core::WorkDismissalIdentity {
+        work_id: item.task.to_string(),
+        revision: item.task_revision,
+    }
 }
 
 fn render_rows(
@@ -145,6 +151,7 @@ fn render_result_row(
 ) -> gpui::AnyElement {
     let shell = cx.weak_entity();
     let task = item.task;
+    let cleared = dismissal(item);
     let detail = model.details.get(&task);
     let title = render_title(
         item,
@@ -194,9 +201,10 @@ fn render_result_row(
             )
             .disabled(model.task.is_some() || model.accepting.is_some())
             .on_click(cx.listener(move |view, _, _, cx| {
-                let mut filter = view.cleared.clone();
-                filter.tasks.push(task);
-                view.set_cleared(filter, cx);
+                view.clear(
+                    ClearResults::Items(std::iter::once(cleared.clone()).collect()),
+                    cx,
+                );
             })),
         );
     project_home_raised_group(
@@ -393,7 +401,7 @@ fn render_result(
         if incomplete {
             result_text
         } else {
-            crate::transcript::links::linkify_paths(&result_text).into_owned()
+            crate::transcript::links::linkify_paths(&result_text, &[]).into_owned()
         },
     )
     .image_source(crate::transcript::links::suppress_image)

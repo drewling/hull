@@ -15,6 +15,8 @@ pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1"
 #[derive(Deserialize)]
 pub struct RouteFile {
     pub default_route: String,
+    #[serde(default)]
+    pub seat_preference: Option<String>,
     pub routes: Vec<RouteEntry>,
 }
 

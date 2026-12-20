@@ -1,5 +1,73 @@
 use super::*;
 
+async fn eof_after_prefix(prefix: Vec<Result<ProviderEvent, ProviderError>>, retries: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        prefix
+            .into_iter()
+            .chain(std::iter::once(Err(ProviderError::Transient)))
+            .collect(),
+        durable_answer(),
+    ]));
+    let runtime = test_runtime_with(root.path(), provider.clone());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let result = run_task(&runtime, run, project, task, seat, "answer", 16).await;
+
+    if retries {
+        result.unwrap();
+        assert_eq!(provider.request_count(), 2);
+        assert_eq!(
+            runtime
+                .run_record(Some(project), run)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            RunState::Completed
+        );
+    } else {
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Transient))
+        ));
+        assert_eq!(provider.request_count(), 1);
+        assert_eq!(
+            runtime
+                .run_record(Some(project), run)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            RunState::Failed
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn eof_retry_matches_the_visible_streamed_activity() {
+    eof_after_prefix(vec![Ok(ProviderEvent::TextDelta(String::new()))], true).await;
+    eof_after_prefix(
+        vec![Ok(ProviderEvent::ReasoningSummaryDelta("summary".into()))],
+        false,
+    )
+    .await;
+    eof_after_prefix(vec![Ok(ProviderEvent::TextDelta("partial".into()))], false).await;
+    eof_after_prefix(
+        vec![Ok(ProviderEvent::ToolCallStarted {
+            index: 0,
+            provider_call_id: ProviderCallId::new("started-tool").unwrap(),
+            name: "project.read_file".into(),
+        })],
+        false,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn incomplete_provider_event_preserves_reported_usage_without_transcript() {
     let root = tempfile::tempdir().unwrap();

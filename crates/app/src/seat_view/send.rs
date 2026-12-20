@@ -109,6 +109,10 @@ impl SeatView {
             }
             return;
         }
+        // A message is only handed to Runtime once this exact composer state is durable, so a
+        // Store failure cannot turn an unsaved message into a send that cannot be restored.
+        let persisted_draft = self.current_draft(&submitted_draft, cx);
+        self.queue_draft(&submitted_draft, cx);
         let run = RunId::new();
         self.record_pending_sent_draft(self.target, run, submitted_draft, attachments.clone(), cx);
         self.composer_sending = true;
@@ -130,7 +134,20 @@ impl SeatView {
             .filter(|_| !schedule && !message.starts_with('/'));
         let submitted_run = run;
         let window_handle = self.window_handle;
-        self.message_task = Some(cx.spawn(async move |this, cx| {
+        let receipt_data = data.clone();
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = data.save_queued_composer_drafts().await {
+                this.update(cx, |view, cx| {
+                    if view.target == target {
+                        view.pending_sent_drafts
+                            .retain(|pending| pending.run != submitted_run);
+                        view.composer_sending = false;
+                        view.draft_save_failed(&error, cx);
+                    }
+                })
+                .ok();
+                return;
+            }
             let blocks = data.attachment_blocks(&attachments).await;
             let sent_follow_up = follow_up.as_ref().map(|follow_up| follow_up.task);
             let result = match (blocks, schedule, project_seat, follow_up) {
@@ -184,6 +201,14 @@ impl SeatView {
                     // The view may have been released before the window.
                     this.update(cx, |this, cx| {
                         if this.target != target {
+                            if result.is_ok() {
+                                this.clear_admitted_draft_after_switch(
+                                    receipt_data.clone(),
+                                    target,
+                                    persisted_draft.clone(),
+                                    cx,
+                                );
+                            }
                             return;
                         }
                         if result.is_ok()
@@ -198,8 +223,30 @@ impl SeatView {
                     .ok();
                 })
                 .ok();
-        }));
+        })
+        .detach();
         cx.notify();
+    }
+
+    /// A detached admission receipt can outlive a target switch. Remove only the exact draft it
+    /// admitted; any edit queued after the switch remains the newer source of truth.
+    pub(super) fn clear_admitted_draft_after_switch(
+        &mut self,
+        data: crate::runtime_data::RuntimeHostData,
+        target: SeatViewTarget,
+        submitted: hull_core::ComposerDraft,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = data
+                .clear_composer_draft_if_matches(target.seat, submitted)
+                .await
+            {
+                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to clear admitted composer draft after switching chats");
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     pub(super) fn record_pending_sent_draft(
@@ -450,19 +497,16 @@ impl SeatView {
                         && !view.dictation_active(cx)
                 });
                 if can_clear {
-                    let persisted = entity.update(cx, |view, cx| {
-                        if !view.persist_draft("", cx) {
-                            return false;
-                        }
+                    let editor = editor.clone();
+                    entity.update(cx, |view, cx| {
+                        // Admission has accepted this exact message. Free the composer now;
+                        // later typing queues a newer draft that the save writes instead.
                         view.schedule_selected = false;
-                        cx.notify();
-                        true
-                    });
-                    if persisted {
                         editor.update(cx, |editor, editor_cx| {
                             editor.set_value(String::new(), window, editor_cx);
                         });
-                    }
+                        view.queue_draft("", cx);
+                    });
                 }
             });
             if let Err(error) = result {

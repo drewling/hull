@@ -36,6 +36,15 @@ const GRIP_THICKNESS: f32 = 3.0;
 const WHEEL_STEP: f32 = 48.0;
 const WIDTH_EPSILON: f32 = 0.01;
 
+fn tile_handles_working_directory_change(
+    tile_project: ProjectId,
+    shared: Option<SeatId>,
+    project: ProjectId,
+    seat: SeatId,
+) -> bool {
+    tile_project == project && shared != Some(seat)
+}
+
 gpui::actions!(
     team_tiles,
     [
@@ -229,6 +238,15 @@ impl TeamTiles {
             use tokio::sync::broadcast::error::RecvError;
             loop {
                 let change = match changes.recv().await {
+                    Ok(RuntimeChange::SeatWorkingDirectory { project, seat }) => {
+                        let updated = this.update(cx, |tiles, cx| {
+                            tiles.invalidate_live_image_context(project, seat, cx);
+                        });
+                        if updated.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     Ok(RuntimeChange::Run(change) | RuntimeChange::Transcript(change)) => {
                         Some(change)
                     }
@@ -538,6 +556,25 @@ impl TeamTiles {
             None => transcript.refresh_from_durable_event(cx),
         });
         self.follow_run(seat, cx);
+    }
+
+    /// Only the mounted, non-shared tile for the changed seat resolves its live Markdown paths
+    /// against that seat's working directory. The selected seat's shared transcript is handled by
+    /// its owning `SeatView`.
+    fn invalidate_live_image_context(
+        &mut self,
+        project: ProjectId,
+        seat: SeatId,
+        cx: &mut Context<Self>,
+    ) {
+        if !tile_handles_working_directory_change(self.project, self.shared, project, seat) {
+            return;
+        }
+        if let Some(tile) = self.tiles.get(&seat) {
+            tile.transcript.update(cx, |transcript, cx| {
+                transcript.invalidate_live_image_context(cx)
+            });
+        }
     }
 
     /// What Runtime holds for `seat`; a failed read is the chat's to report.

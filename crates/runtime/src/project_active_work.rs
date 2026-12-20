@@ -66,15 +66,11 @@ impl Runtime {
         project: ProjectId,
         offset: usize,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.visible_completed_work_page(
-            hull_core::Scope::of_project(project),
-            offset,
-            Default::default(),
-        )
-        .await
+        self.visible_completed_work_page(hull_core::Scope::of_project(project), offset)
+            .await
     }
 
-    /// Applies the Home display filter before pagination.
+    /// Reads a page of one scope's Delivered results, leaving out dismissed ones.
     ///
     /// # Errors
     /// Returns an error if the project or its results cannot be read.
@@ -82,9 +78,8 @@ impl Runtime {
         &self,
         scope: hull_core::Scope,
         offset: usize,
-        cleared: hull_core::ClearedResults,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.store_call(move |store| store.project_completed_work(scope, offset, &cleared))
+        self.store_call(move |store| store.project_completed_work(scope, offset))
             .await
     }
 

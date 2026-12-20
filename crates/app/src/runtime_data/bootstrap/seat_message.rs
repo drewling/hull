@@ -256,27 +256,6 @@ impl super::RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    /// Takes back a message still waiting for its busy seat and returns what the user wrote; None
-    /// once the seat has read it.
-    pub(crate) async fn take_back_seat_message(
-        &self,
-        run: RunId,
-    ) -> Result<Option<TakenBackMessage>, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                Ok::<_, hull_runtime::RuntimeError>(
-                    match runtime.take_back_seat_message(run).await? {
-                        Some(message) => Some(composer_message(&runtime, &message).await),
-                        None => None,
-                    },
-                )
-            })
-            .await
-            .map_err(|_| "Hull stopped before the message could be taken back.".to_owned())?
-            .map_err(|error| error.to_string())
-    }
-
     /// Ends the seat's chat at `message`. A rewound user message comes back for the composer; a
     /// kept agent reply returns None.
     pub(crate) async fn rewind_chat(
@@ -532,7 +511,10 @@ fn user_text(message: &Message) -> String {
 
 /// A user message as the composer takes it back: its text and the files it cited. The action that
 /// returned the message is already done, so a file that cannot be loaded is named, not fatal.
-async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) -> TakenBackMessage {
+pub(super) async fn composer_message(
+    runtime: &hull_runtime::Runtime,
+    message: &Message,
+) -> TakenBackMessage {
     let mut attachments = Vec::new();
     let mut missing_files = Vec::new();
     for block in message.content() {

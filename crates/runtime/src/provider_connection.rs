@@ -262,6 +262,7 @@ impl Runtime {
         let loaded = load_host_provider_routes(data_dir)?;
         let mut registry = RouteRegistry {
             catalog_identities: loaded.catalog_identities.iter().cloned().collect(),
+            seat_preference: loaded.seat_preference,
             ..RouteRegistry::default()
         };
         for route in loaded.routes.iter().cloned() {

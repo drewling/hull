@@ -1,7 +1,7 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Message, ProjectId, Role, RunId, RunState, SeatId, SeatViewSnapshot, TaskId, TranscriptCursor,
-    TranscriptPage,
+    ComposerDraft, Message, ProjectId, Role, RunId, RunState, SeatId, SeatViewSnapshot, TaskId,
+    TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 
@@ -40,6 +40,44 @@ pub struct SeatTranscriptRun {
 }
 
 impl Runtime {
+    /// Reads the unsent composer state saved for a seat without starting work.
+    pub async fn composer_draft(
+        &self,
+        seat: SeatId,
+    ) -> Result<Option<ComposerDraft>, RuntimeError> {
+        self.store_call(move |store| store.composer_draft(seat))
+            .await
+    }
+
+    /// Saves the unsent composer state for a seat without changing its transcript or work.
+    pub async fn save_composer_draft(
+        &self,
+        seat: SeatId,
+        draft: ComposerDraft,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.save_composer_draft(seat, &draft))
+            .await
+    }
+
+    /// Clears an old submitted draft only when no newer composer state replaced it.
+    pub async fn clear_composer_draft_if_matches(
+        &self,
+        seat: SeatId,
+        expected: ComposerDraft,
+    ) -> Result<bool, RuntimeError> {
+        self.store_call(move |store| store.clear_composer_draft_if_matches(seat, &expected))
+            .await
+    }
+
+    /// Imports drafts that earlier versions saved in preferences, keeping any newer saved draft.
+    pub async fn import_legacy_composer_drafts(
+        &self,
+        drafts: Vec<(SeatId, ComposerDraft)>,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.import_legacy_composer_drafts(&drafts))
+            .await
+    }
+
     /// Sets a seat's persistent role prompt, or clears it with `None` so the seat inherits only
     /// Hull and project instructions. Takes effect on the seat's next run.
     ///

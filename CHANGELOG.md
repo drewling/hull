@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.30 (2026-12-20) — Open Pages
+
+### Improved
+
+- Browse large text files a page at a time, including links to specific lines.
+- Settings loads only the page you open and lists every built-in tool by name.
+- Hull keeps drafts and work dismissals separate from general preferences, and responds to work and power changes without repeated background checks.
+- Provider fallbacks and MCP connections do less work before an answer begins.
+
+### Fixed
+
+- File references preserve valid names, and image previews follow the images actually present in a conversation.
+- Learned preferences remain available between updates, and Inbox corrections can be retried without retyping.
+- Provider interruptions do not replay visible output, a failed MCP server no longer blocks unrelated servers, and older MCP servers that need the legacy connection reconnect.
+- Settings reports unreadable preferences without overwriting them, and Edit JSON opens the MCP configuration directly.
+
 ## v0.1.1-beta.29 (2026-12-19) — Clear Returns
 
 ### Improved

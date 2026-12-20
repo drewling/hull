@@ -143,9 +143,10 @@ impl Runtime {
     /// How much reasoning new seats start with.
     #[must_use]
     pub fn seat_preference(&self, data_dir: &Path) -> crate::SeatPreference {
-        crate::SeatPreference::from_name(
-            crate::host_config::seat_preference_name(data_dir).as_deref(),
-        )
+        let _ = data_dir;
+        self.route_registry_snapshot()
+            .map(|registry| registry.seat_preference)
+            .unwrap_or_default()
     }
 
     /// Saves how much reasoning new seats start with. Seats that already exist keep theirs.
@@ -167,7 +168,9 @@ impl Runtime {
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         let mut editor = RouteEditor::open(data_dir)?;
         editor.document["seat_preference"] = preference.as_str().into();
-        editor.save()
+        editor.save()?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
     }
 
     /// Saves a single route's effort default and refreshes the active settings.
@@ -563,6 +566,7 @@ fn snapshot_from_file(file: RouteFile) -> Result<ProviderRouteSnapshot, HostProv
     let RouteFile {
         default_route,
         routes: entries,
+        ..
     } = file;
     let mut ordinals = BTreeMap::new();
     let routes = entries

@@ -148,6 +148,7 @@ pub struct RuntimeHostData {
     shell_capture: runtime_host::ShellEnvironmentCapture,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
+    composer_drafts: ComposerDrafts,
 }
 
 /// A project selection layered over the one host Runtime and shutdown tracker.
@@ -167,10 +168,12 @@ impl std::ops::Deref for RuntimeProjectData {
 }
 
 mod composer_attachments;
+mod composer_drafts;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
 pub(crate) use composer_attachments::{AttachmentContent, ComposerAttachments, PendingAttachment};
+use composer_drafts::ComposerDrafts;
 pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
@@ -192,6 +195,26 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    /// Moves drafts and dismissals saved in preferences into the Store, on the Runtime's executor.
+    pub(crate) async fn import_legacy(
+        &self,
+        legacy: crate::voice_preferences::LegacyPreferences,
+    ) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .import_legacy_composer_drafts(legacy.composer_drafts)
+                    .await?;
+                runtime
+                    .import_legacy_work_dismissals(legacy.set_aside, legacy.cleared_results)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn resolve_user_file_path(
         &self,
         project: Option<ProjectId>,
@@ -427,11 +450,74 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn read_user_confirmed_file_page(
+        &self,
+        path: PathBuf,
+        offset: u64,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page(None, path, offset)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn read_user_confirmed_file_page_before(
+        &self,
+        path: PathBuf,
+        end: u64,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page_before(None, path, end)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn read_user_confirmed_file_page_at_line(
+        &self,
+        path: PathBuf,
+        first_line: usize,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page_at_line(None, path, first_line)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn user_confirmed_file_identity(
+        &self,
+        path: PathBuf,
+    ) -> Result<hull_runtime::UserConfirmedFileIdentity, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.user_confirmed_file_identity(None, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn same_host(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
     }
 
-    pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
+    pub(crate) async fn builtin_tools(&self) -> Result<Vec<hull_runtime::BuiltinTool>, String> {
         #[cfg(feature = "offscreen-capture")]
         {
             let mode = std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR");
@@ -453,7 +539,7 @@ impl RuntimeHostData {
         }
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.builtin_tool_names().await })
+            .spawn(async move { runtime.builtin_tools().await })
             .await
             .map_err(|error| format!("Could not read built-in tools: {error}"))?
             .map_err(|error| format!("Could not read built-in tools: {error}"))

@@ -117,6 +117,13 @@ impl SettingsView {
 
     pub(crate) fn enter(&mut self, cx: &mut Context<Self>) {
         self.visible = true;
+        if self.notice.is_none()
+            && let Some(error) = cx
+                .try_global::<crate::voice_preferences::VoicePreferences>()
+                .and_then(|preferences| preferences.load_error.clone())
+        {
+            self.notice = Some((None, error));
+        }
         self.sync_learned_active(cx);
     }
 
@@ -143,6 +150,7 @@ impl SettingsView {
             self.scroll.set_offset(gpui::Point::default());
             self.sync_learned_active(cx);
             self.reload_hooks(cx);
+            self.load_active_page_data(cx);
             cx.notify();
         }
     }

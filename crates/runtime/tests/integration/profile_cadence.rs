@@ -1,15 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use hull_core::{
-    Actor, AnswerOrigin, BlockedWorkContext, CommandId, DecisionAnswer, DecisionId, DecisionOption,
-    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionResponsePayload, DecisionRevision, DecisionState, DecisionUrgency, DecisionValue,
-    ProjectId, Scope, SeatId, Timestamp,
-};
+use hull_core::{ProjectId, SeatId, Timestamp};
 use hull_runtime::{
-    AnswerDecisionInput, CreateDecisionInput, HostProviderRouteSettings, Runtime, ShutdownMode,
-    testing::{ScriptedProvider, text_turn},
+    AnswerDecisionInput, HostProviderRouteSettings, Runtime, ShutdownMode,
+    testing::{ScriptedProvider, create_question, text_turn},
 };
 use hull_store::Store;
 use tokio::sync::Notify;
@@ -24,7 +19,7 @@ fn seed_profile_questions(root: &std::path::Path, count: usize) -> Vec<AnswerDec
         .create_seat(project, seat, "Requester", "worker")
         .unwrap();
     (0..count)
-        .map(|_| create_question(&store, project, seat))
+        .map(|_| create_question(&store, project, seat).unwrap())
         .collect()
 }
 
@@ -171,7 +166,7 @@ pub(super) fn seed_profile(
         .create_seat(project, seat, "Requester", "worker")
         .unwrap();
     store
-        .answer_decision(create_question(store, project, seat))
+        .answer_decision(create_question(store, project, seat).unwrap())
         .unwrap();
     let snapshot = store.user_profile().unwrap();
     let evidence = snapshot.evidence[0].id;
@@ -179,66 +174,6 @@ pub(super) fn seed_profile(
         .commit_profile_rewrite(snapshot.revision, text)
         .unwrap();
     (project, seat, evidence)
-}
-
-pub(super) fn create_question(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-) -> AnswerDecisionInput {
-    let now = Timestamp::now();
-    let decision = DecisionId::new();
-    let option = DecisionOptionId::new();
-    let request = DecisionRequest {
-        id: decision,
-        revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(Scope::of_project(project)),
-        created_at: now,
-        origin: DecisionOrigin {
-            task: None,
-            requester: seat,
-        },
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            items: vec![],
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Which option?".into(),
-        response_options: vec![DecisionOption {
-            id: option,
-            response: DecisionResponseKind::Choose,
-            label: "Keep".into(),
-            constraints: vec![],
-        }],
-        evidence: vec![],
-        proposal: None,
-        review_links: vec![],
-    };
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(seat),
-            owner: seat,
-            request,
-        })
-        .unwrap();
-    AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision,
-            command: CommandId::new(),
-            actor: Actor::User,
-            origin: AnswerOrigin::Manual,
-            selected_option: option,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("Keep it reversible".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: None,
-    }
 }
 
 #[tokio::test]
@@ -294,4 +229,50 @@ async fn stalled_profile_does_not_delay_due_routine() {
         .shutdown(ShutdownMode::CancelActive)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_second_call() {
+    let fixture = scheduler_fixture().await;
+    submit_answers(&fixture, 0).await;
+    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
+        .await
+        .unwrap();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let waiting_cancellation = cancellation.clone();
+    let runtime = fixture.runtime.clone();
+    let waiting = tokio::spawn(async move {
+        runtime
+            .rewrite_user_profile(hull_runtime::RouteId::from("profile"), waiting_cancellation)
+            .await
+    });
+    tokio::task::yield_now().await;
+    cancellation.cancel();
+    fixture.release.notify_one();
+    assert!(waiting.await.unwrap().is_err());
+    assert_eq!(fixture.provider.request_count(), 1);
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn settings_rewrite_waiting_on_automatic_rewrite_rechecks_the_new_revision() {
+    let fixture = scheduler_fixture().await;
+    submit_answers(&fixture, 0).await;
+    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
+        .await
+        .unwrap();
+    let runtime = fixture.runtime.clone();
+    let settings = tokio::spawn(async move {
+        runtime
+            .rewrite_due_user_profile_with_route(
+                hull_runtime::RouteId::from("profile"),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+    });
+    tokio::task::yield_now().await;
+    fixture.release.notify_one();
+    settings.await.unwrap().unwrap();
+    assert_eq!(fixture.provider.request_count(), 1);
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

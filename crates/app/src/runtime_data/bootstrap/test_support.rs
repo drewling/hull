@@ -125,6 +125,7 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
         tracker: Arc::new(ReadTracker::new()),
         shell_capture: finished_shell_capture(),
         composer_attachments: ComposerAttachments::default(),
+        composer_drafts: Default::default(),
     }
 }
 
@@ -457,6 +458,7 @@ impl RuntimeHostData {
             route_settings,
             tracker: Arc::new(ReadTracker::new()),
             composer_attachments: ComposerAttachments::default(),
+            composer_drafts: Default::default(),
             shell_capture: finished_shell_capture(),
         }
     }

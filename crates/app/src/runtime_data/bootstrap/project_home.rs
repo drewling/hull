@@ -50,13 +50,64 @@ impl RuntimeProjectData {
         &self,
         scope: hull_core::Scope,
         offset: usize,
-        cleared: hull_core::ClearedResults,
     ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.tracker
             .drain_operation(&self.executor, async move {
+                runtime.visible_completed_work_page(scope, offset).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub async fn dismiss_delivered_through(
+        &self,
+        through: hull_core::Timestamp,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.dismiss_delivered_through(project, through).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub async fn set_delivered_dismissals(
+        &self,
+        dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+        dismissed: bool,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .drain_operation(&self.executor, async move {
                 runtime
-                    .visible_completed_work_page(scope, offset, cleared)
+                    .set_work_dismissals(
+                        Some(project),
+                        dismissals,
+                        hull_core::WorkDismissalKind::Delivered,
+                        dismissed,
+                    )
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub async fn delivered_dismissals(
+        &self,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .run_read(&self.executor, async move {
+                runtime
+                    .work_dismissals(Some(project), hull_core::WorkDismissalKind::Delivered)
                     .await
             })
             .await

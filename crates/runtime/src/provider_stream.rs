@@ -246,8 +246,18 @@ impl Runtime {
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
                 item = stream.next() => item,
             };
+            if let Some(Ok(event)) = &next {
+                turn.activity_started |= event.starts_answer();
+            }
             match next {
-                Some(Ok(ProviderEvent::TextDelta(delta))) => {
+                Some(Ok(
+                    event @ (ProviderEvent::TextDelta(_) | ProviderEvent::ReasoningSummaryDelta(_)),
+                )) => {
+                    let (delta, is_text) = match event {
+                        ProviderEvent::TextDelta(delta) => (delta, true),
+                        ProviderEvent::ReasoningSummaryDelta(delta) => (delta, false),
+                        _ => continue,
+                    };
                     sequence = publication
                         .as_ref()
                         .map_or(sequence.saturating_add(1), |value| {
@@ -256,7 +266,6 @@ impl Runtime {
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                                 + 1
                         });
-                    turn.activity_started |= !delta.is_empty();
                     {
                         let mut state = snapshot
                             .lock()
@@ -264,55 +273,30 @@ impl Runtime {
                         let Some(state) = state.as_mut() else {
                             return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
                         };
-                        if max_text_bytes.is_some_and(|limit| {
-                            delta.len() > limit.saturating_sub(state.text.len())
-                        }) {
+                        if is_text
+                            && max_text_bytes.is_some_and(|limit| {
+                                delta.len() > limit.saturating_sub(state.text.len())
+                            })
+                        {
                             cancellation.cancel();
                             return Err((
                                 RuntimeError::ProviderOutputLimitExceeded,
                                 Box::new(turn),
                             ));
                         }
-                        state.text.push_str(&delta);
+                        if is_text {
+                            state.text.push_str(&delta);
+                        } else {
+                            state.reasoning.push_str(&delta);
+                        }
                         state.sequence = sequence;
                     }
                     if let Some(publication) = &publication {
-                        self.publish_provisional(
-                            publication,
-                            &cancellation,
-                            ProvisionalOutput {
-                                starts_response: std::mem::take(&mut first),
-                                run: publication.run,
-                                attempt: publication.attempt,
-                                sequence,
-                                text: delta,
-                                reasoning: String::new(),
-                                context_usage: None,
-                            },
-                        )
-                        .await;
-                    }
-                }
-                Some(Ok(ProviderEvent::ReasoningSummaryDelta(delta))) => {
-                    sequence = publication
-                        .as_ref()
-                        .map_or(sequence.saturating_add(1), |value| {
-                            value
-                                .sequence
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                                + 1
-                        });
-                    {
-                        let mut state = snapshot
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let Some(state) = state.as_mut() else {
-                            return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
+                        let (text, reasoning) = if is_text {
+                            (delta, String::new())
+                        } else {
+                            (String::new(), delta)
                         };
-                        state.reasoning.push_str(&delta);
-                        state.sequence = sequence;
-                    }
-                    if let Some(publication) = &publication {
                         self.publish_provisional(
                             publication,
                             &cancellation,
@@ -321,8 +305,8 @@ impl Runtime {
                                 run: publication.run,
                                 attempt: publication.attempt,
                                 sequence,
-                                text: String::new(),
-                                reasoning: delta,
+                                text,
+                                reasoning,
                                 context_usage: None,
                             },
                         )
@@ -343,7 +327,6 @@ impl Runtime {
                     provider_call_id,
                     name,
                 })) => {
-                    turn.activity_started = true;
                     if name.trim().is_empty()
                         || pending
                             .values()
@@ -383,7 +366,6 @@ impl Runtime {
                     started.not_requested = true;
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
-                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -405,7 +387,6 @@ impl Runtime {
                     wire_name,
                     arguments,
                 })) => {
-                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),

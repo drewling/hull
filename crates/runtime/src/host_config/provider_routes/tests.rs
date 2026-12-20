@@ -2,10 +2,18 @@
 
 use super::{
     HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
-    initialize_host_provider_routes, load_host_provider_routes, set_default_route,
+    initialize_host_provider_routes, load_host_provider_routes,
+    load_host_provider_routes_with_manager_factory, set_default_route,
 };
 use hull_core::ProjectId;
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::io::AsyncWriteExt;
 
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
@@ -160,6 +168,96 @@ async fn repaired_shell_environment_requeues_deferred_host_mcp() {
             .contains_key("mcp__fixture__echo")
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_host_mcp_shutdown_keeps_that_server_unavailable_without_blocking_another() {
+    use tokio::io::AsyncWriteExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcp/tests/fixtures/server.py");
+    let exit_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit_address = exit_listener.local_addr().unwrap().to_string();
+    let path = data_dir.join("mcp.json");
+    let server = |environment: serde_json::Value| {
+        serde_json::json!({
+            "command": "python3", "cwd": directory.path(),
+            "args": [fixture.to_string_lossy(), "stdio"],
+            "env": environment
+        })
+    };
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "mcpServers": {
+                "stuck": server(serde_json::json!({
+                    "MCP_EXIT_NOTIFY": exit_address,
+                    "MCP_EXIT_GATE": "1"
+                }))
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let runtime =
+        super::open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
+            .await
+            .unwrap()
+            .runtime;
+    runtime.start_host_mcp().await.unwrap();
+
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "mcpServers": {
+                "stuck": server(serde_json::json!({ "MCP_EXIT_NOTIFY": exit_address, "MCP_EXIT_GATE": "1", "CHANGED": "1" })),
+                "other": server(serde_json::json!({}))
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let permit = runtime
+        .inner
+        .host_mcp_mutation_gate
+        .acquire()
+        .await
+        .unwrap();
+    runtime.refresh_host_mcp().await.unwrap();
+    drop(permit);
+
+    assert!(
+        runtime
+            .scope_tools(None)
+            .unwrap()
+            .contains_key("mcp__other__echo"),
+        "an unrelated server connects after the failed shutdown"
+    );
+    assert!(matches!(
+        runtime
+            .host_mcp_servers()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.name == "stuck")
+            .unwrap()
+            .status,
+        crate::HostMcpRecordedStatus::Skipped
+    ));
+
+    let mut gate = tokio::time::timeout(Duration::from_secs(10), exit_listener.accept())
+        .await
+        .expect("failed shutdown must remain owned for cleanup")
+        .unwrap()
+        .0;
+    gate.write_all(b"1").await.unwrap();
+    assert!(matches!(
+        runtime.shutdown(crate::ShutdownMode::Drain).await,
+        Err(crate::RuntimeError::McpShutdown)
+    ));
 }
 
 #[tokio::test]
@@ -352,6 +450,14 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
         .await
         .unwrap_err();
     assert!(session.is_lost());
+
+    // Reconnecting a lost server is reserved for the call that needs it. Preparing the next
+    // ordinary turn must leave this slow HTTP reconnect alone.
+    runtime.start_pending_host_mcp().await.unwrap();
+    assert_eq!(
+        fs::read_to_string(&initialize_log).unwrap().lines().count(),
+        1
+    );
 
     runtime.start_host_mcp().await.unwrap();
     let (fresh, revision, _) = registration();
@@ -591,4 +697,54 @@ fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
         super::configured_oauth_profiles(directory.path()),
         Err(HostProviderConfigError::Invalid)
     ));
+}
+
+#[test]
+fn aliases_share_one_openai_sign_in_manager_per_load() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        host_provider_routes_path(directory.path()),
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"},{"id":"alias","provider_id":"openai-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("provider-auth.json"),
+        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
+    )
+    .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_factory = Arc::clone(&calls);
+
+    load_host_provider_routes_with_manager_factory(directory.path(), move |data_dir| {
+        calls_for_factory.fetch_add(1, Ordering::Relaxed);
+        hull_providers::adapters::OpenAiSiwcSessionManager::new(data_dir)
+    })
+    .unwrap();
+
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn oauth_aliases_share_only_their_accounts_session_manager() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        host_provider_routes_path(directory.path()),
+        r#"{"default_route":"first","routes":[{"id":"first","provider_id":"openai-first","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"},{"id":"first-alias","provider_id":"openai-first-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1","auth":"openai_siwc","credential_route":"first"},{"id":"second","provider_id":"openai-second","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("provider-auth.json"),
+        r#"{"version":1,"profiles":{"first":{"provider":"openai","credential_ref":"first-account"},"second":{"provider":"openai","credential_ref":"second-account"}}}"#,
+    )
+    .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_factory = Arc::clone(&calls);
+
+    load_host_provider_routes_with_manager_factory(directory.path(), move |data_dir| {
+        calls_for_factory.fetch_add(1, Ordering::Relaxed);
+        hull_providers::adapters::OpenAiSiwcSessionManager::new(data_dir)
+    })
+    .unwrap();
+
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }

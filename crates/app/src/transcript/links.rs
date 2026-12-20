@@ -11,6 +11,29 @@ pub(crate) fn suppress_image(_: &gpui::SharedUri) -> gpui::ImageSource {
     gpui::ImageSource::Custom(Arc::new(|_, _| None))
 }
 
+/// File names carried by a message are exact identities, unlike a dotted word in prose.
+pub(crate) fn attached_file_names(message: &hull_core::Message) -> Vec<&str> {
+    fn collect<'a>(blocks: &'a [hull_core::ContentBlock], names: &mut Vec<&'a str>) {
+        for block in blocks {
+            match block {
+                hull_core::ContentBlock::File { name, .. } => names.push(name),
+                hull_core::ContentBlock::ToolResult(result) => {
+                    if let hull_core::ToolOutcome::Success { content } = result.outcome() {
+                        collect(content, names);
+                    }
+                }
+                hull_core::ContentBlock::Text { .. }
+                | hull_core::ContentBlock::Image { .. }
+                | hull_core::ContentBlock::ToolCall(_) => {}
+            }
+        }
+    }
+
+    let mut names = Vec::new();
+    collect(message.content(), &mut names);
+    names
+}
+
 #[derive(Debug, PartialEq)]
 enum LinkTarget {
     File(PathBuf),
@@ -75,7 +98,7 @@ fn without_location(value: &str) -> &str {
 
 /// Whether a word reads as a local file path an agent mentioned, such as `src/main.rs:12`,
 /// `~/notes.md`, `/tmp/out.log` or `Cargo.toml`.
-fn looks_like_path(word: &str) -> bool {
+fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     let path = without_location(word);
     if path.is_empty()
         || !path
@@ -85,6 +108,9 @@ fn looks_like_path(word: &str) -> bool {
         || path.ends_with('/')
     {
         return false;
+    }
+    if known_file_names.contains(&path) {
+        return true;
     }
     let name = path.rsplit('/').next().unwrap_or(path);
     let extension = name
@@ -112,7 +138,7 @@ fn looks_like_path(word: &str) -> bool {
             let first = path.split('/').next().unwrap_or("");
             first.starts_with('.') || !first.contains('.')
         }
-        // Product names such as Node.js read like files; real file names rarely start uppercase.
+        // An attached file is an exact identity; ordinary prose still uses the conservative list.
         Some((stem, extension)) => {
             FILE_EXTENSIONS.contains(&extension.as_str())
                 && !(extension == "js" && stem.starts_with(char::is_uppercase))
@@ -124,7 +150,7 @@ fn looks_like_path(word: &str) -> bool {
 /// Turns file paths mentioned in assistant Markdown into links, so every mention opens in the
 /// file viewer. Existing links, URLs and fenced code are left alone; an inline code span that
 /// holds exactly one path becomes a link around the code.
-pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
+pub(crate) fn linkify_paths<'a>(text: &'a str, known_file_names: &[&str]) -> Cow<'a, str> {
     let mut output = String::with_capacity(text.len());
     let mut changed = false;
     let mut fence: Option<(u8, usize)> = None;
@@ -144,7 +170,7 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
             fence = Some((marker, length));
             continue;
         }
-        changed |= linkify_line(line, &mut output);
+        changed |= linkify_line(line, known_file_names, &mut output);
     }
     if changed {
         Cow::Owned(output)
@@ -153,7 +179,7 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn linkify_line(line: &str, output: &mut String) -> bool {
+fn linkify_line(line: &str, known_file_names: &[&str], output: &mut String) -> bool {
     let mut plain = String::new();
     let mut changed = false;
     let mut bracket_depth = 0_i32;
@@ -171,10 +197,14 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
             remaining = "";
             break;
         };
-        changed |= linkify_plain(&plain, output, &mut bracket_depth);
+        changed |= linkify_plain(&plain, known_file_names, output, &mut bracket_depth);
         plain.clear();
         let code = &after[..end];
-        if ticks == 1 && !code.contains('`') && bracket_depth == 0 && looks_like_path(code.trim()) {
+        if ticks == 1
+            && !code.contains('`')
+            && bracket_depth == 0
+            && looks_like_path(code.trim(), known_file_names)
+        {
             output.push_str(&format!(
                 "[{delimiter}{code}{delimiter}](<{}>)",
                 code.trim()
@@ -188,7 +218,7 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
         remaining = &after[end + ticks..];
     }
     plain.push_str(remaining);
-    changed | linkify_plain(&plain, output, &mut bracket_depth)
+    changed | linkify_plain(&plain, known_file_names, output, &mut bracket_depth)
 }
 
 fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
@@ -204,7 +234,32 @@ fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
     None
 }
 
-fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bool {
+fn known_file_name_at<'a>(text: &str, known_file_names: &'a [&str]) -> Option<&'a str> {
+    known_file_names
+        .iter()
+        .copied()
+        .filter(|name| {
+            !name.is_empty()
+                && text.starts_with(name)
+                && text[name.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(file_name_boundary)
+        })
+        .max_by_key(|name| name.len())
+}
+
+fn file_name_boundary(character: char) -> bool {
+    character.is_whitespace()
+        || ['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*'].contains(&character)
+}
+
+fn linkify_plain(
+    line: &str,
+    known_file_names: &[&str],
+    output: &mut String,
+    bracket_depth: &mut i32,
+) -> bool {
     // Words inside `[link text]` stay as they are.
     let mut changed = false;
     let mut rest = line;
@@ -215,6 +270,14 @@ fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bo
                 .unwrap_or(rest.len());
             output.push_str(&rest[..start]);
             rest = &rest[start..];
+            if *bracket_depth == 0
+                && let Some(name) = known_file_name_at(rest, known_file_names)
+            {
+                output.push_str(&format!("[{name}](<{name}>)"));
+                rest = &rest[name.len()..];
+                changed = true;
+                continue;
+            }
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
             let (word, tail) = rest.split_at(end);
             rest = tail;
@@ -228,7 +291,7 @@ fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bo
                 || ["](", "://", "[", "]", "<", ">", "|"]
                     .iter()
                     .any(|mark| word.contains(mark))
-                || !looks_like_path(core)
+                || !looks_like_path(core, known_file_names)
             {
                 output.push_str(word);
                 continue;
@@ -245,8 +308,34 @@ fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bo
 /// Byte ranges of file paths in plain text, such as a user's or seat's message, using the same
 /// detection as assistant Markdown. Surrounding quotes, brackets, backticks and punctuation
 /// stay outside the range.
-pub(crate) fn path_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn path_ranges(text: &str, known_file_names: &[&str]) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
+    for name in known_file_names {
+        if name.is_empty() {
+            continue;
+        }
+        for (start, _) in text.match_indices(name) {
+            let end = start + name.len();
+            if text[..start]
+                .chars()
+                .next_back()
+                .is_none_or(file_name_boundary)
+                && text[end..].chars().next().is_none_or(file_name_boundary)
+            {
+                ranges.push(start..end);
+            }
+        }
+    }
+    ranges.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut last_end = 0;
+    ranges.retain(|range| {
+        if range.start < last_end {
+            false
+        } else {
+            last_end = range.end;
+            true
+        }
+    });
     let mut offset = 0;
     for word in text.split_inclusive(char::is_whitespace) {
         let start = offset;
@@ -259,14 +348,18 @@ pub(crate) fn path_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
         let core = word[leading..]
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_', '`']);
         if !core.is_empty()
+            && !ranges.iter().any(|range| {
+                range.start < start + leading + core.len() && start + leading < range.end
+            })
             && !["://", "[", "]", "<", ">", "|"]
                 .iter()
                 .any(|mark| core.contains(mark))
-            && looks_like_path(core)
+            && looks_like_path(core, known_file_names)
         {
             ranges.push(start + leading..start + leading + core.len());
         }
     }
+    ranges.sort_by_key(|range| range.start);
     ranges
 }
 
@@ -533,7 +626,7 @@ mod tests {
     #[test]
     fn plain_messages_link_only_the_path() {
         let text = "Check (src/main.rs:12), `~/notes.md` and github.com/x/y.rs, not Node.js.\nAlso /tmp/out.log from .claude/skills/release/SKILL.md";
-        let paths: Vec<_> = super::path_ranges(text)
+        let paths: Vec<_> = super::path_ranges(text, &[])
             .into_iter()
             .map(|range| &text[range])
             .collect();
@@ -544,6 +637,30 @@ mod tests {
                 "~/notes.md",
                 "/tmp/out.log",
                 ".claude/skills/release/SKILL.md"
+            ]
+        );
+        let text = "Open _draft.md, first design.figcraft and second design.figcraft, then My report.verylongextension and README";
+        let paths: Vec<_> = super::path_ranges(
+            text,
+            &[
+                "_draft.md",
+                "first design.figcraft",
+                "second design.figcraft",
+                "My report.verylongextension",
+                "README",
+            ],
+        )
+        .into_iter()
+        .map(|range| &text[range])
+        .collect();
+        assert_eq!(
+            paths,
+            [
+                "_draft.md",
+                "first design.figcraft",
+                "second design.figcraft",
+                "My report.verylongextension",
+                "README",
             ]
         );
     }
@@ -665,6 +782,7 @@ mod tests {
                 "Open [~/notes.md](<~/notes.md>) and **[README.md](<README.md>)**",
             ),
             ("(/tmp/out.log)", "([/tmp/out.log](</tmp/out.log>))"),
+            ("_src/main.rs_", "_[src/main.rs](<src/main.rs>)_"),
             (
                 "```sh\nls a.rs\n```\nthen b.rs",
                 "```sh\nls a.rs\n```\nthen [b.rs](<b.rs>)",
@@ -675,8 +793,30 @@ mod tests {
             ),
             ("é `a.rs` `b.rs`", "é [`a.rs`](<a.rs>) [`b.rs`](<b.rs>)"),
         ] {
-            assert_eq!(linkify_paths(input), expected);
+            assert_eq!(linkify_paths(input, &[]), expected);
         }
+        assert_eq!(
+            linkify_paths(
+                "Open _draft.md, report.webp, My design.figcraft, document.verylongextension and README",
+                &[
+                    "_draft.md",
+                    "report.webp",
+                    "My design.figcraft",
+                    "document.verylongextension",
+                    "README",
+                ],
+            ),
+            "Open [_draft.md](<_draft.md>), [report.webp](<report.webp>), [My design.figcraft](<My design.figcraft>), [document.verylongextension](<document.verylongextension>) and [README](<README>)"
+        );
+        let names = ["", "report", "report.final.pdf"];
+        assert_eq!(
+            linkify_paths("See report.final.pdf.", &names),
+            "See [report.final.pdf](<report.final.pdf>)."
+        );
+        assert_eq!(
+            super::path_ranges("See report.final.pdf.", &names),
+            vec![4..20]
+        );
         for unchanged in [
             "and/or e.g. 1/2 v1.2 Node.js example.com",
             "[a.rs](a.rs) https://x.dev/a.rs <b.rs>",
@@ -688,7 +828,7 @@ mod tests {
             "```\nsrc/main.rs\n```\n~~~\ncat `pwd`/src/a.rs\n~~~\n",
             "[open the main.rs file](https://x.dev) github.com/drewling/hull",
         ] {
-            assert_eq!(linkify_paths(unchanged), unchanged);
+            assert_eq!(linkify_paths(unchanged, &[]), unchanged);
         }
         assert_eq!(
             link_target("src/main.rs:12:4"),

@@ -101,21 +101,14 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
     window.run_until_parked();
     let scratch = data_dir.join("preferences.json");
     assert!(
-        std::fs::read_to_string(&scratch)
-            .unwrap()
-            .contains("isolated draft"),
-        "scratch data directory owns its draft"
+        !scratch.exists(),
+        "typing keeps drafts out of preferences.json"
     );
     let mut voice = crate::voice_preferences::VoicePreferences::load(Some(&data_dir));
     voice.set_hold_to_talk(false).unwrap();
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&scratch).unwrap()).unwrap();
     assert_eq!(saved["hold_to_talk"], false);
-    assert!(
-        std::fs::read_to_string(&scratch)
-            .unwrap()
-            .contains("isolated draft")
-    );
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
     drop(host);
@@ -129,44 +122,17 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
     window.update(|window, cx| {
-        assert_eq!(
-            view.read(cx).composer_error.as_deref(),
-            Some(DRAFT_LOAD_ERROR)
-        );
+        assert!(view.read(cx).composer_error.is_none());
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
-    window.simulate_input("do not overwrite");
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).composer_error.as_deref(),
-            Some(DRAFT_SAVE_ERROR)
-        )
-    });
-    let first_error = window.update(|_, cx| view.read(cx).composer_error.clone().unwrap());
-    window.simulate_input(" again");
-    window.update(|_, cx| {
-        let current_error = view.read(cx).composer_error.clone().unwrap();
-        assert!(!std::sync::Arc::ptr_eq(&first_error, &current_error));
-        let composer = view.read(cx).composer.clone();
-        composer.update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
-                crate::composer_pill::ComposerErrorAction::SaveDraft(first_error),
-            ));
-        });
-        assert!(std::sync::Arc::ptr_eq(
-            view.read(cx).composer_error.as_ref().unwrap(),
-            &current_error,
-        ));
-    });
+    window.simulate_input("still durable");
     assert_eq!(std::fs::read(&scratch).unwrap(), b"{}trailing corruption");
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
 }
 
 #[gpui::test]
-async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn seat_composer_draft_survives_runtime_relaunch(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
@@ -183,6 +149,16 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         project: Some(project),
         seat: seat_id,
     };
+    tokio_runtime
+        .block_on(runtime.create_project(
+            project,
+            "Draft proof".into(),
+            directory.path().to_owned(),
+        ))
+        .unwrap();
+    tokio_runtime
+        .block_on(runtime.create_seat(project, seat_id, "Seat".into(), "worker".into()))
+        .unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         tokio_runtime.handle().clone(),
@@ -201,11 +177,10 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     let draft_text = "/context";
 
     let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
+        SeatView::build(
             data.host_data(),
             target,
             Some((data.clone(), seat.clone())),
-            preferences_path.clone(),
             None,
             window,
             cx,
@@ -219,60 +194,58 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             .focus(window, cx);
     });
     first_window.simulate_input(draft_text);
+    first_window
+        .condition(&first_view, |_, _| {
+            tokio_runtime
+                .block_on(runtime.composer_draft(seat_id))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == draft_text)
+        })
+        .await;
     assert!(
-        preferences_path.exists(),
-        "typing the first draft creates preferences.json"
+        !preferences_path.exists(),
+        "typing no longer writes the legacy preferences file"
     );
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(directory.path()),
-            Some(project),
-            seat_id,
-        )
-        .unwrap()
-        .as_ref()
-        .map(|draft| draft.text.as_str()),
+        tokio_runtime
+            .block_on(runtime.composer_draft(seat_id))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
         Some(draft_text),
-        "typing in the seat composer writes the existing preferences file"
+        "typing in the seat composer writes durable seat state"
     );
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(directory.path()),
-            Some(project),
-            hull_core::SeatId::new(),
-        )
-        .unwrap(),
+        tokio_runtime
+            .block_on(runtime.composer_draft(hull_core::SeatId::new()))
+            .unwrap(),
         None,
         "drafts are isolated by seat"
-    );
-
-    assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(directory.path()),
-            Some(hull_core::ProjectId::new()),
-            seat_id,
-        )
-        .unwrap(),
-        None,
-        "drafts are isolated by project"
     );
     drop(first_view);
     tokio_runtime
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
-    drop(tokio_runtime);
-    // Dropping the test executor makes the reopened transcript page read fail predictably.
+    let reopened_runtime = tokio_runtime
+        .block_on(Runtime::open_local(directory.path()))
+        .unwrap();
+    let reopened_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        reopened_runtime,
+        tokio_runtime.handle().clone(),
+        project,
+        "Draft proof",
+        directory.path().to_path_buf(),
+    );
     let mut reopened_seat = seat.clone();
+    // The run is absent in the freshly opened Runtime; draft restoration comes from the
+    // Store's separate composer row rather than transcript history.
     reopened_seat.current_run = Ok(Some(RunId::new()));
     let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.host_data(),
+        SeatView::build(
+            reopened_data.host_data(),
             target,
-            Some((data.clone(), reopened_seat.clone())),
-            preferences_path.clone(),
+            Some((reopened_data.clone(), reopened_seat.clone())),
             None,
             window,
             cx,
@@ -280,119 +253,13 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     });
     reopened_window
         .condition(&reopened_view, |view, cx| {
-            crate::transcript::tests::has_load_error(view.transcript.read(cx))
+            view.editor.read(cx).value() == draft_text
         })
         .await;
     reopened_window.update(|_, cx| {
         let view = reopened_view.read(cx);
         assert_eq!(view.editor.read(cx).value(), draft_text);
     });
-}
-
-#[gpui::test]
-fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = TempDir::new().unwrap();
-    let first_data_dir = root.path().join("scratch-one");
-    let second_data_dir = root.path().join("scratch-two");
-    std::fs::create_dir_all(&first_data_dir).unwrap();
-    std::fs::create_dir_all(&second_data_dir).unwrap();
-    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let first_runtime = tokio_runtime
-        .block_on(Runtime::open_local(&first_data_dir))
-        .unwrap();
-    let second_runtime = tokio_runtime
-        .block_on(Runtime::open_local(&second_data_dir))
-        .unwrap();
-    let project = hull_core::ProjectId::new();
-    let seat_id = hull_core::SeatId::new();
-    let target = SeatViewTarget {
-        project: Some(project),
-        seat: seat_id,
-    };
-    let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        first_runtime.clone(),
-        tokio_runtime.handle().clone(),
-        project,
-        "Scratch one",
-        first_data_dir.clone(),
-    );
-    let second_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        second_runtime.clone(),
-        tokio_runtime.handle().clone(),
-        project,
-        "Scratch two",
-        second_data_dir.clone(),
-    );
-    let mut seat = seat_view_with_route(Ok(None));
-    seat.project = project;
-    seat.seat = seat_id;
-    let preferences_path = root.path().join("shared-preferences/preferences.json");
-    let draft_text = "only in scratch one";
-
-    let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            first_data.host_data(),
-            target,
-            Some((first_data.clone(), seat.clone())),
-            preferences_path.clone(),
-            None,
-            window,
-            cx,
-        )
-    });
-    first_window.simulate_input(draft_text);
-    assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(&first_data_dir),
-            Some(project),
-            seat_id,
-        )
-        .unwrap()
-        .as_ref()
-        .map(|draft| draft.text.as_str()),
-        Some(draft_text)
-    );
-    assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(&second_data_dir),
-            Some(project),
-            seat_id,
-        )
-        .unwrap(),
-        None,
-        "the same project and seat IDs in a separate data directory have no saved draft"
-    );
-
-    let (second_view, second_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            second_data.host_data(),
-            target,
-            Some((second_data.clone(), seat.clone())),
-            preferences_path.clone(),
-            None,
-            window,
-            cx,
-        )
-    });
-    second_window.update(|_, cx| {
-        assert_eq!(second_view.read(cx).editor.read(cx).value(), "");
-    });
-
-    drop(first_view);
-    drop(second_view);
-    tokio_runtime
-        .block_on(first_runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-    tokio_runtime
-        .block_on(second_runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
 }
 
 #[gpui::test]
@@ -414,20 +281,28 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         project: Some(seat.project),
         seat: seat.seat,
     };
+    executor
+        .block_on(runtime.create_project(
+            seat.project,
+            "Project".into(),
+            directory.path().to_owned(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(seat.project, seat.seat, "Seat".into(), "worker".into()))
+        .unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
+        runtime.clone(),
         executor.handle().clone(),
         seat.project,
         "project",
         directory.path().to_path_buf(),
     );
-    let path = directory.path().join("preferences.json");
     let (first, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
+        SeatView::build(
             data.host_data(),
             target,
             Some((data.clone(), seat.clone())),
-            path.clone(),
             None,
             window,
             cx,
@@ -457,30 +332,36 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     window.update(|_, cx| assert!(first.read(cx).schedule_selected));
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Run this tomorrow");
-    let saved = crate::voice_preferences::load_seat_composer_draft(
-        &path,
-        Some(directory.path()),
-        target.project,
-        target.seat,
-    )
-    .unwrap()
-    .unwrap();
+    window
+        .condition(&first, |view, _| view.draft_write_running)
+        .await;
+    window
+        .condition(&first, |view, _| !view.draft_write_running)
+        .await;
+    let saved = executor
+        .block_on(runtime.composer_draft(target.seat))
+        .unwrap()
+        .unwrap();
     assert_eq!(saved.text, "Run this tomorrow");
     assert!(saved.schedule);
     drop(first);
     let (reopened, window) = super::add_rooted_seat(test_cx, |window, cx| {
         cx.new(|cx| {
-            SeatView::new_with_draft_preferences_path(
+            SeatView::build(
                 data.host_data(),
                 target,
                 Some((data.clone(), seat.clone())),
-                path.clone(),
                 None,
                 window,
                 cx,
             )
         })
     });
+    window
+        .condition(&reopened, |view, cx| {
+            view.editor.read(cx).value().as_str() == "Run this tomorrow"
+        })
+        .await;
     window.update(|window, cx| {
         reopened.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value().as_str(), "Run this tomorrow");
@@ -527,25 +408,28 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
             view.focus_composer(window, cx);
         })
     });
-    let saved = crate::voice_preferences::load_seat_composer_draft(
-        &path,
-        Some(directory.path()),
-        target.project,
-        target.seat,
-    )
-    .unwrap()
-    .unwrap();
+    window
+        .condition(&reopened, |view, _| view.draft_write_running)
+        .await;
+    window
+        .condition(&reopened, |view, _| !view.draft_write_running)
+        .await;
+    let saved = executor
+        .block_on(runtime.composer_draft(target.seat))
+        .unwrap()
+        .unwrap();
     assert!(!saved.schedule, "explicit conversion persists");
     window.simulate_keystrokes("cmd-a backspace");
-    window.run_until_parked();
+    window
+        .condition(&reopened, |view, _| view.draft_write_running)
+        .await;
+    window
+        .condition(&reopened, |view, _| !view.draft_write_running)
+        .await;
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &path,
-            Some(directory.path()),
-            target.project,
-            target.seat
-        )
-        .unwrap(),
+        executor
+            .block_on(runtime.composer_draft(target.seat))
+            .unwrap(),
         None
     );
 }
@@ -584,7 +468,7 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         .unwrap();
     let project = hull_core::ProjectId::new();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
+        runtime.clone(),
         executor.handle().clone(),
         project,
         "test",
@@ -595,43 +479,33 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         project: None,
         seat: data.hull_seat_id(),
     };
-    let path = directory.path().join("preferences.json");
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.clone(),
-            target,
-            None,
-            path.clone(),
-            None,
-            window,
-            cx,
-        )
+        SeatView::build(data.clone(), target, None, None, window, cx)
     });
     window.simulate_input("draft for Hull");
+    window
+        .condition(&view, |view, _| view.draft_write_running)
+        .await;
+    window
+        .condition(&view, |view, _| !view.draft_write_running)
+        .await;
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &path,
-            Some(directory.path()),
-            None,
-            target.seat
-        )
-        .unwrap()
-        .as_ref()
-        .map(|draft| draft.text.as_str()),
+        executor
+            .block_on(runtime.composer_draft(target.seat))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
         Some("draft for Hull")
     );
     drop(view);
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.clone(),
-            target,
-            None,
-            path.clone(),
-            None,
-            window,
-            cx,
-        )
+        SeatView::build(data.clone(), target, None, None, window, cx)
     });
+    window
+        .condition(&view, |view, cx| {
+            view.editor.read(cx).value().as_str() == "draft for Hull"
+        })
+        .await;
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).editor.read(cx).value().as_str(),

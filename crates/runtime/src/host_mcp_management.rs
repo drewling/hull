@@ -182,7 +182,6 @@ impl Runtime {
             .acquire()
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
-        self.ensure_host_mcp_refresh_available()?;
         // Another change may have connected it while this waited for the gate.
         if self.live_host_mcp_tools(key)?.is_some() {
             return Ok(());
@@ -260,7 +259,6 @@ impl Runtime {
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
-            runtime.ensure_host_mcp_refresh_available()?;
             runtime
                 .refresh_host_mcp()
                 .await
@@ -347,7 +345,6 @@ impl Runtime {
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
-            runtime.ensure_host_mcp_refresh_available()?;
             runtime
                 .blocking_call(move || {
                     let registry = read_registry(&directory)?;

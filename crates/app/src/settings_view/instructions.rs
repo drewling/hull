@@ -230,10 +230,13 @@ impl Render for InstructionsView {
                 .child(tool_group(
                     "Also included",
                     vec![
-                        ("Hull’s built-in prompt".to_owned(), "Always included."),
+                        (
+                            "Hull’s built-in prompt".to_owned(),
+                            "Always included.".to_owned(),
+                        ),
                         (
                             "Project instructions".to_owned(),
-                            "AGENTS.md and CLAUDE.md in each project folder",
+                            "AGENTS.md and CLAUDE.md in each project folder".to_owned(),
                         ),
                     ],
                     cx,

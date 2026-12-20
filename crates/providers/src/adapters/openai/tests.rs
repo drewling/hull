@@ -335,6 +335,14 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
     for (body, expected) in [
         (sse(&json!({"type":"response.created"})), "before_output"),
         (
+            sse(&json!({"type":"response.output_text.delta","delta":""})),
+            "before_output",
+        ),
+        (
+            sse(&json!({"type":"response.reasoning_summary_text.delta","delta":"summary"})),
+            "after_output",
+        ),
+        (
             sse(&json!({"type":"response.output_text.delta","delta":"partial"})),
             "after_output",
         ),

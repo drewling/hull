@@ -18,6 +18,9 @@ fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -
     match error {
         ProfileChangeError::Closing => "Hull is closing.".to_owned(),
         ProfileChangeError::Runtime => "Couldn’t change the profile.".to_owned(),
+        ProfileChangeError::RevisionConflict => {
+            "The profile changed. Refresh and try again.".to_owned()
+        }
         ProfileChangeError::RebuildRoute | ProfileChangeError::Rebuild if forgotten => {
             "Evidence forgotten; profile not updated.".to_owned()
         }

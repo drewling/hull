@@ -348,6 +348,56 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Imports before attaching the host, so no Inbox, Delivered or composer reads stale preferences.
+    fn attach_runtime_host_after_legacy_import(
+        &mut self,
+        host: Arc<RuntimeHost>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(legacy) = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .and_then(crate::voice_preferences::VoicePreferences::legacy)
+        else {
+            self.attach_runtime_host(host, cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = host.data().import_legacy(legacy.clone()).await {
+                tracing::warn!(%error, "could not import legacy dismissals and drafts; they will retry at next launch");
+                this.update(cx, |shell, cx| {
+                    shell.pending_data_reset_notice = Some(
+                        "Couldn’t move your saved drafts and dismissals. They are safe; restart Hull to retry."
+                            .to_owned(),
+                    );
+                    shell.attach_runtime_host(host, cx);
+                })
+                .ok();
+                return;
+            }
+            this.update(cx, |shell, cx| {
+                let Some(preferences) = cx.try_global::<crate::voice_preferences::VoicePreferences>() else {
+                    shell.attach_runtime_host(host, cx);
+                    return;
+                };
+                // A concurrent legacy change is another complete import unit; leave it for retry.
+                if preferences.legacy().as_ref() == Some(&legacy)
+                    && let Err(error) = cx
+                        .global_mut::<crate::voice_preferences::VoicePreferences>()
+                        .clear_legacy()
+                {
+                    tracing::warn!(%error, "legacy dismissals and drafts were imported but could not be removed from preferences");
+                    shell.pending_data_reset_notice = Some(
+                        "Saved drafts and dismissals were moved, but cleanup will retry when Hull restarts."
+                            .to_owned(),
+                    );
+                }
+                shell.attach_runtime_host(host, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_updater_event(
         &mut self,
         _: &Entity<Updater>,
@@ -394,6 +444,8 @@ impl AppShell {
             }
             None => {
                 cx.set_global(RuntimeHostGlobal(host.clone()));
+                #[cfg(target_os = "macos")]
+                crate::keep_awake::notify_desktop_changed();
                 crate::skill_install_notice::install(host.data().runtime.clone(), cx);
                 Ok(host)
             }
@@ -700,7 +752,7 @@ impl AppShell {
         }
         match self.use_global_runtime_host(cx) {
             Ok(Some(host)) => {
-                self.attach_runtime_host(host, cx);
+                self.attach_runtime_host_after_legacy_import(host, cx);
                 return;
             }
             Ok(None) => {}
@@ -744,7 +796,7 @@ impl AppShell {
                                 return;
                             }
                         };
-                        shell.attach_runtime_host(host, cx);
+                        shell.attach_runtime_host_after_legacy_import(host, cx);
                         eprintln!("hull: runtime host attached to shell");
                     }
                     Err(error) => {

@@ -1,6 +1,7 @@
 //! Explicit user corrections to already-automatic decisions.
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::runtime_data::user_model::ProfileChangeError;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::input::Textarea;
 use gpui_kit::TestSupportExt;
@@ -45,6 +46,7 @@ pub(super) struct CorrectionState {
     revision: Option<u64>,
     status: Option<&'static str>,
     status_error: bool,
+    retryable: bool,
     record_group: FocusHandle,
     task: Option<Task<()>>,
     submitting: bool,
@@ -86,6 +88,7 @@ impl DecisionsView {
             revision: None,
             status: Some("Checking learning settings…"),
             status_error: false,
+            retryable: false,
             record_group: cx.focus_handle(),
             task: None,
             submitting: false,
@@ -104,13 +107,14 @@ impl DecisionsView {
                 };
                 state.task = None;
                 state.status_error = profile.is_err();
+                state.retryable = profile.as_ref().map_or(true, |profile| !profile.learning_enabled);
                 state.status = match profile {
                     Ok(profile) if profile.learning_enabled => {
                         state.revision = Some(profile.revision);
                         None
                     }
-                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then close and reopen this correction."),
-                    Err(_) => Some("Could not check learning settings. Close and try again."),
+                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then retry this correction."),
+                    Err(_) => Some("Could not check learning settings. Retry this correction."),
                 };
                 cx.notify();
             })
@@ -118,6 +122,54 @@ impl DecisionsView {
         });
         if let Some(state) = self.correction.as_mut() {
             state.task = Some(task);
+        }
+        cx.notify();
+    }
+
+    fn retry_correction(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.correction.as_ref() else {
+            return;
+        };
+        let decision = state.decision;
+        let text = state.editor.read(cx).value().to_owned();
+        let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|snapshot| snapshot.request.id == decision)
+        else {
+            return;
+        };
+        let project = snapshot.request.scope.project();
+        let projects = self.state.authorized_projects.clone();
+        let data = self.data.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = match data.load_user_profile().await {
+                Ok(profile) if profile.learning_enabled => data.record_user_correction(projects, project, UserCorrection { decision, profile_revision: profile.revision, text: text.to_string() }).await,
+                Ok(_) => Ok(UserCorrectionOutcome::LearningPaused),
+                Err(_) => Err(ProfileChangeError::Runtime),
+            };
+            this.update(cx, |this, cx| {
+                let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return; };
+                state.task = None;
+                state.submitting = false;
+                state.status_error = matches!(&result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
+                state.retryable = matches!(&result, Err(ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
+                state.status = Some(match result {
+                    Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then retry this correction." }
+                    Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
+                    Err(ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed again. Retry this correction." },
+                    Err(_) => { state.revision = None; "Could not confirm whether the correction was saved. It was not retried." },
+                });
+                cx.notify();
+            }).ok();
+        });
+        if let Some(state) = self.correction.as_mut() {
+            state.revision = None;
+            state.task = Some(task);
+            state.submitting = true;
+            state.status = Some("Recording correction…");
+            state.status_error = false;
         }
         cx.notify();
     }
@@ -158,12 +210,14 @@ impl DecisionsView {
                 let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return };
                 state.task = None;
                 state.submitting = false;
-                state.status_error = matches!(result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
+                state.status_error = matches!(&result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
+                state.retryable = matches!(&result, Err(ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
-                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then close and reopen this correction." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then retry this correction." }
                     Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
-                    Err(_) => "Could not save the correction. Close and try again.",
+                    Err(ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed. Retry this correction." },
+                    Err(_) => { state.revision = None; "Could not confirm whether the correction was saved. It was not retried." },
                 });
                 cx.notify();
             }).ok();
@@ -172,6 +226,7 @@ impl DecisionsView {
             state.task = Some(task);
             state.submitting = true;
             state.status_error = false;
+            state.retryable = false;
             state.status = Some("Recording correction…");
         }
         cx.notify();
@@ -244,5 +299,10 @@ impl DecisionsView {
                 .child(action_button("close-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Close")
                     .disabled(state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
+                .when(state.retryable, |actions| actions.child(
+                    action_button("retry-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Retry")
+                        .disabled(state.task.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_correction(cx)))
+                ))
     }
 }

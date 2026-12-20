@@ -173,6 +173,7 @@ pub(super) fn render_message_content(
     let mut code_index = 0;
     let mut text_index = 0;
     let key_suffix = key.suffix();
+    let file_names = crate::transcript::links::attached_file_names(message);
     for (segment_index, segment) in transcript_segments(body).into_iter().enumerate() {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && markdown => {
@@ -183,7 +184,7 @@ pub(super) fn render_message_content(
                 } else {
                     gpui_kit::base::text::TextView::markdown(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
-                        crate::transcript::links::linkify_paths(&text).into_owned(),
+                        crate::transcript::links::linkify_paths(&text, &file_names).into_owned(),
                     )
                 };
                 message_content = message_content.child(div().w_full().child(assistant_text(
@@ -196,7 +197,7 @@ pub(super) fn render_message_content(
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
                 // Plain text stays verbatim; only file mentions become links.
-                let links = crate::transcript::links::path_ranges(&text);
+                let links = crate::transcript::links::path_ranges(&text, &file_names);
                 let paths: Vec<String> = links
                     .iter()
                     .map(|range| text[range.clone()].to_owned())

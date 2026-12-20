@@ -30,7 +30,7 @@ use hull_core::{
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
     model::{CallToolRequestParams, ProtocolVersion},
-    service::{NotificationContext, RunningService, ServiceError},
+    service::{ClientInitializeError, NotificationContext, RunningService, ServiceError},
     transport::{
         StreamableHttpClientTransport, TokioChildProcess, TransportAdapterIdentity,
         auth::AuthClient,
@@ -250,7 +250,7 @@ pub enum FailureCause {
     AuthRejected,
     /// The server no longer knows this session (HTTP 404). It rejected the request without running it.
     SessionExpired,
-    /// The server answered HTTP 429 or 5xx; the number is the status.
+    /// The server answered an HTTP error; the number is the status.
     HttpStatus(u16),
     TimedOut,
     /// The connection could not be opened.
@@ -293,6 +293,11 @@ impl McpError {
             return None;
         };
         let error: &(dyn StdError + 'static) = source.0.as_ref();
+        if let Some(initialization) = error.downcast_ref::<ClientInitializeError>()
+            && let Some(cause) = initialization_failure_cause(initialization)
+        {
+            return Some(cause);
+        }
         if let Some(service) = error.downcast_ref::<ServiceError>() {
             match service {
                 ServiceError::McpError(data) => {
@@ -318,7 +323,9 @@ impl McpError {
                 return Some(FailureCause::HttpStatus(status.status));
             }
             if let Some(error) = error.downcast_ref::<reqwest::Error>() {
-                if error.is_timeout() {
+                if let Some(status) = error.status() {
+                    return Some(FailureCause::HttpStatus(status.as_u16()));
+                } else if error.is_timeout() {
                     return Some(FailureCause::TimedOut);
                 } else if error.is_connect() {
                     return Some(FailureCause::Unreachable);
@@ -334,6 +341,35 @@ impl McpError {
             context: Box::new(context),
             source: McpErrorSource::new(source),
         }
+    }
+}
+
+fn initialization_failure_cause(error: &ClientInitializeError) -> Option<FailureCause> {
+    let transport = match error {
+        ClientInitializeError::TransportError { error, .. } => error,
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => {
+            return initialization_failure_cause(fallback);
+        }
+        _ => return None,
+    };
+    let error = transport
+        .error
+        .downcast_ref::<StreamableHttpError<reqwest::Error>>()?;
+    match error {
+        StreamableHttpError::HttpStatus(status) => Some(FailureCause::HttpStatus(status.status)),
+        StreamableHttpError::Client(error) => error
+            .status()
+            .map(|status| FailureCause::HttpStatus(status.as_u16())),
+        // RMCP currently preserves client-error statuses for its automatic discover/initialize
+        // fallback only in this transport diagnostic. It has no typed 405 variant, unlike 429
+        // and 5xx, so recognize RMCP's own fixed status prefix without using the server body.
+        StreamableHttpError::UnexpectedServerResponse(response) => response
+            .strip_prefix("HTTP ")
+            .and_then(|response| response.split_once(' ').map(|(status, _)| status))
+            .and_then(|status| status.parse().ok())
+            .filter(|status: &u16| (100..=599).contains(status))
+            .map(FailureCause::HttpStatus),
+        _ => None,
     }
 }
 
@@ -431,10 +467,18 @@ impl McpSession {
             Err(error) if error.needs_sign_in() || matches!(error, McpError::Closed) => {
                 return Err(error);
             }
-            Err(error) => error,
+            // 401 and 403 are sign-in problems, not a legacy transport.
+            Err(error)
+                if matches!(error.cause(), Some(FailureCause::HttpStatus(status))
+                    if (400..500).contains(&status) && status != 401 && status != 403) =>
+            {
+                error
+            }
+            Err(error) => return Err(error),
         };
-        // Servers from before Streamable HTTP reject the POST handshake and answer a GET with an
-        // event stream instead, so that is the only case where the original failure is replaced.
+        // Servers from before Streamable HTTP reject the POST handshake with a 4xx (often 404 or
+        // 405) and answer a GET with an event stream instead, so that is the only case where the
+        // original failure is replaced.
         let manager = match auth_directory {
             Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
             None => None,

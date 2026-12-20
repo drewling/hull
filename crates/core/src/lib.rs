@@ -72,9 +72,10 @@ pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
 };
 pub use seat_view::{
-    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatPod, SeatTaskSummary,
-    SeatView, SeatViewPage, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor,
-    TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage, TranscriptRecord, ViewError,
+    AttentionReason, ComposerDraft, ExecutionState, LastActivity, SeatAttention, SeatPod,
+    SeatTaskSummary, SeatView, SeatViewPage, SeatViewSnapshot, TranscriptCursor,
+    TranscriptFragmentCursor, TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage,
+    TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
@@ -96,9 +97,9 @@ pub use work::{
     ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
     ProjectCompletedWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
     WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeIntent,
-    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkEvidenceArtifactSelection,
-    WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord,
-    WorkSnapshot,
+    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkDismissalIdentity,
+    WorkDismissalKind, WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor,
+    WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerDecisionInput, AnswerOrigin, BlockedWorkContext, BlockedWorkItem, CreateDecisionInput,

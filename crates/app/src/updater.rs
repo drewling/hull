@@ -18,9 +18,6 @@ use crate::{
     shell::RuntimeHostGlobal,
 };
 
-/// How often to look for active work to end once an update is downloaded.
-const ACTIVE_WORK_POLL: Duration = Duration::from_secs(2);
-
 /// Longest wait between About repaints while the archive downloads.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -228,6 +225,7 @@ async fn install_and_restart(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
+    let mut changes = host.subscribe_changes();
     let mut waiting = false;
     while host.runtime.has_outstanding_work() {
         if !waiting {
@@ -235,7 +233,14 @@ async fn install_and_restart(
             this.update(cx, |this, cx| this.set_phase(Phase::WaitingForAgents, cx))
                 .map_err(|error| error.to_string())?;
         }
-        cx.background_executor().timer(ACTIVE_WORK_POLL).await;
+        match changes.recv().await {
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return Err(
+                    "Hull stopped receiving work updates before the update could install".into(),
+                );
+            }
+        }
     }
     this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
         .map_err(|error| error.to_string())?;

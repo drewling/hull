@@ -531,13 +531,18 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
         select(third, window);
         select(first_seat, window);
     }
-    let kept = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .any(|item| item.value() == Some("queued alpha"))
-    });
-    assert!(kept, "the composer keeps the unsent draft");
+    window
+        .real_condition_for(
+            &shell,
+            SHELL_WAIT,
+            "the composer keeps the unsent draft",
+            |shell, cx| {
+                shell.active_seat_view(cx).is_some_and(|view| {
+                    crate::seat_view::tests::composer_value(view.read(cx), cx) == "queued alpha"
+                })
+            },
+        )
+        .await;
 }
 
 #[gpui::test]

@@ -1,6 +1,6 @@
 use super::RunHandle;
 use crate::{ProvisionalOutput, RunAdmitted, Runtime, RuntimeError};
-use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
@@ -268,13 +268,44 @@ impl Runtime {
         // The queue's lock is also what the seat holds to claim its next message, so exactly one
         // of the two wins.
         let _submission = self.inner.seat_submission_gate.lock().await;
-        let Some(saved) = self.queued_pending_message_id(run, true)? else {
+        let queued = {
+            let queues = self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            queues.iter().find_map(|(key, queue)| {
+                queue
+                    .messages
+                    .iter()
+                    .find(|queued| queued.input.execution.run == run && from_user(queued))
+                    .map(|queued| {
+                        (
+                            *key,
+                            queued.pending_message.as_ref().map(|pending| pending.id),
+                            queued.input.message.clone(),
+                        )
+                    })
+            })
+        };
+        let Some(((_, seat), saved, message)) = queued else {
             return Ok(None);
         };
-        if let Some(id) = saved {
-            self.store_call(move |store| store.delete_pending_message(id))
-                .await?;
-        }
+        let text = message
+            .display_text()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                message
+                    .content()
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+        self.store_call(move |store| store.take_back_into_composer_draft(saved, seat, &text))
+            .await?;
         let queued = self
             .remove_queued_seat_message(run, true)?
             .ok_or(RuntimeError::StoreWorkerFailed)?;

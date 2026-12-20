@@ -235,9 +235,7 @@ fn failure(error: &RuntimeError) -> ToolOutcome {
             "invalid_mcp_server",
             "The request or server settings are invalid. add needs a name and transport; stdio needs a command and an existing absolute cwd; http needs an http(s) url; the two cannot be mixed; ${VAR} references are not supported. Nothing was changed.",
         ),
-        RuntimeError::McpSavedRefreshFailed | RuntimeError::McpRefreshUnavailable => {
-            tool_error("mcp_refresh_failed", error.to_string())
-        }
+        RuntimeError::McpSavedRefreshFailed => tool_error("mcp_refresh_failed", error.to_string()),
         _ => tool_error(
             "mcp_servers_failed",
             "The MCP servers could not be read or changed.",

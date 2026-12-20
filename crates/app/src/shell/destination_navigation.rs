@@ -71,7 +71,10 @@ impl AppShell {
                 }
             });
         }
-        if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
+        if self.destination == AppDestination::Settings
+            && destination != AppDestination::Settings
+            && destination != AppDestination::AwayBriefing
+        {
             self.settings_return = None;
             if let Some(view) = &self.settings_view {
                 view.update(cx, |view, cx| view.leave(cx));

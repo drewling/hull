@@ -138,6 +138,13 @@ impl ProviderProfiles {
             .as_ref()
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
+        // Re-entering Settings supplies a fresh RuntimeHostData handle for the same host.  Keep
+        // the page's current rows, edits, errors, and route request in that case: replacing them
+        // would both re-read the route file and make an unsaved provider edit disappear.
+        if same_host {
+            completion::schedule_toasts(cx);
+            return;
+        }
         if !same_host {
             self.model_page = None;
             self.model_drafts.clear();
@@ -158,13 +165,26 @@ impl ProviderProfiles {
         if let Ok(settings) = data.current_route_settings() {
             self.sync_model_defaults(&settings);
         }
+        self.route_management.set_data(Some(data), cx);
+        self.reload_profiles(cx);
+    }
+
+    /// Rereads provider connection choices after an explicit user retry or a successful add.
+    /// Passive same-host re-entry intentionally does not call this because it would discard an
+    /// in-progress provider setup.
+    pub(super) fn reload_profiles(&mut self, cx: &mut Context<SettingsView>) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
         let options = data.provider_connection_options();
-        self.route_management.set_data(Some(data.clone()), cx);
         let Ok(options) = options else {
             self.load_error = Some(Rc::new(()));
             cx.notify();
             return;
         };
+
+        self.load_error = None;
+        self.load_error_dismissed = false;
 
         let previous_rows = std::mem::take(&mut self.rows);
         let mut totals = HashMap::<&'static str, usize>::new();
@@ -189,9 +209,7 @@ impl ProviderProfiles {
                 }
             });
             let previous = previous_rows.iter().find(|row| {
-                same_host
-                    && row.option.route_id == option.route_id
-                    && row.option.provider == option.provider
+                row.option.route_id == option.route_id && row.option.provider == option.provider
             });
             let busy = self.active_actions.contains(option.route_id.as_str());
             self.rows.push(ProviderProfileRow {

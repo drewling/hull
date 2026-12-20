@@ -94,7 +94,7 @@ pub(super) async fn prepare(
     }
 
     let routes = generation_setup::prepare_generation_routes(
-        &route_registry,
+        route_registry,
         input
             .route_id
             .as_ref()
@@ -140,6 +140,7 @@ pub(super) async fn prepare(
     let PreparedGenerationRoutes {
         route,
         provider,
+        connection,
         fallbacks,
         defaults,
     } = routes;
@@ -182,6 +183,7 @@ pub(super) async fn prepare(
         effort: defaults.effort,
         route,
         provider,
+        connection,
         fallbacks,
         context,
         transcript_history,

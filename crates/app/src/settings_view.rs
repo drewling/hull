@@ -124,11 +124,12 @@ pub(crate) struct SettingsView {
     /// An export or import in progress; the sidebar's setup actions wait for it.
     setup_task: Option<gpui::Task<()>>,
     setup_review: Option<setup_transfer::SetupReview>,
-    builtin_tools: Option<Vec<String>>,
+    builtin_tools: Option<Vec<hull_runtime::BuiltinTool>>,
     builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     builtin_tools_task: Option<gpui::Task<()>>,
     web_search_keys: Vec<tools::WebSearchRow>,
     web_search_task: Option<gpui::Task<()>>,
+    web_search_loaded: bool,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
@@ -224,6 +225,7 @@ impl SettingsView {
             builtin_tools_task: None,
             web_search_keys: tools::web_search_rows(window, cx),
             web_search_task: None,
+            web_search_loaded: false,
             #[cfg(feature = "voice")]
             voice_install: None,
             scroll,
@@ -266,20 +268,14 @@ impl SettingsView {
             self.builtin_tools_task.take();
             self.builtin_tools = None;
             self.builtin_tools_failed = None;
+            self.web_search_task.take();
+            self.web_search_loaded = false;
         }
         self.runtime_data = data.clone();
-        self.refresh_web_search_status(cx);
-        if self.builtin_tools_failed.is_none() {
-            self.load_builtin_tools(cx);
-        }
         let mcp_data = data.clone();
         self.mcp.update(cx, |view, cx| {
             view.set_context(mcp_data, runtime_starting, cx)
         });
-        self.provider_profiles.set_data(data.clone(), cx);
-        let instructions_data = data.clone();
-        self.instructions
-            .update(cx, |view, cx| view.set_data(instructions_data, cx));
         #[cfg(feature = "voice")]
         if self.voice_install.is_none()
             && let Some(data) = &data
@@ -322,7 +318,28 @@ impl SettingsView {
             (None, _) => self.learned = None,
         }
         self.reload_hooks(cx);
+        self.load_active_page_data(cx);
         cx.notify();
+    }
+
+    pub(super) fn load_active_page_data(&mut self, cx: &mut Context<Self>) {
+        match self.page {
+            SettingsPage::Tools => {
+                self.refresh_web_search_status(cx);
+                if self.builtin_tools_failed.is_none() {
+                    self.load_builtin_tools(cx);
+                }
+            }
+            SettingsPage::Instructions => {
+                let data = self.runtime_data.clone();
+                self.instructions
+                    .update(cx, |view, cx| view.set_data(data, cx));
+            }
+            SettingsPage::Providers => self
+                .provider_profiles
+                .set_data(self.runtime_data.clone(), cx),
+            _ => {}
+        }
     }
 
     /// Keyboard focus moves to the sidebar entry of the page being shown, so Up and Down work as soon
@@ -367,6 +384,10 @@ impl SettingsView {
             if let Some(skills) = &self.skills {
                 skills.update(cx, |skills, cx| skills.set_project(project, cx));
             }
+            // Hooks are the project-scoped Settings data. Reload the active page immediately
+            // rather than waiting for an unrelated Runtime update after the project changes.
+            self.reload_hooks(cx);
+            cx.notify();
         }
     }
 }

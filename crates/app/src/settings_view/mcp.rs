@@ -30,7 +30,6 @@ pub(super) struct McpSettingsView {
     dialog_context: CancellationToken,
     pending_action: Option<actions::PendingAction>,
     notice: Option<String>,
-    restart_required: bool,
     busy: bool,
     error: Option<String>,
     error_id: Rc<()>,
@@ -63,7 +62,6 @@ impl McpSettingsView {
             dialog_context: CancellationToken::new(),
             pending_action: None,
             notice: None,
-            restart_required: false,
             busy: false,
             error: None,
             error_id: Rc::new(()),
@@ -98,7 +96,6 @@ impl McpSettingsView {
             self.dialog_context = CancellationToken::new();
             self.pending_action = None;
             self.notice = None;
-            self.restart_required = false;
             self.task.take();
             self.testing = None;
             self.test_results.clear();
@@ -442,7 +439,7 @@ impl McpSettingsView {
                     .label("Sign in")
                     .flex_shrink_0()
                     .accessibility_label(format!("Sign in to {name}"))
-                    .disabled(self.busy || self.restart_required || self.testing.is_some())
+                    .disabled(self.busy || self.testing.is_some())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if !sign_in_context.is_cancelled() {
                             view.sign_in(sign_in.clone(), cx);
@@ -454,7 +451,7 @@ impl McpSettingsView {
                 crate::components::toggle(
                     format!("mcp-enabled-{index}"),
                     server.enabled,
-                    self.busy || self.restart_required || self.testing.is_some(),
+                    self.busy || self.testing.is_some(),
                     cx,
                 )
                 .accessibility_label(format!("Enable {name}"))
@@ -473,7 +470,7 @@ impl McpSettingsView {
                 .label(if testing { "Testing…" } else { "Test" })
                 .flex_shrink_0()
                 .accessibility_label(format!("Test {name}"))
-                .disabled(self.busy || self.restart_required || self.testing.is_some())
+                .disabled(self.busy || self.testing.is_some())
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if !test_context.is_cancelled() {
                         view.test_server(test.clone(), cx);
@@ -490,7 +487,7 @@ impl McpSettingsView {
                     .icon(gpui_kit::assets::IconName::Trash)
                     .tooltip("Remove")
                     .accessibility_label(format!("Remove {name}"))
-                    .disabled(self.busy || self.restart_required || self.testing.is_some())
+                    .disabled(self.busy || self.testing.is_some())
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if !remove_context.is_cancelled() {
                             view.confirm_remove(remove.clone(), window, cx);

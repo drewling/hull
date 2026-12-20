@@ -815,27 +815,35 @@ impl DecisionsView {
             action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
                 .label(if aside { "Restore" } else { "Set aside" })
                 .disabled(self.state.answer_in_flight || self.state.selected_has_pending_answer())
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, _, _, cx| {
                     if !view.state.selected().is_some_and(|row| {
                         row.request.id == id
                             && crate::decisions::InboxState::can_set_aside(&row.request)
                     }) {
                         return;
                     }
-                    let prefs = cx.global_mut::<crate::voice_preferences::VoicePreferences>();
-                    let mut ids = prefs.set_aside.clone();
-                    if aside {
-                        ids.remove(&id);
-                    } else {
-                        ids.insert(id);
-                    }
-                    if let Err(error) = prefs.save_set_aside(ids) {
-                        view.state.answer_status = Some(error);
-                        cx.notify();
+                    let Some(request) = view
+                        .state
+                        .selected()
+                        .filter(|row| row.request.id == id)
+                        .map(|row| row.request.clone())
+                    else {
                         return;
-                    }
-                    view.state.set_aside = prefs.set_aside.clone();
-                    view.sync_aside_selection(window, cx);
+                    };
+                    let data = view.data.clone();
+                    cx.spawn(async move |this, cx| {
+                        let result = data.set_inbox_dismissal(request, !aside).await;
+                        // The view may be gone; nothing is left to show.
+                        this.update(cx, |view, cx| match result {
+                            Ok(()) => view.reload(false, cx),
+                            Err(error) => {
+                                view.state.answer_status = Some(error.to_string());
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
                 }))
         })
     }

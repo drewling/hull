@@ -160,6 +160,16 @@ async fn settings_returns_to_the_same_seat_after_roster_changes(
             shell.set_destination(AppDestination::Seats, cx);
             let selected = shell.snapshot.seats[1].seat;
             shell.open_settings(window, cx);
+            shell.open_away_briefing(window, cx);
+            shell.dismiss_away_briefing(window, cx);
+            assert_eq!(shell.destination, AppDestination::Settings);
+            assert_eq!(
+                shell
+                    .settings_return
+                    .as_ref()
+                    .and_then(|state| state.selected_seat),
+                Some((shell.snapshot.seats[1].project, selected))
+            );
             shell.snapshot.seats.remove(0);
             assert!(shell.return_from_settings(window, cx));
             assert_eq!(
@@ -329,13 +339,6 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
                 .map(|item| item.bounds().center())
         })
     };
-    let composer_value = |window: &mut gpui::VisualTestContext, value: &str| {
-        window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.value() == Some(value))
-        })
-    };
     draw(window);
     let (_, chat) = recipient(window).expect("the first seat opens");
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
@@ -451,11 +454,17 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     );
     window.simulate_click(first_tile.center(), Modifiers::default());
     draw(window);
-    assert_eq!(recipient(window).unwrap().0, first);
-    assert!(
-        composer_value(window, "Draft for the first seat"),
-        "selecting a seat restores its draft"
-    );
+    let (selected, selected_chat) = recipient(window).unwrap();
+    assert_eq!(selected, first);
+    window
+        .real_condition(
+            &selected_chat,
+            "the selected seat restores its draft",
+            |view, cx| {
+                crate::seat_view::tests::composer_value(view, cx) == "Draft for the first seat"
+            },
+        )
+        .await;
     assert!(
         reading(window),
         "reading history survives selecting another seat"

@@ -133,6 +133,9 @@ impl AppShell {
             .unwrap_or_else(|| self.main_content_focus.clone());
         if destination == AppDestination::HullConversation {
             self.open_hull_conversation(window, cx);
+        } else if destination == AppDestination::Settings {
+            self.set_destination(destination, cx);
+            self.open_settings(window, cx);
         } else {
             self.set_destination(destination, cx);
             self.sync_destination_views(window, cx);

@@ -19,6 +19,7 @@ use hull_providers::{
     },
 };
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -105,6 +106,7 @@ pub struct HostProviderRoutes {
     pub default_route: Option<RouteId>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
+    pub seat_preference: crate::SeatPreference,
 }
 
 impl HostProviderRoutes {
@@ -116,6 +118,7 @@ impl HostProviderRoutes {
             default_route: None,
             request_defaults: Vec::new(),
             route_summaries: Vec::new(),
+            seat_preference: crate::SeatPreference::default(),
         }
     }
 
@@ -327,6 +330,19 @@ pub(super) fn load_host_provider_routes_with_manager_factory(
     load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
 }
 
+fn shared_session<T>(
+    sessions: &mut HashMap<CredentialRef, Arc<T>>,
+    credential: CredentialRef,
+    new: impl FnOnce() -> Result<T, OAuthError>,
+) -> Result<Arc<T>, HostProviderConfigError> {
+    if let Some(session) = sessions.get(&credential) {
+        return Ok(Arc::clone(session));
+    }
+    let session = Arc::new(new().map_err(HostProviderConfigError::OAuthSession)?);
+    sessions.insert(credential, Arc::clone(&session));
+    Ok(session)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Route validation, adapter selection, and route registration must remain one configuration transaction."
@@ -352,6 +368,10 @@ fn load_host_provider_routes_with_sources(
     let mut providers = Vec::with_capacity(file.routes.len());
     let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_summaries = Vec::with_capacity(file.routes.len());
+    let mut cached_models = Vec::new();
+    let mut openai_sessions = HashMap::new();
+    let mut anthropic_sessions = HashMap::new();
+    let seat_preference = crate::SeatPreference::from_name(file.seat_preference.as_deref());
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
@@ -377,14 +397,18 @@ fn load_host_provider_routes_with_sources(
         } else {
             None
         };
-        let session = match (auth_mode, credential_ref.is_some()) {
-            (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
-                new_siwc_manager(data_dir).map_err(HostProviderConfigError::OAuthSession)?,
-            )),
-            (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
-                AnthropicOAuthSessionManager::new(data_dir)
-                    .map_err(HostProviderConfigError::OAuthSession)?,
-            )),
+        // Routes that share a credential share one session, so a token refresh is seen by all.
+        let session = match (auth_mode, credential_ref.clone()) {
+            (RouteAuth::OpenaiSiwc, Some(credential)) => {
+                RouteSession::OpenAi(shared_session(&mut openai_sessions, credential, || {
+                    new_siwc_manager(data_dir)
+                })?)
+            }
+            (RouteAuth::AnthropicSubscriptionOauth, Some(credential)) => RouteSession::Anthropic(
+                shared_session(&mut anthropic_sessions, credential, || {
+                    AnthropicOAuthSessionManager::new(data_dir)
+                })?,
+            ),
             _ => RouteSession::None,
         };
         let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)
@@ -409,13 +433,26 @@ fn load_host_provider_routes_with_sources(
             },
         };
         let effort = entry.effort.clone().filter(|effort| {
+            if !cached_models
+                .iter()
+                .any(|(identity, _)| identity == &catalog_identity)
+            {
+                cached_models.push((
+                    catalog_identity.clone(),
+                    complete_cached_models(data_dir, &catalog_identity),
+                ));
+            }
             hull_providers::adapters::valid_effort(effort)
-                && complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
-                    models
-                        .iter()
-                        .find(|model| model.id == entry.model)
-                        .is_some_and(|model| model.supported_efforts.contains(effort))
-                })
+                && cached_models
+                    .iter()
+                    .find(|(identity, _)| identity == &catalog_identity)
+                    .and_then(|(_, models)| models.as_ref())
+                    .is_none_or(|models| {
+                        models
+                            .iter()
+                            .find(|model| model.id == entry.model)
+                            .is_some_and(|model| model.supported_efforts.contains(effort))
+                    })
         });
         catalog_identities.push((route_id.clone(), catalog_identity));
         let route = Route::new(
@@ -474,6 +511,7 @@ fn load_host_provider_routes_with_sources(
         default_route: Some(RouteId::from(file.default_route.as_str())),
         request_defaults,
         route_summaries,
+        seat_preference,
     })
 }
 
@@ -609,13 +647,6 @@ pub(crate) fn set_default_route(
     }
     editor.document["default_route"] = route_id.as_str().into();
     editor.save()
-}
-
-/// The saved `seat_preference` name, if the file holds one.
-pub(crate) fn seat_preference_name(data_dir: &Path) -> Option<String> {
-    let bytes = fs::read(host_provider_routes_path(data_dir)).ok()?;
-    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    document.get("seat_preference")?.as_str().map(str::to_owned)
 }
 
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees

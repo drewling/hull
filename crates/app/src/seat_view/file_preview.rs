@@ -133,6 +133,10 @@ pub(crate) struct FilePreview {
     file_viewer_task: Option<Task<()>>,
     /// A hash of the bytes the open file was drawn from, to tell a real change from a no-op save.
     loaded: Option<(PathBuf, u64)>,
+    /// Visited bounded text pages; this avoids re-scanning a large file to find Previous.
+    text_pages: Vec<TextPage>,
+    text_page: Option<usize>,
+    text_identity: Option<hull_runtime::UserConfirmedFileIdentity>,
     /// A folder event arrived while the first read was still in flight.
     refresh_after_initial_load: bool,
     reload_task: Option<Task<()>>,
@@ -173,6 +177,36 @@ pub(super) struct FileViewer {
     pub(super) content: FileContent,
 }
 
+struct TextPage {
+    offset: u64,
+    next: Option<u64>,
+    first_line: usize,
+    last_line: usize,
+    ends_with_newline: bool,
+}
+
+impl TextPage {
+    fn new(page: &hull_runtime::UserConfirmedFilePage, first_line: usize) -> Self {
+        Self {
+            offset: page.offset,
+            next: page.next_offset,
+            first_line,
+            last_line: (first_line + text_page_line_count(&page.bytes)).saturating_sub(1),
+            ends_with_newline: page.bytes.last() == Some(&b'\n'),
+        }
+    }
+
+    /// The line the page after this one starts at.
+    fn next_first_line(&self) -> usize {
+        self.last_line + usize::from(self.ends_with_newline)
+    }
+
+    /// The cited lines this page shows, numbered within the page.
+    fn cited_lines(&self, cited: &CitedLines) -> Option<CitedLines> {
+        cited_lines_in_page(cited, self.first_line, self.last_line)
+    }
+}
+
 impl FilePreview {
     pub(crate) fn request_work_evidence(
         &mut self,
@@ -209,7 +243,7 @@ impl FilePreview {
                 }
                 let (path, content) = match result {
                     Some((path, display_path, file)) => {
-                        let content = file.content(&display_path, None, window, cx);
+                        let content = file.content(&display_path, 1, None, true, window, cx);
                         (Some(path), content)
                     }
                     None => (
@@ -249,6 +283,9 @@ impl FilePreview {
             project_folders: None,
             file_viewer_task: None,
             loaded: None,
+            text_pages: Vec::new(),
+            text_page: None,
+            text_identity: None,
             refresh_after_initial_load: false,
             reload_task: None,
             stale: None,
@@ -310,6 +347,9 @@ impl FilePreview {
         self.file_viewer_task = None;
         self.reload_task = None;
         self.loaded = None;
+        self.text_page = None;
+        self.text_pages.clear();
+        self.text_identity = None;
         self.refresh_after_initial_load = false;
         self.stale = None;
         self.file_watch = None;
@@ -433,8 +473,28 @@ impl FilePreview {
         self.watch_open_file(&path, window, cx);
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.read_user_confirmed_file(path.clone()).await;
-            let hash = result.as_ref().ok().map(|bytes| bytes_hash(bytes));
+            let result = if is_complete_format(&path) {
+                data.read_user_confirmed_file(path.clone())
+                    .await
+                    .map(|bytes| (bytes, None))
+            } else {
+                let first_line = lines.as_ref().map_or(1, |lines| *lines.start());
+                let page = if lines.is_some() {
+                    data.read_user_confirmed_file_page_at_line(path.clone(), first_line)
+                        .await
+                } else {
+                    data.read_user_confirmed_file_page(path.clone(), 0).await
+                };
+                page.map(|page| {
+                    let text_page = TextPage::new(&page, first_line);
+                    (page.bytes, Some((text_page, page.identity)))
+                })
+            };
+            let hash = result.as_ref().ok().and_then(|(bytes, page)| {
+                page.as_ref()
+                    .is_none_or(|(page, _)| page.next.is_none())
+                    .then(|| bytes_hash(bytes))
+            });
             // A bare name an agent wrote may sit outside the folder it was joined to.
             let result = match result {
                 Err(reason) => {
@@ -457,7 +517,7 @@ impl FilePreview {
                 ok => ok,
             };
             let result = match result {
-                Ok(bytes) => Ok(ReadFile::parse(&path, bytes, cx.background_executor()).await),
+                Ok((bytes, page)) => Ok((ReadFile::parse(&path, bytes, cx.background_executor()).await, page)),
                 Err(reason) => Err(reason),
             };
             // The seat or window may close before the read finishes.
@@ -467,7 +527,38 @@ impl FilePreview {
                 }) {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
                     let content = match result {
-                        Ok(file) => file.content(&path, lines, window, cx),
+                        Ok((file, page)) => {
+                            let first_line = page.as_ref().map_or(1, |(page, _)| page.first_line);
+                            let content_lines = match &page {
+                                Some((page, _)) => lines.as_ref().and_then(|cited| page.cited_lines(cited)),
+                                None => lines.clone(),
+                            };
+                            // A Markdown renderer can hide incomplete constructs at a chunk
+                            // boundary, so only a whole file renders.
+                            let render_markdown =
+                                page.as_ref().is_none_or(|(page, _)| page.next.is_none());
+                            let content = file.content(
+                                &path,
+                                first_line,
+                                content_lines,
+                                render_markdown,
+                                window,
+                                cx,
+                            );
+                            // Binary and image pages have no lines to page through.
+                            if let Some((page, identity)) =
+                                page.filter(|_| matches!(content, FileContent::Source(_)))
+                            {
+                                this.stale = None;
+                                // A page from a cited line can page back even when it ends the file.
+                                if page.next.is_some() || page.offset > 0 {
+                                    this.text_pages = vec![page];
+                                    this.text_page = Some(0);
+                                    this.text_identity = Some(identity);
+                                }
+                            }
+                            content
+                        }
                         Err(reason) => FileContent::Error(reason.into()),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
@@ -569,6 +660,47 @@ impl FilePreview {
             matches!(viewer.content, FileContent::GitChanges(_, _)).then(|| viewer.path.clone())
         }) {
             self.request_git_diff(path, window, cx);
+            return;
+        }
+        if let Some(identity) = self.text_identity.clone()
+            && let Some(path) = self.file_viewer.as_ref().map(|viewer| viewer.path.clone())
+        {
+            let data = self.data.clone();
+            self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+                let refreshed = data.user_confirmed_file_identity(path.clone()).await;
+                this.update_in(cx, |this, window, cx| {
+                    if this.text_identity.as_ref() != Some(&identity)
+                        || !this
+                            .file_viewer
+                            .as_ref()
+                            .is_some_and(|viewer| viewer.path == path)
+                    {
+                        return;
+                    }
+                    match refreshed {
+                        Ok(refreshed) if refreshed == identity && refreshed.is_reliable() => {
+                            this.stale = None
+                        }
+                        Ok(_) => {
+                            // An insert before this chunk invalidates its byte offset and every
+                            // cached line range. Start over rather than showing mislabeled text.
+                            let lines = this
+                                .file_viewer
+                                .as_ref()
+                                .and_then(|viewer| viewer.lines.clone());
+                            this.open_confirmed_file(path.clone(), lines, window, cx);
+                        }
+                        Err(reason) => {
+                            this.stale = Some(
+                                format!("Couldn’t refresh; showing the last version. {reason}")
+                                    .into(),
+                            );
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
             return;
         }
         let Some((path, hash)) = self.loaded.clone() else {
@@ -682,7 +814,7 @@ impl FilePreview {
             });
             return;
         }
-        viewer.content = file_content(path, bytes, viewer.lines.clone(), window, cx);
+        viewer.content = file_content(path, bytes, 1, viewer.lines.clone(), true, window, cx);
     }
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -888,6 +1020,121 @@ impl FilePreview {
             Self::turn_pdf_page,
             Some(open.into_any_element()),
             cx,
+        )
+    }
+
+    fn turn_text_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, page)) = self
+            .text_page
+            .and_then(|index| Some((index, self.text_pages.get(index)?)))
+        else {
+            return;
+        };
+        // A page opened at a cited line has no earlier page yet; read the one that ends there.
+        let before = step < 0 && index == 0 && page.offset > 0;
+        let target = match step.signum() {
+            _ if before => Some((0, page.offset)),
+            -1 => index
+                .checked_sub(1)
+                .and_then(|previous| Some((previous, self.text_pages.get(previous)?.offset))),
+            0 => Some((index, page.offset)),
+            _ => page.next.map(|offset| (index + 1, offset)),
+        };
+        let Some((target_index, target)) = target else {
+            return;
+        };
+        let Some(path) = self.file_viewer.as_ref().map(|viewer| viewer.path.clone()) else {
+            return;
+        };
+        let data = self.data.clone();
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let page = if before {
+                data.read_user_confirmed_file_page_before(path.clone(), target)
+                    .await
+            } else {
+                data.read_user_confirmed_file_page(path.clone(), target)
+                    .await
+            };
+            this.update_in(cx, |this, window, cx| {
+                let page = match page {
+                    Ok(page) => page,
+                    Err(reason) => {
+                        this.stale = Some(
+                            format!("Couldn’t load this range; showing the last version. {reason}")
+                                .into(),
+                        );
+                        cx.notify();
+                        return;
+                    }
+                };
+                let Some(viewer) = this
+                    .file_viewer
+                    .as_ref()
+                    .filter(|viewer| viewer.path == path)
+                else {
+                    return;
+                };
+                // A change since the first page moves every offset and line number; start over.
+                if this.text_identity.as_ref() != Some(&page.identity) {
+                    let lines = viewer.lines.clone();
+                    this.open_confirmed_file(path.clone(), lines, window, cx);
+                    return;
+                }
+                let first_line = match this.text_pages.get(target_index) {
+                    // The page ends at a line start, so each newline in it is one line.
+                    Some(known) if before => known
+                        .first_line
+                        .saturating_sub(page.bytes.iter().filter(|byte| **byte == b'\n').count()),
+                    Some(known) => known.first_line,
+                    None => match this.text_pages.get(index) {
+                        Some(previous) => previous.next_first_line(),
+                        None => return,
+                    },
+                };
+                let text_page = TextPage::new(&page, first_line);
+                let cited = viewer.lines.clone();
+                // Bounded chunks stay source, so every loaded byte remains discoverable.
+                let content = file_content(
+                    &path,
+                    page.bytes,
+                    first_line,
+                    cited
+                        .as_ref()
+                        .and_then(|cited| text_page.cited_lines(cited)),
+                    false,
+                    window,
+                    cx,
+                );
+                this.stale = None;
+                if let Some(viewer) = &mut this.file_viewer {
+                    viewer.content = content;
+                }
+                match this.text_pages.get_mut(target_index) {
+                    _ if before => this.text_pages.insert(0, text_page),
+                    Some(existing) => existing.next = text_page.next,
+                    None => this.text_pages.push(text_page),
+                }
+                this.text_page = Some(target_index);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn render_text_pager(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let index = self.text_page?;
+        let page = self.text_pages.get(index)?;
+        Some(
+            self.render_pager(
+                "text-page",
+                "chunk",
+                format!("Lines {}–{}", page.first_line, page.last_line),
+                (index > 0 || page.offset > 0, page.next.is_some()),
+                Self::turn_text_page,
+                None,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 
@@ -1329,7 +1576,7 @@ impl FilePreview {
                         Some(self.render_pdf_pager(pages, cx).into_any_element())
                     }
                     FileContent::GitChanges(_, _) => self.render_change_pager(viewer, cx),
-                    _ => None,
+                    _ => self.render_text_pager(cx),
                 },
                 ParentElement::child,
             )
@@ -1736,12 +1983,16 @@ impl ReadFile {
     fn content(
         self,
         path: &std::path::Path,
+        first_line: usize,
         lines: Option<CitedLines>,
+        render_markdown: bool,
         window: &mut Window,
         cx: &mut Context<FilePreview>,
     ) -> FileContent {
         match self {
-            Self::Bytes(bytes) => file_content(path, bytes, lines, window, cx),
+            Self::Bytes(bytes) => {
+                file_content(path, bytes, first_line, lines, render_markdown, window, cx)
+            }
             Self::Pdf(Some(pages)) => FileContent::Pdf(pages),
             Self::Pdf(None) => FileContent::Error("the PDF could not be rendered".into()),
         }
@@ -1751,6 +2002,30 @@ impl ReadFile {
 fn is_pdf(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+/// The image format the viewer draws for a lowercase file extension.
+fn image_format(extension: &str) -> Option<ImageFormat> {
+    match extension {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "gif" => Some(ImageFormat::Gif),
+        "webp" => Some(ImageFormat::Webp),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "svg" => Some(ImageFormat::Svg),
+        _ => None,
+    }
+}
+
+/// Files the viewer reads whole instead of a page at a time.
+fn is_complete_format(path: &std::path::Path) -> bool {
+    is_pdf(path)
+        || path
+            .extension()
+            .and_then(|value| value.to_str())
+            .and_then(|extension| image_format(&extension.to_ascii_lowercase()))
+            .is_some()
 }
 
 fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> PathBuf {
@@ -1773,10 +2048,34 @@ fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> Pa
     )
 }
 
+/// The line range a chunk visibly contributes. A trailing newline terminates the last visible
+/// line rather than adding an empty one; a chunk that splits a line repeats that line number in
+/// the following chunk so no text is implied to have been skipped.
+fn text_page_line_count(bytes: &[u8]) -> usize {
+    let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
+    if bytes.last() == Some(&b'\n') {
+        newlines.max(1)
+    } else {
+        newlines + 1
+    }
+}
+
+fn cited_lines_in_page(
+    cited: &CitedLines,
+    first_line: usize,
+    last_line: usize,
+) -> Option<CitedLines> {
+    let first = first_line.max(*cited.start());
+    let last = last_line.min(*cited.end());
+    (first <= last).then(|| (first - first_line + 1)..=(last - first_line + 1))
+}
+
 fn file_content(
     path: &std::path::Path,
     bytes: Vec<u8>,
+    first_line: usize,
     lines: Option<CitedLines>,
+    render_markdown: bool,
     window: &mut Window,
     cx: &mut Context<FilePreview>,
 ) -> FileContent {
@@ -1785,17 +2084,7 @@ fn file_content(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let image = match extension.as_str() {
-        "png" => Some(ImageFormat::Png),
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "gif" => Some(ImageFormat::Gif),
-        "webp" => Some(ImageFormat::Webp),
-        "bmp" => Some(ImageFormat::Bmp),
-        "tif" | "tiff" => Some(ImageFormat::Tiff),
-        "svg" => Some(ImageFormat::Svg),
-        _ => None,
-    };
-    if let Some(format) = image {
+    if let Some(format) = image_format(&extension) {
         // A closing split still draws its image. Release the decoded asset with its last viewer.
         return FileContent::Image(crate::transcript::images::claimed(format, bytes, cx));
     }
@@ -1807,7 +2096,8 @@ fn file_content(
         return FileContent::Unsupported;
     }
     // The rendered preview has no source lines to cite, so a cited Markdown file opens as source.
-    if lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx") {
+    if render_markdown && lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx")
+    {
         return FileContent::Markdown(text.into());
     }
     let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
@@ -1846,6 +2136,7 @@ fn file_content(
             .folding(false)
             // The file menu carries Copy and Select All.
             .context_menu(false)
+            .first_line_number(first_line)
             .default_value(text);
         if let Some(language) = language {
             editor.language(language)
@@ -1881,7 +2172,9 @@ fn git_diff_content(
     match file_content(
         std::path::Path::new("changes.diff"),
         text.into_bytes(),
+        1,
         None,
+        true,
         window,
         cx,
     ) {
