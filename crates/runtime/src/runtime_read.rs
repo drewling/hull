@@ -131,6 +131,7 @@ fn read_file_page_from_file(
     })
 }
 
+#[cfg(unix)]
 fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
     use std::os::unix::fs::MetadataExt as _;
     UserConfirmedFileIdentity {
@@ -139,6 +140,17 @@ fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
         inode: metadata.ino(),
         modified: metadata.modified().ok(),
         changed: (metadata.ctime(), metadata.ctime_nsec()),
+    }
+}
+
+#[cfg(not(unix))]
+fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
+    UserConfirmedFileIdentity {
+        length: metadata.len(),
+        device: 0,
+        inode: 0,
+        modified: None,
+        changed: (0, 0),
     }
 }
 
@@ -799,6 +811,7 @@ impl Runtime {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn page_identity_detects_replacement_and_missing_file() {
         let directory = tempfile::tempdir().unwrap();
@@ -831,6 +844,7 @@ mod tests {
         assert!(read_file_page_at_missing_line(path).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn page_identity_detects_same_inode_edit_with_restored_mtime() {
         let directory = tempfile::tempdir().unwrap();
