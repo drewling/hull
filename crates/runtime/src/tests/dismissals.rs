@@ -15,10 +15,12 @@ async fn work_dismissals_notify_their_host_and_project_scopes() {
     let mut changes = runtime.subscribe_changes();
 
     runtime
-        .set_work_dismissal(
+        .set_work_dismissals(
             None,
-            "host-decision".into(),
-            1,
+            HashSet::from([WorkDismissalIdentity {
+                work_id: "host-decision".into(),
+                revision: 1,
+            }]),
             WorkDismissalKind::Inbox,
             true,
         )
@@ -33,7 +35,7 @@ async fn work_dismissals_notify_their_host_and_project_scopes() {
     );
 
     runtime
-        .set_work_dismissal_identities(
+        .set_work_dismissals(
             Some(project),
             HashSet::from([WorkDismissalIdentity {
                 work_id: "delivered-task".into(),

@@ -211,20 +211,6 @@ impl Runtime {
         })
         .await
     }
-    pub async fn set_work_dismissal(
-        &self,
-        project: Option<ProjectId>,
-        work_id: String,
-        revision: u64,
-        kind: WorkDismissalKind,
-        dismissed: bool,
-    ) -> Result<(), RuntimeError> {
-        self.store_change(project, None, move |store| {
-            store.set_work_dismissal(project, &work_id, revision, kind, dismissed)
-        })
-        .await
-    }
-
     pub async fn work_dismissals(
         &self,
         project: Option<ProjectId>,
@@ -245,7 +231,8 @@ impl Runtime {
         .await
     }
 
-    pub async fn set_work_dismissal_identities(
+    /// Dismisses, or with `dismissed` false restores, exact Inbox or Delivered work revisions.
+    pub async fn set_work_dismissals(
         &self,
         project: Option<ProjectId>,
         dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
@@ -253,7 +240,7 @@ impl Runtime {
         dismissed: bool,
     ) -> Result<(), RuntimeError> {
         self.store_change(project, None, move |store| {
-            store.set_work_dismissal_identities(project, &dismissals, kind, dismissed)
+            store.set_work_dismissals(project, &dismissals, kind, dismissed)
         })
         .await
     }

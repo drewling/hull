@@ -50,14 +50,11 @@ impl RuntimeProjectData {
         &self,
         scope: hull_core::Scope,
         offset: usize,
-        cleared: hull_core::ClearedResults,
     ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime
-                    .visible_completed_work_page(scope, offset, cleared)
-                    .await
+                runtime.visible_completed_work_page(scope, offset).await
             })
             .await
             .map_err(ProjectLoadError::from)?
@@ -89,7 +86,7 @@ impl RuntimeProjectData {
         self.tracker
             .drain_operation(&self.executor, async move {
                 runtime
-                    .set_work_dismissal_identities(
+                    .set_work_dismissals(
                         Some(project),
                         dismissals,
                         hull_core::WorkDismissalKind::Delivered,

@@ -49,10 +49,12 @@ impl RuntimeHostData {
         self.tracker
             .drain_operation(&self.executor, async move {
                 runtime
-                    .set_work_dismissal(
+                    .set_work_dismissals(
                         request.scope.project(),
-                        request.id.to_string(),
-                        request.revision.get(),
+                        std::collections::HashSet::from([hull_core::WorkDismissalIdentity {
+                            work_id: request.id.to_string(),
+                            revision: request.revision.get(),
+                        }]),
                         hull_core::WorkDismissalKind::Inbox,
                         dismissed,
                     )
