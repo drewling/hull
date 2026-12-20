@@ -34,7 +34,7 @@ def filtered_packages(arguments):
     if not name or not all(character.isalnum() or character in "_:" for character in name):
         return []
     files = subprocess.run(
-        ["rg", "-lF", "--glob=*.rs", f"fn {name.rsplit('::', 1)[-1]}", "crates"],
+        ["rg", "-lF", "--glob=*.rs", name.rsplit("::", 1)[-1], "crates"],
         capture_output=True,
         text=True,
     ).stdout.splitlines()
