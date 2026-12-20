@@ -311,6 +311,19 @@ pub enum ProviderEvent {
     Incomplete,
 }
 
+impl ProviderEvent {
+    /// Whether this event has started visible output or a tool call.
+    pub fn starts_answer(&self) -> bool {
+        match self {
+            Self::TextDelta(delta) | Self::ReasoningSummaryDelta(delta) => !delta.is_empty(),
+            Self::ToolCallStarted { .. }
+            | Self::ToolCallArgumentsDelta { .. }
+            | Self::ToolCallComplete { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 /// Safe, provider-neutral failure classes for routing and retry decisions.
 #[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]

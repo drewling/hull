@@ -246,6 +246,9 @@ impl Runtime {
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
                 item = stream.next() => item,
             };
+            if let Some(Ok(event)) = &next {
+                turn.activity_started |= event.starts_answer();
+            }
             match next {
                 Some(Ok(
                     event @ (ProviderEvent::TextDelta(_) | ProviderEvent::ReasoningSummaryDelta(_)),
@@ -263,7 +266,6 @@ impl Runtime {
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                                 + 1
                         });
-                    turn.activity_started |= visible_output_started(&delta);
                     {
                         let mut state = snapshot
                             .lock()
@@ -320,7 +322,6 @@ impl Runtime {
                     provider_call_id,
                     name,
                 })) => {
-                    turn.activity_started = true;
                     if name.trim().is_empty()
                         || pending
                             .values()
@@ -360,7 +361,6 @@ impl Runtime {
                     started.not_requested = true;
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
-                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -382,7 +382,6 @@ impl Runtime {
                     wire_name,
                     arguments,
                 })) => {
-                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -527,21 +526,5 @@ fn empty_turn() -> ProviderTurn {
         tool_calls: Vec::new(),
         unrequested_tool_calls: Vec::new(),
         activity_started: false,
-    }
-}
-
-fn visible_output_started(delta: &str) -> bool {
-    !delta.is_empty()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::visible_output_started;
-
-    #[test]
-    fn empty_deltas_do_not_block_recovery_but_visible_summaries_do() {
-        assert!(!visible_output_started(""));
-        assert!(visible_output_started("summary"));
-        assert!(visible_output_started("answer"));
     }
 }
