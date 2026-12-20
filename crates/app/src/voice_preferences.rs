@@ -912,7 +912,7 @@ mod tests {
             &path,
             serde_json::json!({
                 "appearance": "dark",
-                "seat_composer_drafts": { key: "kept draft" },
+                "seat_composer_drafts": { key.clone(): "kept draft" },
             })
             .to_string(),
         )

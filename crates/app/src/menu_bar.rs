@@ -2,10 +2,7 @@
 //! project, mirrors the keep-awake setting and brings Hull forward. Rebuilt only when what it
 //! shows changes.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::App;
 use hull_core::ProjectId;
@@ -20,13 +17,12 @@ use objc2_app_kit::{
     NSVariableStatusItemLength,
 };
 use objc2_foundation::{MainThreadMarker, NSString, ns_string};
-use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::{
     shell::RuntimeHostGlobal, sidebar::PROJECT_PAGE_SIZE, voice_preferences::VoicePreferences,
 };
 
-const POLL: Duration = Duration::from_secs(2);
 const MAX_PROJECT_ROWS: usize = 5;
 
 #[derive(Clone, Copy)]
@@ -139,7 +135,21 @@ pub(crate) fn start(cx: &mut App) {
                 render(mtm, &item, &target, &snapshot, &names);
                 shown = Some(snapshot);
             }
-            cx.background_executor().timer(POLL).await;
+            let Some(changes) = changes.as_mut() else {
+                return;
+            };
+            match changes.recv().await {
+                Ok(hull_runtime::RuntimeChange::Data {
+                    project: None,
+                    decision: None,
+                })
+                | Err(RecvError::Lagged(_)) => {
+                    names.clear();
+                    shown = None;
+                }
+                Ok(_) => shown = None,
+                Err(RecvError::Closed) => return,
+            }
         }
     })
     .detach();
