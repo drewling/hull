@@ -1,6 +1,7 @@
 //! Explicit user corrections to already-automatic decisions.
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::runtime_data::user_model::ProfileChangeError;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::input::Textarea;
 use gpui_kit::TestSupportExt;
@@ -143,21 +144,21 @@ impl DecisionsView {
         let data = self.data.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = match data.load_user_profile().await {
-                Ok(profile) if profile.learning_enabled => data.record_user_correction(projects, project, UserCorrection { decision, profile_revision: profile.revision, text }).await,
+                Ok(profile) if profile.learning_enabled => data.record_user_correction(projects, project, UserCorrection { decision, profile_revision: profile.revision, text: text.to_string() }).await,
                 Ok(_) => Ok(UserCorrectionOutcome::LearningPaused),
-                Err(_) => Err(crate::runtime_data::ProfileChangeError::Runtime),
+                Err(_) => Err(ProfileChangeError::Runtime),
             };
             this.update(cx, |this, cx| {
                 let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return; };
                 state.task = None;
                 state.submitting = false;
                 state.status_error = matches!(&result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
-                state.retryable = matches!(&result, Err(crate::runtime_data::ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
+                state.retryable = matches!(&result, Err(ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
                     Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then retry this correction." }
                     Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
-                    Err(crate::runtime_data::ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed again. Retry this correction." },
+                    Err(ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed again. Retry this correction." },
                     Err(_) => { state.revision = None; "Could not confirm whether the correction was saved. It was not retried." },
                 });
                 cx.notify();
@@ -210,12 +211,12 @@ impl DecisionsView {
                 state.task = None;
                 state.submitting = false;
                 state.status_error = matches!(&result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
-                state.retryable = matches!(&result, Err(crate::runtime_data::ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
+                state.retryable = matches!(&result, Err(ProfileChangeError::RevisionConflict) | Ok(UserCorrectionOutcome::LearningPaused));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
                     Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then retry this correction." }
                     Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
-                    Err(crate::runtime_data::ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed. Retry this correction." },
+                    Err(ProfileChangeError::RevisionConflict) => { state.revision = None; "The profile changed. Retry this correction." },
                     Err(_) => { state.revision = None; "Could not confirm whether the correction was saved. It was not retried." },
                 });
                 cx.notify();
