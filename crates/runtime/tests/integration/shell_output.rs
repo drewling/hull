@@ -768,8 +768,30 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
 
 /// A final shutdown must not tear down retained output when the durable completion write is still
 /// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    // No Runtime change reports the worker's failed completion write, so the test reads the log.
+    // `set_default` is thread-local, hence the current_thread flavor.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+        type Writer = Self;
+        fn make_writer(&'a self) -> Self {
+            self.clone()
+        }
+    }
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
@@ -778,7 +800,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
             tool_turn(
                 "shell",
                 "shell",
-                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result; touch shell-exited"}),
+                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
             ),
             text_turn("source finished"),
         ])
@@ -806,24 +828,28 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     std::fs::write(root.path().join("project/go"), "").unwrap();
-    crate::eventually(Duration::from_secs(10), "shell worker must exit", || {
-        root.path().join("project/shell-exited").exists()
-    })
+    crate::eventually(
+        Duration::from_secs(30),
+        "completion write must fail under the lock",
+        || {
+            String::from_utf8_lossy(&log.0.lock().unwrap())
+                .contains("shell completion wake could not be stored")
+        },
+    )
     .await;
-    // Whether the worker has already claimed the write or final shutdown performs the first
-    // durable attempt, the lock must make shutdown fail without destroying retained output.
-    // This waits for SQLite's bounded busy failure instead of guessing when Tokio schedules the
-    // worker after process exit.
     let first = tokio::time::timeout(
         Duration::from_secs(10),
         runtime.shutdown(ShutdownMode::Drain),
     )
     .await
     .expect("the locked durable write must reach SQLite's bounded failure");
-    assert!(matches!(
-        first,
-        Err(hull_runtime::RuntimeError::ShellCompletionPersistenceLost)
-    ));
+    assert!(
+        matches!(
+            first,
+            Err(hull_runtime::RuntimeError::ShellCompletionPersistenceLost)
+        ),
+        "expected retained output to block shutdown, got {first:?}"
+    );
     assert!(
         connection
             .query_row(
@@ -836,31 +862,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         "the locked write must not be mistaken for a durable wake"
     );
 
-    let mut changes = runtime.subscribe_changes();
     connection.execute_batch("COMMIT").unwrap();
-    // The writer reports the saved wake only after releasing its claim, so shutdown can finish.
-    let saved = async {
-        loop {
-            if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changes.recv().await {
-                return;
-            }
-            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-            if database
-                .query_row(
-                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
-                    [run.to_string()],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .unwrap_or(None)
-                .is_some_and(|context| context.contains("final-flush-result"))
-            {
-                return;
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(15), saved)
-        .await
-        .expect("the in-flight write must finish");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let wakes: i64 = database
@@ -871,6 +873,14 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         )
         .unwrap();
     assert_eq!(wakes, 1, "retry must retain one durable completion wake");
+    let context: String = database
+        .query_row(
+            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(context.contains("final-flush-result"));
     drop(database);
     drop(runtime);
 

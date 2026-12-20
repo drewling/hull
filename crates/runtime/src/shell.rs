@@ -100,6 +100,15 @@ struct ShellTask {
     join: AsyncMutex<Option<JoinHandle<()>>>,
 }
 
+impl ShellTask {
+    /// Stopping the command wakes nobody, even if it finishes before it notices.
+    fn suppress_wake(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.announced = true;
+        }
+    }
+}
+
 pub(super) struct ShellTasks {
     tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
     active_slots: Arc<Semaphore>,
@@ -457,6 +466,7 @@ impl ShellTasks {
         run: RunId,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
         let task = self.lookup(id, project, owner, run)?;
+        task.suppress_wake();
         task.cancellation.cancel();
         let mut join = task.join.lock().await;
         if let Some(join) = join.take()
@@ -678,6 +688,7 @@ impl ShellTasks {
             })
             .map(|(id, task)| (id.clone(), task.clone()))
             .unzip();
+        tasks.iter().for_each(|task| task.suppress_wake());
         Self::cancel_and_join(tasks, "run cleanup").await;
         let mut registered = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         for id in ids {
@@ -687,7 +698,9 @@ impl ShellTasks {
 
     /// Suppress and stop the waking commands for these seats before their messages are drained.
     pub(super) async fn stop_wakes(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
-        Self::cancel_and_join(self.outstanding_tasks(matches), "stop").await;
+        let tasks = self.outstanding_tasks(matches);
+        tasks.iter().for_each(|task| task.suppress_wake());
+        Self::cancel_and_join(tasks, "stop").await;
     }
 
     /// Shutdown owns every shell worker, including retained completed commands.
@@ -697,14 +710,12 @@ impl ShellTasks {
             .lock()
             .map(|tasks| tasks.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        // A worker can record a completion while shutdown joins it; the final flush saves it.
         Self::cancel_and_join(tasks, "shutdown").await;
     }
 
     async fn cancel_and_join(tasks: Vec<Arc<ShellTask>>, operation: &'static str) {
         for task in &tasks {
-            if let Ok(mut state) = task.state.lock() {
-                state.announced = true;
-            }
             task.cancellation.cancel();
         }
         for task in tasks {

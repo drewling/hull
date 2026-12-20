@@ -68,6 +68,59 @@ fn source_read_settles_a_completion_already_claimed_for_persistence() {
     assert!(tasks.take_completions_for(owner, None).is_empty());
 }
 
+/// A waking command that records a completion only once it is told to stop.
+async fn start_racing_wake(tasks: &Arc<ShellTasks>, owner: SeatId, run: RunId) -> String {
+    let handle = tasks
+        .start(
+            None,
+            (None, owner),
+            (run, ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    let worker = {
+        let tasks = tasks.clone();
+        let id = handle.id.clone();
+        let cancellation = handle.cancellation.clone();
+        tokio::spawn(async move {
+            cancellation.cancelled().await;
+            tasks.finish(
+                &id,
+                ShellTaskCompletion {
+                    status: "completed",
+                    exit_code: Some(0),
+                    detail: None,
+                    cleanup_complete: Some(true),
+                },
+            );
+        })
+    };
+    tasks.attach(&handle.id, worker).await.unwrap();
+    handle.id
+}
+
+#[tokio::test]
+async fn a_completion_that_wins_the_race_wakes_after_shutdown_but_not_after_explicit_cancel() {
+    let tasks = Arc::new(ShellTasks::default());
+    let (stopped_owner, shutdown_owner) = (owner(), owner());
+    let (stopped_run, shutdown_run) = (RunId::new(), RunId::new());
+    let stopped = start_racing_wake(&tasks, stopped_owner, stopped_run).await;
+    start_racing_wake(&tasks, shutdown_owner, shutdown_run).await;
+
+    let view = tasks
+        .cancel(&stopped, None, stopped_owner, stopped_run)
+        .await
+        .unwrap();
+    tasks.shutdown().await;
+
+    assert_eq!(view.status, "completed");
+    assert!(tasks.take_completions_for(stopped_owner, None).is_empty());
+    assert_eq!(tasks.take_completions_for(shutdown_owner, None).len(), 1);
+}
+
 #[tokio::test]
 async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
     let tasks = ShellTasks::default();
@@ -328,19 +381,19 @@ fn secret_output_is_redacted_across_streaming_chunks() {
     );
 }
 
-#[tokio::test]
-async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
-    use crate::bounded_process::{ProcessAuthority, ProcessRunConfig, run_bounded_process};
-    let root = tempfile::tempdir().unwrap();
-    let tasks = ShellTasks::default();
-    let project = ProjectId::new();
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, Some(project), owner, run);
-    handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
+fn retained_shell(
+    root: &std::path::Path,
+    project: ProjectId,
+    run: RunId,
+    script: &str,
+) -> (
+    crate::bounded_process::ProcessRunConfig,
+    hull_core::RunContext,
+) {
+    use crate::bounded_process::{ProcessAuthority, ProcessRunConfig};
     let context = hull_core::RunContext {
         run,
-        owner,
+        owner: owner(),
         target: hull_core::RunTarget::Project {
             project,
             task: hull_core::TaskId::new(),
@@ -348,19 +401,71 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
     };
     let config = ProcessRunConfig {
         authority: ProcessAuthority::Project(project),
-        root: root.path().to_path_buf(),
+        root: root.to_path_buf(),
         executable: "/bin/sh".into(),
-        fixed_args: vec![
-            "-c".into(),
-            "trap '' PIPE; printf x || :; exec /bin/sleep 100000".into(),
-        ]
-        .into(),
+        fixed_args: vec!["-c".into(), script.into()].into(),
         stdin_data: None,
         timeout: None,
         environment: Vec::new(),
         max_input_bytes: 0,
         max_output_bytes: MAX_READ_BYTES,
     };
+    (config, context)
+}
+
+#[tokio::test]
+async fn cancel_during_the_post_exit_wait_keeps_an_exited_shells_completion() {
+    use crate::bounded_process::run_bounded_process;
+    let root = tempfile::tempdir().unwrap();
+    let tasks = ShellTasks::default();
+    let (project, owner, run) = (ProjectId::new(), owner(), RunId::new());
+    let handle = start_task(&tasks, Some(project), owner, run);
+    // The shell exits at once while a descendant in its group ignores SIGTERM for a moment.
+    let (config, context) = retained_shell(
+        root.path(),
+        project,
+        run,
+        "(trap '' TERM; sleep 0.3) & echo done",
+    );
+    let cancel_later = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        handle.cancellation.cancel();
+    };
+    let ((outcome, output), ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            run_bounded_process(
+                config,
+                &context,
+                handle.cancellation.clone(),
+                Some(handle.output.clone()),
+            ),
+            cancel_later
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(outcome, hull_core::ToolOutcome::Success { .. }));
+    assert_eq!(output.expect("completed shell output").exit_code, Some(0));
+    let retained = tasks
+        .read(&handle.id, Some(project), owner, run, 0, MAX_READ_BYTES)
+        .unwrap();
+    assert!(retained.output.contains("done"));
+}
+
+#[tokio::test]
+async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
+    use crate::bounded_process::run_bounded_process;
+    let root = tempfile::tempdir().unwrap();
+    let tasks = ShellTasks::default();
+    let (project, run) = (ProjectId::new(), RunId::new());
+    let handle = start_task(&tasks, Some(project), owner(), run);
+    handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
+    let (config, context) = retained_shell(
+        root.path(),
+        project,
+        run,
+        "trap '' PIPE; printf x || :; exec /bin/sleep 100000",
+    );
     let cancellation = handle.cancellation.clone();
     let output = handle.output.clone();
     let worker_cancellation = cancellation.clone();
