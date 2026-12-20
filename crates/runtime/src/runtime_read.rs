@@ -231,7 +231,7 @@ impl Runtime {
         kind: WorkDismissalKind,
         dismissed: bool,
     ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| {
+        self.store_change(project, None, move |store| {
             store.set_work_dismissal(project, &work_id, revision, kind, dismissed)
         })
         .await
@@ -251,8 +251,10 @@ impl Runtime {
         project: ProjectId,
         through: hull_core::Timestamp,
     ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, RuntimeError> {
-        self.store_call(move |store| store.dismiss_delivered_through(project, through))
-            .await
+        self.store_change(Some(project), None, move |store| {
+            store.dismiss_delivered_through(project, through)
+        })
+        .await
     }
 
     pub async fn set_work_dismissal_identities(
@@ -262,7 +264,7 @@ impl Runtime {
         kind: WorkDismissalKind,
         dismissed: bool,
     ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| {
+        self.store_change(project, None, move |store| {
             store.set_work_dismissal_identities(project, &dismissals, kind, dismissed)
         })
         .await
@@ -273,7 +275,7 @@ impl Runtime {
         set_aside: std::collections::HashSet<hull_core::DecisionId>,
         cleared_results: std::collections::HashMap<hull_core::ProjectId, hull_core::ClearedResults>,
     ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| {
+        self.store_change(None, None, move |store| {
             store.import_legacy_work_dismissals(&set_aside, &cleared_results)
         })
         .await
