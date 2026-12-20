@@ -253,3 +253,26 @@ async fn cancelled_settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_
     assert_eq!(fixture.provider.request_count(), 1);
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn settings_rewrite_waiting_on_automatic_rewrite_rechecks_the_new_revision() {
+    let fixture = scheduler_fixture().await;
+    submit_answers(&fixture, 0).await;
+    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
+        .await
+        .unwrap();
+    let runtime = fixture.runtime.clone();
+    let settings = tokio::spawn(async move {
+        runtime
+            .rewrite_due_user_profile_with_route(
+                hull_runtime::RouteId::from("profile"),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+    });
+    tokio::task::yield_now().await;
+    fixture.release.notify_one();
+    settings.await.unwrap().unwrap();
+    assert_eq!(fixture.provider.request_count(), 1);
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
