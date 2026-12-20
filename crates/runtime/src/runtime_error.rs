@@ -238,8 +238,8 @@ pub enum RuntimeError {
         tokens: u32,
         estimate: &'static str,
     },
-    #[error("System instructions are over this provider's {limit}-byte limit. {detail}")]
-    SystemInstructionsExceedLimit { detail: String, limit: usize },
+    #[error("Instructions are over ChatGPT sign-in's 1 MiB limit. Shorten {files}.")]
+    SystemInstructionsExceedLimit { files: String },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
     #[error(
@@ -263,9 +263,9 @@ pub enum RuntimeError {
     ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("the requested project seat is unavailable for prompt inspection")]
     PromptContextSeatUnavailable,
-    #[error("instruction source must be a regular file no larger than 1048576 bytes: {0:?}")]
-    PromptInstructionSourceLimit(std::path::PathBuf),
-    #[error("instruction file exceeds the 1 MiB limit: {0:?}")]
+    #[error("instruction source must be a regular file: {0:?}")]
+    PromptInstructionSourceNotFile(std::path::PathBuf),
+    #[error("{} is over Hull's 1 MiB instruction limit. Shorten it, then try again.", .0.display())]
     PromptInstructionSourceTooLarge(std::path::PathBuf),
     #[error("Hull instructions changed since you opened them. Reload and try again.")]
     HullInstructionsChanged,

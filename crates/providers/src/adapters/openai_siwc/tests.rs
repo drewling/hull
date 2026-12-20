@@ -1,7 +1,7 @@
 mod session;
 
 use super::*;
-use crate::{CredentialRef, Provider, ProviderId, Route, RouteId};
+use crate::CredentialRef;
 use base64::Engine as _;
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use serde_json::json;
@@ -136,36 +136,6 @@ fn codex_responses_request_uses_first_party_account_scoped_headers() {
         ),
         Err(crate::ProviderError::CodexAccountUnavailable)
     ));
-}
-
-#[test]
-fn siwc_instruction_limit_applies_only_to_its_own_routes() {
-    let adapter = crate::adapters::OpenAiAdapter::with_siwc_and_timeouts(
-        ProviderId::from("openai"),
-        Arc::new(manager(
-            memory_store(),
-            Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
-        )),
-        std::time::Duration::from_secs(1),
-        None,
-    );
-    let route = Route::new(
-        RouteId::from("openai"),
-        ProviderId::from("openai"),
-        "https://api.openai.com/v1",
-        "gpt-test",
-        Some(CredentialRef::from("fixture")),
-    );
-
-    assert_eq!(adapter.system_instruction_limit(&route), Some(1024 * 1024));
-    let other_provider = Route::new(
-        RouteId::from("other"),
-        ProviderId::from("other"),
-        "https://api.openai.com/v1",
-        "gpt-test",
-        Some(CredentialRef::from("fixture")),
-    );
-    assert_eq!(adapter.system_instruction_limit(&other_provider), None);
 }
 
 #[test]

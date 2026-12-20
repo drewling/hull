@@ -39,8 +39,8 @@ const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
 /// The stored reason a run failed, shown after reopening and relayed to the requester. Messages
 /// are fixed or come from `ProviderError::Display`, which stays free of credentials and bodies;
-/// errors that carry hook output or I/O text are replaced by a fixed sentence. Instruction paths
-/// are retained because they tell the user exactly which file to shorten.
+/// errors that carry hook output, paths or I/O text are replaced by a fixed sentence, except
+/// instruction-size errors, whose paths tell the user which file to shorten.
 pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
     let message = match error? {
         RuntimeError::Provider(error) => error.response_reason(),
@@ -49,12 +49,8 @@ pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
         RuntimeError::HookFailed(_) => "A configured hook failed, so the run stopped. Fix or disable the hook, then try again.".to_owned(),
         RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_) => "Hull couldn't save the run's output to disk. Check free disk space and the Hull data folder, then try again.".to_owned(),
         RuntimeError::UserFileRead(_)
-        | RuntimeError::PromptInstructionSourceLimit(_)
+        | RuntimeError::PromptInstructionSourceNotFile(_)
         | RuntimeError::ContextSourceUnavailableCause(_) => "Hull couldn't read a file this run needed. Check that it still exists, then try again.".to_owned(),
-        RuntimeError::PromptInstructionSourceTooLarge(path) => format!(
-            "{} is over Hull's 1 MiB instruction limit. Shorten it, then try again.",
-            path.display()
-        ),
         other => other.to_string(),
     };
     Some(

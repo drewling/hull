@@ -403,40 +403,19 @@ pub(super) fn system_messages(
         .collect()
 }
 
-/// Checks the provider's separate system-instruction field against the exact messages that will
-/// be dispatched. Only source files are named because Hull's own prompt and saved role remain.
+/// Names the instruction source files to shorten once the provider reports its system
+/// instructions are over its limit. Hull's own prompt and saved role are not blamed; with no
+/// source file there is nothing to name, so the provider's own error stands.
 pub(super) fn system_instruction_limit_error(
-    messages: &[Message],
     layers: &[PromptContextLayer],
-    limit: usize,
 ) -> Option<RuntimeError> {
-    let text_blocks = messages
-        .iter()
-        .filter(|message| message.role() == Role::System)
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            hull_core::ContentBlock::Text { text } => Some(text),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let bytes = text_blocks
-        .iter()
-        .map(|text| text.len())
-        .sum::<usize>()
-        .saturating_add(text_blocks.len().saturating_sub(1));
     let files = layers
         .iter()
         .filter_map(|layer| layer.source.as_ref())
         .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    (bytes > limit).then(|| RuntimeError::SystemInstructionsExceedLimit {
-        detail: if files.is_empty() {
-            "Clear earlier system context or shorten saved instructions.".into()
-        } else {
-            format!("Shorten {files}.")
-        },
-        limit,
+        .collect::<Vec<_>>();
+    (!files.is_empty()).then(|| RuntimeError::SystemInstructionsExceedLimit {
+        files: files.join(", "),
     })
 }
 

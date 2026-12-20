@@ -296,12 +296,12 @@ impl Runtime {
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
                         self, full_projection, true,
                     ).await?;
-                    if let Some(limit) = provider.adapter.system_instruction_limit(&route)
-                        && let Some(error) = prompt_context::system_instruction_limit_error(
-                            &outbound_messages,
-                            &prompt_layers,
-                            limit,
-                        )
+                    if provider
+                        .adapter
+                        .system_instructions_over_limit(&route, &outbound_messages)
+                        .is_some()
+                        && let Some(error) =
+                            prompt_context::system_instruction_limit_error(&prompt_layers)
                     {
                         provider_error = Some(error);
                         break 'generation_turns;

@@ -566,9 +566,13 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// Maximum bytes accepted when this route moves system messages into a separate instruction
-    /// field. `None` keeps the provider's normal message handling.
-    fn system_instruction_limit(&self, _route: &Route) -> Option<usize> {
+    /// The provider's limit on its separate system-instructions field, returned only when
+    /// `messages` exceed it. `None` means within the limit or no such field.
+    fn system_instructions_over_limit(
+        &self,
+        _route: &Route,
+        _messages: &[Message],
+    ) -> Option<usize> {
         None
     }
 

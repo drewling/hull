@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Oversized instruction files and instruction sets that exceed OpenAI's limit now report which files to shorten, instead of a misleading file or provider error.
+- Oversized instruction files and instruction sets that exceed ChatGPT sign-in's limit now report which files to shorten, instead of a misleading file or provider error.
 
 ## v0.1.1-beta.32 (2026-12-20)
 

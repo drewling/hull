@@ -24,7 +24,7 @@ async fn open_regular_source(path: &Path) -> Result<tokio::fs::File, RuntimeErro
 
 fn validate_source(path: &Path, metadata: &std::fs::Metadata) -> Result<(), RuntimeError> {
     if !metadata.is_file() {
-        return Err(RuntimeError::PromptInstructionSourceLimit(
+        return Err(RuntimeError::PromptInstructionSourceNotFile(
             path.to_path_buf(),
         ));
     }
@@ -146,7 +146,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             result,
-            Err(RuntimeError::PromptInstructionSourceLimit(_))
+            Err(RuntimeError::PromptInstructionSourceNotFile(_))
         ));
     }
 }
