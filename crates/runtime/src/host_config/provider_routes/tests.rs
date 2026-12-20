@@ -723,3 +723,28 @@ fn aliases_share_one_openai_sign_in_manager_per_load() {
 
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn oauth_aliases_share_only_their_accounts_session_manager() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        host_provider_routes_path(directory.path()),
+        r#"{"default_route":"first","routes":[{"id":"first","provider_id":"openai-first","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"},{"id":"first-alias","provider_id":"openai-first-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1","auth":"openai_siwc","credential_route":"first"},{"id":"second","provider_id":"openai-second","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("provider-auth.json"),
+        r#"{"version":1,"profiles":{"first":{"provider":"openai","credential_ref":"first-account"},"second":{"provider":"openai","credential_ref":"second-account"}}}"#,
+    )
+    .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_factory = Arc::clone(&calls);
+
+    load_host_provider_routes_with_manager_factory(directory.path(), move |data_dir| {
+        calls_for_factory.fetch_add(1, Ordering::Relaxed);
+        hull_providers::adapters::OpenAiSiwcSessionManager::new(data_dir)
+    })
+    .unwrap();
+
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}

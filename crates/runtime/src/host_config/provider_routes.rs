@@ -19,6 +19,7 @@ use hull_providers::{
     },
 };
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -355,8 +356,8 @@ fn load_host_provider_routes_with_sources(
     let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_summaries = Vec::with_capacity(file.routes.len());
     let mut cached_models = Vec::new();
-    let mut openai_sessions = None;
-    let mut anthropic_sessions = None;
+    let mut openai_sessions = HashMap::new();
+    let mut anthropic_sessions = HashMap::new();
     let seat_preference = crate::SeatPreference::from_name(file.seat_preference.as_deref());
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
@@ -385,28 +386,34 @@ fn load_host_provider_routes_with_sources(
         };
         let session = match (auth_mode, credential_ref.is_some()) {
             (RouteAuth::OpenaiSiwc, true) => {
-                let session = match &openai_sessions {
+                let credential = credential_ref
+                    .clone()
+                    .ok_or(HostProviderConfigError::Invalid)?;
+                let session = match openai_sessions.get(&credential) {
                     Some(session) => Arc::clone(session),
                     None => {
                         let session = Arc::new(
                             new_siwc_manager(data_dir)
                                 .map_err(HostProviderConfigError::OAuthSession)?,
                         );
-                        openai_sessions = Some(Arc::clone(&session));
+                        openai_sessions.insert(credential, Arc::clone(&session));
                         session
                     }
                 };
                 RouteSession::OpenAi(session)
             }
             (RouteAuth::AnthropicSubscriptionOauth, true) => {
-                let session = match &anthropic_sessions {
+                let credential = credential_ref
+                    .clone()
+                    .ok_or(HostProviderConfigError::Invalid)?;
+                let session = match anthropic_sessions.get(&credential) {
                     Some(session) => Arc::clone(session),
                     None => {
                         let session = Arc::new(
                             AnthropicOAuthSessionManager::new(data_dir)
                                 .map_err(HostProviderConfigError::OAuthSession)?,
                         );
-                        anthropic_sessions = Some(Arc::clone(&session));
+                        anthropic_sessions.insert(credential, Arc::clone(&session));
                         session
                     }
                 };
