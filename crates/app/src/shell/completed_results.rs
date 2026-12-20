@@ -418,13 +418,14 @@ impl CompletedResults {
                 if targets.len() != new_task_count {
                     Err(ProjectLoadError::Busy)
                 } else {
-                    let dismissals = targets
-                        .into_iter()
-                        .map(|(task, revision)| hull_core::WorkDismissalIdentity {
-                            work_id: task.to_string(),
-                            revision,
-                        })
-                        .collect();
+                    let dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity> =
+                        targets
+                            .into_iter()
+                            .map(|(task, revision)| hull_core::WorkDismissalIdentity {
+                                work_id: task.to_string(),
+                                revision,
+                            })
+                            .collect();
                     data.set_delivered_dismissals(dismissals.clone(), true)
                         .await
                         .map(|_| dismissals)
@@ -508,8 +509,13 @@ impl CompletedResults {
         self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.completed_work_page(scope, offset, cleared).await;
-            let dismissals = data.delivered_dismissals().await;
+            let result = match (
+                data.completed_work_page(scope, offset, cleared).await,
+                data.delivered_dismissals().await,
+            ) {
+                (Ok(items), Ok(dismissals)) => Ok((items, dismissals)),
+                (Err(error), _) | (_, Err(error)) => Err(error),
+            };
             this.update(cx, |view, cx| {
                 if view.selection != selection
                     || view.scope != scope
@@ -519,18 +525,16 @@ impl CompletedResults {
                 }
                 view.loading_offset = None;
                 match result {
-                    Ok(items) => {
+                    Ok((items, dismissals)) => {
                         view.offset = offset;
                         view.items = CompletedResultsPage::Ready(items);
+                        view.dismissed = dismissals;
                         view.error = None;
                     }
                     Err(_) if matches!(view.items, CompletedResultsPage::Ready(_)) => {
                         view.failed_page = Some((offset, Rc::new(())));
                     }
                     Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
-                }
-                if let Ok(dismissals) = dismissals {
-                    view.dismissed = dismissals;
                 }
                 drop(view.task.take());
                 view.load_visible_results(cx);
