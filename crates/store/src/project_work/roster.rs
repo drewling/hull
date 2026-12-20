@@ -168,7 +168,9 @@ impl Store {
                 })
                 .filter_map(|seat| match seat {
                     Ok((id, name, role_prompt))
-                        if role_prompt.is_none_or(|prompt| prompt.trim().is_empty()) =>
+                        if role_prompt
+                            .as_deref()
+                            .is_none_or(|prompt| prompt.trim().is_empty()) =>
                     {
                         Some(Ok((id, name)))
                     }
