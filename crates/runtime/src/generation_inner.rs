@@ -101,8 +101,9 @@ impl Runtime {
                     // A blocked assignment stays unresolved. A direct chat shows the notice.
                     return if task.is_some() { Err(notice) } else { Ok(()) };
                 }
-                let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
+                // Subscribe first, so a tool change during preparation still reaches the next round.
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
+                let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
