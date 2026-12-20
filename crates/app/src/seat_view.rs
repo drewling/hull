@@ -1320,6 +1320,7 @@ impl SeatView {
         let preferences_path = self.draft_preferences_path.clone();
         let legacy_preferences_path = preferences_path.clone();
         let data_dir = data.data_dir().map(Path::to_path_buf);
+        let cleanup_data_dir = data_dir.clone();
         let edit_generation = self.draft_edit_generation;
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
@@ -1418,17 +1419,37 @@ impl SeatView {
                         schedule: legacy.schedule,
                         token: legacy.token,
                     };
-                    if let Err(error) = data.import_legacy_composer_draft(target.seat, stored).await {
-                        tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to import legacy seat composer draft");
-                        this.update(cx, |view, cx| {
-                            if view.target == target {
-                                view.composer_error = Some(DRAFT_SAVE_ERROR.into());
-                                cx.notify();
+                    match data.import_legacy_composer_draft(target.seat, stored).await {
+                        Ok(true) => legacy.clone(),
+                        Ok(false) => match data.composer_draft(target.seat).await {
+                            Ok(Some(draft)) => crate::voice_preferences::SeatComposerDraft {
+                                text: draft.text,
+                                schedule: draft.schedule,
+                                token: draft.token,
+                            },
+                            Ok(None) => return,
+                            Err(error) => {
+                                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to reload seat composer draft after import race");
+                                this.update(cx, |view, cx| {
+                                    if view.target == target {
+                                        view.composer_error = Some(DRAFT_LOAD_ERROR.into());
+                                        cx.notify();
+                                    }
+                                }).ok();
+                                return;
                             }
-                        }).ok();
-                        return;
+                        },
+                        Err(error) => {
+                            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to import legacy seat composer draft");
+                            this.update(cx, |view, cx| {
+                                if view.target == target {
+                                    view.composer_error = Some(DRAFT_SAVE_ERROR.into());
+                                    cx.notify();
+                                }
+                            }).ok();
+                            return;
+                        }
                     }
-                    legacy.clone()
                 }
                 Err(error) => {
                     tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
@@ -1441,16 +1462,32 @@ impl SeatView {
                     return;
                 }
             };
-            if legacy_needs_cleanup
-                && let Err(error) = crate::voice_preferences::save_seat_composer_draft(
-                    &preferences_path,
-                    data.data_dir(),
-                    target.project,
-                    target.seat,
-                    &crate::voice_preferences::SeatComposerDraft::default(),
-                )
-            {
-                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to remove imported legacy seat composer draft");
+            if legacy_needs_cleanup {
+                let imported_legacy = legacy.clone();
+                let cleanup = cx
+                    .background_spawn(async move {
+                        // Do not remove a preferences draft that changed after we copied it.
+                        if crate::voice_preferences::load_seat_composer_draft(
+                            &preferences_path,
+                            cleanup_data_dir.as_deref(),
+                            target.project,
+                            target.seat,
+                        )? == Some(imported_legacy)
+                        {
+                            crate::voice_preferences::save_seat_composer_draft(
+                                &preferences_path,
+                                cleanup_data_dir.as_deref(),
+                                target.project,
+                                target.seat,
+                                &crate::voice_preferences::SeatComposerDraft::default(),
+                            )?;
+                        }
+                        Ok::<(), String>(())
+                    })
+                    .await;
+                if let Err(error) = cleanup {
+                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to remove imported legacy seat composer draft");
+                }
             }
             let restore = this.clone();
             window_handle.update(cx, move |_, window, cx| {

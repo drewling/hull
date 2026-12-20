@@ -219,7 +219,9 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             .focus(window, cx);
     });
     first_window.simulate_input(draft_text);
-    first_window.run_until_parked();
+    first_window
+        .condition(&first_view, |view, _| !view.draft_write_running)
+        .await;
     assert!(
         !preferences_path.exists(),
         "typing no longer writes the legacy preferences file"
@@ -271,7 +273,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
 }
 
 #[gpui::test]
-fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
+async fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
@@ -327,7 +329,9 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         )
     });
     first_window.simulate_input(draft_text);
-    first_window.run_until_parked();
+    first_window
+        .condition(&first_view, |view, _| !view.draft_write_running)
+        .await;
     assert_eq!(
         tokio_runtime
             .block_on(first_runtime.composer_draft(seat_id))
