@@ -230,3 +230,26 @@ async fn stalled_profile_does_not_delay_due_routine() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn cancelled_settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_second_call() {
+    let fixture = scheduler_fixture().await;
+    submit_answers(&fixture, 0).await;
+    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
+        .await
+        .unwrap();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let waiting_cancellation = cancellation.clone();
+    let runtime = fixture.runtime.clone();
+    let waiting = tokio::spawn(async move {
+        runtime
+            .rewrite_user_profile(hull_runtime::RouteId::from("profile"), waiting_cancellation)
+            .await
+    });
+    tokio::task::yield_now().await;
+    cancellation.cancel();
+    fixture.release.notify_one();
+    assert!(waiting.await.unwrap().is_err());
+    assert_eq!(fixture.provider.request_count(), 1);
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
