@@ -253,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.environ.get("MCP_REFUSE_POST"):
             return self.refuse(int(os.environ["MCP_REFUSE_POST"]))
         if SSE and not self.path.startswith("/messages"):
-            return self.refuse(405)
+            return self.refuse(int(os.environ.get("MCP_LEGACY_POST_STATUS", "405")))
         if SSE:
             reply = dispatch(message)
             if reply is not None:

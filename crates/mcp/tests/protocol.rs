@@ -484,6 +484,8 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
         ("MCP_TRANSPORT", "sse".as_ref()),
         ("MCP_LIFECYCLE", "initialize".as_ref()),
         ("MCP_CALL_LOG", call_log.as_os_str()),
+        // Legacy servers reject the Streamable HTTP POST with any 4xx, not only 405.
+        ("MCP_LEGACY_POST_STATUS", "404".as_ref()),
     ])
     .await;
 

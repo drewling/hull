@@ -467,18 +467,18 @@ impl McpSession {
             Err(error) if error.needs_sign_in() || matches!(error, McpError::Closed) => {
                 return Err(error);
             }
+            // 401 and 403 are sign-in problems, not a legacy transport.
             Err(error)
-                if error.cause()
-                    != Some(FailureCause::HttpStatus(
-                        http::StatusCode::METHOD_NOT_ALLOWED.as_u16(),
-                    )) =>
+                if matches!(error.cause(), Some(FailureCause::HttpStatus(status))
+                    if (400..500).contains(&status) && status != 401 && status != 403) =>
             {
-                return Err(error);
+                error
             }
-            Err(error) => error,
+            Err(error) => return Err(error),
         };
-        // Servers from before Streamable HTTP reject the POST handshake and answer a GET with an
-        // event stream instead, so that is the only case where the original failure is replaced.
+        // Servers from before Streamable HTTP reject the POST handshake with a 4xx (often 404 or
+        // 405) and answer a GET with an event stream instead, so that is the only case where the
+        // original failure is replaced.
         let manager = match auth_directory {
             Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
             None => None,
