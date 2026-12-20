@@ -131,7 +131,13 @@ impl DecisionsView {
         };
         let decision = state.decision;
         let text = state.editor.read(cx).value().to_owned();
-        let Some(snapshot) = self.state.selected().filter(|snapshot| snapshot.request.id == decision) else { return; };
+        let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|snapshot| snapshot.request.id == decision)
+        else {
+            return;
+        };
         let project = snapshot.request.scope.project();
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();

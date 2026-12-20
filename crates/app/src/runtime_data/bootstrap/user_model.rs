@@ -38,7 +38,13 @@ impl RuntimeHostData {
                 runtime
                     .record_user_correction(&context, project, correction)
                     .await
-                    .map_err(|error| if error.is_revision_conflict() { ProfileChangeError::RevisionConflict } else { ProfileChangeError::Runtime })
+                    .map_err(|error| {
+                        if error.is_revision_conflict() {
+                            ProfileChangeError::RevisionConflict
+                        } else {
+                            ProfileChangeError::Runtime
+                        }
+                    })
             })
             .await
             .map_err(|error| match error {
