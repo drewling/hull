@@ -42,7 +42,14 @@ impl Store {
                 }
             }
             for (project, cleared) in cleared_results {
-                validate_project_exists(&transaction, *project)?;
+                let exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                    params![project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    continue;
+                }
                 for task in &cleared.tasks {
                     let record: Option<(String, i64)> = transaction
                         .query_row(
@@ -255,5 +262,94 @@ impl Store {
             transaction.commit()?;
             Ok(ids)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dismissals_keep_host_and_project_revisions_distinct() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(project, "Project", root.path())
+            .unwrap();
+        store
+            .set_work_dismissal(None, "decision", 1, WorkDismissalKind::Inbox, true)
+            .unwrap();
+        store
+            .set_work_dismissal(Some(project), "decision", 2, WorkDismissalKind::Inbox, true)
+            .unwrap();
+
+        assert_eq!(
+            store
+                .work_dismissals(None, WorkDismissalKind::Inbox)
+                .unwrap(),
+            HashSet::from([WorkDismissalIdentity {
+                work_id: "decision".into(),
+                revision: 1,
+            }])
+        );
+        assert_eq!(
+            store
+                .work_dismissals(Some(project), WorkDismissalKind::Inbox)
+                .unwrap(),
+            HashSet::from([WorkDismissalIdentity {
+                work_id: "decision".into(),
+                revision: 2,
+            }])
+        );
+
+        let delivered = HashSet::from([WorkDismissalIdentity {
+            work_id: "delivery".into(),
+            revision: 3,
+        }]);
+        store
+            .set_work_dismissal_identities(
+                Some(project),
+                &delivered,
+                WorkDismissalKind::Delivered,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .work_dismissals(Some(project), WorkDismissalKind::Delivered)
+                .unwrap(),
+            delivered
+        );
+        store
+            .set_work_dismissal_identities(
+                Some(project),
+                &delivered,
+                WorkDismissalKind::Delivered,
+                false,
+            )
+            .unwrap();
+        assert!(
+            store
+                .work_dismissals(Some(project), WorkDismissalKind::Delivered)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn legacy_import_ignores_work_from_deleted_projects() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let cleared = HashMap::from([(
+            ProjectId::new(),
+            ClearedResults {
+                through: Some(Timestamp::now()),
+                tasks: vec![],
+            },
+        )]);
+        store
+            .import_legacy_work_dismissals(&HashSet::new(), &cleared)
+            .unwrap();
     }
 }
