@@ -11,10 +11,7 @@ use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
 use std::{rc::Rc, sync::Arc};
 
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::NSObjectProtocol;
 
 use hull_core::{CommandId, ProjectId};
 
@@ -223,7 +220,7 @@ pub struct AppShell {
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,
-    _contrast_observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    _contrast_observer: helpers::ContrastObserver,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,

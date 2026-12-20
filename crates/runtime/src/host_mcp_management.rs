@@ -99,7 +99,14 @@ impl Runtime {
         let saved_enabled = server_enabled(&server);
         #[cfg(target_os = "macos")]
         if name == "computer-use" {
-            crate::project_mcp_config::start_cua_perception_setup(&directory);
+            let mut setup_server = server.clone();
+            if !saved_enabled {
+                setup_server
+                    .as_object_mut()
+                    .ok_or(RuntimeError::McpRegistryChanged)?
+                    .insert("enabled".into(), Value::Bool(true));
+            }
+            crate::project_mcp_config::start_cua_perception_setup(&setup_server, &directory);
         }
         if !saved_enabled {
             server
@@ -306,7 +313,15 @@ impl Runtime {
         .await?;
         #[cfg(target_os = "macos")]
         if enable_computer_use {
-            crate::project_mcp_config::start_cua_perception_setup(&self.host_mcp_directory()?);
+            let directory = self.host_mcp_directory()?;
+            let setup_directory = directory.clone();
+            let server = self
+                .blocking_call(move || read_registry(&setup_directory))
+                .await
+                .map(crate::project_mcp_config::with_builtin_mcp_servers)?
+                .remove("computer-use")
+                .ok_or(RuntimeError::McpRegistryChanged)?;
+            crate::project_mcp_config::start_cua_perception_setup(&server, &directory);
         }
         Ok(())
     }

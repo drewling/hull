@@ -1,6 +1,23 @@
 use super::*;
 use std::time::Duration;
 
+pub(super) struct ContrastObserver(
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+);
+
+impl Drop for ContrastObserver {
+    fn drop(&mut self) {
+        use objc2_app_kit::NSWorkspace;
+
+        // SAFETY: this token came from this notification center and has not been removed.
+        unsafe {
+            NSWorkspace::sharedWorkspace()
+                .notificationCenter()
+                .removeObserver(self.0.as_ref().as_ref());
+        }
+    }
+}
+
 pub(super) fn selected_seat_position(
     seats: &[SeatView],
     started_seat: &mut Option<hull_core::SeatId>,
@@ -140,10 +157,7 @@ pub(super) fn roster_handles_vertical_navigation(
 
 pub(super) fn watch_contrast_preference(
     cx: &mut Context<AppShell>,
-) -> (
-    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
-    Task<()>,
-) {
+) -> (ContrastObserver, Task<()>) {
     use block2::RcBlock;
     use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
     use objc2_foundation::NSOperationQueue;
@@ -174,7 +188,7 @@ pub(super) fn watch_contrast_preference(
             }
         }
     });
-    (observer, task)
+    (ContrastObserver(observer), task)
 }
 
 /// Takes the Return key-up that matches the Return key-down which ran a palette command, so it

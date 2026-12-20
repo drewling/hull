@@ -55,6 +55,10 @@ fn cua_driver() -> Option<std::path::PathBuf> {
 }
 const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 
+fn is_enabled_cua_driver(computer_use: &serde_json::Value, driver: &Path) -> bool {
+    computer_use["command"] == driver.to_string_lossy().as_ref() && computer_use["enabled"] != false
+}
+
 /// The host MCP servers from `mcp.json`.
 pub(crate) fn host_mcp_servers(
     data_dir: &Path,
@@ -68,11 +72,12 @@ pub(crate) fn host_mcp_servers(
 /// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
 /// access is undecided, and the user answers it in System Settings.
 #[cfg(target_os = "macos")]
-pub(super) fn start_cua_perception_setup(data_dir: &Path) {
+pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_dir: &Path) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
     static ACCESS_REQUESTED: AtomicBool = AtomicBool::new(false);
     if let Some(driver) = cua_driver()
+        && is_enabled_cua_driver(computer_use, &driver)
         && !STARTED.swap(true, Ordering::AcqRel)
     {
         let data_dir = data_dir.to_owned();
@@ -235,6 +240,28 @@ pub(crate) fn with_builtin_mcp_servers(
 
 fn default_enabled() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cua_setup_only_accepts_the_enabled_bundled_driver() {
+        let driver = Path::new("/Applications/Hull.app/Contents/MacOS/cua-driver");
+        assert!(is_enabled_cua_driver(
+            &serde_json::json!({ "command": driver, "enabled": true }),
+            driver,
+        ));
+        assert!(!is_enabled_cua_driver(
+            &serde_json::json!({ "command": "/usr/local/bin/computer-use", "enabled": true }),
+            driver,
+        ));
+        assert!(!is_enabled_cua_driver(
+            &serde_json::json!({ "command": driver, "enabled": false }),
+            driver,
+        ));
+    }
 }
 
 pub(crate) fn validate_host_mcp_import(name: &str, value: &serde_json::Value) -> bool {
