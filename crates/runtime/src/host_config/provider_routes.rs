@@ -105,6 +105,7 @@ pub struct HostProviderRoutes {
     pub default_route: Option<RouteId>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
+    pub seat_preference: crate::SeatPreference,
 }
 
 impl HostProviderRoutes {
@@ -116,6 +117,7 @@ impl HostProviderRoutes {
             default_route: None,
             request_defaults: Vec::new(),
             route_summaries: Vec::new(),
+            seat_preference: crate::SeatPreference::default(),
         }
     }
 
@@ -355,6 +357,7 @@ fn load_host_provider_routes_with_sources(
     let mut cached_models = Vec::new();
     let mut openai_sessions = None;
     let mut anthropic_sessions = None;
+    let seat_preference = crate::SeatPreference::from_name(file.seat_preference.as_deref());
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
@@ -511,6 +514,7 @@ fn load_host_provider_routes_with_sources(
         default_route: Some(RouteId::from(file.default_route.as_str())),
         request_defaults,
         route_summaries,
+        seat_preference,
     })
 }
 
@@ -646,13 +650,6 @@ pub(crate) fn set_default_route(
     }
     editor.document["default_route"] = route_id.as_str().into();
     editor.save()
-}
-
-/// The saved `seat_preference` name, if the file holds one.
-pub(crate) fn seat_preference_name(data_dir: &Path) -> Option<String> {
-    let bytes = fs::read(host_provider_routes_path(data_dir)).ok()?;
-    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    document.get("seat_preference")?.as_str().map(str::to_owned)
 }
 
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees

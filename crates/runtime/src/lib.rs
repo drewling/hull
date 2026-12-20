@@ -423,6 +423,7 @@ pub(crate) struct RouteRegistry {
     pub(crate) routes: HashMap<RouteId, Route>,
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,
     pub(crate) host_settings: Option<HostProviderRouteSettings>,
+    pub(crate) seat_preference: SeatPreference,
 }
 
 #[derive(Clone)]
