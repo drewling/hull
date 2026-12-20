@@ -109,9 +109,8 @@ impl SeatView {
             }
             return;
         }
-        // A message is only handed to Runtime once this exact composer state is durable.  The
-        // regular background writer may already be working, but this barrier prevents a Store
-        // failure from turning an unsaved message into a send that cannot be restored.
+        // A message is only handed to Runtime once this exact composer state is durable, so a
+        // Store failure cannot turn an unsaved message into a send that cannot be restored.
         let persisted_draft = self.current_draft(&submitted_draft, cx);
         self.queue_draft(&submitted_draft, cx);
         let run = RunId::new();
@@ -120,7 +119,6 @@ impl SeatView {
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();
-        let draft_data_dir = data.data_dir().map(std::path::Path::to_path_buf);
         let attachment_drafts = data.composer_attachments().clone();
         let project_seat = self.project_seat.clone();
         let target = self.target;
@@ -138,19 +136,7 @@ impl SeatView {
         let window_handle = self.window_handle;
         let receipt_data = data.clone();
         cx.spawn(async move |this, cx| {
-            let save_result = {
-                let _write = super::draft_write_lock().lock().await;
-                data.save_composer_draft(
-                    target.seat,
-                    hull_core::ComposerDraft {
-                        text: persisted_draft.text.clone(),
-                        schedule: persisted_draft.schedule,
-                        token: persisted_draft.token,
-                    },
-                )
-                .await
-            };
-            if let Err(error) = save_result {
+            if let Err(error) = data.save_queued_composer_drafts().await {
                 this.update(cx, |view, cx| {
                     if view.target == target {
                         view.pending_sent_drafts
@@ -161,17 +147,6 @@ impl SeatView {
                 })
                 .ok();
                 return;
-            }
-            if let Some(data_dir) = draft_data_dir
-                && super::pending_drafts()
-                    .as_ref()
-                    .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)))
-                    == Some(&persisted_draft)
-            {
-                super::pending_drafts()
-                    .as_mut()
-                    .expect("pending drafts was checked above")
-                    .remove(&(data_dir, target.seat));
             }
             let blocks = data.attachment_blocks(&attachments).await;
             let sent_follow_up = follow_up.as_ref().map(|follow_up| follow_up.task);
@@ -259,30 +234,12 @@ impl SeatView {
         &mut self,
         data: crate::runtime_data::RuntimeHostData,
         target: SeatViewTarget,
-        submitted: crate::voice_preferences::SeatComposerDraft,
+        submitted: hull_core::ComposerDraft,
         cx: &mut Context<Self>,
     ) {
-        let Some(data_dir) = data.data_dir().map(std::path::Path::to_path_buf) else {
-            return;
-        };
         cx.spawn(async move |this, cx| {
-            let _write = super::draft_write_lock().lock().await;
-            if super::pending_drafts()
-                .as_ref()
-                .and_then(|pending| pending.get(&(data_dir, target.seat)))
-                .is_some_and(|draft| draft != &submitted)
-            {
-                return;
-            }
             if let Err(error) = data
-                .clear_composer_draft_if_matches(
-                    target.seat,
-                    hull_core::ComposerDraft {
-                        text: submitted.text,
-                        schedule: submitted.schedule,
-                        token: submitted.token,
-                    },
-                )
+                .clear_composer_draft_if_matches(target.seat, submitted)
                 .await
             {
                 tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to clear admitted composer draft after switching chats");
@@ -523,7 +480,6 @@ impl SeatView {
         let editor = self.editor.clone();
         let window_handle = self.window_handle;
         let pending = pending.clone();
-        let draft_edit_generation = self.draft_edit_generation;
         cx.defer(move |cx| {
             let result = window_handle.update(cx, |_, window, cx| {
                 let text_matches = editor.update(cx, |editor, editor_cx| {
@@ -542,30 +498,14 @@ impl SeatView {
                 });
                 if can_clear {
                     let editor = editor.clone();
-                    let pending = pending.clone();
                     entity.update(cx, |view, cx| {
                         // Admission has accepted this exact message. Free the composer now;
-                        // waiting for the Store write here lets the next keystrokes append to
-                        // the submitted message. The persistence callback below is still
-                        // generation-guarded, so later typing wins on disk as well.
+                        // later typing queues a newer draft that the save writes instead.
                         view.schedule_selected = false;
                         editor.update(cx, |editor, editor_cx| {
                             editor.set_value(String::new(), window, editor_cx);
                         });
-                        view.persist_draft("", cx, move |view, cx| {
-                            // A write can wait behind another seat. Do not erase text typed
-                            // while it waited, even if that text happens to match the old value.
-                            if view.target != pending.target
-                                || view.latest_submitted_run != Some(pending.run)
-                                || view.schedule_selected != pending.schedule
-                                || view.draft_edit_generation != draft_edit_generation
-                                || view.dictation_active(cx)
-                                || editor.read(cx).content() != pending.content
-                            {
-                                return;
-                            }
-                            cx.notify();
-                        });
+                        view.queue_draft("", cx);
                     });
                 }
             });

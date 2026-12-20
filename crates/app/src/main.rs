@@ -559,9 +559,7 @@ fn begin_graceful_quit(cx: &mut App) {
     cx.spawn(async move |cx| {
         // Draft saves use Runtime's Store. It must happen before shutdown takes that Store away.
         if let Some(host) = &host
-            && crate::seat_view::flush_queued_drafts(&host.data())
-                .await
-                .is_err()
+            && host.data().save_queued_composer_drafts().await.is_err()
         {
             save_drafts_and_quit(cx).await;
             return;
@@ -615,15 +613,10 @@ pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
         cx.try_global::<shell::RuntimeHostGlobal>()
             .map(|host| host.0.data())
     });
-    loop {
-        let saved = match host.as_ref() {
-            Some(host) => crate::seat_view::flush_queued_drafts(host).await,
-            None => voice_preferences::write_all_queued_seat_drafts(),
-        };
-        if saved.is_ok() && host.as_ref().is_none_or(crate::seat_view::drafts_saved) {
+    while let Some(host) = host.as_ref() {
+        let Err(error) = host.save_queued_composer_drafts().await else {
             break;
-        }
-        let Err(error) = saved else { continue };
+        };
         tracing::warn!(%error, "failed to save seat composer drafts before exit");
         let response = cx.update(|cx| {
             let window = cx

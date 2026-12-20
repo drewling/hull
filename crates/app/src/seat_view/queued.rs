@@ -121,42 +121,12 @@ impl SeatView {
         let (data, target, window_handle) = (self.data.clone(), self.target, self.window_handle);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let _write = super::draft_write_lock().lock().await;
             let taken_back = data.take_back_seat_message(run).await;
-            if let Ok(Some(taken)) = &taken_back
-                && let Some(data_dir) = data.data_dir().map(std::path::Path::to_path_buf)
-                && let Some(draft) = super::pending_drafts()
-                    .as_ref()
-                    .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)).cloned())
-            {
-                let merged = merged_draft(&draft.text, taken.text.clone());
-                let shifted = merged.len() - draft.text.len();
-                super::pending_drafts()
-                    .as_mut()
-                    .expect("pending draft was checked above")
-                    .insert(
-                        (data_dir, target.seat),
-                        crate::voice_preferences::SeatComposerDraft {
-                            text: merged,
-                            schedule: draft.schedule,
-                            token: draft
-                                .token
-                                .map(|(start, end)| (start + shifted, end + shifted)),
-                        },
-                    );
-            }
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
                         if this.target == target {
-                            // A load started while this take-back was in flight may have read
-                            // the old Store draft. It must not put that older value back after
-                            // Runtime has atomically restored the returned message.
-                            if matches!(&taken_back, Ok(Some(_))) {
-                                this.draft_edit_generation =
-                                    this.draft_edit_generation.wrapping_add(1);
-                            }
                             this.finish_take_back(run, taken_back, window, cx);
                         } else {
                             // The receipt belongs to the origin view even when it is no longer
@@ -179,10 +149,6 @@ impl SeatView {
                             }
                             this.refresh_queued_messages(cx);
                         }
-                        // A failed background draft write leaves its newest value in the shared
-                        // queue. The Runtime transaction may succeed after that failure, so make
-                        // the merged value eligible for a single normal retry now.
-                        this.write_queued_drafts(cx);
                     })
                     .ok();
                 })
@@ -231,11 +197,12 @@ impl SeatView {
             taken.attachments,
             self.schedule_selected,
         );
-        // Runtime already merged this text into the Store transaction that removed the queued
-        // message. Reflect it locally without queueing a second merge over the durable draft.
+        // Runtime saved the message ahead of the saved draft. Queue what the composer shows, so
+        // text typed since that save is kept too.
         let merged = merged_draft(&self.editor.read(cx).value(), taken.text);
         self.editor
-            .update(cx, |editor, cx| editor.set_value(merged, window, cx));
+            .update(cx, |editor, cx| editor.set_value(&merged, window, cx));
+        self.queue_draft(&merged, cx);
         self.focus_composer(window, cx);
         if let Some(error) = missing {
             self.composer_error = Some(error.into());

@@ -10,7 +10,6 @@ use hull_core::ProjectId;
 
 struct ArchiveFailureToast;
 struct DeleteFailureToast;
-struct DeleteDraftCleanupToast;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -271,37 +270,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.end_project_terminals(project, cx);
-        if let Some(data_dir) = self
-            .host_runtime_data()
-            .and_then(|data| data.data_dir().map(std::path::Path::to_path_buf))
-        {
-            let cleanup = cx.background_spawn(async move {
-                let path = crate::voice_preferences::preferences_path(Some(&data_dir));
-                crate::voice_preferences::remove_project_seat_composer_drafts(
-                    &path, &data_dir, project,
-                )
-            });
-            let window_handle = self.window_handle;
-            cx.spawn(async move |_, cx| {
-                if cleanup.await.is_err() {
-                    tracing::warn!(%project, "could not remove deleted project drafts");
-                    // The window may already be closed.
-                    cx.update_window(window_handle, |_, window, cx| {
-                        window.push_toast(
-                            Notice::error()
-                                .id::<DeleteDraftCleanupToast>()
-                                .message(
-                                    "Project deleted, but its saved draft could not be removed.",
-                                )
-                                .with_dismiss("dismiss-delete-project-draft-error"),
-                            cx,
-                        );
-                    })
-                    .ok();
-                }
-            })
-            .detach();
-        }
         if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
             self.reset_project_event_consumer();
             self.runtime_data = None;

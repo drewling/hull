@@ -24,17 +24,13 @@ pub(crate) use send::ResultFollowUp;
 pub(crate) use team_tiles::{SelectSeat, TeamTiles, TilesLeft, team_tile_bindings};
 pub(crate) mod welcome;
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
-};
+use std::sync::Arc;
 
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{RunId, RunState, SeatView as RuntimeSeatView, ViewError};
+use hull_core::{ComposerDraft, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, Listener},
@@ -56,76 +52,35 @@ const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer star
 const DRAFT_SAVE_ERROR: &str =
     "Couldn't save this draft. Copy it before leaving this chat or closing Hull.";
 
-type PendingDraftKey = (PathBuf, hull_core::SeatId);
-static PENDING_DRAFTS: Mutex<
-    Option<HashMap<PendingDraftKey, crate::voice_preferences::SeatComposerDraft>>,
-> = Mutex::new(None);
-static DRAFT_WRITES: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-
-fn draft_write_lock() -> &'static tokio::sync::Mutex<()> {
-    DRAFT_WRITES.get_or_init(|| tokio::sync::Mutex::new(()))
-}
-
-fn pending_drafts() -> MutexGuard<
-    'static,
-    Option<HashMap<PendingDraftKey, crate::voice_preferences::SeatComposerDraft>>,
-> {
-    PENDING_DRAFTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-}
-
-pub(crate) async fn flush_queued_drafts(data: &RuntimeHostData) -> Result<(), String> {
-    let _write = draft_write_lock().lock().await;
-    let Some(data_dir) = data.data_dir().map(Path::to_path_buf) else {
-        return Ok(());
-    };
-    let queued = pending_drafts()
-        .as_ref()
-        .map(|pending| {
-            pending
-                .iter()
-                .filter(|((path, _), _)| path == &data_dir)
-                .map(|(key, draft)| (key.clone(), draft.clone()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    for (key, draft) in queued {
-        if let Err(error) = data
-            .save_composer_draft(
-                key.1,
-                hull_core::ComposerDraft {
-                    text: draft.text.clone(),
-                    schedule: draft.schedule,
-                    token: draft.token,
-                },
-            )
-            .await
-        {
-            pending_drafts()
-                .get_or_insert_with(HashMap::new)
-                .entry(key)
-                .or_insert(draft);
-            return Err(error);
-        }
-        if pending_drafts()
-            .as_ref()
-            .and_then(|pending| pending.get(&key))
-            == Some(&draft)
-        {
-            pending_drafts().as_mut().unwrap().remove(&key);
-        }
+/// A seat's draft with the Run later choice its unsent files keep, which outlives empty text.
+fn with_attachment_schedule(
+    data: &RuntimeHostData,
+    target: SeatViewTarget,
+    mut draft: ComposerDraft,
+) -> ComposerDraft {
+    if let Some(schedule) = data
+        .composer_attachments()
+        .schedule(target.project, target.seat)
+    {
+        draft.schedule = schedule;
     }
-    Ok(())
+    draft
 }
 
-pub(crate) fn drafts_saved(data: &RuntimeHostData) -> bool {
-    let Some(data_dir) = data.data_dir() else {
-        return true;
+/// The composer content for a saved draft, with its command token when the range still fits.
+fn draft_content(draft: &ComposerDraft) -> gpui_component::input::InputContent {
+    let content = gpui_component::input::InputContent::new(draft.text.clone());
+    let Some(text) = draft
+        .token
+        .and_then(|(start, end)| draft.text.get(start..end).map(|text| (start..end, text)))
+    else {
+        return content;
     };
-    pending_drafts()
-        .as_ref()
-        .is_none_or(|pending| pending.keys().all(|(path, _)| path != data_dir))
+    let (range, text) = text;
+    let label = text.trim_end();
+    let token = gpui_component::input::InlineToken::new(label.to_owned(), text.to_owned())
+        .with_label(label.to_owned());
+    content.clone().with_token(range, token).unwrap_or(content)
 }
 
 pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
@@ -252,9 +207,7 @@ pub(crate) struct SeatView {
     todo_open: bool,
     todo_popup_focus: Option<gpui::WeakFocusHandle>,
     editor: Entity<TextareaState>,
-    draft_preferences_path: PathBuf,
     draft_write_running: bool,
-    draft_edit_generation: u64,
     restoring_draft: Option<String>,
     send_blocked_placeholder: bool,
     _editor_subscription: Subscription,
@@ -488,38 +441,24 @@ impl SeatView {
         cx: &mut gpui::App,
     ) -> Result<Entity<Self>, &'static str> {
         Self::validate_target(target, project_seat.as_ref(), data.hull_seat_id())?;
-        let preferences_path = crate::voice_preferences::preferences_path(data.data_dir());
-        let view = cx.new(|cx| {
-            Self::new_with_draft_preferences_path(
-                data,
-                target,
-                project_seat,
-                preferences_path,
-                transcript,
-                window,
-                cx,
-            )
-        });
-        view.update(cx, |view, cx| view.load_draft(target, window, cx));
-        Ok(view)
+        Ok(cx.new(|cx| Self::build(data, target, project_seat, transcript, window, cx)))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Keeps view setup in one path and permits isolated preference-path tests."
-    )]
-    fn new_with_draft_preferences_path(
+    #[expect(clippy::too_many_lines, reason = "Keeps view setup in one path.")]
+    fn build(
         data: RuntimeHostData,
         target: SeatViewTarget,
         project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
-        draft_preferences_path: PathBuf,
         transcript: Option<Entity<crate::transcript::TranscriptView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial_draft = crate::voice_preferences::SeatComposerDraft::default();
-        let initial_draft_error: Option<String> = None;
+        let queued_draft = data.queued_composer_draft(target.seat);
+        if queued_draft.is_none() {
+            Self::load_draft(data.clone(), target, window, cx);
+        }
+        let initial_draft =
+            with_attachment_schedule(&data, target, queued_draft.unwrap_or_default());
         let seat_name = project_seat
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
@@ -659,7 +598,7 @@ impl SeatView {
                 .placeholder(format!("Message {seat_name}…"))
                 .submit_on_enter(true);
             if !initial_draft.text.is_empty() {
-                editor.set_value(initial_draft.content(), window, cx);
+                editor.set_value(draft_content(&initial_draft), window, cx);
             }
             editor
         });
@@ -688,7 +627,6 @@ impl SeatView {
         let editor_for_events = editor.clone();
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
-                view.draft_edit_generation = view.draft_edit_generation.wrapping_add(1);
                 view.latest_submitted_run = None;
                 let raw_text = editor_for_events.read(cx).value().clone();
                 let restoring_draft = view.restoring_draft.take();
@@ -815,9 +753,7 @@ impl SeatView {
             todo_open: false,
             todo_popup_focus: None,
             editor,
-            draft_preferences_path,
             draft_write_running: false,
-            draft_edit_generation: 0,
             restoring_draft: None,
             send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
@@ -838,7 +774,7 @@ impl SeatView {
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
-            composer_error: initial_draft_error.map(Into::into),
+            composer_error: None,
             provider_recovery,
             provider_recovery_id: std::rc::Rc::new(()),
             provider_toast_failure_id: std::rc::Rc::new(std::cell::RefCell::new(std::rc::Rc::new(
@@ -994,12 +930,18 @@ impl SeatView {
             self.provider_recovery_task = None;
             self.composer_notice = None;
             self.send_blocked_placeholder = false;
+            let queued_draft = data.queued_composer_draft(target.seat);
+            if queued_draft.is_none() {
+                Self::load_draft(data.clone(), target, window, cx);
+            }
+            let draft = with_attachment_schedule(&data, target, queued_draft.unwrap_or_default());
+            self.schedule_selected = draft.schedule;
+            self.restoring_draft = Some(draft.text.clone());
             self.editor.update(cx, |editor, cx| {
                 editor.set_placeholder(format!("Message {name}…"), window, cx);
-                editor.set_value(gpui_component::input::InputContent::new(""), window, cx);
+                editor.set_value(draft_content(&draft), window, cx);
             });
             self.composer_error = None;
-            self.load_draft(target, window, cx);
             self.close_work_plan(cx);
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let attention = project_seat
@@ -1268,12 +1210,8 @@ impl SeatView {
         self.unread
     }
 
-    fn current_draft(
-        &self,
-        text: &str,
-        cx: &Context<Self>,
-    ) -> crate::voice_preferences::SeatComposerDraft {
-        crate::voice_preferences::SeatComposerDraft {
+    fn current_draft(&self, text: &str, cx: &Context<Self>) -> ComposerDraft {
+        ComposerDraft {
             text: text.to_owned(),
             schedule: self.schedule_selected,
             token: self.editor.read(cx).tokens().first().map(|token| {
@@ -1283,297 +1221,62 @@ impl SeatView {
         }
     }
 
-    fn load_draft(&mut self, target: SeatViewTarget, window: &mut Window, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let preferences_path = self.draft_preferences_path.clone();
-        let legacy_preferences_path = preferences_path.clone();
-        let data_dir = data.data_dir().map(Path::to_path_buf);
-        // A seat can be selected again before its background write settles. The shared pending
-        // owner is newer than Store in that interval, so restore it immediately instead of
-        // briefly showing an empty composer (or losing it to an early Store read).
-        if let Some(draft) = data_dir.as_ref().and_then(|data_dir| {
-            pending_drafts()
-                .as_ref()
-                .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)).cloned())
-        }) {
-            self.schedule_selected = draft.schedule;
-            self.restoring_draft = Some(draft.text.clone());
-            self.editor.update(cx, |editor, cx| {
-                editor.set_value(draft.content(), window, cx)
-            });
-            // The profile-wide writer owns this newer state and will atomically supersede the
-            // legacy marker with its Store save. Do not let a concurrent Store/legacy read put
-            // an older durable value (or a legacy value after a clear) back into the editor.
-            return;
-        }
-        let cleanup_data_dir = data_dir.clone();
-        let edit_generation = self.draft_edit_generation;
+    /// Shows a seat's saved draft once the Store returns it, unless the person already started
+    /// typing there.
+    fn load_draft(
+        data: RuntimeHostData,
+        target: SeatViewTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            // The Store is authoritative. A broken obsolete preferences file must not hide a
-            // draft that has already made it into durable seat state.
-            let imported = match data.composer_draft_legacy_imported(target.seat).await {
-                Ok(imported) => imported,
-                Err(error) => {
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to read legacy seat composer draft import");
+            let loaded = data.composer_draft(target.seat).await;
+            // The view or window may already be closed.
+            window_handle
+                .update(cx, |_, window, cx| {
                     this.update(cx, |view, cx| {
-                        if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
-                    }).ok();
-                    return;
-                }
-            };
-            match data.composer_draft(target.seat).await {
-                Ok(Some(draft)) => {
-                    let draft = crate::voice_preferences::SeatComposerDraft {
-                        text: draft.text,
-                        schedule: draft.schedule,
-                        token: draft.token,
-                    };
-                    let restore = this.clone();
-                    window_handle.update(cx, move |_, window, cx| {
-                        restore.update(cx, |view, cx| {
-                            if view.target == target && view.draft_edit_generation == edit_generation {
-                                view.schedule_selected = draft.schedule;
-                                view.restoring_draft = Some(draft.text.clone());
-                                view.editor.update(cx, |editor, cx| editor.set_value(draft.content(), window, cx));
-                                cx.notify();
-                            }
-                        }).ok();
-                    }).ok();
-                    return;
-                }
-                Ok(None) if imported => return,
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
-                    this.update(cx, |view, cx| {
-                        if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
-                    }).ok();
-                    return;
-                }
-            }
-            let legacy = match cx
-                .background_spawn(async move {
-                    crate::voice_preferences::load_seat_composer_draft(
-                        &legacy_preferences_path,
-                        data_dir.as_deref(),
-                        target.project,
-                        target.seat,
-                    )
-                })
-                .await
-            {
-                Ok(Some(draft)) => draft,
-                Ok(None) => crate::voice_preferences::SeatComposerDraft::default(),
-                Err(error) => {
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to read legacy seat composer draft");
-                    // A user save can complete while the legacy read is in flight. The Store is
-                    // authoritative, so give that concurrent write one last chance to restore
-                    // rather than reporting a broken obsolete file over a valid draft.
-                    if let Ok(Some(draft)) = data.composer_draft(target.seat).await {
-                        let draft = crate::voice_preferences::SeatComposerDraft {
-                            text: draft.text,
-                            schedule: draft.schedule,
-                            token: draft.token,
-                        };
-                        let restore = this.clone();
-                        window_handle.update(cx, move |_, window, cx| {
-                            restore.update(cx, |view, cx| {
-                                if view.target == target && view.draft_edit_generation == edit_generation {
-                                    view.schedule_selected = draft.schedule;
-                                    view.restoring_draft = Some(draft.text.clone());
-                                    view.editor.update(cx, |editor, cx| editor.set_value(draft.content(), window, cx));
-                                    cx.notify();
-                                }
-                            }).ok();
-                        }).ok();
-                        return;
-                    }
-                    if matches!(data.composer_draft(target.seat).await, Ok(None))
-                        && matches!(data.composer_draft_legacy_imported(target.seat).await, Ok(true))
-                    {
-                        // A concurrent clear marks the legacy source superseded without leaving
-                        // a row to restore.
-                        return;
-                    }
-                    this.update(cx, |view, cx| {
-                        if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
-                    }).ok();
-                    return;
-                }
-            };
-            let legacy_needs_cleanup = !legacy.text.is_empty();
-            let draft = match data.composer_draft(target.seat).await {
-                Ok(Some(draft)) => crate::voice_preferences::SeatComposerDraft {
-                    text: draft.text,
-                    schedule: draft.schedule,
-                    token: draft.token,
-                },
-                Ok(None) if legacy.text.is_empty() || imported => {
-                    if !imported
-                        && let Err(error) = data
-                            .import_legacy_composer_draft(
-                                target.seat,
-                                hull_core::ComposerDraft::default(),
-                            )
-                            .await
-                    {
-                        tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to mark empty legacy seat composer draft import");
-                        this.update(cx, |view, cx| {
-                            if view.target == target {
-                                view.composer_error = Some(DRAFT_SAVE_ERROR.into());
-                                cx.notify();
-                            }
-                        }).ok();
-                    }
-                    return;
-                }
-                Ok(None) => {
-                    let stored = hull_core::ComposerDraft {
-                        text: legacy.text.clone(),
-                        schedule: legacy.schedule,
-                        token: legacy.token,
-                    };
-                    match data.import_legacy_composer_draft(target.seat, stored).await {
-                        Ok(true) => legacy.clone(),
-                        Ok(false) => match data.composer_draft(target.seat).await {
-                            Ok(Some(draft)) => crate::voice_preferences::SeatComposerDraft {
-                                text: draft.text,
-                                schedule: draft.schedule,
-                                token: draft.token,
-                            },
-                            Ok(None) => return,
-                            Err(error) => {
-                                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to reload seat composer draft after import race");
-                                this.update(cx, |view, cx| {
-                                    if view.target == target {
-                                        view.composer_error = Some(DRAFT_LOAD_ERROR.into());
-                                        cx.notify();
-                                    }
-                                }).ok();
-                                return;
-                            }
-                        },
-                        Err(error) => {
-                            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to import legacy seat composer draft");
-                            this.update(cx, |view, cx| {
-                                if view.target == target {
-                                    view.composer_error = Some(DRAFT_SAVE_ERROR.into());
-                                    cx.notify();
-                                }
-                            }).ok();
+                        if view.target != target {
                             return;
                         }
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
-                    this.update(cx, |view, cx| {
-                        if view.target == target {
-                            view.composer_error = Some(DRAFT_LOAD_ERROR.into());
-                            cx.notify();
+                        match loaded {
+                            Ok(Some(draft)) if view.editor.read(cx).value().is_empty() => {
+                                let draft = with_attachment_schedule(&view.data, target, draft);
+                                view.schedule_selected = draft.schedule;
+                                view.restoring_draft = Some(draft.text.clone());
+                                view.editor.update(cx, |editor, cx| {
+                                    editor.set_value(draft_content(&draft), window, cx)
+                                });
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
+                                view.composer_error = Some(DRAFT_LOAD_ERROR.into());
+                            }
                         }
-                    }).ok();
-                    return;
-                }
-            };
-            if legacy_needs_cleanup {
-                let imported_legacy = legacy.clone();
-                let cleanup = cx
-                    .background_spawn(async move {
-                        // Do not remove a preferences draft that changed after we copied it.
-                        if crate::voice_preferences::load_seat_composer_draft(
-                            &preferences_path,
-                            cleanup_data_dir.as_deref(),
-                            target.project,
-                            target.seat,
-                        )? == Some(imported_legacy)
-                        {
-                            crate::voice_preferences::save_seat_composer_draft(
-                                &preferences_path,
-                                cleanup_data_dir.as_deref(),
-                                target.project,
-                                target.seat,
-                                &crate::voice_preferences::SeatComposerDraft::default(),
-                            )?;
-                        }
-                        Ok::<(), String>(())
-                    })
-                    .await;
-                if let Err(error) = cleanup {
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to remove imported legacy seat composer draft");
-                }
-            }
-            let restore = this.clone();
-            window_handle.update(cx, move |_, window, cx| {
-                restore.update(cx, |view, cx| {
-                    if view.target == target && view.draft_edit_generation == edit_generation {
-                        view.schedule_selected = draft.schedule;
-                        view.restoring_draft = Some(draft.text.clone());
-                        view.editor.update(cx, |editor, cx| editor.set_value(draft.content(), window, cx));
                         cx.notify();
-                    }
-                }).ok();
-            }).ok();
-        }).detach();
+                    })
+                    .ok();
+                })
+                .ok();
+        })
+        .detach();
     }
 
-    /// Saves this exact draft before continuing. Typing uses `queue_draft`; actions that would
-    /// otherwise hide or send the text use this barrier so a failed write leaves it recoverable.
+    /// Saves the composer now, then runs `on_saved`; a failed save stays queued and is reported.
     fn persist_draft(
         &mut self,
         text: &str,
         cx: &mut Context<Self>,
         on_saved: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        let draft = self.current_draft(text, cx);
-        let target = self.target;
+        self.data
+            .queue_composer_draft(self.target.seat, self.current_draft(text, cx));
         let data = self.data.clone();
-        let data_dir = data.data_dir().map(Path::to_path_buf);
-        let edit_generation = self.draft_edit_generation;
-        if let Some(data_dir) = &data_dir {
-            pending_drafts()
-                .get_or_insert_with(HashMap::new)
-                .insert((data_dir.clone(), target.seat), draft.clone());
-        }
         cx.spawn(async move |this, cx| {
-            let _write = draft_write_lock().lock().await;
-            let edit_was_superseded = this
-                .update(cx, |view, _| {
-                    // Switching seats must not abandon a post-send clear for the old seat. An
-                    // edit in the same seat, on the other hand, supersedes this exact draft.
-                    view.target == target && view.draft_edit_generation != edit_generation
-                })
-                .unwrap_or(false);
-            if edit_was_superseded {
-                return;
-            }
-            let result = data
-                .save_composer_draft(
-                    target.seat,
-                    hull_core::ComposerDraft {
-                        text: draft.text.clone(),
-                        schedule: draft.schedule,
-                        token: draft.token,
-                    },
-                )
-                .await;
+            let result = data.save_queued_composer_drafts().await;
             this.update(cx, |view, cx| match result {
-                Ok(()) => {
-                    if let Some(data_dir) = data_dir
-                        && pending_drafts()
-                            .as_ref()
-                            .and_then(|pending| pending.get(&(data_dir.clone(), target.seat)))
-                            == Some(&draft)
-                    {
-                        pending_drafts()
-                            .as_mut()
-                            .expect("pending drafts was checked above")
-                            .remove(&(data_dir, target.seat));
-                    }
-                    on_saved(view, cx);
-                    view.write_queued_drafts(cx);
-                }
+                Ok(()) => on_saved(view, cx),
                 Err(error) => view.draft_save_failed(&error, cx),
             })
             .ok();
@@ -1584,85 +1287,30 @@ impl SeatView {
     /// Keeps typing off the disk: the newest draft is written in the background, one write at a
     /// time, however many keys arrive meanwhile.
     fn queue_draft(&mut self, text: &str, cx: &mut Context<Self>) {
-        let draft = self.current_draft(text, cx);
-        let Some(data_dir) = self.data.data_dir().map(Path::to_path_buf) else {
-            return;
-        };
-        pending_drafts()
-            .get_or_insert_with(HashMap::new)
-            .insert((data_dir, self.target.seat), draft);
+        self.data
+            .queue_composer_draft(self.target.seat, self.current_draft(text, cx));
         self.write_queued_drafts(cx);
     }
 
     fn write_queued_drafts(&mut self, cx: &mut Context<Self>) {
-        if self.draft_write_running {
-            return;
-        }
-        let Some(data_dir) = self.data.data_dir().map(Path::to_path_buf) else {
-            return;
-        };
-        if !pending_drafts()
-            .as_ref()
-            .is_some_and(|pending| pending.keys().any(|(path, _)| path == &data_dir))
-        {
+        if self.draft_write_running || !self.data.has_queued_composer_drafts() {
             return;
         }
         self.draft_write_running = true;
         let data = self.data.clone();
+        // Detached: a closed view still finishes saving what it queued.
         cx.spawn(async move |this, cx| {
-            loop {
-                // Select after taking the same lock as quit flushing. Otherwise a worker can
-                // snapshot D1, let quit durably flush newer D2, then overwrite D2 with D1.
-                let _write = draft_write_lock().lock().await;
-                let Some(((path, seat), draft)) = pending_drafts().as_ref().and_then(|pending| {
-                    pending
-                        .iter()
-                        .find(|((path, _), _)| path == &data_dir)
-                        .map(|((path, seat), draft)| ((path.clone(), *seat), draft.clone()))
-                }) else {
-                    // A dropped view must not stop a started worker from draining its profile.
-                    this.update(cx, |view, cx| {
-                        view.draft_write_running = false;
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
-                };
-                let result = data
-                    .save_composer_draft(
-                        seat,
-                        hull_core::ComposerDraft {
-                            text: draft.text.clone(),
-                            schedule: draft.schedule,
-                            token: draft.token,
-                        },
-                    )
-                    .await;
+            let result = data.save_queued_composer_drafts().await;
+            this.update(cx, |view, cx| {
+                view.draft_write_running = false;
+                cx.notify();
                 match result {
-                    Ok(()) => {
-                        if pending_drafts()
-                            .as_ref()
-                            .and_then(|pending| pending.get(&(path.clone(), seat)))
-                            == Some(&draft)
-                        {
-                            pending_drafts()
-                                .as_mut()
-                                .expect("pending drafts was checked above")
-                                .remove(&(path, seat));
-                        }
-                    }
-                    Err(error) => {
-                        // Leave every pending row intact. A new edit, an explicit retry, or quit
-                        // may retry after the user fixes the underlying Store problem.
-                        this.update(cx, |view, cx| {
-                            view.draft_write_running = false;
-                            view.draft_save_failed(&error, cx);
-                        })
-                        .ok();
-                        return;
-                    }
+                    // Keys typed as the save finished are written next.
+                    Ok(()) => view.write_queued_drafts(cx),
+                    Err(error) => view.draft_save_failed(&error, cx),
                 }
-            }
+            })
+            .ok();
         })
         .detach();
     }

@@ -434,30 +434,15 @@ async fn late_direct_send_receipt_clears_the_switched_away_draft(
         project: Some(other_project),
         seat: target.seat,
     };
-    let submitted = crate::voice_preferences::SeatComposerDraft {
+    let submitted = hull_core::ComposerDraft {
         text: "sent before switch".into(),
-        schedule: false,
-        token: None,
+        ..hull_core::ComposerDraft::default()
     };
     executor
-        .block_on(runtime.save_composer_draft(
-            target.seat,
-            hull_core::ComposerDraft {
-                text: submitted.text.clone(),
-                schedule: submitted.schedule,
-                token: submitted.token,
-            },
-        ))
+        .block_on(runtime.save_composer_draft(target.seat, submitted.clone()))
         .unwrap();
     executor
-        .block_on(other_runtime.save_composer_draft(
-            target.seat,
-            hull_core::ComposerDraft {
-                text: submitted.text.clone(),
-                schedule: submitted.schedule,
-                token: submitted.token,
-            },
-        ))
+        .block_on(other_runtime.save_composer_draft(target.seat, submitted.clone()))
         .unwrap();
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(
@@ -646,13 +631,8 @@ impl HullChatResponseFixture {
             seat: self.data.hull_seat_id(),
         };
         let data = self.data.clone();
-        let draft_path = self.root.path().join("composer-draft.json");
         let (harness, window) = test_cx.add_window_view(move |window, cx| {
-            let view = cx.new(|cx| {
-                SeatView::new_with_draft_preferences_path(
-                    data, target, None, draft_path, None, window, cx,
-                )
-            });
+            let view = cx.new(|cx| SeatView::build(data, target, None, None, window, cx));
             let harness = cx.new(|_| SeatViewFocusHarness { view });
             gpui_kit::base::Root::new(harness, window, cx)
         });

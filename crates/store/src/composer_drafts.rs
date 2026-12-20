@@ -1,8 +1,64 @@
 use super::{OptionalExtension, SeatId, Store, StoreError, params};
 use hull_core::{ComposerDraft, MessageId};
 
+/// Saves a draft for a seat that still exists; a deleted seat's draft has nowhere to return.
+const UPSERT: &str = "INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end)
+     SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM seats WHERE id=?1)
+     ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,
+     token_start=excluded.token_start,token_end=excluded.token_end";
+
+fn token_columns(token: Option<(usize, usize)>) -> (Option<i64>, Option<i64>) {
+    token
+        .and_then(|(start, end)| Some((i64::try_from(start).ok()?, i64::try_from(end).ok()?)))
+        .unzip()
+}
+
+fn read_draft(
+    connection: &rusqlite::Connection,
+    seat: SeatId,
+) -> Result<Option<ComposerDraft>, StoreError> {
+    connection
+        .query_row(
+            "SELECT text,schedule,token_start,token_end FROM composer_drafts WHERE seat_id=?1",
+            [seat.to_string()],
+            |row| {
+                let start: Option<i64> = row.get(2)?;
+                let end: Option<i64> = row.get(3)?;
+                Ok(ComposerDraft {
+                    text: row.get(0)?,
+                    schedule: row.get(1)?,
+                    token: start.zip(end).and_then(|(start, end)| {
+                        Some((usize::try_from(start).ok()?, usize::try_from(end).ok()?))
+                    }),
+                })
+            },
+        )
+        .optional()
+        .map_err(StoreError::from)
+}
+
+fn write_draft(
+    connection: &rusqlite::Connection,
+    seat: SeatId,
+    draft: &ComposerDraft,
+) -> Result<(), StoreError> {
+    if draft.text.is_empty() {
+        connection.execute(
+            "DELETE FROM composer_drafts WHERE seat_id=?1",
+            [seat.to_string()],
+        )?;
+    } else {
+        let (start, end) = token_columns(draft.token);
+        connection.execute(
+            UPSERT,
+            params![seat.to_string(), draft.text, draft.schedule, start, end],
+        )?;
+    }
+    Ok(())
+}
+
 impl Store {
-    /// Atomically returns a persisted queued message to its destination composer's draft.
+    /// Atomically returns a persisted queued message ahead of its seat's saved draft.
     pub fn take_back_into_composer_draft(
         &self,
         pending: Option<MessageId>,
@@ -11,111 +67,72 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction()?;
-            if let Some(pending) = pending {
-                if transaction.execute("DELETE FROM pending_messages WHERE id=?1", [pending.to_string()])? != 1 {
-                    return Err(StoreError::from(rusqlite::Error::QueryReturnedNoRows));
-                }
+            if let Some(pending) = pending
+                && transaction.execute(
+                    "DELETE FROM pending_messages WHERE id=?1",
+                    [pending.to_string()],
+                )? != 1
+            {
+                return Err(StoreError::from(rusqlite::Error::QueryReturnedNoRows));
             }
-            let existing: Option<(String, bool, Option<i64>, Option<i64>)> = transaction.query_row(
-                "SELECT text,schedule,token_start,token_end FROM composer_drafts WHERE seat_id=?1",
-                [seat.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-            ).optional()?;
-            let (text, schedule, start, end) = existing.unwrap_or_default();
-            let merged = if text.is_empty() { returned.to_owned() } else { format!("{returned}\n\n{text}") };
-            let shift = if text.is_empty() { 0 } else { i64::try_from(returned.len() + 2).unwrap_or(i64::MAX) };
-            transaction.execute("INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)", [seat.to_string()])?;
-            transaction.execute("INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,token_start=excluded.token_start,token_end=excluded.token_end", params![seat.to_string(), merged, schedule, start.map(|value| value + shift), end.map(|value| value + shift)])?;
+            let saved = read_draft(&transaction, seat)?.unwrap_or_default();
+            // The composer's rule: blank text on either side keeps the other side alone.
+            let draft = if saved.text.trim().is_empty() {
+                ComposerDraft {
+                    text: returned.to_owned(),
+                    schedule: saved.schedule,
+                    token: None,
+                }
+            } else if returned.trim().is_empty() {
+                saved
+            } else {
+                let shift = returned.len() + 2;
+                ComposerDraft {
+                    text: format!("{returned}\n\n{}", saved.text),
+                    schedule: saved.schedule,
+                    token: saved.token.map(|(start, end)| (start + shift, end + shift)),
+                }
+            };
+            write_draft(&transaction, seat, &draft)?;
             transaction.commit()?;
             Ok(())
         })
     }
-    pub fn import_legacy_composer_draft(
+
+    /// Imports drafts saved in preferences by earlier versions. A draft saved here since wins,
+    /// and drafts of seats that no longer exist are skipped.
+    pub fn import_legacy_composer_drafts(
         &self,
-        seat: SeatId,
-        draft: &ComposerDraft,
-    ) -> Result<bool, StoreError> {
+        drafts: &[(SeatId, ComposerDraft)],
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction()?;
-            let imported: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM composer_draft_legacy_imports WHERE seat_id=?1)", [seat.to_string()], |row| row.get(0))?;
-            if imported { return Ok(false); }
-            if !draft.text.is_empty() {
-                transaction.execute("INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(seat_id) DO NOTHING", params![seat.to_string(), draft.text, draft.schedule, draft.token.map(|token| i64::try_from(token.0).ok()).flatten(), draft.token.map(|token| i64::try_from(token.1).ok()).flatten()])?;
+            for (seat, draft) in drafts.iter().filter(|(_, draft)| !draft.text.is_empty()) {
+                let (start, end) = token_columns(draft.token);
+                transaction.execute(
+                    "INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end)
+                     SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM seats WHERE id=?1)
+                     ON CONFLICT(seat_id) DO NOTHING",
+                    params![seat.to_string(), draft.text, draft.schedule, start, end],
+                )?;
             }
-            transaction.execute("INSERT INTO composer_draft_legacy_imports(seat_id) VALUES(?1)", [seat.to_string()])?;
             transaction.commit()?;
-            Ok(true)
-        })
-    }
-    /// Whether legacy file-backed state for this seat has been imported into the Store.
-    pub fn composer_draft_legacy_imported(&self, seat: SeatId) -> Result<bool, StoreError> {
-        self.with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM composer_draft_legacy_imports WHERE seat_id=?1)",
-                    [seat.to_string()],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
+            Ok(())
         })
     }
 
     /// Reads the durable unsent composer state for one seat.
     pub fn composer_draft(&self, seat: SeatId) -> Result<Option<ComposerDraft>, StoreError> {
-        self.with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT text,schedule,token_start,token_end FROM composer_drafts WHERE seat_id=?1",
-                    [seat.to_string()],
-                    |row| {
-                        let start: Option<i64> = row.get(2)?;
-                        let end: Option<i64> = row.get(3)?;
-                        Ok(ComposerDraft {
-                            text: row.get(0)?,
-                            schedule: row.get(1)?,
-                            token: start.zip(end).and_then(|(start, end)| {
-                                Some((usize::try_from(start).ok()?, usize::try_from(end).ok()?))
-                            }),
-                        })
-                    },
-                )
-                .optional()
-                .map_err(StoreError::from)
-        })
+        self.with_connection(|connection| read_draft(connection, seat))
     }
 
-    /// Saves or clears the unsent composer state for one existing seat.
+    /// Saves, or clears when empty, the unsent composer state for one seat.
     pub fn save_composer_draft(
         &self,
         seat: SeatId,
         draft: &ComposerDraft,
     ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction()?;
-            transaction.execute(
-                "INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)",
-                [seat.to_string()],
-            )?;
-            if draft.text.is_empty() {
-                transaction.execute(
-                    "DELETE FROM composer_drafts WHERE seat_id=?1",
-                    [seat.to_string()],
-                )?;
-                transaction.commit()?;
-                return Ok(());
-            }
-            let (start, end) = draft.token.map_or((None, None), |(start, end)| {
-                (i64::try_from(start).ok(), i64::try_from(end).ok())
-            });
-            transaction.execute(
-                "INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end)
-                 VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,
-                 token_start=excluded.token_start,token_end=excluded.token_end",
-                params![seat.to_string(), draft.text, draft.schedule, start, end],
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })
+        self.with_connection(|connection| write_draft(connection, seat, draft))
     }
 
     /// Clears a submitted draft only if the composer still contains that exact submission.
@@ -128,9 +145,7 @@ impl Store {
         expected: &ComposerDraft,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
-            let (start, end) = expected.token.map_or((None, None), |(start, end)| {
-                (i64::try_from(start).ok(), i64::try_from(end).ok())
-            });
+            let (start, end) = token_columns(expected.token);
             Ok(connection.execute(
                 "DELETE FROM composer_drafts
                  WHERE seat_id=?1 AND text=?2 AND schedule=?3
@@ -204,41 +219,32 @@ mod tests {
     }
 
     #[test]
-    fn imported_legacy_draft_cannot_return_after_a_later_clear() {
+    fn legacy_import_keeps_newer_drafts_and_skips_deleted_seats() {
         let data = tempfile::tempdir().unwrap();
         let store = Store::open(data.path().join("hull.sqlite")).unwrap();
         let seat = SeatId::HULL_LEAD;
+        let newer = ComposerDraft {
+            text: "newer".into(),
+            ..ComposerDraft::default()
+        };
         let legacy = ComposerDraft {
             text: "legacy".into(),
-            ..ComposerDraft::default()
+            schedule: true,
+            token: Some((0, 3)),
         };
 
-        assert!(store.import_legacy_composer_draft(seat, &legacy).unwrap());
         store
-            .save_composer_draft(seat, &ComposerDraft::default())
+            .import_legacy_composer_drafts(&[
+                (seat, legacy.clone()),
+                (SeatId::new(), legacy.clone()),
+            ])
             .unwrap();
-        assert!(!store.import_legacy_composer_draft(seat, &legacy).unwrap());
-        assert_eq!(store.composer_draft(seat).unwrap(), None);
-    }
-
-    #[test]
-    fn user_clear_before_hydration_prevents_stale_legacy_import() {
-        let data = tempfile::tempdir().unwrap();
-        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
-        let seat = SeatId::HULL_LEAD;
-        let legacy = ComposerDraft {
-            text: "stale legacy text".into(),
-            ..ComposerDraft::default()
-        };
-
-        // A user can type and delete before background legacy hydration finishes. The empty
-        // save must still supersede the old preferences draft atomically enough that it cannot
-        // reappear when hydration reaches its import step.
+        assert_eq!(store.composer_draft(seat).unwrap(), Some(legacy.clone()));
+        store.save_composer_draft(seat, &newer).unwrap();
         store
-            .save_composer_draft(seat, &ComposerDraft::default())
+            .import_legacy_composer_drafts(&[(seat, legacy)])
             .unwrap();
-        assert!(!store.import_legacy_composer_draft(seat, &legacy).unwrap());
-        assert_eq!(store.composer_draft(seat).unwrap(), None);
+        assert_eq!(store.composer_draft(seat).unwrap(), Some(newer));
     }
 
     #[test]

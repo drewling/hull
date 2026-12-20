@@ -211,6 +211,7 @@ impl RuntimeHost {
                     shell_capture: shell_capture.clone(),
                     route_settings,
                     composer_attachments: ComposerAttachments::default(),
+                    composer_drafts: Default::default(),
                 };
                 let cli_stop = tokio_util::sync::CancellationToken::new();
                 shell_capture.start(tokio.handle(), &runtime);

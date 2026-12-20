@@ -177,11 +177,10 @@ async fn seat_composer_draft_survives_runtime_relaunch(test_cx: &mut gpui::TestA
     let draft_text = "/context";
 
     let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
+        SeatView::build(
             data.host_data(),
             target,
             Some((data.clone(), seat.clone())),
-            preferences_path.clone(),
             None,
             window,
             cx,
@@ -243,18 +242,14 @@ async fn seat_composer_draft_survives_runtime_relaunch(test_cx: &mut gpui::TestA
     // Store's separate composer row rather than transcript history.
     reopened_seat.current_run = Ok(Some(RunId::new()));
     let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
+        SeatView::build(
             reopened_data.host_data(),
             target,
             Some((reopened_data.clone(), reopened_seat.clone())),
-            preferences_path.clone(),
             None,
             window,
             cx,
         )
-    });
-    reopened_window.update(|window, cx| {
-        reopened_view.update(cx, |view, cx| view.load_draft(target, window, cx));
     });
     reopened_window
         .condition(&reopened_view, |view, cx| {
@@ -265,133 +260,6 @@ async fn seat_composer_draft_survives_runtime_relaunch(test_cx: &mut gpui::TestA
         let view = reopened_view.read(cx);
         assert_eq!(view.editor.read(cx).value(), draft_text);
     });
-}
-
-#[gpui::test]
-async fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = TempDir::new().unwrap();
-    let first_data_dir = root.path().join("scratch-one");
-    let second_data_dir = root.path().join("scratch-two");
-    std::fs::create_dir_all(&first_data_dir).unwrap();
-    std::fs::create_dir_all(&second_data_dir).unwrap();
-    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let first_runtime = tokio_runtime
-        .block_on(Runtime::open_local(&first_data_dir))
-        .unwrap();
-    let second_runtime = tokio_runtime
-        .block_on(Runtime::open_local(&second_data_dir))
-        .unwrap();
-    let project = hull_core::ProjectId::new();
-    let seat_id = hull_core::SeatId::new();
-    let target = SeatViewTarget {
-        project: Some(project),
-        seat: seat_id,
-    };
-    tokio_runtime
-        .block_on(first_runtime.create_project(
-            project,
-            "Scratch one".into(),
-            first_data_dir.clone(),
-        ))
-        .unwrap();
-    tokio_runtime
-        .block_on(first_runtime.create_seat(project, seat_id, "Seat".into(), "worker".into()))
-        .unwrap();
-    tokio_runtime
-        .block_on(second_runtime.create_project(
-            project,
-            "Scratch two".into(),
-            second_data_dir.clone(),
-        ))
-        .unwrap();
-    tokio_runtime
-        .block_on(second_runtime.create_seat(project, seat_id, "Seat".into(), "worker".into()))
-        .unwrap();
-    let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        first_runtime.clone(),
-        tokio_runtime.handle().clone(),
-        project,
-        "Scratch one",
-        first_data_dir.clone(),
-    );
-    let second_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        second_runtime.clone(),
-        tokio_runtime.handle().clone(),
-        project,
-        "Scratch two",
-        second_data_dir.clone(),
-    );
-    let mut seat = seat_view_with_route(Ok(None));
-    seat.project = project;
-    seat.seat = seat_id;
-    let preferences_path = root.path().join("shared-preferences/preferences.json");
-    let draft_text = "only in scratch one";
-
-    let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            first_data.host_data(),
-            target,
-            Some((first_data.clone(), seat.clone())),
-            preferences_path.clone(),
-            None,
-            window,
-            cx,
-        )
-    });
-    first_window.simulate_input(draft_text);
-    first_window
-        .condition(&first_view, |_, _| {
-            tokio_runtime
-                .block_on(first_runtime.composer_draft(seat_id))
-                .ok()
-                .flatten()
-                .is_some_and(|draft| draft.text == draft_text)
-        })
-        .await;
-    assert_eq!(
-        tokio_runtime
-            .block_on(first_runtime.composer_draft(seat_id))
-            .unwrap()
-            .as_ref()
-            .map(|draft| draft.text.as_str()),
-        Some(draft_text)
-    );
-    assert_eq!(
-        tokio_runtime
-            .block_on(second_runtime.composer_draft(seat_id))
-            .unwrap(),
-        None,
-        "the same project and seat IDs in a separate data directory have no saved draft"
-    );
-
-    let (second_view, second_window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            second_data.host_data(),
-            target,
-            Some((second_data.clone(), seat.clone())),
-            preferences_path.clone(),
-            None,
-            window,
-            cx,
-        )
-    });
-    second_window.update(|_, cx| {
-        assert_eq!(second_view.read(cx).editor.read(cx).value(), "");
-    });
-
-    drop(first_view);
-    drop(second_view);
-    tokio_runtime
-        .block_on(first_runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-    tokio_runtime
-        .block_on(second_runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
 }
 
 #[gpui::test]
@@ -430,13 +298,11 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         "project",
         directory.path().to_path_buf(),
     );
-    let path = directory.path().join("preferences.json");
     let (first, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
+        SeatView::build(
             data.host_data(),
             target,
             Some((data.clone(), seat.clone())),
-            path.clone(),
             None,
             window,
             cx,
@@ -481,19 +347,15 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     drop(first);
     let (reopened, window) = super::add_rooted_seat(test_cx, |window, cx| {
         cx.new(|cx| {
-            SeatView::new_with_draft_preferences_path(
+            SeatView::build(
                 data.host_data(),
                 target,
                 Some((data.clone(), seat.clone())),
-                path.clone(),
                 None,
                 window,
                 cx,
             )
         })
-    });
-    window.update(|window, cx| {
-        reopened.update(cx, |view, cx| view.load_draft(target, window, cx));
     });
     window
         .condition(&reopened, |view, cx| {
@@ -617,20 +479,8 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
         project: None,
         seat: data.hull_seat_id(),
     };
-    let path = directory.path().join("preferences.json");
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.clone(),
-            target,
-            None,
-            path.clone(),
-            None,
-            window,
-            cx,
-        )
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| view.load_draft(target, window, cx));
+        SeatView::build(data.clone(), target, None, None, window, cx)
     });
     window.simulate_input("draft for Hull");
     window
@@ -649,18 +499,7 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
     );
     drop(view);
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.clone(),
-            target,
-            None,
-            path.clone(),
-            None,
-            window,
-            cx,
-        )
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| view.load_draft(target, window, cx));
+        SeatView::build(data.clone(), target, None, None, window, cx)
     });
     window
         .condition(&view, |view, cx| {

@@ -522,7 +522,7 @@ async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
                 })
             });
         }
-        let taken = executor.block_on(host.take_back_seat_message(run)).unwrap();
+        let taken = host.take_back_seat_message(run).await.unwrap();
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.finish_take_back(run, Ok(taken), window, cx);

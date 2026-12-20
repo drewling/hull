@@ -148,6 +148,7 @@ pub struct RuntimeHostData {
     shell_capture: runtime_host::ShellEnvironmentCapture,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
+    composer_drafts: ComposerDrafts,
 }
 
 /// A project selection layered over the one host Runtime and shutdown tracker.
@@ -167,10 +168,12 @@ impl std::ops::Deref for RuntimeProjectData {
 }
 
 mod composer_attachments;
+mod composer_drafts;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
 pub(crate) use composer_attachments::{AttachmentContent, ComposerAttachments, PendingAttachment};
+use composer_drafts::ComposerDrafts;
 pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
@@ -352,73 +355,6 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.seat_working_directory(project, seat).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
-    }
-
-    pub(crate) async fn composer_draft(
-        &self,
-        seat: SeatId,
-    ) -> Result<Option<hull_core::ComposerDraft>, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.composer_draft(seat).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
-    }
-
-    pub(crate) async fn save_composer_draft(
-        &self,
-        seat: SeatId,
-        draft: hull_core::ComposerDraft,
-    ) -> Result<(), String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.save_composer_draft(seat, draft).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
-    }
-
-    pub(crate) async fn clear_composer_draft_if_matches(
-        &self,
-        seat: SeatId,
-        expected: hull_core::ComposerDraft,
-    ) -> Result<bool, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .clear_composer_draft_if_matches(seat, expected)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
-    }
-
-    pub(crate) async fn composer_draft_legacy_imported(
-        &self,
-        seat: SeatId,
-    ) -> Result<bool, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.composer_draft_legacy_imported(seat).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
-    }
-
-    pub(crate) async fn import_legacy_composer_draft(
-        &self,
-        seat: SeatId,
-        draft: hull_core::ComposerDraft,
-    ) -> Result<bool, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.import_legacy_composer_draft(seat, draft).await })
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())

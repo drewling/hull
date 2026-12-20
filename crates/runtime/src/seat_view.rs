@@ -69,17 +69,12 @@ impl Runtime {
             .await
     }
 
-    pub async fn composer_draft_legacy_imported(&self, seat: SeatId) -> Result<bool, RuntimeError> {
-        self.store_call(move |store| store.composer_draft_legacy_imported(seat))
-            .await
-    }
-
-    pub async fn import_legacy_composer_draft(
+    /// Imports drafts that earlier versions saved in preferences, keeping any newer saved draft.
+    pub async fn import_legacy_composer_drafts(
         &self,
-        seat: SeatId,
-        draft: ComposerDraft,
-    ) -> Result<bool, RuntimeError> {
-        self.store_call(move |store| store.import_legacy_composer_draft(seat, &draft))
+        drafts: Vec<(SeatId, ComposerDraft)>,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.import_legacy_composer_drafts(&drafts))
             .await
     }
 

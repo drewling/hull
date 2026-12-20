@@ -895,7 +895,6 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              ALTER TABLE seats DROP COLUMN todo_source_run_id;
              ALTER TABLE seats DROP COLUMN todo_source_task_id;
              ALTER TABLE pending_messages DROP COLUMN is_notice;
-             DROP TABLE composer_draft_legacy_imports;
              DROP TABLE composer_drafts;
              DROP TABLE work_dismissals;
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;

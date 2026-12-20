@@ -572,9 +572,6 @@ UPDATE wake_intents SET stop_reason='cancelled'
         CHECK((token_start IS NULL) = (token_end IS NULL)),
         CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
     );",
-    "CREATE TABLE composer_draft_legacy_imports(
-        seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE
-    );",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
