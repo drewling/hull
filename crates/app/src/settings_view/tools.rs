@@ -59,6 +59,7 @@ use crate::theme::{
 };
 
 const ROW_MIN_HEIGHT: f32 = 52.0;
+const TOOL_ROW_MIN_HEIGHT: f32 = 36.0;
 const KEY_INPUT_WIDTH: f32 = 220.0;
 
 fn tool_category(name: &str) -> &'static str {
@@ -484,7 +485,7 @@ impl SettingsView {
 
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tools = self.builtin_tools.as_deref().unwrap_or_default();
-        let mut groups = std::collections::BTreeMap::<&str, Vec<(String, String)>>::new();
+        let mut groups = std::collections::BTreeMap::<&str, Vec<String>>::new();
         for tool in tools {
             let mut title = tool_title(&tool.name);
             if tool.seat_only {
@@ -493,7 +494,7 @@ impl SettingsView {
             groups
                 .entry(tool_category(&tool.name))
                 .or_default()
-                .push((title, tool.description.clone()));
+                .push(title);
         }
         let theme = cx.hull_theme();
         let builtin = div()
@@ -557,11 +558,17 @@ impl SettingsView {
                     ))
                 },
             )
-            .children(
-                groups
-                    .into_iter()
-                    .map(|(title, rows)| tool_group(title, rows, cx)),
-            );
+            .children(groups.into_iter().map(|(group, titles)| {
+                // Names only: schema descriptions are written for agents, not the user.
+                settings_group(
+                    group,
+                    titles.into_iter().map(|title| {
+                        settings_row_shell(TOOL_ROW_MIN_HEIGHT, cx)
+                            .child(settings_row_title(title, cx))
+                    }),
+                    cx,
+                )
+            }));
         let content = div()
             .w_full()
             .flex()

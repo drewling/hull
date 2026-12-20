@@ -114,7 +114,6 @@ pub(crate) fn mcp_tool_name(server: &str, tool: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltinTool {
     pub name: String,
-    pub description: String,
     /// This registration needs a project seat; Hull chat may delegate it but cannot call it itself.
     pub seat_only: bool,
 }
@@ -136,16 +135,11 @@ impl crate::Runtime {
                 !matches!(tool.backend, ToolBackend::Mcp { .. })
                     && (skill_install_enabled || name != "github_skill_install")
             })
-            .map(|(name, tool)| {
-                let description = tool.schema().schema["description"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
+            .map(|(name, _)| {
                 (
                     name.clone(),
                     BuiltinTool {
                         name,
-                        description,
                         seat_only: false,
                     },
                 )
@@ -156,10 +150,6 @@ impl crate::Runtime {
                 let name = tool.schema().name.clone();
                 if skill_install_enabled || name != "github_skill_install" {
                     tools.entry(name.clone()).or_insert_with(|| BuiltinTool {
-                        description: tool.schema().schema["description"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
                         name,
                         seat_only: true,
                     });
