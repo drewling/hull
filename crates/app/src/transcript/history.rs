@@ -28,11 +28,7 @@ impl TranscriptView {
         let task = cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             let restored_usage = if restore_usage {
-                match data
-                    .runtime
-                    .restore_context_usage(target.project, target.seat)
-                    .await
-                {
+                match data.restore_context_usage(target).await {
                     Ok(usage) => usage,
                     Err(error) => {
                         tracing::warn!(%error, "could not restore context usage");

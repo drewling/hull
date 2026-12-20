@@ -28,6 +28,23 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
+    /// Restore the seat's last context reading on the Runtime executor.
+    pub(crate) async fn restore_context_usage(
+        &self,
+        target: SeatViewTarget,
+    ) -> Result<Option<(RunId, hull_runtime::ContextUsageState)>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
+                runtime
+                    .restore_context_usage(target.project, target.seat)
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Search this seat's saved chat, newest first, for one page of matches.
     pub(crate) async fn search_seat_chat(
         &self,
