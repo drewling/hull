@@ -219,45 +219,26 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             .focus(window, cx);
     });
     first_window.simulate_input(draft_text);
+    first_window.run_until_parked();
     assert!(
-        preferences_path.exists(),
-        "typing the first draft creates preferences.json"
+        !preferences_path.exists(),
+        "typing no longer writes the legacy preferences file"
     );
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(directory.path()),
-            Some(project),
-            seat_id,
-        )
-        .unwrap()
-        .as_ref()
-        .map(|draft| draft.text.as_str()),
+        tokio_runtime
+            .block_on(runtime.composer_draft(seat_id))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
         Some(draft_text),
-        "typing in the seat composer writes the existing preferences file"
+        "typing in the seat composer writes durable seat state"
     );
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(directory.path()),
-            Some(project),
-            hull_core::SeatId::new(),
-        )
-        .unwrap(),
+        tokio_runtime
+            .block_on(runtime.composer_draft(hull_core::SeatId::new()))
+            .unwrap(),
         None,
         "drafts are isolated by seat"
-    );
-
-    assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(directory.path()),
-            Some(hull_core::ProjectId::new()),
-            seat_id,
-        )
-        .unwrap(),
-        None,
-        "drafts are isolated by project"
     );
     drop(first_view);
     tokio_runtime
@@ -346,26 +327,19 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
         )
     });
     first_window.simulate_input(draft_text);
+    first_window.run_until_parked();
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(&first_data_dir),
-            Some(project),
-            seat_id,
-        )
-        .unwrap()
-        .as_ref()
-        .map(|draft| draft.text.as_str()),
+        tokio_runtime
+            .block_on(first_runtime.composer_draft(seat_id))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
         Some(draft_text)
     );
     assert_eq!(
-        crate::voice_preferences::load_seat_composer_draft(
-            &preferences_path,
-            Some(&second_data_dir),
-            Some(project),
-            seat_id,
-        )
-        .unwrap(),
+        tokio_runtime
+            .block_on(second_runtime.composer_draft(seat_id))
+            .unwrap(),
         None,
         "the same project and seat IDs in a separate data directory have no saved draft"
     );

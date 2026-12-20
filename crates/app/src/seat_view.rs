@@ -1323,6 +1323,48 @@ impl SeatView {
         let edit_generation = self.draft_edit_generation;
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
+            // The Store is authoritative. A broken obsolete preferences file must not hide a
+            // draft that has already made it into durable seat state.
+            let imported = match data.composer_draft_legacy_imported(target.seat).await {
+                Ok(imported) => imported,
+                Err(error) => {
+                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to read legacy seat composer draft import");
+                    this.update(cx, |view, cx| {
+                        if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
+                    }).ok();
+                    return;
+                }
+            };
+            match data.composer_draft(target.seat).await {
+                Ok(Some(draft)) => {
+                    let draft = crate::voice_preferences::SeatComposerDraft {
+                        text: draft.text,
+                        schedule: draft.schedule,
+                        token: draft.token,
+                    };
+                    let restore = this.clone();
+                    window_handle.update(cx, move |_, window, cx| {
+                        restore.update(cx, |view, cx| {
+                            if view.target == target && view.draft_edit_generation == edit_generation {
+                                view.schedule_selected = draft.schedule;
+                                view.restoring_draft = Some(draft.text.clone());
+                                view.editor.update(cx, |editor, cx| editor.set_value(draft.content(), window, cx));
+                                cx.notify();
+                            }
+                        }).ok();
+                    }).ok();
+                    return;
+                }
+                Ok(None) if imported => return,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
+                    this.update(cx, |view, cx| {
+                        if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
+                    }).ok();
+                    return;
+                }
+            }
             let legacy = match cx
                 .background_spawn(async move {
                     crate::voice_preferences::load_seat_composer_draft(
@@ -1345,23 +1387,31 @@ impl SeatView {
                 }
             };
             let legacy_needs_cleanup = !legacy.text.is_empty();
-            let imported = match data.composer_draft_legacy_imported(target.seat).await {
-                Ok(imported) => imported,
-                Err(error) => {
-                    tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to read legacy seat composer draft import");
-                    this.update(cx, |view, cx| {
-                        if view.target == target { view.composer_error = Some(DRAFT_LOAD_ERROR.into()); cx.notify(); }
-                    }).ok();
-                    return;
-                }
-            };
             let draft = match data.composer_draft(target.seat).await {
                 Ok(Some(draft)) => crate::voice_preferences::SeatComposerDraft {
                     text: draft.text,
                     schedule: draft.schedule,
                     token: draft.token,
                 },
-                Ok(None) if legacy.text.is_empty() || imported => return,
+                Ok(None) if legacy.text.is_empty() || imported => {
+                    if !imported
+                        && let Err(error) = data
+                            .import_legacy_composer_draft(
+                                target.seat,
+                                hull_store::ComposerDraft::default(),
+                            )
+                            .await
+                    {
+                        tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to mark empty legacy seat composer draft import");
+                        this.update(cx, |view, cx| {
+                            if view.target == target {
+                                view.composer_error = Some(DRAFT_SAVE_ERROR.into());
+                                cx.notify();
+                            }
+                        }).ok();
+                    }
+                    return;
+                }
                 Ok(None) => {
                     let stored = hull_store::ComposerDraft {
                         text: legacy.text.clone(),
@@ -1436,12 +1486,14 @@ impl SeatView {
         }
         cx.spawn(async move |this, cx| {
             let _write = draft_write_lock().lock().await;
-            let still_current = this
+            let edit_was_superseded = this
                 .update(cx, |view, _| {
-                    view.target == target && view.draft_edit_generation == edit_generation
+                    // Switching seats must not abandon a post-send clear for the old seat. An
+                    // edit in the same seat, on the other hand, supersedes this exact draft.
+                    view.target == target && view.draft_edit_generation != edit_generation
                 })
                 .unwrap_or(false);
-            if !still_current {
+            if edit_was_superseded {
                 return;
             }
             let result = data
