@@ -246,14 +246,14 @@ class Handler(BaseHTTPRequestHandler):
         self.log_request_method()
         if os.environ.get("MCP_OAUTH_LOG") and self.path in ("/token", "/register"):
             return self.oauth_post()
-        if os.environ.get("MCP_REFUSE_POST"):
-            return self.refuse(int(os.environ["MCP_REFUSE_POST"]))
-        if SSE and not self.path.startswith("/messages"):
-            return self.refuse(405)
         if self.reject_unauthorized():
             return
         length = int(self.headers.get("Content-Length", "0"))
         message = json.loads(self.rfile.read(length))
+        if os.environ.get("MCP_REFUSE_POST"):
+            return self.refuse(int(os.environ["MCP_REFUSE_POST"]))
+        if SSE and not self.path.startswith("/messages"):
+            return self.refuse(405)
         if SSE:
             reply = dispatch(message)
             if reply is not None:
