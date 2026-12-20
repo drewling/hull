@@ -43,11 +43,14 @@ fn migrate_legacy_drafts(path: &Path, drafts_path: &Path) -> Result<bool, String
     if drafts.is_empty() {
         return Ok(false);
     }
+    for (key, drafts) in &drafts {
+        if !drafts.is_object() {
+            return Err(format!("{key} must contain a JSON object"));
+        }
+    }
     update_preferences_locked(drafts_path, |saved| {
         for (key, legacy) in drafts {
-            let Some(legacy) = legacy.as_object() else {
-                continue;
-            };
+            let legacy = legacy.as_object().expect("validated before copying");
             let saved = saved
                 .entry(key)
                 .or_insert_with(|| serde_json::json!({}))
@@ -942,5 +945,22 @@ mod tests {
             read_preferences(&composer_drafts_path(&path)).unwrap()["seat_composer_drafts"][key],
             "kept draft"
         );
+    }
+
+    #[test]
+    fn malformed_legacy_drafts_are_not_removed_during_migration() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let legacy = serde_json::json!({
+            "appearance": "dark",
+            "seat_composer_drafts": { "seat": "kept draft" },
+            "seat_schedule_drafts": true,
+        });
+        fs::write(&path, legacy.to_string()).unwrap();
+
+        let error = migrate_legacy_drafts(&path, &composer_drafts_path(&path)).unwrap_err();
+        assert!(error.contains("seat_schedule_drafts"));
+        assert_eq!(read_preferences(&path).unwrap(), legacy);
+        assert!(!composer_drafts_path(&path).exists());
     }
 }
