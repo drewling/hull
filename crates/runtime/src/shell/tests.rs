@@ -69,6 +69,46 @@ fn source_read_settles_a_completion_already_claimed_for_persistence() {
 }
 
 #[tokio::test]
+async fn shutdown_keeps_a_completion_that_finishes_while_the_worker_joins() {
+    let tasks = Arc::new(ShellTasks::default());
+    let owner = owner();
+    let run = RunId::new();
+    let handle = tasks
+        .start(
+            None,
+            (None, owner),
+            (run, ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    let worker = {
+        let tasks = tasks.clone();
+        let id = handle.id.clone();
+        let cancellation = handle.cancellation.clone();
+        tokio::spawn(async move {
+            cancellation.cancelled().await;
+            tasks.finish(
+                &id,
+                ShellTaskCompletion {
+                    status: "completed",
+                    exit_code: Some(0),
+                    detail: None,
+                    cleanup_complete: Some(true),
+                },
+            );
+        })
+    };
+    tasks.attach(&handle.id, worker).await.unwrap();
+
+    tasks.shutdown().await;
+
+    assert_eq!(tasks.take_completions_for(owner, None).len(), 1);
+}
+
+#[tokio::test]
 async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
     let tasks = ShellTasks::default();
     let project = Some(ProjectId::new());

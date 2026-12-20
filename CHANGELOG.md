@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.35 (2026-12-20) — Safe Returns
+
+### Fixed
+
+- Background command results finishing as Hull closes are kept for the seat instead of being lost during shutdown.
+
 ## v0.1.1-beta.34 (2026-12-20) — Clear Direction
 
 ### Fixed

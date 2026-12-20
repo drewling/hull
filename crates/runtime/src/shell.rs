@@ -678,7 +678,7 @@ impl ShellTasks {
             })
             .map(|(id, task)| (id.clone(), task.clone()))
             .unzip();
-        Self::cancel_and_join(tasks, "run cleanup").await;
+        Self::cancel_and_join(tasks, "run cleanup", true).await;
         let mut registered = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         for id in ids {
             registered.remove(&id);
@@ -687,7 +687,7 @@ impl ShellTasks {
 
     /// Suppress and stop the waking commands for these seats before their messages are drained.
     pub(super) async fn stop_wakes(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
-        Self::cancel_and_join(self.outstanding_tasks(matches), "stop").await;
+        Self::cancel_and_join(self.outstanding_tasks(matches), "stop", true).await;
     }
 
     /// Shutdown owns every shell worker, including retained completed commands.
@@ -697,12 +697,17 @@ impl ShellTasks {
             .lock()
             .map(|tasks| tasks.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
-        Self::cancel_and_join(tasks, "shutdown").await;
+        // A worker can record a completion while shutdown joins it; the final flush saves it.
+        Self::cancel_and_join(tasks, "shutdown", false).await;
     }
 
-    async fn cancel_and_join(tasks: Vec<Arc<ShellTask>>, operation: &'static str) {
+    async fn cancel_and_join(
+        tasks: Vec<Arc<ShellTask>>,
+        operation: &'static str,
+        suppress_completions: bool,
+    ) {
         for task in &tasks {
-            if let Ok(mut state) = task.state.lock() {
+            if suppress_completions && let Ok(mut state) = task.state.lock() {
                 state.announced = true;
             }
             task.cancellation.cancel();

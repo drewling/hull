@@ -207,6 +207,7 @@ impl Runtime {
         }
         self.flush_shell_completion_persistence().await?;
         self.inner.shell_tasks.shutdown().await;
+        self.flush_shell_completion_persistence().await?;
         let store = self
             .inner
             .store
