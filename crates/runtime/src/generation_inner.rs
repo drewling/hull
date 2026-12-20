@@ -347,6 +347,8 @@ impl Runtime {
                     };
                     let over_limit = prompt_tokens > compaction_limits.compaction_target();
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
+                            let compaction_cancellation = cancellation.child_token();
+                            let _compaction = self.begin_compaction(project, owner, crate::CompactionKind::Automatic, compaction_cancellation.clone())?;
                             let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
                                     count: context_compaction::CountRequest {
@@ -366,7 +368,7 @@ impl Runtime {
                                     recent_token_target: compaction_limits.recent_target,
                                     max_tokens: compaction_limits.kept_limit(),
                                 },
-                                cancellation.clone(),
+                                compaction_cancellation.clone(),
                             )
                             .await?;
                             if source_prefix.is_empty() {
@@ -385,7 +387,7 @@ impl Runtime {
                                     &context,
                                     attempt,
                                     &source_prefix,
-                                    cancellation.clone(),
+                                    compaction_cancellation.clone(),
                                 )
                                 .await?;
                             let summary_result = self
@@ -399,7 +401,7 @@ impl Runtime {
                                     limits: compaction_limits,
                                     effort: effort.clone(),
                                     what_to_keep,
-                                    cancellation: cancellation.clone(),
+                                    cancellation: compaction_cancellation.clone(),
                                     dispatch_context: (project, owner),
                                 })
                                 .await;
@@ -467,7 +469,7 @@ impl Runtime {
                                     images: images.clone(),
                                 },
                                 Some(owner.to_string()),
-                                cancellation.clone(),
+                                compaction_cancellation.clone(),
                             )
                             .await?;
                             if compacted_size.counted
@@ -481,6 +483,9 @@ impl Runtime {
                                     |recovery| recovery.error,
                                 ));
                                 break 'generation_turns;
+                            }
+                            if compaction_cancellation.is_cancelled() {
+                                return Err(RuntimeError::Provider(hull_providers::ProviderError::Cancelled));
                             }
                             let persist_result = self.persist_transcript(
                                 run,

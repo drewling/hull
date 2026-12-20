@@ -26,6 +26,105 @@ pub struct CompactContextInput {
     pub cancellation: CancellationToken,
 }
 
+/// The origin of a currently running compaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactionKind {
+    Manual,
+    Automatic,
+}
+
+pub(crate) struct CompactionEntry {
+    kind: CompactionKind,
+    cancellation: CancellationToken,
+}
+
+pub(crate) struct CompactionGuard {
+    runtime: Runtime,
+    project: Option<ProjectId>,
+    seat: SeatId,
+    entry: Arc<CompactionEntry>,
+}
+
+impl Drop for CompactionGuard {
+    fn drop(&mut self) {
+        let mut entries = self
+            .runtime
+            .inner
+            .compactions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries
+            .get(&self.seat)
+            .is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
+        {
+            entries.remove(&self.seat);
+            drop(entries);
+            drop(self.runtime.inner.changes.send(crate::RuntimeChange::Data {
+                project: self.project,
+                decision: None,
+            }));
+        }
+    }
+}
+
+impl Runtime {
+    /// Returns the current compaction for a seat, if any.
+    pub fn compaction(&self, seat: SeatId) -> Option<CompactionKind> {
+        self.inner
+            .compactions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&seat)
+            .map(|entry| entry.kind)
+    }
+
+    /// Requests cancellation of the seat's current compaction.
+    pub fn cancel_compaction(&self, seat: SeatId) -> bool {
+        if let Some(entry) = self
+            .inner
+            .compactions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&seat)
+        {
+            entry.cancellation.cancel();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn begin_compaction(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        kind: CompactionKind,
+        cancellation: CancellationToken,
+    ) -> Result<CompactionGuard, RuntimeError> {
+        let mut entries = self
+            .inner
+            .compactions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries.contains_key(&seat) {
+            return Err(RuntimeError::ContextCompactionUnavailable);
+        }
+        let entry = Arc::new(CompactionEntry { kind, cancellation });
+        entries.insert(seat, entry.clone());
+        drop(entries);
+        drop(self.inner.changes.send(crate::RuntimeChange::Data {
+            project,
+            decision: None,
+        }));
+        Ok(CompactionGuard {
+            runtime: self.clone(),
+            project,
+            seat,
+            entry,
+        })
+    }
+}
+
 struct CompactionTarget {
     run: RunId,
     attempt: AttemptId,
@@ -58,6 +157,12 @@ impl Runtime {
     pub async fn compact_context(&self, input: CompactContextInput) -> Result<usize, RuntimeError> {
         let _runtime_operation = self.begin_public_operation()?;
         ensure_not_cancelled(&input.cancellation)?;
+        let _compaction = self.begin_compaction(
+            Some(input.project),
+            input.seat,
+            CompactionKind::Manual,
+            input.cancellation.clone(),
+        )?;
 
         let prepared = self.prepare_manual_compaction(&input).await?;
         let (summary, summary_usage) = self

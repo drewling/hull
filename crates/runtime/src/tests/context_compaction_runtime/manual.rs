@@ -382,3 +382,52 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn compaction_registry_notifies_cancels_and_cleans_up() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            observed_requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+    );
+    let seat = SeatId::new();
+    let project = ProjectId::new();
+    let token = CancellationToken::new();
+    let mut changes = runtime.subscribe_changes();
+    let guard = runtime
+        .begin_compaction(
+            Some(project),
+            seat,
+            crate::CompactionKind::Manual,
+            token.clone(),
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.compaction(seat),
+        Some(crate::CompactionKind::Manual)
+    );
+    assert!(
+        matches!(changes.try_recv(), Ok(RuntimeChange::Data { project: Some(id), .. }) if id == project)
+    );
+    assert!(
+        runtime
+            .begin_compaction(
+                Some(project),
+                seat,
+                crate::CompactionKind::Automatic,
+                CancellationToken::new()
+            )
+            .is_err()
+    );
+    assert!(runtime.cancel_compaction(seat));
+    assert!(token.is_cancelled());
+    drop(guard);
+    assert_eq!(runtime.compaction(seat), None);
+    assert!(!runtime.cancel_compaction(seat));
+    assert!(
+        matches!(changes.try_recv(), Ok(RuntimeChange::Data { project: Some(id), .. }) if id == project)
+    );
+}
