@@ -17,7 +17,9 @@ use gpui_component::{button::Button, button::ButtonVariants as _};
 use hull_core::{ArtifactRef, Message, MessageId, Role};
 
 use super::TranscriptView;
-use crate::{dialogs::WindowDialogExt as _, theme::ActiveHullTheme as _};
+use crate::{
+    dialogs::WindowDialogExt as _, seat_view::SeatViewTarget, theme::ActiveHullTheme as _,
+};
 
 const THUMBNAIL_WIDTH: f32 = 320.;
 const THUMBNAIL_HEIGHT: f32 = 240.;
@@ -95,7 +97,11 @@ impl TranscriptView {
                 .iter()
                 .filter_map(|row| row.message())
                 .flat_map(|message| {
-                    shown_image_keys(Some(message), &super::presentation::message_text(message))
+                    shown_image_keys(
+                        Some(message),
+                        &super::presentation::message_text(message),
+                        None,
+                    )
                 })
                 .collect();
         }
@@ -103,7 +109,11 @@ impl TranscriptView {
             .shown_message_images
             .iter()
             .cloned()
-            .chain(shown_image_keys(None, &self.provisional_text))
+            .chain(shown_image_keys(
+                None,
+                &self.provisional_text,
+                Some(self.target),
+            ))
             .collect();
         let stale: Vec<SharedString> = self
             .message_images
@@ -217,7 +227,11 @@ impl TranscriptView {
 }
 
 /// Image cache keys from the Markdown parser the transcript uses to render this row.
-fn shown_image_keys(message: Option<&Message>, text: &str) -> HashSet<SharedString> {
+fn shown_image_keys(
+    message: Option<&Message>,
+    text: &str,
+    live_target: Option<SeatViewTarget>,
+) -> HashSet<SharedString> {
     let Ok(blocks) = gpui_kit::base::text::editor_host::parse_markdown(text, Default::default())
     else {
         return HashSet::new();
@@ -225,7 +239,7 @@ fn shown_image_keys(message: Option<&Message>, text: &str) -> HashSet<SharedStri
     let mut keys = HashSet::new();
     for block in blocks {
         block.visit_images(&mut |image| {
-            let (key, _) = shown_image(message, image.url.as_ref());
+            let (key, _) = shown_image(message, image.url.as_ref(), live_target);
             keys.insert(key);
         });
     }
@@ -402,8 +416,15 @@ const LIVE: &str = "live";
 
 /// A Markdown image as the message that shows it names it: its cache key and the local image file
 /// it leads to. Remote images, other files and paths whose folder is unknown have no file.
-fn shown_image(message: Option<&Message>, url: &str) -> (SharedString, Option<PathBuf>) {
-    let owner = message.map_or_else(|| LIVE.to_owned(), |message| message.id().to_string());
+fn shown_image(
+    message: Option<&Message>,
+    url: &str,
+    live_target: Option<SeatViewTarget>,
+) -> (SharedString, Option<PathBuf>) {
+    let owner = message.map_or_else(
+        || live_owner(live_target),
+        |message| message.id().to_string(),
+    );
     let path = match super::links::resolve_link(url, None) {
         Some(super::links::OpenLink::File(path, _))
             if path
@@ -420,6 +441,16 @@ fn shown_image(message: Option<&Message>, url: &str) -> (SharedString, Option<Pa
     (format!("{owner}/{url}").into(), path)
 }
 
+fn live_owner(target: Option<SeatViewTarget>) -> String {
+    let Some(target) = target else {
+        return LIVE.to_owned();
+    };
+    let project = target
+        .project
+        .map_or_else(|| "hull".to_owned(), |project| project.to_string());
+    format!("{LIVE}/{project}/{}", target.seat)
+}
+
 /// The source for a Markdown image in a message, or in the reply still arriving when there is no
 /// message: a local file's thumbnail, loaded on first draw. Other images draw nothing.
 pub(super) fn markdown_image(
@@ -427,11 +458,14 @@ pub(super) fn markdown_image(
     message: Option<Message>,
 ) -> impl Fn(&gpui::SharedUri) -> ImageSource + 'static {
     move |url| {
-        let (key, path) = shown_image(message.as_ref(), url.as_ref());
+        let (_, path) = shown_image(message.as_ref(), url.as_ref(), None);
+        let url = url.clone();
+        let message = message.clone();
         let weak = weak.clone();
         ImageSource::Custom(Arc::new(move |_, cx| {
             let path = path.clone()?;
             let view = weak.upgrade()?;
+            let (key, _) = shown_image(message.as_ref(), url.as_ref(), Some(view.read(cx).target));
             match view.read(cx).message_images.get(&key) {
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
@@ -456,7 +490,7 @@ pub(super) fn markdown_thumbnail(
 ) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
     move |url, alt, cx| {
         let view = weak.upgrade()?;
-        let (key, path) = shown_image(message.as_ref(), url.as_ref());
+        let (key, path) = shown_image(message.as_ref(), url.as_ref(), Some(view.read(cx).target));
         let path = path?;
         let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
             return None;
@@ -481,7 +515,7 @@ mod tests {
     use super::{message_images, shown_image_keys};
     use hull_core::{
         ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
-        ToolCallId, ToolOutcome, ToolResult,
+        SeatId, ToolCallId, ToolOutcome, ToolResult,
     };
 
     #[test]
@@ -526,9 +560,41 @@ mod tests {
     fn parsed_markdown_images_do_not_match_url_prefixes() {
         let short = "saved/chart.png";
         let long = "saved/chart.png.backup";
-        let keys = shown_image_keys(None, &format!("![chart]({long})"));
+        let keys = shown_image_keys(None, &format!("![chart]({long})"), None);
 
         assert!(keys.contains(&gpui::SharedString::from(format!("live/{long}"))));
         assert!(!keys.contains(&gpui::SharedString::from(format!("live/{short}"))));
+    }
+
+    #[test]
+    fn live_markdown_image_keys_are_scoped_to_the_seat_and_project() {
+        let url = "saved/chart.png";
+        let project_a = hull_core::ProjectId::new();
+        let project_b = hull_core::ProjectId::new();
+        let seat_a = SeatId::new();
+        let seat_b = SeatId::new();
+        let text = format!("![chart]({url})");
+        let target_a = crate::seat_view::SeatViewTarget {
+            project: Some(project_a),
+            seat: seat_a,
+        };
+        let different_seat = crate::seat_view::SeatViewTarget {
+            project: Some(project_a),
+            seat: seat_b,
+        };
+        let different_project = crate::seat_view::SeatViewTarget {
+            project: Some(project_b),
+            seat: seat_a,
+        };
+
+        let key_a = shown_image_keys(None, &text, Some(target_a));
+        let key_different_seat = shown_image_keys(None, &text, Some(different_seat));
+        let key_different_project = shown_image_keys(None, &text, Some(different_project));
+
+        assert_ne!(key_a, key_different_seat, "a new seat reads its own file");
+        assert_ne!(
+            key_a, key_different_project,
+            "the same seat in another project reads that project's file"
+        );
     }
 }
