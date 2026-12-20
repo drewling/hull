@@ -424,7 +424,8 @@ impl StreamState {
             return Err(map_api_error(error));
         }
         if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
-            self.usage.input = usage["prompt_tokens"].as_u64().unwrap_or(0);
+            self.usage.context_total = usage["prompt_tokens"].as_u64();
+            self.usage.input = self.usage.context_total.unwrap_or(0);
             self.usage.output = usage["completion_tokens"].as_u64().unwrap_or(0);
             self.usage.cache_read = usage
                 .pointer("/prompt_tokens_details/cached_tokens")

@@ -413,6 +413,9 @@ impl Runtime {
                 .await
             }
         }?;
+        if let Ok(mut readings) = self.inner.context_usage.lock() {
+            readings.remove(&seat);
+        }
         // Messages the old model could not start go out now.
         self.deliver_saved_messages(project).await;
         Ok(selection)

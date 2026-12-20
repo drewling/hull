@@ -152,6 +152,7 @@ impl CountingCompactionProvider {
                 cache_read: Some(0),
                 cache_write: Some(0),
                 cache_write_details: None,
+                context_total: None,
             })),
             Ok(ProviderEvent::Completed),
         ])))
@@ -238,6 +239,7 @@ impl Provider for ManualSummaryProvider {
                     cache_read: Some(0),
                     cache_write: Some(0),
                     cache_write_details: None,
+                    context_total: None,
                 })),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)

@@ -97,6 +97,9 @@ pub(super) fn context_usage_presentation(
             count(tokens.input)
         ));
     }
+    if used.is_some() && (tokens.cache_read.is_none() || tokens.cache_write.is_none()) {
+        lines.push("Cache breakdown: Unknown".to_owned());
+    }
     if let (Some(used), Some(read)) = (
         used.filter(|used| *used > 0),
         tokens.cache_read.filter(|read| *read > 0),

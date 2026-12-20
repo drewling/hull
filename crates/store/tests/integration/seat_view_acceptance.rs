@@ -178,21 +178,26 @@ fn record_response(
     (output, cost_microusd): (u64, Option<u64>),
 ) {
     store
-        .record_usage(&ResponseUsage {
-            run,
-            attempt,
-            seat,
-            project: Some(project),
-            mission: Some(mission),
-            model: "fixture-model".to_owned(),
-            tokens: TokenUsage {
-                input: 10,
-                output,
-                cache_read: Some(5),
-                ..TokenUsage::default()
+        .record_usage(
+            &ResponseUsage {
+                run,
+                attempt,
+                seat,
+                project: Some(project),
+                mission: Some(mission),
+                model: "fixture-model".to_owned(),
+                tokens: TokenUsage {
+                    input: 10,
+                    output,
+                    cache_read: Some(5),
+                    cache_write: (output == 1).then_some(0),
+                    context_total: (output == 1).then_some(15),
+                    ..TokenUsage::default()
+                },
+                cost_microusd,
             },
-            cost_microusd,
-        })
+            true,
+        )
         .unwrap();
 }
 
@@ -204,6 +209,13 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
     let (first, second) = (SeatId::new(), SeatId::new());
     create_roster(&store, directory.path(), project, &[first, second]);
     let (first_mission, second_mission) = (MissionId::new(), MissionId::new());
+    store
+        .set_seat_model(
+            project,
+            first,
+            hull_core::SeatModelRoute::new("first").unwrap(),
+        )
+        .unwrap();
     let first_run = start_usage_attempt(&store, project, first);
     let second_run = start_usage_attempt(&store, project, second);
     for (seat, mission, run, usage) in [
@@ -264,6 +276,43 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
         .find(|view| view.seat == first)
         .unwrap();
     assert_eq!(view.usage, first_totals);
+    drop(store);
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let restored = store.latest_context_usage(first).unwrap().unwrap();
+    assert_eq!(restored.0, first_run.0);
+    assert_eq!(
+        (
+            restored.3.context_total,
+            restored.3.cache_read,
+            restored.3.cache_write
+        ),
+        (Some(15), Some(5), Some(0))
+    );
+    assert!(store.latest_context_usage(second).unwrap().is_none());
+    store
+        .set_seat_model(
+            project,
+            first,
+            hull_core::SeatModelRoute::new("other").unwrap(),
+        )
+        .unwrap();
+    assert!(store.latest_context_usage(first).unwrap().is_none());
+    assert!(!store.context_run_current(first, first_run.0).unwrap());
+    let new_run = start_usage_attempt(&store, project, first);
+    assert!(store.context_run_current(first, new_run.0).unwrap());
+    drop(store);
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    let readings = connection.prepare("SELECT reported_cache_read, reported_cache_write, context_total FROM usage ORDER BY id").unwrap()
+        .query_map([], |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Option<i64>>(2)?)))
+        .unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(
+        readings,
+        vec![
+            (Some(5), Some(0), Some(15)),
+            (Some(5), None, None),
+            (Some(5), None, None)
+        ]
+    );
 }
 
 #[test]

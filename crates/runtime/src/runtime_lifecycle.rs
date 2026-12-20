@@ -90,6 +90,69 @@ impl Runtime {
             .and_then(|readings| readings.get(&seat).copied())
     }
 
+    /// Restores the latest trustworthy reading for the selected model after a restart.
+    ///
+    /// # Errors
+    /// Returns an error if the stored reading or seat selection cannot be read.
+    pub async fn restore_context_usage(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(RunId, crate::ContextUsageState)>, RuntimeError> {
+        if let Some(reading) = self.context_usage(seat) {
+            return Ok(Some(reading));
+        }
+        let Some((run, route_id, model, tokens)) = self
+            .store_call(move |store| store.latest_context_usage(seat))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let selection = self.seat_model_selection(project, seat).await?;
+        let crate::SeatModelRouteStatus::Configured {
+            route_id: selected,
+            model: selected_model,
+            ..
+        } = selection.current_route
+        else {
+            return Ok(None);
+        };
+        if selected.as_str() != route_id || selected_model != model {
+            return Ok(None);
+        }
+        let route = self
+            .route_registry_snapshot()?
+            .routes
+            .get(&selected)
+            .cloned();
+        let window = if let Some(route) = route {
+            self.route_model_limits(&route)
+                .await
+                .map(|limits| limits.context_window)
+        } else {
+            None
+        };
+        if !self
+            .store_call(move |store| store.context_run_current(seat, run))
+            .await?
+        {
+            return Ok(None);
+        }
+        let reading = (
+            run,
+            crate::ContextUsageState::Reported(crate::ContextUsageSnapshot {
+                tokens,
+                context_window_tokens: window,
+            }),
+        );
+        let mut readings = self
+            .inner
+            .context_usage
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(Some(*readings.entry(seat).or_insert(reading)))
+    }
+
     /// Subscribes one observer to changes in an active run's live response.
     /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
     ///

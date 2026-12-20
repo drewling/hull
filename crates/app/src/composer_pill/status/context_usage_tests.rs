@@ -9,6 +9,7 @@ fn reported(input: u64, cached: Option<u64>, window: Option<u32>) -> ContextUsag
             input,
             cache_read: cached,
             cache_write: cached.map(|_| 0),
+            context_total: cached.and_then(|cached| input.checked_add(cached)),
             ..TokenUsage::default()
         },
         context_window_tokens: window,
@@ -35,6 +36,20 @@ fn context_usage_states_what_is_known_and_never_reads_unknown_as_zero() {
             None,
             None,
             "Used: Unknown\nWindow: 200 tokens\n80 uncached input tokens; cached input unknown\nLatest response",
+        ),
+        (
+            ContextUsage::Latest(ContextUsageSnapshot {
+                tokens: TokenUsage {
+                    input: 60,
+                    cache_read: Some(40),
+                    context_total: Some(100),
+                    ..TokenUsage::default()
+                },
+                context_window_tokens: Some(200),
+            }),
+            None,
+            Some(50),
+            "Used: 100 tokens\nWindow: 200 tokens\nRemaining: 100 tokens\nCache breakdown: Unknown\nCache hit rate: 40%\nLatest response",
         ),
         (
             ContextUsage::Latest(reported(10_000, Some(0), None)),

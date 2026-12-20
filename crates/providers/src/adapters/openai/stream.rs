@@ -226,6 +226,8 @@ impl OpenAiStreamState {
                         return Err(ProviderError::UnfinishedToolCall);
                     }
                     if let Some(usage) = event.pointer("/response/usage") {
+                        self.usage.context_total =
+                            usage.get("input_tokens").and_then(Value::as_u64);
                         self.usage.input = usage
                             .get("input_tokens")
                             .and_then(Value::as_u64)

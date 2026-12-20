@@ -79,7 +79,7 @@ pub(super) async fn run(
             *state.final_reasoning = partial.reasoning;
             if partial.tokens.is_some() {
                 runtime
-                    .record_response_usage(input.usage_source, partial.tokens)
+                    .record_response_usage(input.usage_source, partial.tokens, false)
                     .await;
             }
             if retryable_context_error && !partial.activity_started {
@@ -102,7 +102,7 @@ pub(super) async fn run(
         }
     };
     runtime
-        .record_response_usage(input.usage_source, turn.tokens)
+        .record_response_usage(input.usage_source, turn.tokens, true)
         .await;
     ProviderCallOutcome::Turn(turn)
 }

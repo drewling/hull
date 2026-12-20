@@ -217,6 +217,7 @@ impl Runtime {
                 model: &prepared.target.model,
             },
             summary_usage,
+            false,
         )
         .await;
         Ok(covered_message_count)

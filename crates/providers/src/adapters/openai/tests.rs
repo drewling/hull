@@ -306,7 +306,8 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     server.join().expect("fixture joins");
     assert!(matches!(events[0], Ok(ProviderEvent::TextDelta(ref text)) if text == "hello"));
     assert!(matches!(events[1], Ok(ProviderEvent::Usage(ref usage))
-    if usage.input == 4
+    if usage.context_total == Some(7)
+        && usage.input == 4
         && usage.output == 3
         && usage.cache_read == Some(2)
         && usage.cache_write == Some(1)
@@ -892,4 +893,31 @@ fn siwc_instructions_join_system_text_with_newlines() {
         Message::from_text(Role::System, "cd"),
     ];
     assert_eq!(super::system_instructions(&messages), "ab\ncd");
+}
+
+#[tokio::test]
+async fn reports_total_without_optional_cache_write() {
+    let body = sse(&json!({"type":"response.completed","response":{"usage":{
+        "input_tokens": 100, "output_tokens": 3,
+        "input_tokens_details": {"cached_tokens": 40}
+    }}}));
+    let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    server.join().unwrap();
+    assert!(
+        matches!(events.first(), Some(Ok(ProviderEvent::Usage(usage))) if usage.context_total == Some(100) && usage.input == 60 && usage.cache_read == Some(40) && usage.cache_write.is_none())
+    );
 }

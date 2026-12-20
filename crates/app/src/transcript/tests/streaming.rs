@@ -92,6 +92,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
                     input: 10,
                     cache_read: Some(0),
                     cache_write: Some(0),
+                    context_total: Some(10),
                     ..Default::default()
                 },
                 context_window_tokens: Some(100),
@@ -109,6 +110,16 @@ async fn streamed_response_stays_visible_until_durable_completion(
                 });
             view.update_context_usage(partial, cx);
             assert_eq!(view.context_usage(), ContextUsage::Previous(snapshot));
+            let total_only = hull_runtime::ContextUsageSnapshot {
+                tokens: hull_core::TokenUsage {
+                    input: 12,
+                    context_total: Some(12),
+                    ..Default::default()
+                },
+                context_window_tokens: Some(100),
+            };
+            view.update_context_usage(hull_runtime::ContextUsageState::Reported(total_only), cx);
+            assert_eq!(view.context_usage(), ContextUsage::Latest(total_only));
             view.update_context_usage(reading, cx);
             view.update_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
             assert_eq!(view.context_usage(), ContextUsage::Previous(snapshot));
@@ -189,6 +200,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
                         input: 10,
                         cache_read: Some(0),
                         cache_write: Some(0),
+                        context_total: Some(10),
                         ..Default::default()
                     },
                     context_window_tokens: Some(100),

@@ -51,6 +51,11 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
          ALTER TABLE tasks DROP COLUMN delivery_requested;
          ALTER TABLE seats DROP COLUMN todo_source_run_id;
          ALTER TABLE seats DROP COLUMN todo_source_task_id;
+         ALTER TABLE seats DROP COLUMN context_usage_after_run;
+         ALTER TABLE usage DROP COLUMN context_reading;
+         ALTER TABLE usage DROP COLUMN context_total;
+         ALTER TABLE usage DROP COLUMN reported_cache_write;
+         ALTER TABLE usage DROP COLUMN reported_cache_read;
          DROP TABLE composer_drafts;
          DROP TABLE work_dismissals;",
     )

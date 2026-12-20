@@ -81,7 +81,11 @@ pub(super) fn persist_route(
     route: &SeatModelRoute,
 ) -> Result<(), StoreError> {
     let changed = connection.execute(
-        "UPDATE seats SET model_route_current_json=?3 WHERE project_id IS ?1 AND id=?2",
+        "UPDATE seats SET
+            context_usage_after_run=CASE WHEN model_route_current_json IS NOT NULL AND model_route_current_json IS NOT ?3
+                THEN (SELECT id FROM runs WHERE seat_id=?2 ORDER BY rowid DESC LIMIT 1)
+                ELSE context_usage_after_run END,
+            model_route_current_json=?3 WHERE project_id IS ?1 AND id=?2",
         params![
             project.map(|id| id.to_string()),
             seat.to_string(),

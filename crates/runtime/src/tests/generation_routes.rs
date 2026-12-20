@@ -181,6 +181,7 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
                 cache_read: Some(90),
                 cache_write: Some(0),
                 cache_write_details: None,
+                context_total: None,
             })),
             Ok(ProviderEvent::Incomplete),
         ]])),
@@ -213,4 +214,43 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
         (10, 90)
     );
     assert_eq!(totals[0].cache_hit_percent(), Some(90));
+}
+
+#[tokio::test]
+async fn context_reading_survives_restart_for_selected_model() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![with_usage(
+        durable_answer(),
+        100,
+        3,
+    )]));
+    let runtime = test_runtime_with(root.path(), provider);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    run_task(&runtime, run, project, task, seat, "hello", 16)
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = test_runtime(root.path());
+    let (restored_run, restored) = reopened
+        .restore_context_usage(Some(project), seat)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored_run, run);
+    assert!(
+        matches!(restored, ContextUsageState::Reported(snapshot) if snapshot.tokens.context_total == Some(100))
+    );
 }

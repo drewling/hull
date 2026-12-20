@@ -165,18 +165,11 @@ impl TranscriptView {
 }
 
 pub(crate) fn context_used_tokens(snapshot: hull_runtime::ContextUsageSnapshot) -> Option<u64> {
-    snapshot
-        .tokens
-        .cache_read
-        .zip(snapshot.tokens.cache_write)
-        .and_then(|(read, write)| snapshot.tokens.input.checked_add(read)?.checked_add(write))
+    snapshot.tokens.context_total
 }
 
 fn complete_context_usage(snapshot: ContextUsageSnapshot) -> bool {
     context_used_tokens(snapshot).is_some()
-        && snapshot
-            .context_window_tokens
-            .is_some_and(|window| window > 0)
 }
 
 /// What the context meter shows.

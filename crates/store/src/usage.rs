@@ -1,18 +1,23 @@
 use super::{Store, StoreError, parse_id, seat_view::timestamp_text};
 use hull_core::{
-    MissionId, ProjectId, ResponseUsage, Timestamp, UsageBy, UsageSubject, UsageTotals,
+    MissionId, ProjectId, ResponseUsage, RunId, SeatId, Timestamp, TokenUsage, UsageBy,
+    UsageSubject, UsageTotals,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 impl Store {
     /// Writes one provider response's usage.
     ///
     /// # Errors
     /// Returns a database error, such as an unknown run.
-    pub fn record_usage(&self, usage: &ResponseUsage) -> Result<(), StoreError> {
+    pub fn record_usage(
+        &self,
+        usage: &ResponseUsage,
+        context_reading: bool,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             connection.execute(
-                "INSERT INTO usage(run_id,attempt,seat_id,project_id,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                "INSERT INTO usage(run_id,attempt,seat_id,project_id,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd,at,reported_cache_read,reported_cache_write,context_total,context_reading) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
                 params![
                     usage.run.to_string(),
                     usage.attempt.get(),
@@ -26,9 +31,55 @@ impl Store {
                     to_sql(usage.tokens.cache_write.unwrap_or_default())?,
                     usage.cost_microusd.map(to_sql).transpose()?,
                     timestamp_text(Timestamp::now()),
+                    usage.tokens.cache_read.map(to_sql).transpose()?,
+                    usage.tokens.cache_write.map(to_sql).transpose()?,
+                    usage.tokens.context_total.map(to_sql).transpose()?,
+                    context_reading,
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// Whether this run still belongs to the seat's selected-model context.
+    ///
+    /// # Errors
+    /// Returns an error if the store cannot read the run.
+    pub fn context_run_current(&self, seat: SeatId, run: RunId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs JOIN seats ON seats.id=runs.seat_id WHERE runs.id=?1 AND seats.id=?2 AND runs.rewound=0 AND runs.rowid > COALESCE((SELECT rowid FROM runs anchor WHERE anchor.id=seats.context_usage_after_run),0))",
+            params![run.to_string(), seat.to_string()], |row| row.get(0),
+        )?))
+    }
+
+    /// Returns the most recent trustworthy reading in the current conversation.
+    ///
+    /// # Errors
+    /// Returns an error if the stored reading cannot be decoded.
+    pub fn latest_context_usage(
+        &self,
+        seat: SeatId,
+    ) -> Result<Option<(RunId, String, String, TokenUsage)>, StoreError> {
+        self.with_connection(|connection| {
+            let row = connection.query_row(
+                "SELECT usage.run_id,runs.route_id,usage.model,usage.input_tokens,usage.output_tokens,usage.reported_cache_read,usage.reported_cache_write,usage.context_total
+                 FROM usage JOIN runs ON runs.id=usage.run_id
+                 WHERE usage.seat_id=?1 AND runs.rewound=0 AND usage.context_reading=1 AND usage.context_total IS NOT NULL
+                   AND runs.rowid > COALESCE((SELECT anchor.rowid FROM seats JOIN runs anchor ON anchor.id=seats.context_usage_after_run WHERE seats.id=?1),0)
+                   AND runs.rowid >= COALESCE((SELECT start.rowid FROM chat_resets reset JOIN runs start ON start.id=reset.first_run WHERE reset.seat_id=?1 ORDER BY reset.id DESC LIMIT 1),0)
+                 ORDER BY usage.id DESC LIMIT 1", [seat.to_string()], |row| Ok((
+                    row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?, row.get::<_, i64>(4)?, row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, Option<i64>>(6)?, row.get::<_, i64>(7)?,
+                 )),
+            ).optional()?;
+            row.map(|(run, route, model, input, output, read, write, total)| Ok((
+                parse_id(&run)?, route, model, TokenUsage {
+                    input: from_sql(input)?, output: from_sql(output)?,
+                    cache_read: read.map(from_sql).transpose()?, cache_write: write.map(from_sql).transpose()?,
+                    context_total: Some(from_sql(total)?), cache_write_details: None,
+                },
+            ))).transpose()
         })
     }
 

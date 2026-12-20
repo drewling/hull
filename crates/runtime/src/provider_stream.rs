@@ -478,12 +478,29 @@ impl Runtime {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                     + 1;
                 let usage = turn.tokens.filter(|usage| {
-                    usage.input > 0
+                    usage.context_total.is_some()
+                        || usage.input > 0
                         || usage.cache_read.is_some()
                         || usage.cache_write.is_some()
                         || usage.cache_write_details.is_some()
                 });
-                let context_usage = match usage {
+                let current = if let Some(active) = &publication.active {
+                    let seat = active.owner;
+                    let run = publication.run;
+                    match self
+                        .store_call(move |store| store.context_run_current(seat, run))
+                        .await
+                    {
+                        Ok(current) => current,
+                        Err(error) => {
+                            tracing::warn!(%error, "could not check context reading");
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
+                let context_usage = match usage.filter(|_| current) {
                     None => ContextUsageState::Unknown,
                     Some(tokens) => ContextUsageState::Reported(ContextUsageSnapshot {
                         tokens,

@@ -19,6 +19,7 @@ impl TranscriptView {
             return;
         }
         let target = self.target;
+        let restore_usage = self.initial_history == InitialHistory::Pending;
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
@@ -26,6 +27,21 @@ impl TranscriptView {
         self.sync_error_toast(cx);
         let task = cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
+            let restored_usage = if restore_usage {
+                match data
+                    .runtime
+                    .restore_context_usage(target.project, target.seat)
+                    .await
+                {
+                    Ok(usage) => usage,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not restore context usage");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             #[cfg(test)]
             super::tests::wait_descriptor_read((target.project, target.seat)).await;
             // The view or window may already be closed.
@@ -34,6 +50,11 @@ impl TranscriptView {
                     return;
                 }
                 this.load_tasks.remove(&None);
+                if let Some((_, ContextUsageState::Reported(snapshot))) = restored_usage
+                    && this.context_usage == ContextUsage::Unknown
+                {
+                    this.publish_context_usage(ContextUsage::Previous(snapshot), cx);
+                }
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);

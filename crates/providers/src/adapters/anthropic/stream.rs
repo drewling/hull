@@ -202,6 +202,13 @@ impl AnthropicStreamState {
                 }
             }
             "message_stop" => {
+                self.usage.context_total = self
+                    .usage
+                    .cache_read
+                    .zip(self.usage.cache_write)
+                    .and_then(|(read, write)| {
+                        self.usage.input.checked_add(read)?.checked_add(write)
+                    });
                 self.stop_seen = true;
                 if self.stop_reason == Some("max_tokens") {
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));

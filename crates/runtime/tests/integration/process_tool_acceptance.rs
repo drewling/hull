@@ -137,6 +137,7 @@ impl Provider for ProcessProvider {
                         cache_read: Some(0),
                         cache_write: Some(0),
                         cache_write_details: None,
+                        context_total: None,
                     })),
                     Ok(ProviderEvent::Completed),
                 ]);
