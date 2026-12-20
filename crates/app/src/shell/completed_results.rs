@@ -32,7 +32,8 @@ pub(super) struct CompletedResults {
     pub(super) items: CompletedResultsPage,
     pub(super) offset: usize,
     pub(super) cleared: ClearedResults,
-    dismissed: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+    pub(super) dismissed: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+    last_dismissals: Option<std::collections::HashSet<hull_core::WorkDismissalIdentity>>,
     pub(super) undo: Option<ClearedResults>,
     pub(super) expanded: std::collections::HashSet<hull_core::TaskId>,
     pub(super) loading_offset: Option<usize>,
@@ -109,6 +110,7 @@ impl CompletedResults {
             offset: 0,
             cleared: Default::default(),
             dismissed: Default::default(),
+            last_dismissals: None,
             undo: None,
             expanded: Default::default(),
             loading_offset: None,
@@ -173,18 +175,8 @@ impl CompletedResults {
             && self.accepting.is_none()
             && matches!(self.items, CompletedResultsPage::Loading)
         {
-            if self.cleared != ClearedResults::default() {
-                self.request_page(0, cx);
-                return;
-            }
-            self.items = match result {
-                Ok(items) => CompletedResultsPage::Ready(items.clone()),
-                Err(_) => CompletedResultsPage::Failed(Rc::new(())),
-            };
-            self.loading_offset = None;
-            self.load_visible_results(cx);
-            self.sync_load_toast(cx);
-            cx.notify();
+            let _ = result;
+            self.request_page(0, cx);
         }
     }
 
@@ -385,7 +377,11 @@ impl CompletedResults {
         }
         let data = self.data.clone();
         let restore = filter == ClearedResults::default() && !self.dismissed.is_empty();
+        let undo = self.undo.as_ref() == Some(&filter);
         let previous_dismissals = self.dismissed.clone();
+        let last_dismissals = self.last_dismissals.clone().unwrap_or_default();
+        let cleared_through = self.cleared.through;
+        let cleared_tasks = self.cleared.tasks.clone();
         self.notice = Some("Clearing results…".to_owned());
         cx.notify();
         let visible = match &self.items {
@@ -393,19 +389,33 @@ impl CompletedResults {
             _ => Vec::new(),
         };
         cx.spawn(async move |this, cx| {
-            let result = if restore {
+            let result = if undo {
+                data.set_delivered_dismissals(last_dismissals, false)
+                    .await
+                    .map(|_| std::collections::HashSet::new())
+            } else if restore {
                 data.set_delivered_dismissals(previous_dismissals, false)
                     .await
                     .map(|_| std::collections::HashSet::new())
-            } else if let Some(through) = filter.through {
+            } else if let Some(through) = filter
+                .through
+                .filter(|through| Some(*through) != cleared_through)
+            {
                 data.dismiss_delivered_through(through).await
             } else {
                 let targets = visible
                     .into_iter()
-                    .filter(|item| filter.tasks.contains(&item.task))
+                    .filter(|item| {
+                        filter.tasks.contains(&item.task) && !cleared_tasks.contains(&item.task)
+                    })
                     .map(|item| (item.task, item.task_revision))
                     .collect::<Vec<_>>();
-                if targets.len() != filter.tasks.len() {
+                let new_task_count = filter
+                    .tasks
+                    .iter()
+                    .filter(|task| !cleared_tasks.contains(task))
+                    .count();
+                if targets.len() != new_task_count {
                     Err(ProjectLoadError::Busy)
                 } else {
                     let dismissals = targets
@@ -426,8 +436,15 @@ impl CompletedResults {
                     view.cleared = filter;
                     if restore {
                         view.dismissed.clear();
+                        view.last_dismissals = None;
+                    } else if undo {
+                        for dismissal in &last_dismissals {
+                            view.dismissed.remove(dismissal);
+                        }
+                        view.last_dismissals = None;
                     } else if !dismissals.is_empty() {
-                        view.dismissed = dismissals;
+                        view.dismissed.extend(dismissals.clone());
+                        view.last_dismissals = Some(dismissals);
                     }
                     view.notice = None;
                     view.load_page(0, cx);
@@ -488,6 +505,7 @@ impl CompletedResults {
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = data.completed_work_page(scope, offset, cleared).await;
+            let dismissals = data.delivered_dismissals().await;
             this.update(cx, |view, cx| {
                 if view.selection != selection
                     || view.scope != scope
@@ -506,6 +524,9 @@ impl CompletedResults {
                         view.failed_page = Some((offset, Rc::new(())));
                     }
                     Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
+                }
+                if let Ok(dismissals) = dismissals {
+                    view.dismissed = dismissals;
                 }
                 drop(view.task.take());
                 view.load_visible_results(cx);

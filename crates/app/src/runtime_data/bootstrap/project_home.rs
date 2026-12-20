@@ -102,6 +102,22 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
+    pub async fn delivered_dismissals(
+        &self,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .run_read(&self.executor, async move {
+                runtime
+                    .work_dismissals(Some(project), hull_core::WorkDismissalKind::Delivered)
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     pub async fn set_delivered_dismissal(
         &self,
         task: hull_core::TaskId,

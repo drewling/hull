@@ -27,7 +27,9 @@ impl Store {
             for decision in set_aside {
                 let record: Option<(Option<String>, i64)> = transaction
                     .query_row(
-                        "SELECT project_id,revision FROM decisions WHERE decision_id=?1 AND state='open'",
+                        "SELECT project_id,revision FROM decisions
+                         WHERE decision_id=?1 AND state='open' AND urgency='normal'
+                           AND json_array_length(json_extract(blocked_json,'$.items'))=0",
                         params![decision.to_string()],
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
@@ -351,5 +353,46 @@ mod tests {
         store
             .import_legacy_work_dismissals(&HashSet::new(), &cleared)
             .unwrap();
+    }
+
+    #[test]
+    fn legacy_import_keeps_urgent_and_blocked_decisions_visible() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let normal = DecisionId::new();
+        let urgent = DecisionId::new();
+        let blocked = DecisionId::new();
+        store
+            .with_connection(|connection| {
+                for (id, urgency, blocked_json) in [
+                    (normal, "normal", r#"{"items":[]}"#),
+                    (urgent, "urgent", r#"{"items":[]}"#),
+                    (blocked, "normal", r#"{"items":[{}]}"#),
+                ] {
+                    connection.execute(
+                        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,urgency,created_at,state,revision,
+                           blocked_json,question_kind,question,response_options_json,evidence_json,review_links_json,ambiguous_triage_json)
+                         VALUES(NULL,?1,?2,?3,?4,'open',1,?5,'choose','Question','[]','[]','[]','[]')",
+                        params![id.to_string(), hull_core::SeatId::HULL_LEAD.to_string(), urgency, Timestamp::now().to_string(), blocked_json],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .import_legacy_work_dismissals(
+                &HashSet::from([normal, urgent, blocked]),
+                &HashMap::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .work_dismissals(None, WorkDismissalKind::Inbox)
+                .unwrap(),
+            HashSet::from([WorkDismissalIdentity {
+                work_id: normal.to_string(),
+                revision: 1,
+            }])
+        );
     }
 }

@@ -62,7 +62,7 @@ fn render_ready(
 ) -> gpui::AnyElement {
     let items = &page.items;
     if items.is_empty()
-        && model.cleared == Default::default()
+        && model.dismissed.is_empty()
         && model.undo.is_none()
         && model.error.is_none()
         && model.offset == 0
@@ -91,7 +91,7 @@ fn render_ready(
         })
         .when(
             model.scope.mission().is_none()
-                && model.cleared != Default::default()
+                && !model.dismissed.is_empty()
                 && model.undo.as_ref() != Some(&Default::default()),
             |row| row.child(action("Restore cleared", Default::default())),
         )
