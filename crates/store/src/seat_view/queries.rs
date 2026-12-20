@@ -1,11 +1,50 @@
 use super::{
-    MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatViewSnapshot, Store,
-    StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock, TranscriptPage,
-    parse_id, seat_view_page_in_transaction,
+    MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot,
+    Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock,
+    TranscriptPage, UsageBy, UsageSubject, UsageTotals, escape_c0_and_del, parse_id,
+    project_seat_view, seat_view_page_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
+    /// Reads one durable project seat view without enumerating the roster.
+    ///
+    /// # Errors
+    /// Returns `SeatNotFound` when the exact project/seat pair does not exist.
+    pub fn seat_view(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<hull_core::SeatView, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let row: Option<(String, Option<String>, Option<String>, Option<String>)> = transaction
+                .query_row(
+                    "SELECT seats.name,seats.icon,pods.id,pods.name FROM seats LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.project_id=?1 AND seats.id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()?;
+            let (name, icon, pod_id, pod_name) =
+                row.ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?;
+            let pod = match (pod_id, pod_name) {
+                (Some(id), Some(name)) => Some(hull_core::SeatPod {
+                    id: parse_id(&id)?,
+                    name: escape_c0_and_del(&name),
+                }),
+                _ => None,
+            };
+            let usage = crate::usage::usage_totals_in(&transaction, project, UsageBy::Seat, None)?
+                .into_iter()
+                .find(|totals| totals.subject == UsageSubject::Seat(seat))
+                .unwrap_or(UsageTotals::empty(UsageSubject::Seat(seat)));
+            let view = project_seat_view(&transaction, project, seat, (&name, icon), pod, usage)?;
+            transaction.commit()?;
+            Ok(view)
+        })
+    }
+
     pub fn seat_view_page(
         &self,
         project: ProjectId,

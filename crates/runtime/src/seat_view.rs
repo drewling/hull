@@ -40,6 +40,47 @@ pub struct SeatTranscriptRun {
 }
 
 impl Runtime {
+    /// Reads one project seat view without paging through its teammates.
+    pub async fn seat_view(
+        &self,
+        project: ProjectId,
+        seat: hull_core::SeatId,
+    ) -> Result<hull_core::SeatView, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        self.store_call(move |store| {
+            let mut seat = store.seat_view(project, seat)?;
+            let waiting = store
+                .pending_messages(Some(project))?
+                .iter()
+                .any(|message| message.seat == seat.seat);
+            if registry.host_settings.is_some()
+                && seat.execution == hull_core::ExecutionState::Idle
+                && waiting
+                && crate::seat_model::resolve_target_route(
+                    &registry,
+                    store
+                        .seat_model_selection(Some(project), seat.seat)?
+                        .current
+                        .as_ref(),
+                )
+                .is_err()
+            {
+                seat.attention = hull_core::SeatAttention::NeedsAttention {
+                    reason: hull_core::AttentionReason::ModelUnavailable,
+                };
+            }
+            Ok(seat)
+        })
+        .await
+        .map(|mut seat| {
+            seat.background_run = self
+                .inner
+                .shell_tasks
+                .outstanding_run(|scope, owner| scope == Some(project) && owner == seat.seat);
+            seat
+        })
+    }
+
     /// Reads the unsent composer state saved for a seat without starting work.
     pub async fn composer_draft(
         &self,

@@ -416,11 +416,7 @@ impl Runtime {
         };
         if root_independent_file_tool {
             return match backend {
-                ToolBackend::Host(_) => Ok(Ok(self
-                    .project_roster_internal(project, 1)
-                    .await?
-                    .project
-                    .root)),
+                ToolBackend::Host(_) => Ok(Ok(self.project_root_path(project).await?)),
                 _ => Err(RuntimeError::ProjectRootChanged),
             };
         }

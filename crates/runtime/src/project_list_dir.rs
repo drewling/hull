@@ -82,8 +82,8 @@ pub(crate) async fn targeted(
             reason: "the host run is not authorized".into(),
         };
     }
-    let roster = match runtime.project_roster_internal(target, 1).await {
-        Ok(roster) => roster,
+    let root = match runtime.project_root_path(target).await {
+        Ok(root) => root,
         Err(_) => {
             return crate::tools::tool_error(
                 "project_unavailable",
@@ -97,12 +97,9 @@ pub(crate) async fn targeted(
         .and_then(serde_json::Value::as_str)
         .is_some_and(|path| std::path::Path::new(path).is_absolute());
     let base = if absolute {
-        roster.project.root
+        root
     } else {
-        match context
-            .resolve_working_folder(target, roster.project.root)
-            .await
-        {
+        match context.resolve_working_folder(target, root).await {
             Ok(base) => base,
             Err(outcome) => return outcome,
         }

@@ -226,6 +226,37 @@ async fn project_rename_is_written_through_before_the_next_roster_read() {
         .expect("shutdown Runtime");
 }
 
+#[tokio::test]
+async fn existing_lead_does_not_read_the_team_export() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    let first = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .expect("create lead");
+    assert!(first.created);
+    fs::write(root.join(TEAM_DEFINITION_FILE_PATH), "not = [valid TOML")
+        .expect("corrupt team file");
+
+    let second = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .expect("read existing lead");
+    assert!(!second.created);
+    assert_eq!(second.designation, first.designation);
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn failed_team_file_export_keeps_the_committed_change() {
