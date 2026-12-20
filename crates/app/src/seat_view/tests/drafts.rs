@@ -183,6 +183,16 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
         project: Some(project),
         seat: seat_id,
     };
+    tokio_runtime
+        .block_on(runtime.create_project(
+            project,
+            "Draft proof".into(),
+            directory.path().to_owned(),
+        ))
+        .unwrap();
+    tokio_runtime
+        .block_on(runtime.create_seat(project, seat_id, "Seat".into(), "worker".into()))
+        .unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         tokio_runtime.handle().clone(),
@@ -267,6 +277,9 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             cx,
         )
     });
+    reopened_window.update(|window, cx| {
+        reopened_view.update(cx, |view, cx| view.load_draft(target, window, cx));
+    });
     reopened_window
         .condition(&reopened_view, |view, cx| {
             crate::transcript::tests::has_load_error(view.transcript.read(cx))
@@ -303,6 +316,26 @@ async fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::
         project: Some(project),
         seat: seat_id,
     };
+    tokio_runtime
+        .block_on(first_runtime.create_project(
+            project,
+            "Scratch one".into(),
+            first_data_dir.clone(),
+        ))
+        .unwrap();
+    tokio_runtime
+        .block_on(first_runtime.create_seat(project, seat_id, "Seat".into(), "worker".into()))
+        .unwrap();
+    tokio_runtime
+        .block_on(second_runtime.create_project(
+            project,
+            "Scratch two".into(),
+            second_data_dir.clone(),
+        ))
+        .unwrap();
+    tokio_runtime
+        .block_on(second_runtime.create_seat(project, seat_id, "Seat".into(), "worker".into()))
+        .unwrap();
     let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         first_runtime.clone(),
         tokio_runtime.handle().clone(),
@@ -404,6 +437,16 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         project: Some(seat.project),
         seat: seat.seat,
     };
+    executor
+        .block_on(runtime.create_project(
+            seat.project,
+            "Project".into(),
+            directory.path().to_owned(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(seat.project, seat.seat, "Seat".into(), "worker".into()))
+        .unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
@@ -601,6 +644,9 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             window,
             cx,
         )
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.load_draft(target, window, cx));
     });
     window.simulate_input("draft for Hull");
     window
