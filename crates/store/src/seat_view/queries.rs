@@ -5,6 +5,8 @@ use super::{
 };
 use rusqlite::{OptionalExtension, params};
 
+type SeatRow = (String, Option<String>, Option<String>, Option<String>);
+
 impl Store {
     /// Reads one durable project seat view without enumerating the roster.
     ///
@@ -18,7 +20,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let row: Option<(String, Option<String>, Option<String>, Option<String>)> = transaction
+            let row: Option<SeatRow> = transaction
                 .query_row(
                     "SELECT seats.name,seats.icon,pods.id,pods.name FROM seats LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.project_id=?1 AND seats.id=?2",
                     params![project.to_string(), seat.to_string()],
