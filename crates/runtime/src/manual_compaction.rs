@@ -206,6 +206,7 @@ impl Runtime {
         let summary = summary.with_covered_up_to(covered_through);
         self.persist_transcript(prepared.target.run, prepared.target.attempt, summary)
             .await?;
+        self.invalidate_context_usage(input.seat);
 
         self.record_response_usage(
             ResponseSource {

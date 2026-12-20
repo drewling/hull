@@ -38,6 +38,12 @@ impl Store {
                     }),
             )?;
             insert_transcript(&transaction, &record.context, attempt, message)?;
+            if message.covered_up_to().is_some() && record.state != RunState::Running {
+                transaction.execute(
+                    "UPDATE seats SET context_usage_after_run=?1 WHERE id=?2",
+                    params![run.to_string(), record.context.owner.to_string()],
+                )?;
+            }
             transaction.commit()?;
             Ok(record.context)
         })

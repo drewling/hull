@@ -90,6 +90,12 @@ impl Runtime {
             .and_then(|readings| readings.get(&seat).copied())
     }
 
+    pub(crate) fn invalidate_context_usage(&self, seat: SeatId) {
+        if let Ok(mut readings) = self.inner.context_usage.lock() {
+            readings.remove(&seat);
+        }
+    }
+
     /// Restores the latest trustworthy reading for the selected model after a restart.
     ///
     /// # Errors

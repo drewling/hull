@@ -136,6 +136,43 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         })
         .await
         .unwrap();
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.record_usage(
+                &hull_core::ResponseUsage {
+                    run,
+                    attempt,
+                    seat,
+                    project: Some(project),
+                    mission: None,
+                    model: "test-model".into(),
+                    tokens: hull_core::TokenUsage {
+                        input: 100,
+                        context_total: Some(100),
+                        ..Default::default()
+                    },
+                    cost_microusd: None,
+                },
+                true,
+            )
+        })
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let input = CompactContextInput {
         project: Some(project),
         seat,
@@ -147,6 +184,14 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     };
     let covered_message_count = runtime.compact_context(input).await.unwrap();
     assert!(covered_message_count > 0);
+    assert!(runtime.context_usage(seat).is_none());
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let usage = runtime
         .usage_totals(project, hull_core::UsageBy::Seat)
@@ -155,8 +200,8 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     assert_eq!(
         usage
             .iter()
-            .filter(|totals| totals.responses == 1
-                && totals.input_tokens == 7
+            .filter(|totals| totals.responses == 2
+                && totals.input_tokens == 107
                 && totals.output_tokens == 3)
             .count(),
         1,

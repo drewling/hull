@@ -152,7 +152,9 @@ impl Runtime {
                 hull_store::RunErrorKind::InvalidTransition,
             ))) => RuntimeError::ContextClearWhileRunActive,
             error => error,
-        })
+        })?;
+        self.invalidate_context_usage(seat);
+        Ok(())
     }
 
     /// Ends a seat's chat at `message`. The next turn reads the chat as it stood there, also

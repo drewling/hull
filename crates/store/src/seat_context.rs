@@ -34,7 +34,8 @@ impl Store {
             }
             crate::chat_reset::drop_waiting_reset(&transaction, seat)?;
             transaction.execute(
-                "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs)
+                "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs),
+                    context_usage_after_run=(SELECT id FROM runs WHERE seat_id=?1 ORDER BY rowid DESC LIMIT 1)
                   WHERE id=?1",
                 [seat.to_string()],
             )?;

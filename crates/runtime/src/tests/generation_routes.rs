@@ -253,4 +253,26 @@ async fn context_reading_survives_restart_for_selected_model() {
     assert!(
         matches!(restored, ContextUsageState::Reported(snapshot) if snapshot.tokens.context_total == Some(100))
     );
+    reopened
+        .clear_transcript_context(Some(project), seat)
+        .await
+        .unwrap();
+    assert!(reopened.context_usage(seat).is_none());
+    assert!(
+        reopened
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(reopened);
+    let reopened = test_runtime(root.path());
+    assert!(
+        reopened
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

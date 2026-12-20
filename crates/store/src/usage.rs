@@ -47,7 +47,7 @@ impl Store {
     /// Returns an error if the store cannot read the run.
     pub fn context_run_current(&self, seat: SeatId, run: RunId) -> Result<bool, StoreError> {
         self.with_connection(|connection| Ok(connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs JOIN seats ON seats.id=runs.seat_id WHERE runs.id=?1 AND seats.id=?2 AND runs.rewound=0 AND runs.rowid > COALESCE((SELECT rowid FROM runs anchor WHERE anchor.id=seats.context_usage_after_run),0))",
+            "SELECT EXISTS(SELECT 1 FROM runs JOIN seats ON seats.id=runs.seat_id WHERE runs.id=?1 AND seats.id=?2 AND runs.rewound=0 AND (seats.context_start_id>=0 OR runs.rowid>=-seats.context_start_id) AND runs.rowid > COALESCE((SELECT rowid FROM runs anchor WHERE anchor.id=seats.context_usage_after_run),0))",
             params![run.to_string(), seat.to_string()], |row| row.get(0),
         )?))
     }
@@ -65,6 +65,7 @@ impl Store {
                 "SELECT usage.run_id,runs.route_id,usage.model,usage.input_tokens,usage.output_tokens,usage.reported_cache_read,usage.reported_cache_write,usage.context_total
                  FROM usage JOIN runs ON runs.id=usage.run_id
                  WHERE usage.seat_id=?1 AND runs.rewound=0 AND usage.context_reading=1 AND usage.context_total IS NOT NULL
+                   AND runs.rowid >= COALESCE((SELECT CASE WHEN context_start_id<0 THEN -context_start_id ELSE 0 END FROM seats WHERE id=?1),0)
                    AND runs.rowid > COALESCE((SELECT anchor.rowid FROM seats JOIN runs anchor ON anchor.id=seats.context_usage_after_run WHERE seats.id=?1),0)
                    AND runs.rowid >= COALESCE((SELECT start.rowid FROM chat_resets reset JOIN runs start ON start.id=reset.first_run WHERE reset.seat_id=?1 ORDER BY reset.id DESC LIMIT 1),0)
                  ORDER BY usage.id DESC LIMIT 1", [seat.to_string()], |row| Ok((
