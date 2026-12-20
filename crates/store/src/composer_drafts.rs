@@ -30,7 +30,7 @@ impl Store {
             ).optional()?;
             let (text, schedule, start, end) = existing.unwrap_or_default();
             let merged = if text.is_empty() { returned.to_owned() } else { format!("{returned}\n\n{text}") };
-            let shift = if text.is_empty() { 0 } else { returned.len() + 2 };
+            let shift = if text.is_empty() { 0 } else { i64::try_from(returned.len() + 2).unwrap_or(i64::MAX) };
             transaction.execute("INSERT OR IGNORE INTO composer_draft_legacy_imports(seat_id) VALUES(?1)", [seat.to_string()])?;
             transaction.execute("INSERT INTO composer_drafts(seat_id,text,schedule,token_start,token_end) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(seat_id) DO UPDATE SET text=excluded.text,schedule=excluded.schedule,token_start=excluded.token_start,token_end=excluded.token_end", params![seat.to_string(), merged, schedule, start.map(|value| value + shift), end.map(|value| value + shift)])?;
             transaction.commit()?;
