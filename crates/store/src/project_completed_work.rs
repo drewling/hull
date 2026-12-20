@@ -79,6 +79,8 @@ fn load_completed_work_page(
                AND (?6 IS NULL OR mission=?6) AND (?7 IS NULL OR slice=?7)
                AND (?4 IS NULL OR outcome_declared_at > ?4)
                AND id NOT IN (SELECT value FROM json_each(?5))
+               AND NOT EXISTS (SELECT 1 FROM work_dismissals
+                               WHERE project_id=?1 AND work_id=id AND kind='delivered')
              )
              SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,

@@ -822,20 +822,25 @@ impl DecisionsView {
                     }) {
                         return;
                     }
-                    let prefs = cx.global_mut::<crate::voice_preferences::VoicePreferences>();
-                    let mut ids = prefs.set_aside.clone();
-                    if aside {
-                        ids.remove(&id);
-                    } else {
-                        ids.insert(id);
-                    }
-                    if let Err(error) = prefs.save_set_aside(ids) {
-                        view.state.answer_status = Some(error);
-                        cx.notify();
+                    let Some(project) = view.project_scope else {
                         return;
-                    }
-                    view.state.set_aside = prefs.set_aside.clone();
-                    view.sync_aside_selection(window, cx);
+                    };
+                    let data = view.data.clone();
+                    let window_handle = window.window_handle();
+                    cx.spawn(async move |this, cx| {
+                        let result = data.set_inbox_dismissal(project, id, !aside).await;
+                        let _ = cx.update_window(window_handle, |_, window, cx| {
+                            this.update(cx, |view, cx| match result {
+                                Ok(()) => view.reload(false, cx),
+                                Err(error) => {
+                                    view.state.answer_status = Some(error.to_string());
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        });
+                    })
+                    .detach();
                 }))
         })
     }
