@@ -349,7 +349,14 @@ impl Runtime {
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
                             let compaction_cancellation = cancellation.clone();
                             let _compaction = self.begin_compaction(project, owner, crate::CompactionKind::Automatic, compaction_cancellation.clone())?;
-                            let (source_prefix, recent) = context_compaction::split_for_compaction(
+                            let active_start = prompt_history.iter().position(|message| current_message(message.id()) || message.covered_up_to().is_some_and(current_message)).unwrap_or(prompt_history.len());
+                            let active_history = &prompt_history[active_start..];
+                            let fixed_context = context_compaction::complete_projection(
+                                &protected_context, active_history, &messages, &current_transcript_ids,
+                                (!final_landing_turn).then(|| todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor))).flatten(),
+                                stop_continuation.as_ref(),
+                            );
+                            let (source_prefix, mut recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
                                     count: context_compaction::CountRequest {
                                         adapter: provider.adapter.clone(),
@@ -360,17 +367,15 @@ impl Runtime {
                                         effort: effort.clone(),
                                         images: images.clone(),
                                     },
-                                    protected_context: protected_context.iter()
-                                        .chain(stop_continuation.iter().flat_map(|(_, pair)| pair))
-                                        .cloned()
-                                        .collect(),
-                                    history: prompt_history.to_vec(),
+                                    protected_context: fixed_context,
+                                    history: prompt_history[..active_start].to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
-                                    max_tokens: compaction_limits.kept_limit(),
+                                    max_tokens: compaction_limits.kept_limit().min(compaction_limits.compaction_target().saturating_sub(compaction_limits.summary_output)),
                                 },
                                 compaction_cancellation.clone(),
                             )
                             .await?;
+                            recent.extend_from_slice(active_history);
                             if source_prefix.is_empty() {
                                 if !size.counted || context_window_retry_pending || !compaction_limits.budget(prompt_tokens).needs_compaction {
                                     break 'prepare_compaction;

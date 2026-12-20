@@ -437,3 +437,13 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     }
     runtime.shutdown(crate::ShutdownMode::Drain).await.ok();
 }
+
+#[test]
+fn result_redaction_masks_configured_values_and_credential_urls_before_paging() {
+    let mut value = json!({"items": ["prefix a\"b suffix", "DATABASE_URL=postgres://alice:hunter2@db.example/app", "ordinary result"]});
+    redact_result(&mut value, &["a\"b".into()]);
+    let text = value.to_string();
+    assert!(!text.contains("hunter2"));
+    assert!(!text.contains("a\\\"b"));
+    assert!(text.contains("ordinary result"));
+}

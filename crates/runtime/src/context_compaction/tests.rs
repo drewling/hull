@@ -339,3 +339,32 @@ fn large_models_compact_before_the_hard_limit() {
     assert!(!limits.clearly_fits(100_000));
     assert_eq!(limits.recent_target, 32_000);
 }
+
+#[tokio::test]
+async fn split_reserves_space_for_a_summary_under_the_soft_target() {
+    let history = (0..8)
+        .map(|index| text_message(&format!("message-{index}")))
+        .collect::<Vec<_>>();
+    let split = split_for_compaction(
+        SplitRequest {
+            count: CountRequest {
+                adapter: Arc::new(CountingProvider { started: None }),
+                route: count_route(),
+                messages: Vec::new(),
+                tools: Arc::default(),
+                max_output_tokens: None,
+                effort: None,
+                images: Vec::new(),
+            },
+            protected_context: vec![text_message(&"fixed".repeat(10))],
+            history,
+            recent_token_target: 100,
+            max_tokens: 16,
+        },
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(!split.0.is_empty());
+    assert!(split.1.is_empty());
+}

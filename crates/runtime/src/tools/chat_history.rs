@@ -417,6 +417,20 @@ pub(super) async fn read_result(
     };
     let owner = caller.owner;
     let project = caller.project();
+    let mut secrets = if let Some(project) = project {
+        match runtime
+            .blocking_call(move || crate::project_secrets::load(project))
+            .await
+        {
+            Ok(secrets) => secrets.into_values().collect::<Vec<_>>(),
+            Err(_) => {
+                return super::tool_error("search_failed", "Project secrets could not be read.");
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
     let result = crate::store_workers::call(
         &runtime.inner.store_workers,
         runtime.inner.store.clone(),
@@ -455,7 +469,11 @@ pub(super) async fn read_result(
                     "the message has no tool result".into(),
                 ));
             }
-            let text = serde_json::to_string(&results).map_err(|_| {
+            let mut value = serde_json::to_value(&results).map_err(|_| {
+                RuntimeError::InvalidChatHistoryQuery("the result could not be serialized".into())
+            })?;
+            redact_result(&mut value, &secrets);
+            let text = serde_json::to_string(&value).map_err(|_| {
                 RuntimeError::InvalidChatHistoryQuery("the result could not be serialized".into())
             })?;
             let text = crate::hooks::redact_sensitive_text(&text);
@@ -468,5 +486,30 @@ pub(super) async fn read_result(
     match result {
         Ok(page) => super::tool_success(page.to_string()),
         Err(error) => super::tool_error("search_failed", error.to_string()),
+    }
+}
+
+fn redact_result(value: &mut serde_json::Value, secrets: &[String]) {
+    match value {
+        serde_json::Value::String(text) => {
+            *text = crate::shell::redact_text(text, secrets);
+            // Credentials embedded in URL authority are not necessarily named as secrets.
+            if text.split_whitespace().any(|part| {
+                part.split_once("://").is_some_and(|(_, rest)| {
+                    rest.split('/')
+                        .next()
+                        .is_some_and(|authority| authority.contains('@'))
+                })
+            }) {
+                *text = "[redacted credential URL]".into();
+            }
+        }
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| redact_result(item, secrets)),
+        serde_json::Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|item| redact_result(item, secrets)),
+        _ => {}
     }
 }
