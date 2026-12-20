@@ -27,7 +27,7 @@ pub(crate) mod welcome;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
 use gpui::{
@@ -60,6 +60,11 @@ type PendingDraftKey = (PathBuf, hull_core::SeatId);
 static PENDING_DRAFTS: Mutex<
     Option<HashMap<PendingDraftKey, crate::voice_preferences::SeatComposerDraft>>,
 > = Mutex::new(None);
+static DRAFT_WRITES: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn draft_write_lock() -> &'static tokio::sync::Mutex<()> {
+    DRAFT_WRITES.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 
 fn pending_drafts() -> MutexGuard<
     'static,
@@ -71,6 +76,7 @@ fn pending_drafts() -> MutexGuard<
 }
 
 pub(crate) async fn flush_queued_drafts(data: &RuntimeHostData) -> Result<(), String> {
+    let _write = draft_write_lock().lock().await;
     let Some(data_dir) = data.data_dir().map(Path::to_path_buf) else {
         return Ok(());
     };
@@ -278,6 +284,7 @@ pub(crate) struct SeatView {
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
     draft_write_running: bool,
+    draft_edit_generation: u64,
     restoring_draft: Option<String>,
     send_blocked_placeholder: bool,
     _editor_subscription: Subscription,
@@ -711,6 +718,7 @@ impl SeatView {
         let editor_for_events = editor.clone();
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
+                view.draft_edit_generation = view.draft_edit_generation.wrapping_add(1);
                 view.latest_submitted_run = None;
                 let raw_text = editor_for_events.read(cx).value().clone();
                 let restoring_draft = view.restoring_draft.take();
@@ -840,6 +848,7 @@ impl SeatView {
             editor,
             draft_preferences_path,
             draft_write_running: false,
+            draft_edit_generation: 0,
             restoring_draft: None,
             send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
@@ -1310,6 +1319,8 @@ impl SeatView {
         let data = self.data.clone();
         let preferences_path = self.draft_preferences_path.clone();
         let (legacy, legacy_error) = load_seat_composer_draft(&preferences_path, &data, target);
+        let legacy_needs_cleanup = !legacy.text.is_empty();
+        let edit_generation = self.draft_edit_generation;
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let draft = match data.composer_draft(target.seat).await {
@@ -1368,7 +1379,7 @@ impl SeatView {
             let restore = this.clone();
             window_handle.update(cx, move |_, window, cx| {
                 restore.update(cx, |view, cx| {
-                    if view.target == target && view.editor.read(cx).value().is_empty() {
+                    if view.target == target && view.draft_edit_generation == edit_generation {
                         view.schedule_selected = draft.schedule;
                         view.restoring_draft = Some(draft.text.clone());
                         view.editor.update(cx, |editor, cx| editor.set_value(draft.content(), window, cx));
@@ -1415,6 +1426,7 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         cx.spawn(async move |this, cx| {
+            let _write = draft_write_lock().lock().await;
             let result = data
                 .save_composer_draft(
                     target.seat,
