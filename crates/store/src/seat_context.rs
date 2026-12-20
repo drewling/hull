@@ -1,6 +1,6 @@
 use super::{
     ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError, TranscriptRecord,
-    parse_id, parse_run, raw_run, validate_project_seat,
+    parse_id, parse_run, raw_run,
 };
 use hull_core::{Message, MessageId, Role};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -200,24 +200,24 @@ impl Store {
     /// no completed run.
     pub fn manual_compaction_target(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<RunRecord, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            if seat_has_active_run(&transaction, Some(project), seat)? {
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             transaction
                 .query_row(
                     &format!(
                         "SELECT {RUN_COLUMNS} FROM runs
-                          WHERE project_id=?1 AND seat_id=?2 AND state='completed' AND NOT rewound
+                          WHERE project_id IS ?1 AND seat_id=?2 AND state='completed' AND NOT rewound
                           ORDER BY rowid DESC LIMIT 1"
                     ),
-                    params![project.to_string(), seat.to_string()],
+                    params![project.map(|project| project.to_string()), seat.to_string()],
                     raw_run,
                 )
                 .optional()?

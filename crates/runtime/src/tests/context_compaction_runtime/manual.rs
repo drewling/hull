@@ -137,7 +137,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .await
         .unwrap();
     let input = CompactContextInput {
-        project,
+        project: Some(project),
         seat,
         route: RouteId::from("scripted-route"),
         what_to_keep: Some("Preserve the decision and next action".into()),
@@ -295,7 +295,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }
     }
     let again = CompactContextInput {
-        project,
+        project: Some(project),
         seat,
         route: RouteId::from("scripted-route"),
         what_to_keep: None,
@@ -327,7 +327,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         durable_transcript
     );
     let compact_after_clear = CompactContextInput {
-        project,
+        project: Some(project),
         seat,
         route: RouteId::from("scripted-route"),
         what_to_keep: None,
@@ -444,5 +444,72 @@ async fn compaction_registry_notifies_cancels_and_cleans_up() {
     assert!(!runtime.cancel_compaction(seat));
     assert!(
         matches!(changes.try_recv(), Ok(RuntimeChange::Data { project: Some(id), .. }) if id == project)
+    );
+}
+
+#[tokio::test]
+async fn manual_compaction_supports_hull_chat() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(1));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: calls.clone(),
+            observed_requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+    );
+    let run = RunId::new();
+    let seat = SeatId::HULL_LEAD;
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Host,
+                seat,
+                route_id: "scripted-route".into(),
+                model: "model".into(),
+            })?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for text in ["Goal", "Decision", "Next"] {
+        runtime
+            .persist_transcript(
+                run,
+                AttemptId::FIRST,
+                Message::from_text(Role::User, format!("{text} {}", "history ".repeat(1800))),
+            )
+            .await
+            .unwrap();
+    }
+    runtime
+        .store_call(move |store| {
+            store.finish_run(run, RunState::Completed, seat, None)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let count = runtime
+        .compact_context(CompactContextInput {
+            project: None,
+            seat,
+            route: RouteId::from("scripted-route"),
+            what_to_keep: None,
+            effort: None,
+            max_output_tokens: None,
+            cancellation: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+    assert!(count > 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(
+        runtime
+            .load_transcript_history(run)
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.covered_up_to().is_some())
     );
 }

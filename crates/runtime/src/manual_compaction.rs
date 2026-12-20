@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 /// Inputs for one explicit compaction command.
 #[derive(Clone, Debug)]
 pub struct CompactContextInput {
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub seat: SeatId,
     pub route: RouteId,
     pub what_to_keep: Option<String>,
@@ -175,7 +175,7 @@ impl Runtime {
         let _runtime_operation = self.begin_public_operation()?;
         ensure_not_cancelled(&input.cancellation)?;
         let _compaction = self.begin_compaction(
-            Some(input.project),
+            input.project,
             input.seat,
             CompactionKind::Manual,
             input.cancellation.clone(),
@@ -194,7 +194,7 @@ impl Runtime {
                 effort: input.effort,
                 what_to_keep: input.what_to_keep,
                 cancellation: input.cancellation.clone(),
-                dispatch_context: (Some(input.project), input.seat),
+                dispatch_context: (input.project, input.seat),
             })
             .await
             .map_err(|failure| failure.error)?;
@@ -212,7 +212,7 @@ impl Runtime {
                 run: prepared.target.run,
                 attempt: prepared.target.attempt,
                 seat: input.seat,
-                scope: Some(Scope::of_project(input.project)),
+                scope: input.project.map(Scope::of_project),
                 provider: prepared.route.provider.as_str(),
                 model: &prepared.target.model,
             },
@@ -237,9 +237,7 @@ impl Runtime {
             model: record.model,
         };
         // As a turn sends it, so an earlier summary goes into the new one.
-        let mut history = self
-            .load_generation_chat_history(Some(project), seat)
-            .await?;
+        let mut history = self.load_generation_chat_history(project, seat).await?;
         if history.is_empty() {
             let run = target.run;
             let records = self

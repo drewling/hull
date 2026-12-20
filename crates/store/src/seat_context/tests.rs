@@ -176,6 +176,10 @@ fn host_history_reads_one_snapshot_during_a_concurrent_commit() {
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let run = RunId::new();
     begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
+    assert!(matches!(
+        store.manual_compaction_target(None, SeatId::HULL_LEAD),
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
+    ));
     let message = Message::from_text(Role::User, "Before commit");
     store
         .append_transcript(run, AttemptId::FIRST, &message)
@@ -183,6 +187,14 @@ fn host_history_reads_one_snapshot_during_a_concurrent_commit() {
     store
         .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    assert_eq!(
+        store
+            .manual_compaction_target(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .context
+            .run,
+        run
+    );
     assert_history_snapshot(&store, directory.path(), run, &message, || {
         store.host_chat_history().unwrap()
     });
@@ -276,7 +288,7 @@ fn clearing_or_compacting_waits_for_an_active_run() {
     assert!(matches!(
         fixture
             .store
-            .manual_compaction_target(fixture.project, fixture.seat),
+            .manual_compaction_target(Some(fixture.project), fixture.seat),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
     assert!(matches!(
