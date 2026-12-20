@@ -578,8 +578,7 @@ UPDATE wake_intents SET stop_reason='cancelled'
      SET message_json=json_set(message_json,'$.diagnostic','instruction_warning')
      WHERE json_extract(message_json,'$.role')='system'
        AND json_extract(message_json,'$.content[0].type')='text'
-       AND json_extract(message_json,'$.content[0].value.text') LIKE 'Hull instruction warning: %'
-       AND json_extract(message_json,'$.content[0].value.text') LIKE '% was truncated at the combined % instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content.'",
+       AND json_extract(message_json,'$.content[0].value.text') LIKE 'Hull instruction warning: % was truncated at the combined % instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content.'",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

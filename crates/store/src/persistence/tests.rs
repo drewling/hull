@@ -384,25 +384,43 @@ fn instruction_warning_migration_marks_only_historical_warning_text() {
     connection
         .execute_batch("CREATE TABLE transcripts(message_json TEXT NOT NULL);")
         .unwrap();
-    let warning = r#"{"role":"system","content":[{"type":"text","value":{"text":"Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."}}]}"#;
-    let instruction = r#"{"role":"system","content":[{"type":"text","value":{"text":"Hull instruction warning: always write tests."}}]}"#;
+    let stored = |text| {
+        serde_json::to_string(&hull_core::Message::from_text(
+            hull_core::Role::System,
+            text,
+        ))
+        .unwrap()
+    };
     connection
         .execute(
             "INSERT INTO transcripts(message_json) VALUES(?1),(?2)",
-            [warning, instruction],
+            [
+                stored("Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB (32768-byte) instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."),
+                stored("Hull instruction warning: always write tests."),
+            ],
         )
         .unwrap();
-    let migration = MIGRATIONS.last().unwrap();
+    let migration = MIGRATIONS
+        .iter()
+        .find(|step| step.contains("'$.diagnostic','instruction_warning'"))
+        .unwrap();
     connection.execute_batch(migration).unwrap();
 
-    let diagnostics: Vec<Option<String>> = connection
-        .prepare("SELECT json_extract(message_json,'$.diagnostic') FROM transcripts ORDER BY rowid")
+    let diagnostics: Vec<_> = connection
+        .prepare("SELECT message_json FROM transcripts ORDER BY rowid")
         .unwrap()
-        .query_map([], |row| row.get(0))
+        .query_map([], |row| row.get::<_, String>(0))
         .unwrap()
-        .map(Result::unwrap)
+        .map(|json| {
+            serde_json::from_str::<hull_core::Message>(&json.unwrap())
+                .unwrap()
+                .diagnostic()
+        })
         .collect();
-    assert_eq!(diagnostics, [Some("instruction_warning".into()), None]);
+    assert_eq!(
+        diagnostics,
+        [Some(hull_core::MessageDiagnostic::InstructionWarning), None]
+    );
 }
 
 #[test]

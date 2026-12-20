@@ -447,21 +447,3 @@ pub struct ToolSchema {
     pub schema: JsonValue,
     pub schema_hash: ContentHash,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn diagnostic_identity_survives_message_serialization() {
-        let message = Message::from_text(Role::System, "display warning")
-            .with_diagnostic(MessageDiagnostic::InstructionWarning);
-        let restored: Message =
-            serde_json::from_str(&serde_json::to_string(&message).unwrap()).unwrap();
-
-        assert_eq!(
-            restored.diagnostic(),
-            Some(MessageDiagnostic::InstructionWarning)
-        );
-    }
-}

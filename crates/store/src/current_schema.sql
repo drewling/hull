@@ -379,4 +379,3 @@ CREATE TABLE work_dismissals(
     CHECK((scope_id = 'host' AND project_id IS NULL) OR (scope_id <> 'host' AND project_id IS NOT NULL)),
     PRIMARY KEY(scope_id,work_id,revision,kind)
 );
--- Transcript message JSON may carry a structured diagnostic identity.

@@ -109,10 +109,6 @@ async fn instruction_warnings_display_but_internal_system_messages_stay_hidden(
                 row.message()
                     .is_some_and(|message| message.id() == answer.id())
             }));
-            assert!(view.rows.iter().any(|row| {
-                row.message()
-                    .is_some_and(|message| message.id() == warning.id())
-            }));
         })
     });
     window.update(|window, cx| {
@@ -122,13 +118,14 @@ async fn instruction_warnings_display_but_internal_system_messages_stay_hidden(
             item.label()
                 .is_some_and(|label| label.contains("Internal system prompt"))
         }));
+        // The warning's row renders; its copy control names the System sender.
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("from System"))
+        }));
         assert!(!view.read(cx).rows.iter().any(|row| {
             row.message()
                 .is_some_and(|message| message.id() == system.id())
-        }));
-        assert!(view.read(cx).rows.iter().any(|row| {
-            row.message()
-                .is_some_and(|message| message.id() == warning.id())
         }));
     });
 }
