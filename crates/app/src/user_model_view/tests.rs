@@ -35,7 +35,7 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
     }
     let seeded = executor.block_on(runtime.user_profile()).unwrap();
     assert_eq!(seeded.text, "Current profile");
-    assert_eq!(seeded.previous_text.as_deref(), Some("Previous profile"));
+    assert!(seeded.previous_text.is_none());
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),

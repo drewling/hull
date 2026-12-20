@@ -97,8 +97,5 @@ fn each_rewrite_frees_answer_evidence_for_the_largest_text() {
     store
         .commit_profile_rewrite(second.revision, &text)
         .unwrap();
-    assert_eq!(
-        store.user_profile().unwrap().previous_text.as_deref(),
-        Some(text.as_str())
-    );
+    assert!(store.user_profile().unwrap().previous_text.is_none());
 }

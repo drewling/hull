@@ -109,8 +109,8 @@ impl DecisionsView {
                         state.revision = Some(profile.revision);
                         None
                     }
-                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then close and reopen this correction."),
-                    Err(_) => Some("Could not check learning settings. Close and try again."),
+                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then retry this correction."),
+                    Err(_) => Some("Could not check learning settings. Retry this correction."),
                 };
                 cx.notify();
             })
@@ -118,6 +118,34 @@ impl DecisionsView {
         });
         if let Some(state) = self.correction.as_mut() {
             state.task = Some(task);
+        }
+        cx.notify();
+    }
+
+    fn refresh_correction(&mut self, cx: &mut Context<Self>) {
+        let Some(decision) = self.correction.as_ref().map(|state| state.decision) else {
+            return;
+        };
+        let data = self.data.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let profile = data.load_user_profile().await;
+            this.update(cx, |this, cx| {
+                let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return; };
+                state.task = None;
+                state.status_error = profile.is_err();
+                state.status = match profile {
+                    Ok(profile) if profile.learning_enabled => { state.revision = Some(profile.revision); None }
+                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then retry this correction."),
+                    Err(_) => Some("Could not check learning settings. Retry this correction."),
+                };
+                cx.notify();
+            }).ok();
+        });
+        if let Some(state) = self.correction.as_mut() {
+            state.revision = None;
+            state.task = Some(task);
+            state.status = Some("Checking learning settings…");
+            state.status_error = false;
         }
         cx.notify();
     }
@@ -161,9 +189,9 @@ impl DecisionsView {
                 state.status_error = matches!(result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
-                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then close and reopen this correction." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then retry this correction." }
                     Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
-                    Err(_) => "Could not save the correction. Close and try again.",
+                    Err(_) => { state.revision = None; "Could not save the correction. Retry this correction." },
                 });
                 cx.notify();
             }).ok();
@@ -244,5 +272,10 @@ impl DecisionsView {
                 .child(action_button("close-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Close")
                     .disabled(state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
+                .when(state.status_error || state.revision.is_none() && !state.submitting, |actions| actions.child(
+                    action_button("retry-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Retry")
+                        .disabled(state.task.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_correction(cx)))
+                ))
     }
 }

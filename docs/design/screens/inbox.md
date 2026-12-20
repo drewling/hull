@@ -31,6 +31,7 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | Answered | One toast, "Answer sent to <requester>", confirms the answer. The page does not move. A question answered inside a chat shows "Answered: <choice>" in place instead. |
 | Continuation stopped | In the existing question detail, explain when the answered work was cancelled, interrupted or could not reach its seat. Refresh the explanation with the current state. See the Inbox frames. |
 | Read retry | Retry on an Inbox refresh error reads Inbox data only and never repeats a pending answer or other write. Answer Retry has the separate current-decision check above. |
+| Learned correction | Keep the correction draft in place when Learned is paused, the profile read fails, or its revision changes. A nearby Retry refreshes only the learning state; it never records the correction. |
 | Long content | Question wraps in detail; choice labels wrap and the row grows; the radio stays top aligned. |
 
 ## Keys

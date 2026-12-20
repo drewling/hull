@@ -3,13 +3,28 @@ use hull_core::{
     EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp, USER_PROFILE_MAX_BYTES,
     USER_PROFILE_MAX_EVIDENCE, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// The serialized profile limit, less room for revision digit growth and control changes so
 /// those are never blocked.
 const PROFILE_BUDGET: usize = USER_PROFILE_MAX_BYTES - 128;
 
 impl Store {
+    /// Reads the current profile text only when the user is Away.
+    ///
+    /// This deliberately avoids decoding learning evidence on ordinary provider calls.
+    pub fn away_profile_text(&self) -> Result<Option<String>, StoreError> {
+        self.with_connection(|connection| {
+            connection.query_row(
+                "SELECT p.text FROM settings s JOIN user_profile p ON p.singleton=1 WHERE s.singleton=1 AND s.away=1 AND p.text<>''",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(StoreError::from)
+        })
+    }
+
     /// Reads the one global profile and evidence from a single snapshot.
     ///
     /// # Errors
@@ -87,7 +102,7 @@ impl Store {
                 return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             transaction.execute(
-                "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,new_evidence_count=0,forget_rebuild_required=0,revision=revision+1 WHERE singleton=1",
+                "UPDATE user_profile SET previous_text=NULL,text=?1,rewrite_required=0,new_evidence_count=0,forget_rebuild_required=0,revision=revision+1 WHERE singleton=1",
                 [&text],
             )?;
             check_budget(&transaction)?;
@@ -328,10 +343,7 @@ fn check_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
 /// previous one.
 fn check_rewrite_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let mut profile = read_profile(transaction)?;
-    profile.previous_text = Some(std::mem::replace(
-        &mut profile.text,
-        "x".repeat(USER_PROFILE_MAX_TEXT_BYTES),
-    ));
+    profile.text = "x".repeat(USER_PROFILE_MAX_TEXT_BYTES);
     if serde_json::to_vec(&profile)?.len() > PROFILE_BUDGET {
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
