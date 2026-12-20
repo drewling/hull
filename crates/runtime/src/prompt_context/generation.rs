@@ -2,7 +2,7 @@
 
 use super::{PromptContextLayer, PromptLayerKind};
 use crate::{Runtime, RuntimeError, generation_activation::GenerationActivation};
-use hull_core::{ContentBlock, Message, Role};
+use hull_core::{ContentBlock, Message, MessageDiagnostic, Role};
 
 const WARNING_PREFIX: &str = "Hull instruction warning: ";
 
@@ -15,22 +15,17 @@ pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
         PromptLayerKind::Skills => "skills",
         PromptLayerKind::Environment => "environment",
     };
-    let filename = layer
-        .source
-        .as_deref()
-        .and_then(std::path::Path::file_name)
-        .map_or_else(
-            || "instruction source".into(),
-            |name| name.to_string_lossy(),
-        );
+    let source = layer.source.as_deref().map_or_else(
+        || "instruction source".into(),
+        |path| path.display().to_string(),
+    );
     format!(
-        "{WARNING_PREFIX}{label} ({filename}) was truncated at the combined 1 MiB instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."
+        "{WARNING_PREFIX}{label} ({source}) was truncated at the combined 1 MiB instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."
     )
 }
 
 pub(crate) fn is_instruction_warning(message: &Message) -> bool {
-    message.role() == Role::System
-        && matches!(message.content(), [ContentBlock::Text { text }] if text.starts_with(WARNING_PREFIX))
+    message.diagnostic() == Some(MessageDiagnostic::InstructionWarning)
 }
 
 pub(crate) async fn prepare_generation_instructions(
@@ -73,11 +68,52 @@ pub(crate) async fn prepare_generation_instructions(
         }) {
             continue;
         }
-        let message = Message::from_text(Role::System, text);
+        let message = Message::from_text(Role::System, text)
+            .with_diagnostic(MessageDiagnostic::InstructionWarning);
         runtime
             .persist_transcript(activation.context.run, activation.attempt, message.clone())
             .await?;
         activation.transcript_history.push(message);
     }
     Ok(layers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn warning_identity_preserves_real_system_instructions_with_the_same_text_prefix() {
+        let text = "Hull instruction warning: this is a real instruction.";
+        let real_instruction = Message::from_text(Role::System, text);
+        let warning = real_instruction
+            .clone()
+            .with_diagnostic(MessageDiagnostic::InstructionWarning);
+
+        assert!(!is_instruction_warning(&real_instruction));
+        assert!(is_instruction_warning(&warning));
+        assert!(!is_instruction_warning(&Message::from_text(
+            Role::System,
+            text
+        )));
+    }
+
+    #[test]
+    fn warning_names_the_full_instruction_source() {
+        let layer = |source| PromptContextLayer {
+            kind: PromptLayerKind::ProjectInstructions,
+            source: Some(PathBuf::from(source)),
+            content: String::new(),
+            truncated: true,
+            token_measurement: super::super::TokenMeasurement::Unavailable {
+                reason: String::new(),
+            },
+        };
+
+        assert_ne!(
+            truncation_warning(&layer("/one/AGENTS.md")),
+            truncation_warning(&layer("/two/AGENTS.md"))
+        );
+    }
 }

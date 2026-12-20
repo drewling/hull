@@ -379,6 +379,33 @@ fn baseline_plus_migrations_equals_the_fresh_install_schema() {
 }
 
 #[test]
+fn instruction_warning_migration_marks_only_historical_warning_text() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch("CREATE TABLE transcripts(message_json TEXT NOT NULL);")
+        .unwrap();
+    let warning = r#"{"role":"system","content":[{"type":"text","value":{"text":"Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."}}]}"#;
+    let instruction = r#"{"role":"system","content":[{"type":"text","value":{"text":"Hull instruction warning: always write tests."}}]}"#;
+    connection
+        .execute(
+            "INSERT INTO transcripts(message_json) VALUES(?1),(?2)",
+            [warning, instruction],
+        )
+        .unwrap();
+    let migration = MIGRATIONS.last().unwrap();
+    connection.execute_batch(migration).unwrap();
+
+    let diagnostics: Vec<Option<String>> = connection
+        .prepare("SELECT json_extract(message_json,'$.diagnostic') FROM transcripts ORDER BY rowid")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(diagnostics, [Some("instruction_warning".into()), None]);
+}
+
+#[test]
 fn delivery_inheritance_backfill_marks_existing_descendants() {
     let connection = Connection::open_in_memory().unwrap();
     let backfill = MIGRATIONS

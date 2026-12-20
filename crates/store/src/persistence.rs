@@ -572,6 +572,14 @@ UPDATE wake_intents SET stop_reason='cancelled'
         CHECK((token_start IS NULL) = (token_end IS NULL)),
         CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
     );",
+    // Mark the formerly prose-identified display-only instruction warnings so real system
+    // instructions sharing their opening words remain model input.
+    "UPDATE transcripts
+     SET message_json=json_set(message_json,'$.diagnostic','instruction_warning')
+     WHERE json_extract(message_json,'$.role')='system'
+       AND json_extract(message_json,'$.content[0].type')='text'
+       AND json_extract(message_json,'$.content[0].value.text') LIKE 'Hull instruction warning: %'
+       AND json_extract(message_json,'$.content[0].value.text') LIKE '% was truncated at the combined % instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content.'",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

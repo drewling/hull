@@ -117,8 +117,12 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     })
     .collect::<Vec<_>>();
     let mut durable_history = source_history.clone();
-    let durable_warning = "Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget.";
-    durable_history.insert(1, Message::from_text(Role::System, durable_warning));
+    let durable_warning = "Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content.";
+    durable_history.insert(
+        1,
+        Message::from_text(Role::System, durable_warning)
+            .with_diagnostic(hull_core::MessageDiagnostic::InstructionWarning),
+    );
     for message in durable_history.iter().cloned() {
         runtime
             .persist_transcript(run, attempt, message)
