@@ -1363,24 +1363,6 @@ impl Store {
         })
     }
 
-    /// Checks whether one project seat has a message awaiting ordinary delivery.
-    ///
-    /// # Errors
-    /// Returns an error if the read fails.
-    pub fn has_pending_project_seat_message(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<bool, StoreError> {
-        self.with_connection(|connection| {
-            Ok(connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pending_messages JOIN seats ON seats.id=pending_messages.seat_id WHERE seats.project_id=?1 AND pending_messages.seat_id=?2 AND pending_messages.claimed_run IS NULL AND (pending_messages.is_notice=0 OR pending_messages.task_id IS NOT NULL))",
-                params![project.to_string(), seat.to_string()],
-                |row| row.get(0),
-            )?)
-        })
-    }
-
     pub(crate) fn read_pending(
         connection: &rusqlite::Connection,
         project: Option<ProjectId>,
@@ -1552,49 +1534,6 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-    }
-
-    #[test]
-    fn pending_project_seat_message_checks_only_the_requested_seat() {
-        let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let recipient = SeatId::new();
-        let other = SeatId::new();
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store
-            .create_seat(project, recipient, "Recipient", "worker")
-            .unwrap();
-        store
-            .create_seat(project, other, "Other", "worker")
-            .unwrap();
-        store
-            .insert_pending_message(
-                &PendingMessage {
-                    id: MessageId::new(),
-                    seat: recipient,
-                    work: None,
-                    from_seat: recipient,
-                    text: "Continue".into(),
-                    display_text: None,
-                    created_at: Timestamp::now(),
-                    user_message: None,
-                },
-                None,
-            )
-            .unwrap();
-
-        assert!(
-            store
-                .has_pending_project_seat_message(project, recipient)
-                .unwrap()
-        );
-        assert!(
-            !store
-                .has_pending_project_seat_message(project, other)
-                .unwrap()
-        );
     }
 
     #[test]

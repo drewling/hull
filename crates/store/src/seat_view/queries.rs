@@ -1,11 +1,9 @@
 use super::{
     MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot,
     Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock,
-    TranscriptPage, escape_c0_and_del, parse_id, project_seat_view, seat_view_page_in_transaction,
+    TranscriptPage, parse_id, seat_view_page_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
-
-type SeatRow = (String, Option<String>, Option<String>, Option<String>);
 
 impl Store {
     /// Reads one durable project seat view without enumerating the roster.
@@ -20,26 +18,13 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let row: Option<SeatRow> = transaction
-                .query_row(
-                    "SELECT seats.name,seats.icon,pods.id,pods.name FROM seats LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.project_id=?1 AND seats.id=?2",
-                    params![project.to_string(), seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let (name, icon, pod_id, pod_name) =
-                row.ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?;
-            let pod = match (pod_id, pod_name) {
-                (Some(id), Some(name)) => Some(hull_core::SeatPod {
-                    id: parse_id(&id)?,
-                    name: escape_c0_and_del(&name),
-                }),
-                _ => None,
-            };
-            let usage = crate::usage::seat_usage_totals_in(&transaction, project, seat)?;
-            let view = project_seat_view(&transaction, project, seat, (&name, icon), pod, usage)?;
+            let page = seat_view_page_in_transaction(&transaction, project, None, 1, Some(seat))?;
             transaction.commit()?;
-            Ok(view)
+            page.snapshot
+                .seats
+                .into_iter()
+                .next()
+                .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
         })
     }
 
@@ -52,7 +37,8 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let page = seat_view_page_in_transaction(&transaction, project, after.as_ref(), limit)?;
+            let page =
+                seat_view_page_in_transaction(&transaction, project, after.as_ref(), limit, None)?;
             transaction.commit()?;
             Ok(page)
         })
