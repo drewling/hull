@@ -78,7 +78,8 @@ pub(super) async fn log_fetch(
                     kind: hull_providers::FailureKind::Transient,
                     ..
                 }
-                | ProviderError::Transient => "transport",
+                | ProviderError::Transient
+                | ProviderError::TimedOut { .. } => "transport",
                 _ => "local_error",
             },
         ),

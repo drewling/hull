@@ -57,13 +57,6 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
             None,
             ProviderError::Transient,
         ),
-        (
-            "504 Gateway Timeout",
-            504,
-            "timeout_error",
-            None,
-            ProviderError::Transient,
-        ),
     ] {
         let body = serde_json::json!({
             "type": "error",
@@ -142,6 +135,52 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
             assert!(!rendered_source.contains("api_key"));
             source = std::error::Error::source(cause);
         }
+    }
+}
+
+#[tokio::test]
+async fn timeout_http_errors_keep_the_status_and_explain_the_timeout() {
+    for (status_line, status_code, body, expected_message) in [
+        (
+            "408 Request Timeout",
+            408,
+            "{}",
+            "The provider returned HTTP 408: The provider request timed out. Try again in a moment.",
+        ),
+        (
+            "504 Gateway Timeout",
+            504,
+            "{\"error\":{\"message\":\"Try again after maintenance.\"}}",
+            "The provider returned HTTP 504: The provider request timed out. Try again after maintenance.",
+        ),
+    ] {
+        let (endpoint, _requests, server) = fixture(status_line, body.to_owned(), None);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let result = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+                CancellationToken::new(),
+            )
+            .await;
+        let Err(error) = result else {
+            panic!("expected timeout response");
+        };
+        server.join().expect("fixture server joined");
+
+        assert!(matches!(
+            &error,
+            ProviderError::HttpResponse {
+                status,
+                source,
+                ..
+            } if *status == status_code && matches!(source.response_cause(), ProviderError::TimedOut { .. })
+        ));
+        assert_eq!(error.failure_kind(), FailureKind::Transient);
+        assert_eq!(error.to_string(), expected_message);
     }
 }
 
