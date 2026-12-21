@@ -95,18 +95,16 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         project: Some(project),
         seat,
     };
-    let (harness, window) = test_cx.add_window_view(move |window, cx| {
-        let view = SeatView::new(
+    let (view, window) = super::add_rooted_seat(test_cx, move |window, cx| {
+        SeatView::new(
             data.host_data(),
             target,
             Some((data, seat_view)),
             window,
             cx,
         )
-        .unwrap();
-        SeatViewFocusHarness { view }
+        .unwrap()
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
         .condition(&view, |view, cx| {
             matches!(view.current_run, Ok(None))
