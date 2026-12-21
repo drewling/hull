@@ -344,6 +344,11 @@ pub enum ProviderError {
     RateLimited { retry_after: Option<Duration> },
     #[error("The provider could not complete the request. Try again in a moment.")]
     Transient,
+    #[error("The provider request timed out. Try again in a moment.")]
+    TimedOut {
+        #[source]
+        source: Option<Box<ProviderErrorSource>>,
+    },
     #[error("The provider is temporarily unavailable. Try again in {} seconds.", .retry_after.as_secs().max(1))]
     ServiceUnavailable { retry_after: Duration },
     #[error(
@@ -540,6 +545,15 @@ impl ProviderError {
             source: Box::new(ProviderErrorSource::new(source)),
         }
     }
+
+    pub(crate) fn timed_out_with_source<E>(source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self::TimedOut {
+            source: Some(Box::new(ProviderErrorSource::new(source))),
+        }
+    }
 }
 
 pub trait Provider: Send + Sync {
@@ -632,9 +646,10 @@ impl ProviderError {
             Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
             Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
-            Self::Transient | Self::ServiceUnavailable { .. } | Self::StreamEnded { .. } => {
-                FailureKind::Transient
-            }
+            Self::Transient
+            | Self::TimedOut { .. }
+            | Self::ServiceUnavailable { .. }
+            | Self::StreamEnded { .. } => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {

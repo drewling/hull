@@ -20,7 +20,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 
 ## Shared patterns
 
-- **Context compaction:** In the existing [conversation](previews/transcript-bottom-edge-light.png) show a quiet “Compacting context…” status while the selected seat compacts. Manual compaction uses the existing Stop control; automatic compaction follows the running turn. Remove the status when compaction ends.
+- **Context compaction:** In the existing [conversation](previews/transcript-bottom-edge-light.png) show a quiet “Compacting context…” status while the selected seat compacts. Manual compaction uses the existing Stop control; automatic compaction follows the running turn. Remove the status when compaction ends. The existing failure notice says when the provider request timed out.
 
 - In the [conversation composer](previews/transcript-bottom-edge-light.png), a newer database shows the update instruction inline and has no retry action.
 

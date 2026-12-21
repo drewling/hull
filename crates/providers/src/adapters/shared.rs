@@ -231,7 +231,14 @@ pub(crate) async fn checked_response(
             .map_or(ProviderError::Transient, |retry_after| {
                 ProviderError::ServiceUnavailable { retry_after }
             }),
-        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT => ProviderError::Transient,
+        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
+            message = Some(match message {
+                Some(text) => format!("Request timed out. {text}"),
+                None => "Request timed out. Try again in a moment.".to_owned(),
+            });
+            ProviderError::TimedOut { source: None }
+        }
+        StatusCode::CONFLICT => ProviderError::Transient,
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
     };
@@ -496,8 +503,11 @@ pub(crate) async fn response_json_with_budget(
 }
 
 pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
+    if error.is_timeout() {
+        return ProviderError::timed_out_with_source(error);
+    }
     // A connection cut part-way through a reply arrives as a decode error.
-    let kind = if error.is_timeout() || error.is_connect() || error.is_body() || error.is_decode() {
+    let kind = if error.is_connect() || error.is_body() || error.is_decode() {
         FailureKind::Transient
     } else {
         FailureKind::Other
@@ -710,6 +720,37 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "The provider returned an unexpected response. Try again in a moment."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_timeout_explains_the_failure() {
+        use std::{io::Read, time::Duration};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            assert_ne!(socket.read(&mut [0; 4096]).unwrap(), 0);
+            wait.recv().unwrap();
+        });
+        let source = reqwest::Client::builder()
+            .timeout(Duration::from_millis(250))
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .expect_err("provider did not respond");
+        release.send(()).unwrap();
+        server.join().unwrap();
+
+        let error = map_transport_error(source);
+        assert_eq!(error.failure_kind(), crate::FailureKind::Transient);
+        assert_eq!(
+            error.to_string(),
+            "The provider request timed out. Try again in a moment."
         );
     }
 

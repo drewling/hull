@@ -85,6 +85,7 @@ impl super::RuntimeHostData {
             })?
             .map_err(|error| match error {
                 RuntimeError::NothingToCompact => error.to_string(),
+                RuntimeError::Provider(error) => error.to_string(),
                 _ => format!("Compaction failed: {error}"),
             })?;
         Ok(())
