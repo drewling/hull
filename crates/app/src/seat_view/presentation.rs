@@ -290,6 +290,7 @@ impl SeatView {
                 },
             }),
             error_action_identity,
+            error_in_transcript: !self.failed_sent_drafts.is_empty(),
             error,
             send_disabled_reason: self.send_blocker(cx).map(|blocker| match blocker {
                 super::send::SendBlocker::ComposerError(reason)

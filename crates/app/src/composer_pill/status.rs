@@ -16,6 +16,7 @@ fn toast_keys(composer: gpui::EntityId) -> [(&'static str, gpui::EntityId); 2] {
 pub(super) struct ComposerMessage {
     text: String,
     error: bool,
+    show_full_message: bool,
     action: Option<&'static str>,
 }
 
@@ -168,6 +169,7 @@ impl Composer {
             .map(|text| ComposerMessage {
                 text,
                 error: true,
+                show_full_message: !self.status.error_in_transcript,
                 action: self.status.error_action,
             });
         let notice = self
@@ -185,6 +187,7 @@ impl Composer {
             .map(|text| ComposerMessage {
                 text,
                 error: false,
+                show_full_message: false,
                 action: None,
             });
         [error, notice]
@@ -262,6 +265,9 @@ impl Composer {
                     Notice::default()
                 };
                 let mut notice = notice.id1::<ComposerToast>(key).message(message.text);
+                if message.show_full_message {
+                    notice = notice.show_full_message();
+                }
                 if let Some(label) = message.action {
                     let weak = cx.weak_entity();
                     notice = notice.sticky().action(move |_, _| {
