@@ -135,6 +135,16 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         );
         assert_eq!(view.editor.read(cx).value(), "/review 'unclosed");
     });
+    settle_toasts(window);
+    assert!(
+        window
+            .debug_bounds("hull-toast-message")
+            .expect("composer error toast")
+            .size
+            .height
+            > gpui::px(18.),
+        "an error without a transcript row must show its complete reason"
+    );
     assert_eq!(provider.request_count(), 0);
     assert_eq!(
         executor

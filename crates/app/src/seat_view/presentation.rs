@@ -216,10 +216,12 @@ impl SeatView {
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
-        let error = self
+        let transcript_error = self
             .failed_sent_drafts
             .first()
-            .map(|(_, error)| error.clone())
+            .map(|(_, error)| error.clone());
+        let error_without_transcript = transcript_error.is_none();
+        let error = transcript_error
             .or_else(|| self.composer_error.as_deref().map(str::to_owned))
             .or(self.active_stop_error());
         let notice = self
@@ -290,6 +292,7 @@ impl SeatView {
                 },
             }),
             error_action_identity,
+            error_without_transcript: error_without_transcript && error.is_some(),
             error,
             send_disabled_reason: self.send_blocker(cx).map(|blocker| match blocker {
                 super::send::SendBlocker::ComposerError(reason)
