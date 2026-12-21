@@ -214,8 +214,8 @@ pub(crate) struct ComposerStatus {
     pub model_menu: ModelMenuState,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
-    /// Errors without a transcript row keep their complete reason in the toast.
-    pub error_without_transcript: bool,
+    /// Send failures shown in the transcript keep the compact toast; other errors show in full.
+    pub error_in_transcript: bool,
     pub error_action: Option<&'static str>,
     pub error_action_identity: Option<ComposerErrorAction>,
     pub notice: Option<String>,

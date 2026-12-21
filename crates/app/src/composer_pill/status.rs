@@ -169,7 +169,7 @@ impl Composer {
             .map(|text| ComposerMessage {
                 text,
                 error: true,
-                show_full_message: self.status.error_without_transcript,
+                show_full_message: !self.status.error_in_transcript,
                 action: self.status.error_action,
             });
         let notice = self
