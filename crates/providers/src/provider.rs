@@ -546,10 +546,6 @@ impl ProviderError {
         }
     }
 
-    pub(crate) const fn timed_out() -> Self {
-        Self::TimedOut { source: None }
-    }
-
     pub(crate) fn timed_out_with_source<E>(source: E) -> Self
     where
         E: StdError + Send + Sync + 'static,

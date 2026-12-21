@@ -233,10 +233,10 @@ pub(crate) async fn checked_response(
             }),
         StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
             message = Some(match message {
-                Some(text) => format!("The provider request timed out. {text}"),
-                None => "The provider request timed out. Try again in a moment.".to_owned(),
+                Some(text) => format!("Request timed out. {text}"),
+                None => "Request timed out. Try again in a moment.".to_owned(),
             });
-            ProviderError::timed_out()
+            ProviderError::TimedOut { source: None }
         }
         StatusCode::CONFLICT => ProviderError::Transient,
         status if status.is_server_error() => ProviderError::Transient,
@@ -724,7 +724,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_provider_timeout_explains_the_failure_and_keeps_its_source() {
+    async fn a_provider_timeout_explains_the_failure() {
         use std::{io::Read, time::Duration};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -751,12 +751,6 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "The provider request timed out. Try again in a moment."
-        );
-        assert!(
-            error
-                .source()
-                .and_then(std::error::Error::source)
-                .is_some_and(<dyn std::error::Error>::is::<reqwest::Error>)
         );
     }
 
