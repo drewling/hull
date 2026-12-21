@@ -2,7 +2,7 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
-## v0.1.1-beta.39 (2026-12-20) — Full Story
+## v0.1.1-beta.39 (2026-12-21) — Full Story
 
 ### Fixed
 
