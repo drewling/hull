@@ -695,15 +695,35 @@ fn opening_a_baseline_database_keeps_its_data() {
     let previous = directory
         .path()
         .join(format!("hull.sqlite3.pre-v{BASELINE_SCHEMA_VERSION}.bak"));
+    // Older upgrade copies, oldest first, and a moved-aside database older than all of them.
+    let file = |name: &str| directory.path().join(format!("hull.sqlite3.{name}.bak"));
+    for (age, name) in ["v1", "pre-v100", "pre-v101", "pre-v102"]
+        .iter()
+        .enumerate()
+    {
+        std::fs::write(file(name), b"older").unwrap();
+        let modified = std::time::UNIX_EPOCH + Duration::from_secs(1 + age as u64);
+        File::options()
+            .write(true)
+            .open(file(name))
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
     std::fs::write(&previous, b"previous backup").unwrap();
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.moved_aside_as(), None);
+    assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v1.bak"));
     drop(store);
     assert_eq!(std::fs::read(&previous).unwrap(), b"previous backup");
+    assert!(file("v1").exists() && file("pre-v102").exists());
+    assert!(!file("pre-v100").exists() && !file("pre-v101").exists());
     let copy = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|file| file != &previous && file.extension().is_some_and(|ext| ext == "bak"))
+        .find(|file| {
+            let name = file.to_string_lossy();
+            file != &previous && name.contains(&format!(".pre-v{BASELINE_SCHEMA_VERSION}."))
+        })
         .unwrap();
     let original = Connection::open(copy).unwrap();
     let version: i64 = original
