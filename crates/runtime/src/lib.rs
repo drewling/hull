@@ -131,7 +131,6 @@ pub use web_search::{WebSearchProvider, save_web_search_key, web_search_key_save
 mod work_evidence_pages;
 mod workflows;
 pub use generation_activation::is_default_seat_system_message;
-pub use side_reply::is_side_reply_follow_up;
 pub use generation_commands::{
     PreparedWorkDelivery, RunAdmissionFailure, WorkTurn, confirm_run_admission,
 };
@@ -149,6 +148,7 @@ pub use hull_core::{
     WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
+pub use side_reply::is_side_reply_follow_up;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub use hooks::{
