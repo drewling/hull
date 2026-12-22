@@ -569,6 +569,11 @@
         "pid": {
           "type": "integer"
         },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
+        },
         "session": {
           "type": "string",
           "description": "Session label."

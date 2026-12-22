@@ -63,8 +63,8 @@ extension Desktop {
     let stateBefore = waitsAfterAction ? activityState() : nil
     defer {
       if let (focusedBefore, windowCountBefore, frontmostBefore) = stateBefore {
-        let deadline = Date(timeIntervalSinceNow: 0.3)
-        while Date() < deadline {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.3
+        while ProcessInfo.processInfo.systemUptime < deadline {
           let (focusedNow, windowCountNow, frontmostNow) = activityState()
           let focusChanged = (focusedBefore == nil) != (focusedNow == nil)
             || (focusedBefore != nil && focusedNow != nil && !CFEqual(focusedBefore!, focusedNow!))
@@ -73,7 +73,8 @@ extension Desktop {
           {
             break
           }
-          RunLoop.current.run(until: min(deadline, Date(timeIntervalSinceNow: 0.01)))
+          let remaining = deadline - ProcessInfo.processInfo.systemUptime
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: min(remaining, 0.01)))
         }
       }
     }
