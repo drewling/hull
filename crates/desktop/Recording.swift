@@ -8,6 +8,7 @@ final class Recording {
     private var next = 1
     private var stream: SCStream?
     private var videoPath: String?
+    private var videoDelegate: VideoDelegate?
 
     private func wait<T>(_ operation: @escaping () async throws -> T) throws -> T {
         let lock = NSLock()
@@ -28,8 +29,9 @@ final class Recording {
         case "start_recording":
             guard directory == nil else { throw ToolError("Recording already active") }
             guard let path = args["output_dir"] as? String, !path.isEmpty else { throw ToolError("output_dir is required") }
-            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
-            guard url.path.hasPrefix("/") else { throw ToolError("output_dir must be absolute") }
+            let expanded = (path as NSString).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { throw ToolError("output_dir must be absolute") }
+            let url = URL(fileURLWithPath: expanded, isDirectory: true)
             let values = args["redact_values"] as? [String] ?? []
             guard !values.contains("") else { throw ToolError("redact_values cannot contain empty strings") }
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -41,25 +43,30 @@ final class Recording {
                 config.minimumFrameInterval = CMTime(value: 1, timescale: 30); config.showsCursor = true
                 let video = url.appendingPathComponent("recording.mp4")
                 let options = SCRecordingOutputConfiguration(); options.outputURL = video
-                let recorder = SCRecordingOutput(configuration: options, delegate: VideoDelegate.shared)
+                let delegate = VideoDelegate()
+                let recorder = SCRecordingOutput(configuration: options, delegate: delegate)
                 let capture = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: nil)
                 try capture.addRecordingOutput(recorder)
                 try wait { try await capture.startCapture() }
-                stream = capture; videoPath = video.path
+                stream = capture; videoPath = video.path; videoDelegate = delegate
             }
             directory = url; secrets = values; includeTree = args["include_accessibility_tree"] as? Bool ?? true; next = 1
             let time = Int(Date().timeIntervalSince1970 * 1000)
             try write(["schema_version": 1, "started_at_unix_ms": time, "started_at_monotonic_ms": time, "video": videoPath != nil], to: url.appendingPathComponent("session.json"))
             return ["enabled": true, "output_dir": url.path, "next_turn": next]
         case "stop_recording":
-            if let capture = stream { try wait { try await capture.stopCapture() }; stream = nil }
+            let capture = stream; stream = nil
             directory = nil; secrets = []
+            if let capture { try wait { try await capture.stopCapture() } }
+            if let failure = videoDelegate?.failure { videoDelegate = nil; throw ToolError("Video recording failed: \(failure)") }
+            videoDelegate = nil
             var result: [String: Any] = ["enabled": false]
             if let path = videoPath { result["last_video_path"] = path }; videoPath = nil
             return result
         case "get_recording_state":
             var result: [String: Any] = ["enabled": directory != nil, "next_turn": next]
             if let directory { result["output_dir"] = directory.path }
+            if let failure = videoDelegate?.failure { result["last_error"] = failure }
             return result
         case "replay_trajectory":
             guard let path = args["dir"] as? String else { throw ToolError("dir is required") }
@@ -86,7 +93,11 @@ final class Recording {
                 return text
             }
             if let array = value as? [Any] { return array.map(redact) }
-            if let dict = value as? [String: Any] { return dict.mapValues(redact) }
+            if let dict = value as? [String: Any] {
+                var output: [String: Any] = [:]
+                for (key, value) in dict { output[redact(key) as! String] = redact(value) }
+                return output
+            }
             return value
         }
         let data = try JSONSerialization.data(withJSONObject: redact(object), options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed])
@@ -113,18 +124,22 @@ final class Recording {
         func containsSecret(_ value: Any) -> Bool {
             if let text = value as? String { return secrets.contains(where: { text.contains($0) }) }
             if let array = value as? [Any] { return array.contains(where: containsSecret) }
-            if let dict = value as? [String: Any] { return dict.values.contains(where: containsSecret) }
+            if let dict = value as? [String: Any] { return dict.keys.contains(where: containsSecret) || dict.values.contains(where: containsSecret) }
             return false
         }
         var entry: [String: Any] = ["tool": name, "arguments": args, "timestamp": ISO8601DateFormatter().string(from: Date()), "redacted": containsSecret(args)]
         switch result { case .success(let value): entry["result"] = value; entry["is_error"] = false
         case .failure(let error): entry["result"] = error.localizedDescription; entry["is_error"] = true }
-        try write(entry, to: turn.appendingPathComponent("action.json")); try write(evidence, to: turn.appendingPathComponent("evidence.json"))
+        do {
+            try write(entry, to: turn.appendingPathComponent("action.json")); try write(evidence, to: turn.appendingPathComponent("evidence.json"))
+        } catch { throw ToolError("Action was dispatched, but recording failed: \(error.localizedDescription)") }
         return try result.get()
     }
 }
 
 private final class VideoDelegate: NSObject, SCRecordingOutputDelegate {
-    static let shared = VideoDelegate()
-    func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) { NSLog("Recording failed: %@", error.localizedDescription) }
+    private let lock = NSLock()
+    private var storedFailure: String?
+    var failure: String? { lock.withLock { storedFailure } }
+    func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) { lock.withLock { storedFailure = error.localizedDescription } }
 }
