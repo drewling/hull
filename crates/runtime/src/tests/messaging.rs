@@ -2637,7 +2637,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
         // Revisions of the running assignment share its next call; a new request gets a
         // separate turn even when it comes from the same sender.
-        let (_, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+        let (alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         rusqlite::Connection::open(root.path().join("store.sqlite"))
             .unwrap()
             .execute(
@@ -2663,19 +2663,50 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             .unwrap();
         started.notified().await;
         let mut changes = runtime.inner.changes.subscribe();
-        for text in ["include migration notes", "keep the changelog concise"] {
-            runtime
-                .queue_seat_message(
-                    (Some(ids.project), ids.bravo),
-                    ids.alpha,
-                    (text.into(), None),
-                    Some((alpha_run, None)),
-                    None,
-                    Settle::Revision(ids.task),
-                )
-                .await
+        let send = async |args: serde_json::Value| {
+            let context = crate::ToolExecutionContext {
+                runtime: runtime.clone(),
+                run: hull_core::RunContext {
+                    run: alpha_run,
+                    owner: ids.alpha,
+                    target: hull_core::RunTarget::Project {
+                        project: ids.project,
+                        task: alpha_task,
+                    },
+                },
+                attempt: hull_core::AttemptId::FIRST,
+                assistant_message: MessageId::new(),
+                project_root: None,
+                tool_round: 0,
+                effect: Default::default(),
+                code_mode: None,
+                code_mode_scope: None,
+            };
+            let call = hull_core::ToolCall::new(hull_core::ToolCallId::new(), "send_message", args)
                 .unwrap();
-        }
+            crate::tools::messaging::send_message(&runtime, context, &call).await
+        };
+        let mut correction = serde_json::json!({"to":"Bravo", "text":"keep the changelog concise", "no_reply":true, "requires_work":true});
+        assert!(
+            matches!(send(correction.clone()).await, ToolOutcome::Error { message, .. } if message.contains(&ids.task.to_string()))
+        );
+        assert!(matches!(send(serde_json::json!({"to":"Bravo", "text":"include migration notes", "revises_task_id":ids.task})).await, ToolOutcome::Success { .. }));
+        correction["revises_task_id"] = serde_json::json!(ids.task);
+        let ToolOutcome::Success { content } = send(correction).await else {
+            panic!("one-way revision was rejected")
+        };
+        let [ContentBlock::Text { text }] = content.as_slice() else {
+            panic!("missing receipt")
+        };
+        let receipt: serde_json::Value = serde_json::from_str(text).unwrap();
+        let task: TaskId = serde_json::from_value(receipt["task"].clone()).unwrap();
+        runtime
+            .store_call(move |store| {
+                assert!(store.open_request(task, ids.bravo)?.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
         // A view rereads the queue only when told to, so joining and leaving it must both say so.
         let mut queued_run_changed = async |run| {
             tokio::time::timeout(std::time::Duration::from_secs(10), async {

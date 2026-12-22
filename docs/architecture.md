@@ -66,7 +66,10 @@ is larger. It reports the provider window separately from that usable capacity. 
 
 A busy seat reads user messages, teammate updates and answers for its current work before its
 next model request, after the current generation or tool batch. A new request keeps its own task
-and waits for its own turn, so its question, outcome and Delivered card stay together. Hull chat
+and waits for its own turn, so its question, outcome and Delivered card stay together.
+A one-way correction names the assignment it revises. If the same sender run sends unlinked
+one-way work to the seat still working on its assignment, ask the sender to identify a
+correction or choose a separate turn before saving anything. Hull chat
 reads each saved answer once. It keeps the original request and later corrections attached so it can report
 incomplete work honestly and incorporate later answers without polling teammates.
 
