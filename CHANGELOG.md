@@ -11,6 +11,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
+- New teammates get a model chosen for their role. Leads were creating every seat on their own model, which was usually your default.
 - When an agent opens a page for you, it uses your default browser instead of picking Safari or Chrome. Private background sessions use your default when it’s Chrome, Brave, Edge or Chromium.
 - A stalled size check can no longer hold up a reply for minutes. Hull stops waiting after 30 seconds and carries on.
 

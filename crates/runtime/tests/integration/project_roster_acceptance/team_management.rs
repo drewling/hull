@@ -124,7 +124,7 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
             (
                 "dupe",
                 "project.create_seat",
-                serde_json::json!({"name":" scout ","instructions":"Scout again"}),
+                serde_json::json!({"name":" scout ","model":"big","instructions":"Scout again"}),
             ),
             (
                 "remove-lead",
@@ -197,7 +197,7 @@ async fn staffing_flags_existing_seats_without_standing_instructions() {
             (
                 "create",
                 "project.create_seat",
-                serde_json::json!({"name":name,"instructions":"First task","role_prompt":"Review code"}),
+                serde_json::json!({"name":name,"model":"big","instructions":"First task","role_prompt":"Review code"}),
             ),
             (
                 "list",
@@ -385,17 +385,22 @@ async fn seat_briefs_follow_the_creators_working_folder() {
             (
                 "nested",
                 "project.create_seat",
-                serde_json::json!({"name":"Nested", "instructions_path":"brief.md"}),
+                serde_json::json!({"name":"Nested", "model":"big", "instructions_path":"brief.md"}),
             ),
             (
                 "named",
                 "project.create_seat",
-                serde_json::json!({"name":"Named", "instructions_path":format!("{}/brief.md", extra.path().file_name().unwrap().to_str().unwrap())}),
+                serde_json::json!({"name":"Named", "model":"big", "instructions_path":format!("{}/brief.md", extra.path().file_name().unwrap().to_str().unwrap())}),
+            ),
+            (
+                "no_model",
+                "project.create_seat",
+                serde_json::json!({"name":"No Model", "instructions_path":"brief.md"}),
             ),
             (
                 "unsafe",
                 "project.create_seat",
-                serde_json::json!({"name":"Unsafe", "instructions_path":"../brief.md"}),
+                serde_json::json!({"name":"Unsafe", "model":"big", "instructions_path":"../brief.md"}),
             ),
         ]),
         text_turn("done"),
@@ -408,12 +413,12 @@ async fn seat_briefs_follow_the_creators_working_folder() {
             (
                 "added",
                 "project.create_seat",
-                serde_json::json!({"name":"Added", "instructions_path":"brief.md"}),
+                serde_json::json!({"name":"Added", "model":"big", "instructions_path":"brief.md"}),
             ),
             (
                 "missing",
                 "project.create_seat",
-                serde_json::json!({"name":"Missing", "instructions_path":"only-root.md"}),
+                serde_json::json!({"name":"Missing", "model":"big", "instructions_path":"only-root.md"}),
             ),
         ]),
         text_turn("done"),
@@ -431,6 +436,7 @@ async fn seat_briefs_follow_the_creators_working_folder() {
         assert!(tool_errors(&requests[2]).ends_with(&[
             None,
             None,
+            Some("seat_model_required".into()),
             Some("invalid_seat_command".into())
         ]));
         assert!(
@@ -498,13 +504,13 @@ async fn seat_brief_is_read_from_creators_checkout() {
         tool_calls_turn(&[(
             "worktree",
             "project.create_seat",
-            serde_json::json!({"name":"Checkout", "instructions":"create a seat", "checkout":"worktree"}),
+            serde_json::json!({"name":"Checkout", "model":"big", "instructions":"create a seat", "checkout":"worktree"}),
         )]),
         text_turn("done"),
         tool_calls_turn(&[(
             "child",
             "project.create_seat",
-            serde_json::json!({"name":"Child", "instructions_path":"brief.md"}),
+            serde_json::json!({"name":"Child", "model":"big", "instructions_path":"brief.md"}),
         )]),
         text_turn("done"),
     ]));

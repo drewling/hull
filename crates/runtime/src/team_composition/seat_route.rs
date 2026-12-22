@@ -230,8 +230,8 @@ impl Runtime {
         Ok(result)
     }
 
-    /// The route a new seat starts on. An omitted model follows the creating seat; an omitted
-    /// effort follows the saved new-seat preference.
+    /// The route a new seat starts on. The creator must name a model when there is a choice, so a
+    /// seat never silently copies its creator's; an omitted effort follows the saved preference.
     pub(super) async fn new_seat_route(
         &self,
         creator: (Option<ProjectId>, SeatId),
@@ -261,9 +261,6 @@ impl Runtime {
                 .iter()
                 .find(|route| route.id.as_str() == current.route_id)
         });
-        if model.is_none() && source.is_none() && effort.is_none() && creator_summary.is_none() {
-            return Ok(creator_route);
-        }
         let choices = self
             .seat_model_choices(&registry)
             .await
@@ -275,6 +272,22 @@ impl Runtime {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        if model.is_none()
+            && choices
+                .iter()
+                .any(|choice| choice.model != choices[0].model)
+        {
+            return Err(tool_error(
+                "seat_model_required",
+                format!(
+                    "Choose a model that suits this seat's role. project.list_seats with include_models: true compares them. Available: {}",
+                    names()
+                ),
+            ));
+        }
+        if model.is_none() && source.is_none() && effort.is_none() && creator_summary.is_none() {
+            return Ok(creator_route);
+        }
         let source = match (source.as_deref(), model.as_ref()) {
             (None, None) => creator_summary.map(|route| {
                 route
