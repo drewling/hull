@@ -69,7 +69,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nFor computer use, refresh window state after each change and use only tokens from that read.");
+            description.push_str("\nUse computer use only to inspect or operate a UI. Prefer direct APIs, files or data. Check availability in this list without calling tools. For UI work, refresh window state after each change and use only tokens from that read.");
         }
     }
     tool_schema(
