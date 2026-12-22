@@ -1,0 +1,57 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.16471,0.17255,0.19216,1.00000",
+      "srgb:0.04314,0.04706,0.05490,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "icon",
+          "image-name": "icon.svg",
+          "glass": true,
+          "fill": {
+            "automatic-gradient": "srgb:1.00000,0.31765,0.00000,1.00000"
+          },
+          "opacity": 1,
+          "position": {
+            "scale": 1.38,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      },
+      "blur-material": null
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared",
+    "circles": [
+      "watchOS"
+    ]
+  }
+}
