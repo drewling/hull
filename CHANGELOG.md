@@ -7,7 +7,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - Teammates can correct a running assignment without requesting another reply. The seat reads the correction at its next model call, after the current response or tools finish.
-- Agents get clearer guidance to use direct sources for API, file and data tasks and save computer use for work that needs the screen.
+- Agents get guidance to group predictable steps in a desktop demo and use direct sources for API, file and data tasks.
+- Seat headers leave more room for the title and pull request. Check cache details in the context ring and usage in Project Home.
 
 ### Fixed
 
