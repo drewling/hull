@@ -2,6 +2,34 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.50 (2026-12-22) — No Waiting
+
+### New
+
+- Send a message while a seat is working and it answers straight away, then carries on with its task.
+- Agents controlling your Mac now use the Hull cursor. It swings as it moves, carries the seat’s name and no longer draws circles.
+- A new About window puts updates and the command line tool in one place.
+
+### Improved
+
+- Agents keep working while Hull summarises a long chat.
+- New chats start without waiting for an MCP server that never answers, and agents can run independent MCP lookups at the same time.
+- Clicks and window reads in Mac apps are much quicker, and screenshots are smaller and only taken when needed.
+- Image-heavy chats answer much sooner, and updating a plan no longer makes the model re-read the chat.
+- The Working animation uses far less processor time.
+- Files appear before their Git status, screens keep their content while refreshing, and the first dictation starts sooner.
+
+### Fixed
+
+- A dropped connection is retried. If it still fails, you see it once, with a Continue button.
+- Hull notices a silent or dead provider connection much sooner and tells you while it waits.
+- Your place in a chat stays put when a teammate finishes.
+- Searching all chats reaches your oldest messages, even after removing teammates.
+- Agents see the end of long command output, where errors usually are.
+- Computer and browser use recover after a stalled or stopped step.
+- Each model appears once in the Default model menu.
+- Old database backups are cleared away after upgrades.
+
 ## v0.1.1-beta.49 (2026-12-22) — Home Turf
 
 ### Improved
