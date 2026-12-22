@@ -56,7 +56,7 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
     .expect("provider error notice");
     assert_eq!(
         notice,
-        "Provider error: The provider connection ended before the response was complete. Try again in a moment. Check the transcript before sending again."
+        "Provider error: The provider connection ended before the response was complete. Check the transcript, then send a message here to continue."
     );
 
     let notice = turn_failure_message(&Ok(Err(RuntimeError::Provider(ProviderError::Transient))))

@@ -127,7 +127,7 @@ async fn lost_stream_retries_after_completed_tool_and_stops_after_exhaustion() {
     assert!(
         error
             .response_reason()
-            .contains("send a message in this conversation")
+            .contains("send a message here to continue")
     );
     assert_eq!(provider.request_count(), 7);
     assert_eq!(calls.load(Ordering::SeqCst), 1);

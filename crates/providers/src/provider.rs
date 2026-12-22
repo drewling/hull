@@ -343,11 +343,11 @@ pub enum ProviderError {
     #[error("The provider is receiving too many requests. Wait a moment, then try again.")]
     RateLimited { retry_after: Option<Duration> },
     #[error(
-        "The provider could not complete the request. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider could not complete the request. Check the transcript, then send a message here to continue."
     )]
     Transient,
     #[error(
-        "The provider request timed out. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider request timed out. Check the transcript, then send a message here to continue."
     )]
     TimedOut {
         #[source]
@@ -356,28 +356,28 @@ pub enum ProviderError {
     #[error("The provider is temporarily unavailable. Try again in {} seconds.", .retry_after.as_secs().max(1))]
     ServiceUnavailable { retry_after: Duration },
     #[error(
-        "The provider connection ended {}. Review the transcript, then send a message in this conversation to continue the same work.",
+        "The provider connection ended {}. Check the transcript, then send a message here to continue.",
         if *after_activity { "before the response was complete" } else { "before it sent output" }
     )]
     StreamEnded { after_activity: bool },
     #[error(
-        "The provider connection ended during a tool call. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider connection ended during a tool call. Check the transcript, then send a message here to continue."
     )]
     StreamEndedDuringToolCall,
     #[error(
-        "The provider sent a malformed event while streaming the response. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider sent a malformed event while streaming the response. Check the transcript, then send a message here to continue."
     )]
     MalformedResponse,
     #[error(
-        "The provider sent an invalid tool call while streaming the response. Review earlier tool results, then send a message in this conversation to continue the same work."
+        "The provider sent an invalid tool call while streaming the response. Check earlier tool results, then send a message here to continue."
     )]
     MalformedToolCall,
     #[error(
-        "The provider marked the response incomplete. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider marked the response incomplete. Check the transcript, then send a message here to continue."
     )]
     IncompleteResponse,
     #[error(
-        "The provider ended the response with an unfinished tool call. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider ended the response with an unfinished tool call. Check the transcript, then send a message here to continue."
     )]
     UnfinishedToolCall,
     #[error(
@@ -404,7 +404,7 @@ pub enum ProviderError {
     )]
     MaxTokens { max_output_tokens: u32 },
     #[error(
-        "The provider returned an unexpected response. Review the transcript, then send a message in this conversation to continue the same work."
+        "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
     )]
     Protocol,
     #[error("Hull could not identify the ChatGPT account. Sign in again.")]
@@ -454,10 +454,10 @@ const fn caused_message(kind: FailureKind) -> &'static str {
             "The provider could not accept this request. Check your provider settings, then try again."
         }
         FailureKind::Transient => {
-            "The provider could not complete the request. Review the transcript, then send a message in this conversation to continue the same work."
+            "The provider could not complete the request. Check the transcript, then send a message here to continue."
         }
         _ => {
-            "The provider returned an unexpected response. Review the transcript, then send a message in this conversation to continue the same work."
+            "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
         }
     }
 }

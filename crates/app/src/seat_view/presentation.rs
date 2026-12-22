@@ -67,10 +67,15 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
     ) {
         return error.to_string();
     }
-    format!(
-        "{} Check the transcript before sending again.",
-        provider_error_message(error)
-    )
+    let mut message = provider_error_message(error);
+    if matches!(
+        error,
+        hull_runtime::ProviderError::HttpResponse { .. }
+            | hull_runtime::ProviderError::Reported { .. }
+    ) {
+        message.push_str(" Check the transcript before sending again.");
+    }
+    message
 }
 
 fn provider_error_message(error: &hull_runtime::ProviderError) -> String {
