@@ -6,7 +6,7 @@ use gpui_component::{
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, INLINE_ICON_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
@@ -183,7 +183,6 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let title = self.render_breadcrumb(seat, cx);
-        let usage = crate::format::usage_label(&seat.usage);
         let plan_trigger = self.render_plan_trigger(cx);
         let team_toggle = self.render_team_toggle(cx);
         let back = self.render_back(cx);
@@ -208,16 +207,6 @@ impl SeatView {
                     .children(back)
                     .child(title)
                     .children(pull_request)
-                    .when_some(usage, |header, usage| {
-                        header.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(META_SIZE))
-                                .text_color(cx.hull_theme().text_muted)
-                                .child(usage),
-                        )
-                    })
-                    // One right-aligned group after the usage text.
                     .child(team_toggle)
                     .child(overflow)
                     // Last, so the plan popover's right edge sits at the header padding like FigCraft.
