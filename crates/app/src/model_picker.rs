@@ -15,7 +15,7 @@ use crate::runtime_data::RuntimeModelData;
 /// Heading of the menu's only row when nothing is connected; the menu draws it with a plug mark.
 pub(crate) const NO_PROVIDER_HEADING: &str = "No provider connected";
 
-mod choices;
+pub(crate) mod choices;
 mod discovery;
 mod menu;
 

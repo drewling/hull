@@ -91,7 +91,12 @@ impl ModelPicker {
         let busy = self.loading || self.saving;
         let mut rows = match (&self.settings, &self.selection) {
             (Some(settings), Some(_)) if !self.unavailable() => {
-                choices::choices(settings, self.selection.as_ref(), &self.discovered_models)
+                let saved = self
+                    .selection
+                    .as_ref()
+                    .and_then(|view| view.selection.current.as_ref())
+                    .map(|route| route.route_id.as_str());
+                choices::choices(settings, saved, &self.discovered_models)
             }
             _ => Vec::new(),
         };
