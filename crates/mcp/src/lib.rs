@@ -11,7 +11,7 @@ mod sse;
 pub use oauth::sign_in;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     error::Error as StdError,
     ffi::OsString,
     fmt,
@@ -191,6 +191,7 @@ pub enum McpCallOutcome {
 struct Catalog {
     revision: Option<ContentHash>,
     tools: HashMap<String, ContentHash>,
+    read_only: HashSet<String>,
 }
 
 /// MCP failures. A call that fails after dispatch may have been acted on by the server; never retry it.
@@ -612,6 +613,11 @@ impl McpSession {
         }
     }
 
+    /// True when the server marked `tool` as changing nothing. An unmarked tool is not.
+    pub async fn is_read_only(&self, tool: &str) -> bool {
+        self.catalog.read().await.read_only.contains(tool)
+    }
+
     /// List every tool, including all server-provided pages, and refresh the
     /// catalog revision used to guard later dispatch.
     ///
@@ -625,6 +631,15 @@ impl McpSession {
                 McpError::caused(McpError::Discovery("MCP tool discovery failed".into()), source)
             })?,
         };
+        let read_only = tools
+            .iter()
+            .filter(|tool| {
+                tool.annotations
+                    .as_ref()
+                    .is_some_and(|hints| hints.read_only_hint == Some(true))
+            })
+            .map(|tool| tool.name.to_string())
+            .collect();
         let mut schemas = tools
             .into_iter()
             .map(|tool| {
@@ -674,6 +689,7 @@ impl McpSession {
         *self.catalog.write().await = Catalog {
             revision: Some(revision.clone()),
             tools: tool_hashes,
+            read_only,
         };
         Ok(McpToolCatalog {
             revision,

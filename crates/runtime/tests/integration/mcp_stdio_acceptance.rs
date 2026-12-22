@@ -139,9 +139,10 @@ fn idle_mcp_provider() -> Arc<ScriptedProvider> {
 fn offers_in_code_mode(request: &RecordedRequest, tool: &str) -> bool {
     request.tools.iter().any(|schema| {
         schema.name == "code_mode"
-            && schema.schema["description"]
-                .as_str()
-                .is_some_and(|text| text.contains(&format!("\n- {tool}:")))
+            && schema.schema["description"].as_str().is_some_and(|text| {
+                // The name is followed by its arguments, or by the summary when none fit.
+                text.contains(&format!("\n- {tool}(")) || text.contains(&format!("\n- {tool}:"))
+            })
     })
 }
 

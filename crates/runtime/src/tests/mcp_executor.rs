@@ -401,3 +401,99 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
     assert_eq!(silent.status, crate::HostMcpRecordedStatus::Skipped);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn code_mode_overlaps_only_read_only_mcp_calls() {
+    // The script reads one result without awaiting it, and awaits the rest together.
+    let script = "const slow = ['slow a', 'slow b', 'slow c']; const calls = slow.map(text => tools.mcp__fixture__echo({text})); const first = calls[0].text[0]; const results = await Promise.all(calls); return [first, ...results.map(result => result.text[0])].join()";
+    for read_only in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut config, log) = server(root.path());
+        // A whole 1x1 PNG, so Hull keeps it for the model.
+        config.environment.push((
+            "MCP_IMAGE".into(),
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
+                .into(),
+        ));
+        if read_only {
+            config
+                .environment
+                .push(("MCP_READ_ONLY".into(), "1".into()));
+        }
+        // An image reaches the model only when its result, overlapped or not, is passed on.
+        let script = if read_only {
+            script.replace("return [", "image(calls[2]); return [")
+        } else {
+            script.to_owned()
+        };
+        let provider = tool_then_done("code_mode", serde_json::json!({"code": script}));
+        let (route, registration) = test_route_and_provider(provider.clone());
+        let runtime = Runtime::new_with_mcp_servers_and_hooks(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            None,
+            vec![route],
+            vec![registration],
+            Vec::new(),
+            vec![crate::McpServerRegistration::host_stdio(
+                "fixture",
+                ContentHash::sha256(b"overlap"),
+                config,
+            )],
+            None,
+            Some(
+                crate::capture_login_shell_environment(
+                    Path::new("/bin/sh"),
+                    vec![
+                        ("HOME".into(), root.path().as_os_str().to_owned()),
+                        ("PATH".into(), std::env::var_os("PATH").unwrap()),
+                    ],
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        let started = std::time::Instant::now();
+        let delivery = runtime
+            .send_to_seat_with_cancellation(
+                crate::DeliverSeatMessageInput {
+                    steer_busy: false,
+                    seat: runtime.hull_seat_id(),
+                    message: Message::from_text(Role::User, "read three things"),
+                    execution: crate::SeatMessageExecution {
+                        run: RunId::new(),
+                        work: None,
+                        route: RouteId::from("scripted-route"),
+                        max_output_tokens: Some(64),
+                    },
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        delivery.admitted.await.unwrap().unwrap();
+        delivery.completion.await.unwrap().unwrap();
+        let elapsed = started.elapsed();
+        eprintln!("three 1s calls, read_only={read_only}: {elapsed:?}");
+        assert_eq!(
+            elapsed < Duration::from_millis(2500),
+            read_only,
+            "{elapsed:?}"
+        );
+        assert_eq!(logged_texts(&log).len(), 3);
+        provider.requests(|requests| {
+            let result = format!("{:?}", requests[1].messages);
+            assert!(result.contains("slow a,slow a,slow b,slow c"), "{result}");
+            assert_eq!(result.contains("Image {"), read_only, "{result}");
+            let unsent = if read_only { 2 } else { 3 };
+            assert!(
+                result.contains(&format!("{unsent} returned image(s) not sent")),
+                "{result}"
+            );
+        });
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}

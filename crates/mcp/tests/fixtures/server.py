@@ -61,6 +61,8 @@ def dispatch(message):
         tools = [{"name": tool_name, "description": "echo text", "inputSchema": {
             "type": "object", "properties": properties, "required": ["text"]
         }}]
+        if os.environ.get("MCP_READ_ONLY"):
+            tools[0]["annotations"] = {"readOnlyHint": True}
         return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
     if method == "tools/call":
         with open(os.environ["MCP_CALL_LOG"], "a", encoding="utf-8") as log:
@@ -119,17 +121,32 @@ def mark_started():
 
 def run_stdio():
     mark_started()
+    output = threading.Lock()
+
+    def answer(message):
+        try:
+            response = dispatch(message)
+        except Exception as error:  # fixture failures must not corrupt the protocol stream
+            print(str(error), file=sys.stderr, flush=True)
+            return
+        if response is not None:
+            with output:
+                print(json.dumps(response, separators=(",", ":")), flush=True)
+            mark_stalled_response_attempt_finished(message, "write_returned")
+
     try:
         for line in sys.stdin:
             try:
                 message = json.loads(line)
-                response = dispatch(message)
-            except Exception as error:  # fixture failures must not corrupt the protocol stream
+            except ValueError as error:
                 print(str(error), file=sys.stderr, flush=True)
                 continue
-            if response is not None:
-                print(json.dumps(response, separators=(",", ":")), flush=True)
-                mark_stalled_response_attempt_finished(message, "write_returned")
+            text = ((message.get("params") or {}).get("arguments") or {}).get("text", "")
+            if text.startswith("slow"):
+                # Served beside later requests, so overlapping calls really overlap.
+                threading.Thread(target=answer, args=(message,)).start()
+            else:
+                answer(message)
     finally:
         marker = os.environ.get("MCP_EXIT_MARKER")
         if marker:
