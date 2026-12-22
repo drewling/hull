@@ -1,6 +1,6 @@
 use super::*;
 
-async fn eof_after_prefix(prefix: Vec<Result<ProviderEvent, ProviderError>>, retries: bool) {
+async fn eof_after_prefix(prefix: Vec<Result<ProviderEvent, ProviderError>>) {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
         prefix
@@ -18,53 +18,32 @@ async fn eof_after_prefix(prefix: Vec<Result<ProviderEvent, ProviderError>>, ret
 
     let result = run_task(&runtime, run, project, task, seat, "answer", 16).await;
 
-    if retries {
-        result.unwrap();
-        assert_eq!(provider.request_count(), 2);
-        assert_eq!(
-            runtime
-                .run_record(Some(project), run)
-                .await
-                .unwrap()
-                .unwrap()
-                .state,
-            RunState::Completed
-        );
-    } else {
-        assert!(matches!(
-            result,
-            Err(RuntimeError::Provider(ProviderError::Transient))
-        ));
-        assert_eq!(provider.request_count(), 1);
-        assert_eq!(
-            runtime
-                .run_record(Some(project), run)
-                .await
-                .unwrap()
-                .unwrap()
-                .state,
-            RunState::Failed
-        );
-    }
+    result.unwrap();
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
 }
 
 #[tokio::test(start_paused = true)]
-async fn eof_retry_matches_the_visible_streamed_activity() {
-    eof_after_prefix(vec![Ok(ProviderEvent::TextDelta(String::new()))], true).await;
-    eof_after_prefix(
-        vec![Ok(ProviderEvent::ReasoningSummaryDelta("summary".into()))],
-        false,
-    )
+async fn a_temporary_failure_retries_after_any_streamed_activity() {
+    eof_after_prefix(vec![Ok(ProviderEvent::TextDelta(String::new()))]).await;
+    eof_after_prefix(vec![Ok(ProviderEvent::ReasoningSummaryDelta(
+        "summary".into(),
+    ))])
     .await;
-    eof_after_prefix(vec![Ok(ProviderEvent::TextDelta("partial".into()))], false).await;
-    eof_after_prefix(
-        vec![Ok(ProviderEvent::ToolCallStarted {
-            index: 0,
-            provider_call_id: ProviderCallId::new("started-tool").unwrap(),
-            name: "project.read_file".into(),
-        })],
-        false,
-    )
+    eof_after_prefix(vec![Ok(ProviderEvent::TextDelta("partial".into()))]).await;
+    eof_after_prefix(vec![Ok(ProviderEvent::ToolCallStarted {
+        index: 0,
+        provider_call_id: ProviderCallId::new("started-tool").unwrap(),
+        name: "project.read_file".into(),
+    })])
     .await;
 }
 
