@@ -107,6 +107,7 @@ pub struct HostProviderRoutes {
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
     pub seat_preference: crate::SeatPreference,
+    pub auto_compact_percent: u8,
 }
 
 impl HostProviderRoutes {
@@ -119,6 +120,7 @@ impl HostProviderRoutes {
             request_defaults: Vec::new(),
             route_summaries: Vec::new(),
             seat_preference: crate::SeatPreference::default(),
+            auto_compact_percent: crate::DEFAULT_AUTO_COMPACT_PERCENT,
         }
     }
 
@@ -372,6 +374,9 @@ fn load_host_provider_routes_with_sources(
     let mut openai_sessions = HashMap::new();
     let mut anthropic_sessions = HashMap::new();
     let seat_preference = crate::SeatPreference::from_name(file.seat_preference.as_deref());
+    let auto_compact_percent = file
+        .auto_compact_percent
+        .unwrap_or(crate::DEFAULT_AUTO_COMPACT_PERCENT);
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
@@ -512,6 +517,7 @@ fn load_host_provider_routes_with_sources(
         request_defaults,
         route_summaries,
         seat_preference,
+        auto_compact_percent,
     })
 }
 

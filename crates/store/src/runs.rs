@@ -4,8 +4,6 @@ use hull_core::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-mod attempts;
-
 pub(crate) const RUN_COLUMNS: &str =
     "id,project_id,task_id,seat_id,state,attempt,route_id,model,error,source_task_id";
 

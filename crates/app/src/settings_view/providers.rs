@@ -39,6 +39,7 @@ use hull_runtime::{
 };
 
 const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
+const AUTO_COMPACT_PERCENT_CHOICES: [u8; 5] = [70, 80, 85, 90, 95];
 
 struct DefaultModelToast;
 
@@ -458,7 +459,9 @@ impl ProviderProfiles {
                     .child("Saved default is unavailable. Choose another model."),
             );
         }
-        content.child(self.render_seat_preference(cx))
+        content
+            .child(self.render_seat_preference(cx))
+            .child(self.render_auto_compact_percent(cx))
     }
 
     /// "Reasoning for new seats": how much reasoning Hull gives a seat when its creator names none.
@@ -547,6 +550,95 @@ impl ProviderProfiles {
                     window.push_toast(
                         crate::toast_stack::Notice::error()
                             .message("Couldn’t save the new-seat preference."),
+                        cx,
+                    );
+                }
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_auto_compact_percent(
+        &self,
+        cx: &mut Context<SettingsView>,
+    ) -> impl gpui::IntoElement {
+        let saved = self
+            .data
+            .as_ref()
+            .map_or(90, RuntimeHostData::auto_compact_percent);
+        let label = format!("{saved}%");
+        let weak = cx.weak_entity();
+        let select = crate::components::select_trigger("settings-auto-compact-percent", false, cx)
+            .label(label.clone())
+            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+            .accessibility_label(format!("Auto-compact at: {label}"))
+            .dropdown_menu(move |menu, _, _| {
+                AUTO_COMPACT_PERCENT_CHOICES.into_iter().fold(
+                    menu.min_w(px(SETTINGS_DEFAULT_MODEL_WIDTH)),
+                    |menu, percent| {
+                        let weak = weak.clone();
+                        menu.item(
+                            PopupMenuItem::new(format!("{percent}%"))
+                                .checked(saved == percent)
+                                .on_click(move |_, window, cx| {
+                                    weak.update(cx, |view, cx| {
+                                        view.provider_profiles
+                                            .save_auto_compact_percent(percent, window, cx);
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    },
+                )
+            });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Auto-compact at"),
+                    )
+                    .child(select),
+            )
+            .child(
+                div()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(cx.hull_theme().text_muted)
+                    .child(
+                        "Hull compacts before a request reaches this much context so the provider has room to reply.",
+                    ),
+            )
+    }
+
+    fn save_auto_compact_percent(
+        &self,
+        percent: u8,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = data.set_auto_compact_percent(percent).await;
+            cx.update_window(window_handle, |_, window, cx| {
+                if result.is_err() {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        crate::toast_stack::Notice::error()
+                            .message("Couldn’t save the automatic compaction setting."),
                         cx,
                     );
                 }
@@ -953,6 +1045,16 @@ impl ProviderProfiles {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_compact_choices_keep_the_requested_default() {
+        assert_eq!(AUTO_COMPACT_PERCENT_CHOICES, [70, 80, 85, 90, 95]);
     }
 }
 

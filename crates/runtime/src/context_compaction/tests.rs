@@ -5,13 +5,16 @@ use super::{
 };
 use crate::RuntimeError;
 use futures_util::stream;
-use hull_core::{ContentBlock, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult};
+use hull_core::{
+    ContentBlock, Message, MessageId, MessagePathContext, ProjectFolders, Role, ToolCall,
+    ToolOutcome, ToolResult,
+};
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -86,6 +89,43 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
     let stale = text_message("stale summary").with_covered_up_to(MessageId::new());
     let history = vec![recent, stale];
     assert_eq!(covered_summary_projection(&history), history);
+}
+
+#[test]
+fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
+    let call = ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "shell",
+        json!({"command": "pwd"}),
+    )
+    .unwrap()
+    .with_provider_reasoning(vec![json!({"opaque_reasoning": "z".repeat(800_000)})]);
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    )
+    .with_sender_label("Useful sender".into())
+    .with_display_text("display-only private wording".into())
+    .with_reasoning_summary("reasoning-only private wording")
+    .with_path_context(MessagePathContext {
+        folders: ProjectFolders::new(PathBuf::from("/summary-private-path"), Vec::new()),
+        working_directory: PathBuf::from("/summary-private-path"),
+    });
+
+    let live = ProviderRequest::new(count_route(), vec![message.clone()], Arc::default(), None);
+    assert!(super::estimated_tokens(&live, 0) < 100);
+    let request = super::build_summary_request(&[message], &[], None).unwrap();
+    let ContentBlock::Text { text } = &request[1].content()[0] else {
+        panic!("summary source text");
+    };
+
+    assert!(text.contains("Useful sender"));
+    assert!(text.contains("command"));
+    assert!(!text.contains("opaque_reasoning"));
+    assert!(!text.contains("display-only private wording"));
+    assert!(!text.contains("reasoning-only private wording"));
+    assert!(!text.contains("summary-private-path"));
 }
 
 #[test]
@@ -364,7 +404,8 @@ fn tool_rounds_use_reported_input_plus_growth_when_counting_is_unavailable() {
         }),
         None,
     );
-    assert_eq!(limits.compaction_target(), 144_000);
+    assert_eq!(limits.compaction_target(90), 244_800);
+    assert_eq!(limits.summary_input_limit(), 221_000);
     let previous = Some((125_000, 92_000));
     let mut size = InputSize {
         tokens: 150_000,
@@ -375,23 +416,26 @@ fn tool_rounds_use_reported_input_plus_growth_when_counting_is_unavailable() {
     size.counted = true;
     assert_eq!(size.prompt_tokens(previous), 150_000);
     size.counted = false;
-    size.tokens = 180_000;
-    assert!(size.prompt_tokens(previous) > limits.compaction_target());
+    size.tokens = 300_000;
+    assert!(size.prompt_tokens(previous) > limits.input_limit());
 }
 
 #[test]
-fn large_models_compact_before_the_hard_limit() {
+fn large_models_use_the_window_less_requested_output() {
     let limits = CompactionLimits::new(
         Some(ModelLimits {
             context_window: 1_000_000,
             max_output: Some(128_000),
         }),
-        None,
+        Some(128_000),
     );
-    assert_eq!(limits.compaction_target(), 256_000);
-    assert!(limits.input_limit() > limits.compaction_target());
-    assert!(limits.clearly_fits(100_000));
-    assert!(!limits.clearly_fits(140_000));
+    assert_eq!(limits.compaction_target(90), 872_000);
+    assert_eq!(limits.compaction_target(80), 800_000);
+    let uncapped = CompactionLimits {
+        request_output: None,
+        ..limits
+    };
+    assert_eq!(uncapped.compaction_target(90), 900_000);
     assert_eq!(limits.recent_target, 32_000);
 }
 

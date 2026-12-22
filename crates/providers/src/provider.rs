@@ -609,6 +609,16 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Chooses the output limit sent to this provider. `model_max_output_tokens` comes from
+    /// Hull's built-in or saved route catalog and is absent for an unknown model.
+    fn request_output_limit(
+        &self,
+        configured: Option<u32>,
+        _model_max_output_tokens: Option<u32>,
+    ) -> Option<u32> {
+        configured
+    }
+
     /// Validates route-local readiness without sending a provider request or reading credentials.
     /// Runtime calls this before admitting a run so deterministic local configuration failures do
     /// not leave a run whose provider outcome appears ambiguous. Implementations should only

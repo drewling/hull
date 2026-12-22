@@ -116,18 +116,5 @@ fn blocker_gates_run_admission() {
             Some("Pause before provider attempt".to_owned()),
         )
         .unwrap();
-    assert!(matches!(
-        store.switch_route(
-            run,
-            "route",
-            "model",
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Assistant,
-                vec![]
-            )
-        ),
-        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
-    ));
     store.set_task_blocked(task, owner, None).unwrap();
 }

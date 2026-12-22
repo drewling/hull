@@ -159,7 +159,17 @@ async fn reported_context_over_the_model_limit_compacts_without_a_provider_count
     let provider = Arc::new(ScriptedProvider::new(vec![
         with_usage(
             tool_turn("call-1", "todo", serde_json::json!({"action": "read"})),
-            1_040_000,
+            101_502,
+            100,
+        ),
+        with_usage(
+            tool_turn("call-2", "todo", serde_json::json!({"action": "read"})),
+            500_000,
+            100,
+        ),
+        with_usage(
+            tool_turn("call-3", "todo", serde_json::json!({"action": "read"})),
+            945_000,
             100,
         ),
         text_turn("Objective: continue the fixture."),
@@ -182,10 +192,15 @@ async fn reported_context_over_the_model_limit_compacts_without_a_provider_count
         .unwrap();
 
     provider.requests(|requests| {
-        assert_eq!(requests.len(), 3, "tool call, summary, answer");
-        assert!(requests[1].tools.is_empty(), "the summary has no tools");
+        assert_eq!(requests.len(), 5, "three tool calls, summary, answer");
         assert!(
-            requests[2]
+            requests[..3]
+                .iter()
+                .all(|request| !request.tools.is_empty())
+        );
+        assert!(requests[3].tools.is_empty(), "the summary has no tools");
+        assert!(
+            requests[4]
                 .messages
                 .iter()
                 .any(|message| message.covered_up_to().is_some()),

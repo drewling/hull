@@ -262,16 +262,18 @@ impl Runtime {
                 .store_call(move |store| store.context_transcripts(seat, run))
                 .await?;
             history = Self::chat_history_messages(vec![(None, records)]);
+            history
+                .iter_mut()
+                .for_each(Message::clear_provider_reasoning);
         }
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
 
         let (route, adapter) = self.compaction_route(&input.route)?;
-        let limits = CompactionLimits::new(
-            self.route_model_limits(&route).await,
-            input.max_output_tokens,
-        );
+        let limits = self
+            .compaction_limits(&route, &*adapter, input.max_output_tokens)
+            .await;
         let older = self
             .older_compaction_prefix(CompactionPrefixInput {
                 cancellation: &input.cancellation,

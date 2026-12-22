@@ -59,6 +59,7 @@ pub async fn open_project_free_host_runtime(
     let mut route_settings = host_routes.settings();
     let catalog_identities = host_routes.catalog_identities.clone();
     let seat_preference = host_routes.seat_preference;
+    let auto_compact_percent = host_routes.auto_compact_percent;
     route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
     eprintln!("hull: initializing host runtime from store");
@@ -109,6 +110,12 @@ pub async fn open_project_free_host_runtime(
             .write()
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
             .seat_preference = seat_preference;
+        runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .auto_compact_percent = auto_compact_percent;
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
@@ -170,6 +177,7 @@ pub async fn open_host_runtime(
         let mut route_settings = host_routes.settings();
         let catalog_identities = host_routes.catalog_identities.clone();
         let seat_preference = host_routes.seat_preference;
+        let auto_compact_percent = host_routes.auto_compact_percent;
         route_settings.provider_config_unavailable = provider_config_unavailable;
         let tools = crate::tools::host_tool_registrations_with_user_root(
             project,
@@ -224,6 +232,12 @@ pub async fn open_host_runtime(
             .write()
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
             .seat_preference = seat_preference;
+        runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .auto_compact_percent = auto_compact_percent;
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;

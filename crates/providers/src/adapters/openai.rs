@@ -207,6 +207,18 @@ async fn list_openai_models(
 }
 
 impl Provider for OpenAiAdapter {
+    fn request_output_limit(
+        &self,
+        configured: Option<u32>,
+        _model_max_output_tokens: Option<u32>,
+    ) -> Option<u32> {
+        if matches!(&self.credentials, OpenAiCredentials::Siwc(_)) {
+            None
+        } else {
+            configured
+        }
+    }
+
     fn image_limits(&self, _route: &Route, _image_count: usize) -> Option<crate::ImageLimits> {
         Some(crate::ImageLimits::OPENAI)
     }

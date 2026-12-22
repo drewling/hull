@@ -6,9 +6,9 @@ use super::{
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
 mod context;
-mod fallback;
 mod model_call;
 mod response;
+mod retry;
 mod setup;
 mod tool_turn;
 
@@ -61,15 +61,13 @@ impl Runtime {
         }
         .await;
         let generation_activation::GenerationActivation {
-            mut attempt,
+            attempt,
             scope,
             messages,
-            mut max_output_tokens,
-            mut effort,
-            mut route,
-            mut provider,
-            mut connection,
-            mut fallbacks,
+            max_output_tokens,
+            effort,
+            route,
+            provider,
             context,
             transcript_history,
             mut prior_chat_history,
@@ -88,7 +86,7 @@ impl Runtime {
             let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
-            let mut recovery = fallback::RouteRecovery::default();
+            let mut recovery = retry::RouteRecovery::default();
             let mut final_landing = false;
             let mut last_context_tokens: Option<u64> = None;
             let mut previous_input = None;
@@ -277,13 +275,10 @@ impl Runtime {
                         current_transcript_ids.contains(&id)
                             || messages.iter().any(|message| message.id() == id)
                     };
-                    let compaction_limits = context_compaction::CompactionLimits::new(
-                        self.route_model_limits(&route).await,
-                        max_output_tokens,
-                    );
-                    let effective_history =
-                        context_compaction::covered_summary_projection(&compaction_history);
-                    let prompt_history = effective_history;
+                    let compaction_limits = self.compaction_limits(&route, &*provider.adapter, max_output_tokens).await;
+                    let max_output_tokens = compaction_limits.request_output;
+                    let target = compaction_limits.compaction_target(self.auto_compact_percent());
+                    let prompt_history = context_compaction::covered_summary_projection(&compaction_history);
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
                         &prompt_history,
@@ -326,9 +321,11 @@ impl Runtime {
                     // A recent provider-reported size far below the limit makes the count request
                     // pure latency; a context-window failure still forces a compaction.
                     if !context_window_retry_pending
-                        && last_context_tokens.is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
+                        && last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
                     {
                         outbound_request = count.into_request(Some(owner.to_string()));
+                        // Keep the baseline for the first round that needs a count.
+                        estimated_input = Some(context_compaction::estimated_tokens(&outbound_request, images.len()));
                         break 'prepare_compaction;
                     }
                     let (size, request) = context_compaction::count_outbound_request(
@@ -344,8 +341,15 @@ impl Runtime {
                     }
                     estimated_input = (!size.counted).then_some(size.tokens);
                     let prompt_tokens = size.prompt_tokens(previous_input);
-                    let over_limit = prompt_tokens > compaction_limits.compaction_target();
+                    let over_limit = prompt_tokens >= target;
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
+                            tracing::info!(
+                                trigger = if context_window_retry_pending { "provider_rejection" } else if size.counted { "count" } else { "estimate" },
+                                window = compaction_limits.context_window,
+                                target, prompt_tokens, last_context_tokens,
+                                content_bytes = ?model_call::context_sizes(outbound_request.messages()).ok(),
+                                "starting automatic compaction"
+                            );
                             let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
                             let fixed_context = context_compaction::complete_projection(
                                 &protected_context, &[], &messages, &current_transcript_ids,
@@ -366,7 +370,7 @@ impl Runtime {
                                     protected_context: fixed_context,
                                     history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
-                                    max_tokens: compaction_limits.kept_limit().min(compaction_limits.compaction_target().saturating_sub(compaction_limits.summary_output)),
+                                    max_tokens: target.saturating_sub(compaction_limits.summary_output),
                                     force_prefix: true,
                                 },
                                 cancellation.clone(),
@@ -558,8 +562,8 @@ impl Runtime {
                             if !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                match recovery.next(provider_failure, activity_started, &route, connection.as_ref(), attempt, &mut fallbacks) {
-                                    fallback::Recovery::Wait { retry, delay } => {
+                                match recovery.next(provider_failure, activity_started) {
+                                    retry::Recovery::Wait { retry, delay } => {
                                         self.inner.tool_activity.set_retry(run, Some((retry, delay)));
                                         tokio::select! {
                                             () = cancellation.cancelled() => {
@@ -573,30 +577,7 @@ impl Runtime {
                                             }
                                         }
                                     }
-                                    fallback::Recovery::Switch(next) => {
-                                        let crate::generation_setup::PreparedFallback { route: next_route, provider: next_provider, defaults, connection: next_connection } = *next;
-                                        if cancellation.is_cancelled() {
-                                            provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
-                                            break;
-                                        }
-                                        attempt = fallback::advance(
-                                            self, run, &route, &next_route,
-                                            crate::provider_error_class::provider_error_class(provider_failure),
-                                        ).await?;
-                                        route = next_route;
-                                        provider = next_provider;
-                                        connection = next_connection;
-                                        effort = defaults.effort;
-                                        max_output_tokens = defaults.max_output_tokens;
-                                        // The next provider gets the originals, not copies made for this one.
-                                        images.clear();
-                                        context_recovery = None;
-                                        previous_input = None;
-                                        last_context_tokens = None;
-                                        final_landing = final_landing_turn;
-                                        continue 'generation_turns;
-                                    }
-                                    fallback::Recovery::Fail => {}
+                                    retry::Recovery::Fail => {}
                                 }
                             }
                             // Out of output tokens after tool work: one text-only turn over the
@@ -719,10 +700,10 @@ impl Runtime {
                     .iter()
                     .any(|layer| layer.source.is_some() && !layer.content.is_empty())
             {
-                let limits = context_compaction::CompactionLimits::new(
-                    self.route_model_limits(&route).await,
-                    max_output_tokens,
-                );
+                let limits = self
+                    .compaction_limits(&route, &*provider.adapter, max_output_tokens)
+                    .await;
+                let max_output_tokens = limits.request_output;
                 let count = context_compaction::CountRequest {
                     adapter: provider.adapter.clone(),
                     route: route.clone(),

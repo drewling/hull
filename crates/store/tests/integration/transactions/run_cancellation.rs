@@ -27,19 +27,6 @@ fn cancelling_a_running_run_ends_it_once() {
         store.finish_run(run, hull_core::RunState::Cancelled, owner, None),
         Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
-    assert!(matches!(
-        store.switch_route(
-            run,
-            "route",
-            "model",
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Assistant,
-                vec![]
-            )
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
-    ));
 }
 
 #[test]
@@ -99,33 +86,4 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     drop(store);
     let reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.away_briefing(input).unwrap(), first);
-}
-
-#[test]
-fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, first) = create_run(&store, project, owner);
-    let first_id = first.id;
-    store.begin_run(&first).unwrap();
-    store
-        .finish_run(first_id, hull_core::RunState::Interrupted, owner, None)
-        .unwrap();
-    let (_, _, second) = create_run(&store, project, owner);
-    store.begin_run(&second).unwrap();
-    assert!(matches!(
-        store.switch_route(
-            first_id,
-            "route",
-            "model",
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Assistant,
-                vec![]
-            )
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
-    ));
 }

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gpui::App;
 use hull_core::ProjectId;
 use objc2::{
-    DefinedClass as _, MainThreadOnly, define_class, msg_send,
+    AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol},
     sel,
@@ -16,7 +16,7 @@ use objc2_app_kit::{
     NSControlStateValueOn, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
     NSVariableStatusItemLength,
 };
-use objc2_foundation::{MainThreadMarker, NSString, ns_string};
+use objc2_foundation::{MainThreadMarker, NSData, NSSize, NSString, ns_string};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
@@ -83,6 +83,19 @@ pub(crate) fn start(cx: &mut App) {
         unsafe { msg_send![super(this), init] }
     };
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    if let Some(button) = item.button(mtm) {
+        let data = NSData::with_bytes(include_bytes!(
+            "../../../assets/icon/Hull.icon/Assets/icon.svg"
+        ));
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            image.setSize(NSSize::new(21., 21.));
+            image.setTemplate(true);
+            image.setAccessibilityDescription(Some(ns_string!("Hull")));
+            button.setImage(Some(&image));
+        } else {
+            tracing::error!("Could not load the Hull menu bar symbol");
+        }
+    }
     let mut preferences = crate::keep_awake::subscribe_desktop_changes();
     cx.spawn(async move |cx| {
         let mut shown = None;
@@ -228,15 +241,6 @@ fn render(
 ) {
     let total: usize = snapshot.working.values().sum();
     if let Some(button) = item.button(mtm) {
-        let symbol = if total > 0 { "diamond.fill" } else { "diamond" };
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str(symbol),
-            Some(ns_string!("Hull")),
-        );
-        if let Some(image) = &image {
-            image.setTemplate(true);
-        }
-        button.setImage(image.as_deref());
         button.setTitle(&*if total > 0 {
             NSString::from_str(&format!(" {total}"))
         } else {
