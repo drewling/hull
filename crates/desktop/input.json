@@ -75,6 +75,11 @@
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
         },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
+        },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string",
@@ -146,6 +151,11 @@
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
         },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
+        },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string",
@@ -207,6 +217,11 @@
           ],
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
+        },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
         },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
@@ -284,6 +299,11 @@
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
         },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
+        },
         "duration_ms": {
           "maximum": 10000,
           "minimum": 0,
@@ -359,6 +379,12 @@
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
         },
+        "delay_ms": {
+          "description": "Milliseconds between characters when sending text to a focused window.",
+          "maximum": 200,
+          "minimum": 0,
+          "type": "integer"
+        },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string",
@@ -366,6 +392,11 @@
         },
         "pid": {
           "type": "integer"
+        },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
         },
         "session": {
           "type": "string",
@@ -411,6 +442,11 @@
           ],
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
+        },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
         },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
@@ -470,6 +506,11 @@
           ],
           "type": "string",
           "description": "Background by default; foreground requires the target application already be frontmost."
+        },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
+          "type": "string"
         },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
@@ -578,6 +619,11 @@
             "left",
             "right"
           ],
+          "type": "string"
+        },
+        "post_action_wait": {
+          "description": "Wait up to 300 ms for the target to process the action. Use none for an immediately following action.",
+          "enum": ["default", "none"],
           "type": "string"
         },
         "element_token": {
