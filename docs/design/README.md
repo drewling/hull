@@ -1,6 +1,6 @@
 # Hull designs
 
-Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft) in FigCraft. The files on `main` are the approved designs. Each contains editable layers, components, image assets and the original comment threads. The [app map](ia.md) describes the product flows.
+Open [product.figcraft](product.figcraft), [website.figcraft](website.figcraft) or [Hull · Logo.figcraft](Hull%20%C2%B7%20Logo.figcraft) in FigCraft. The files on `main` are the approved designs. Each contains editable layers, components, image assets and the original comment threads. The [app map](ia.md) describes the product flows.
 
 Start at the top left of each screen page. Follow a task down its column. Related tasks and exceptional states sit to the right. On **05 · Chat & transcript**, start with the [conversation](previews/transcript-bottom-edge-light.png), then inspect incoming and queued messages, tool groups and Thinking, or rewind and error cases in the next three columns.
 

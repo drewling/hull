@@ -1,12 +1,12 @@
-/* Hull website. Tokens follow crates/app/src/theme.rs (light theme) and the FigCraft file "Hull · Website". */
+/* Hull website. Brand colors from Hull · Logo, light variant. */
 :root {
   --bg: #fafaf9;
-  --text: #18181b;
+  --text: #222222;
   --muted: #52525b;
   --faint: #71717a;
   --border: #e4e4e7;
-  --focus: #3651d4;
-  --ink: #18181b;
+  --focus: #ad3900;
+  --ink: #222222;
   --pad: min(11.11vw, 160px);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -56,8 +56,7 @@ body { position: relative; overflow-x: hidden; }
   border-bottom-color: rgb(0 0 0 / .06);
 }
 .nav { display: flex; align-items: center; justify-content: space-between; height: 64px; }
-.brand { display: flex; align-items: center; gap: 9px; }
-.wordmark { width: 41px; height: 16px; background: currentColor; -webkit-mask: url(img/hull-wordmark.svg) center / contain no-repeat; mask: url(img/hull-wordmark.svg) center / contain no-repeat; }
+.brand { display: block; }
 .nav nav { display: flex; align-items: center; gap: 28px; }
 .link { font-size: 14px; font-weight: 500; color: var(--muted); transition: color .15s; }
 .link:hover { color: var(--text); }
@@ -93,7 +92,7 @@ h1 { font-size: clamp(56px, 6.67vw, 96px); line-height: 1.1; font-weight: 600; l
 }
 .hero-shot { position: relative; max-width: 1440px; margin: 64px auto 0; padding-inline: 120px; perspective: 1600px; --p: 1; }
 /* Soft glow so the white screenshot does not sit white on white. */
-.hero-shot::before { content: ""; position: absolute; z-index: -1; inset: 10% 11% -8%; border-radius: 50%; background: #adb8ff; opacity: .45; filter: blur(110px); pointer-events: none; }
+.hero-shot::before { content: ""; position: absolute; z-index: -1; inset: 10% 11% -8%; border-radius: 50%; background: #ffa277; opacity: .45; filter: blur(110px); pointer-events: none; }
 .tilt { transform-origin: 50% 0; transform: rotateX(calc((1 - var(--p)) * 14deg)) scale(calc(.94 + var(--p) * .06)); will-change: transform; }
 
 .demo { display: block; height: auto; aspect-ratio: 8 / 5; background: #fff; }
@@ -178,9 +177,9 @@ html:not(.js) .card { opacity: 1; transform: none; }
 .closing::before {
   content: ""; position: absolute; z-index: -1; inset: 0 10%; filter: blur(48px); opacity: .6; pointer-events: none;
   background:
-    radial-gradient(ellipse 36% 44% at 32% 55%, #9fd8ff, transparent),
-    radial-gradient(ellipse 32% 50% at 52% 42%, #aeb9ff, transparent),
-    radial-gradient(ellipse 28% 42% at 72% 62%, #ffd3c4, transparent);
+    radial-gradient(ellipse 36% 44% at 32% 55%, #ffd69c, transparent),
+    radial-gradient(ellipse 32% 50% at 52% 42%, #ff8f4d, transparent),
+    radial-gradient(ellipse 28% 42% at 72% 62%, #ffbaa0, transparent);
 }
 .closing .lede { font-size: 18px; line-height: 1.5; }
 .footer {
