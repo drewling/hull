@@ -802,7 +802,7 @@ mod tests {
         let description = schema.schema["description"].as_str().unwrap_or_default();
         assert!(description.contains("mcp__fixture__nested: Creates a nested fixture"));
         assert!(!description.contains("required:"));
-        assert!(!description.contains("computer use"));
+        assert!(!description.contains("run_steps"));
     }
 
     #[test]
@@ -813,7 +813,7 @@ mod tests {
         );
         let schema = schema(&[tool]);
         let description = schema.schema["description"].as_str().unwrap_or_default();
-        assert!(description.contains("refresh window state"));
+        assert!(description.contains("run_steps"));
     }
 
     #[test]
