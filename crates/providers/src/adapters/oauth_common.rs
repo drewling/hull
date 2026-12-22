@@ -105,6 +105,18 @@ impl OAuthError {
         }
     }
 
+    /// The provider error for a token refresh that did not give a token.
+    pub(super) fn into_refresh_error(self) -> crate::ProviderError {
+        use crate::ProviderError;
+        self.temporary_provider_error()
+            .unwrap_or_else(|| match self {
+                Self::Refused { status, code } => {
+                    ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
+                }
+                source => ProviderError::with_source(crate::FailureKind::Authentication, source),
+            })
+    }
+
     pub(super) fn with_source<E>(error: E) -> Self
     where
         E: StdError + Send + Sync + 'static,
