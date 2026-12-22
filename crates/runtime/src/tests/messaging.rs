@@ -2687,17 +2687,14 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .unwrap();
             crate::tools::messaging::send_message(&runtime, context, &call).await
         };
-        let mut correction = serde_json::json!({
-            "to": "Bravo", "text": "keep the changelog concise", "no_reply": true, "requires_work": true
-        });
-        assert!(
-            matches!(send(correction.clone()).await, ToolOutcome::Error { message, .. } if message.contains(&ids.task.to_string()))
-        );
         let revision = serde_json::json!({
             "to": "Bravo", "text": "include migration notes", "revises_task_id": ids.task
         });
         assert!(matches!(send(revision).await, ToolOutcome::Success { .. }));
-        correction["revises_task_id"] = serde_json::json!(ids.task);
+        let correction = serde_json::json!({
+            "to": "Bravo", "text": "keep the changelog concise", "no_reply": true,
+            "requires_work": true, "revises_task_id": ids.task
+        });
         let ToolOutcome::Success { content } = send(correction).await else {
             panic!("one-way revision was rejected")
         };
@@ -2734,8 +2731,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         }
         if !fail_reader {
             let independent = serde_json::json!({
-                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true,
-                "separate_turn": true
+                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
             });
             assert!(matches!(
                 send(independent).await,

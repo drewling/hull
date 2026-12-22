@@ -22,7 +22,6 @@ pub(crate) enum SendMessageFailure {
     Scope,
     /// The revised task is not an assignment the sender made to a project seat.
     Revision,
-    Ambiguous(TaskId),
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -60,8 +59,6 @@ struct SendMessageArguments {
     seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
     revises_task_id: Option<TaskId>,
-    #[serde(default)]
-    separate_turn: bool,
     text: String,
     #[serde(default)]
     wait_for_reply: bool,
@@ -95,10 +92,7 @@ pub(crate) enum Settle {
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
     /// Work the recipient performs without returning an answer to its sender.
-    OneWay {
-        revises: Option<TaskId>,
-        separate: bool,
-    },
+    OneWay(Option<TaskId>),
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
     /// The automatic answer to these requests, whose task takes the first one's title.
@@ -124,7 +118,6 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. A seat working on it reads the change at the next model call. Inherits the original mission."},
-                "separate_turn": {"type": "boolean", "description": "Set true for independent one-way work while the seat handles your earlier assignment."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
@@ -178,17 +171,6 @@ pub(crate) async fn send_message(
             return tool_error("invalid_message", hint);
         }
     };
-    if arguments.separate_turn
-        && (!arguments.no_reply
-            || arguments.requires_work != Some(true)
-            || arguments.interrupt
-            || arguments.revises_task_id.is_some())
-    {
-        return tool_error(
-            "invalid_message",
-            "separate_turn is for independent one-way work only.",
-        );
-    }
     if arguments.revises_task_id.is_some()
         && (arguments.requires_work == Some(false) || arguments.interrupt)
     {
@@ -309,10 +291,7 @@ pub(crate) async fn send_message(
                 )
             } else if arguments.no_reply {
                 if arguments.requires_work == Some(true) {
-                    Settle::OneWay {
-                        revises: arguments.revises_task_id,
-                        separate: arguments.separate_turn,
-                    }
+                    Settle::OneWay(arguments.revises_task_id)
                 } else {
                     Settle::Inform
                 }
@@ -365,6 +344,11 @@ pub(crate) async fn send_message(
             } else {
                 String::new()
             };
+            let correction = if work.is_some() {
+                " For changes to this work, pass task as revises_task_id, even with no_reply."
+            } else {
+                ""
+            };
             crate::tools::tool_success(
                 serde_json::json!({
                     "recipient": recipient,
@@ -372,7 +356,7 @@ pub(crate) async fn send_message(
                     "project": recipient_project,
                     "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
+                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply.{correction}"),
                 })
                 .to_string(),
             )
@@ -393,12 +377,6 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::SelfTarget) => {
             tool_error("self_message", "A seat cannot send a message to itself.")
         }
-        Err(SendMessageFailure::Ambiguous(task)) => tool_error(
-            "invalid_message",
-            format!(
-                "Nothing sent. For a correction to the active assignment use revises_task_id=\"{task}\". For independent work set separate_turn=true."
-            ),
-        ),
         Err(SendMessageFailure::Revision) => tool_error(
             "invalid_message",
             "`revises_task_id` must name an earlier assignment this seat sent within the recipient's project.",
@@ -519,14 +497,8 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
-        if matches!(
-            settles,
-            Settle::Revision(_)
-                | Settle::OneWay {
-                    revises: Some(_),
-                    ..
-                }
-        ) && (project.is_none() || run.is_none())
+        if matches!(settles, Settle::Revision(_) | Settle::OneWay(Some(_)))
+            && (project.is_none() || run.is_none())
         {
             return Err(SendMessageFailure::Revision);
         }
@@ -545,20 +517,6 @@ impl Runtime {
         } else {
             None
         };
-        if let (
-            Settle::OneWay {
-                revises: None,
-                separate: false,
-            },
-            Some(project),
-            Some(run),
-        ) = (&settles, project, run)
-            && let Some(task) = self
-                .store_call(move |store| store.running_assignment(project, seat, run, mission))
-                .await?
-        {
-            return Err(SendMessageFailure::Ambiguous(task));
-        }
         let sender_run = run.map(|run| (run, expected_name));
         let work = self
             .queue_seat_message(
@@ -610,7 +568,7 @@ impl Runtime {
             && matches!(
                 settles,
                 Settle::No
-                    | Settle::OneWay { .. }
+                    | Settle::OneWay(_)
                     | Settle::Revision(_)
                     | Settle::Interrupt(Answer::Owed | Answer::OneWay)
             );
@@ -689,7 +647,7 @@ impl Runtime {
         let no_reply = matches!(
             settles,
             Settle::Inform
-                | Settle::OneWay { .. }
+                | Settle::OneWay(_)
                 | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
         );
         if is_notice
@@ -774,7 +732,7 @@ impl Runtime {
                 };
                 let settles_requests = match &settles {
                     Settle::No
-                    | Settle::OneWay { .. }
+                    | Settle::OneWay(_)
                     | Settle::Revision(_)
                     | Settle::Inform
                     | Settle::Interrupt(_) => Vec::new(),
@@ -798,7 +756,7 @@ impl Runtime {
                             no_reply,
                             match &settles {
                                 Settle::Revision(task) => Some(*task),
-                                Settle::OneWay { revises, .. } => *revises,
+                                Settle::OneWay(revises) => *revises,
                                 _ => None,
                             },
                         )

@@ -857,36 +857,6 @@ impl Store {
             .map(|_| ())
     }
 
-    /// Identifies a possible correction without silently merging independent assignments.
-    ///
-    /// # Errors
-    /// Returns an error if the running assignment cannot be read.
-    pub fn running_assignment(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        sender_run: RunId,
-        mission: Option<hull_core::MissionId>,
-    ) -> Result<Option<TaskId>, StoreError> {
-        self.with_connection(|connection| {
-            let id: Option<String> = connection
-                .query_row(
-                    "SELECT t.id FROM tasks t JOIN runs r ON r.task_id=t.id
-                 WHERE r.state='running' AND r.project_id=?1 AND r.seat_id=?2
-                   AND t.requester_run=?3 AND (?4 IS NULL OR t.mission_id=?4)",
-                    params![
-                        project.to_string(),
-                        seat.to_string(),
-                        sender_run.to_string(),
-                        mission.map(|id| id.to_string())
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            id.as_deref().map(parse_id).transpose()
-        })
-    }
-
     /// Records a message only while its sender's run still owns its project.
     /// When named, revalidates the recipient's unique project name in the same transaction.
     ///
