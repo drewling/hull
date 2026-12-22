@@ -3,7 +3,7 @@ use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run, runs::parse_run_state,
 };
-use hull_core::{AttemptId, ProjectId, RunId, SeatId, TaskId};
+use hull_core::{AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
@@ -16,15 +16,14 @@ pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequ
 use task_result_pages::{TaskResultIdentity, task_result_page};
 
 /// The requester's own turns, plus outstanding dependencies of its answer.
-#[derive(Default)]
-pub struct TaskReplies {
-    pub runs: Vec<RunId>,
-    pub active: Vec<RunId>,
-    pub waiting: bool,
-    pub ended: bool,
-    pub pending: Vec<(ProjectId, SeatId)>,
-    pub stopped: bool,
-    pub question: bool,
+pub enum TaskReplies {
+    Finished(Vec<RunId>),
+    Waiting {
+        active: Vec<RunId>,
+        pending: Vec<(ProjectId, SeatId)>,
+    },
+    Stopped,
+    Question,
 }
 
 impl Store {
@@ -44,11 +43,8 @@ impl Store {
                 [run.to_string()],
                 |row| row.get(0),
             )?;
-            if !delegated {
-                return Ok(TaskReplies {
-                    runs: vec![run],
-                    ..TaskReplies::default()
-                });
+            if !delegated && record.state != RunState::Running {
+                return Ok(TaskReplies::Finished(vec![run]));
             }
             let mut statement = connection.prepare(
                 "WITH RECURSIVE requests(task) AS (
@@ -66,40 +62,42 @@ impl Store {
                 FROM requests JOIN tasks ON tasks.id=requests.task
                 LEFT JOIN runs r ON r.task_id=requests.task ORDER BY r.rowid",
             )?;
-            let mut replies = TaskReplies::default();
+            let mut runs = Vec::new();
+            let mut active = Vec::new();
+            let mut pending = Vec::new();
+            let mut waiting = false;
+            let mut ended = false;
             let mut rows = statement.query(params![task.to_string(), project.to_string()])?;
             while let Some(row) = rows.next()? {
                 let own: bool = row.get(0)?;
-                if own {
-                    replies.ended |= row.get::<_, bool>(4)?;
-                } else {
-                    replies.waiting = true;
-                    replies.stopped |= row.get::<_, String>(1)? == "cancelled";
-                    replies.question |= row.get::<_, bool>(4)?;
+                let question: bool = row.get(4)?;
+                if !own && row.get::<_, String>(1)? == "cancelled" {
+                    return Ok(TaskReplies::Stopped);
                 }
-                if let Some(id) = row.get::<_, Option<String>>(2)? {
-                    let run = parse_id(&id)?;
-                    let state = parse_run_state(&row.get::<_, String>(3)?)?;
-                    if own {
-                        replies.runs.push(run);
-                        replies.ended |= matches!(
-                            state,
-                            hull_core::RunState::Cancelled
-                                | hull_core::RunState::Interrupted
-                                | hull_core::RunState::Failed
-                        );
-                    }
-                    if state == hull_core::RunState::Running {
-                        replies.active.push(run);
-                    }
-                } else if !own && !replies.stopped {
-                    replies.pending.push((
+                waiting |= !own;
+                let Some(id) = row.get::<_, Option<String>>(2)? else {
+                    pending.push((
                         parse_id(&row.get::<_, String>(5)?)?,
                         parse_id(&row.get::<_, String>(6)?)?,
                     ));
+                    continue;
+                };
+                let run = parse_id(&id)?;
+                let state = parse_run_state(&row.get::<_, String>(3)?)?;
+                if state == RunState::Running {
+                    active.push(run);
+                } else if own {
+                    runs.push(run);
+                    ended |= question || state != RunState::Completed;
+                } else if question {
+                    return Ok(TaskReplies::Question);
                 }
             }
-            Ok(replies)
+            Ok(if ended || (!waiting && active.is_empty()) {
+                TaskReplies::Finished(runs)
+            } else {
+                TaskReplies::Waiting { active, pending }
+            })
         })
     }
 

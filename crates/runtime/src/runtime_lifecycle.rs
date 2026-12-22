@@ -353,28 +353,26 @@ impl Runtime {
         run: RunId,
         cancellation: &tokio_util::sync::CancellationToken,
     ) -> Result<Vec<RunId>, RuntimeError> {
+        use hull_store::TaskReplies;
         use tokio::sync::broadcast::error::RecvError;
         let mut changes = self.subscribe_changes();
         loop {
             let replies = self
                 .store_call(move |store| store.task_replies(project, run))
                 .await?;
+            let (active, pending) = match replies {
+                TaskReplies::Finished(runs) => return Ok(runs),
+                TaskReplies::Stopped => return Err(RuntimeError::DelegationStopped),
+                TaskReplies::Question => return Err(RuntimeError::DelegationQuestion),
+                TaskReplies::Waiting { active, pending } => (active, pending),
+            };
             if cancellation.is_cancelled() {
-                for run in replies.active {
+                for run in active {
                     self.cancel_seat_message(run).await?;
                 }
                 return Err(crate::ProviderError::Cancelled.into());
             }
-            if replies.active.is_empty() && (!replies.waiting || replies.ended) {
-                return Ok(replies.runs);
-            }
-            if replies.stopped {
-                return Err(RuntimeError::DelegationStopped);
-            }
-            if replies.question {
-                return Err(RuntimeError::DelegationQuestion);
-            }
-            for (scope, seat) in replies.pending {
+            for (scope, seat) in pending {
                 if matches!(
                     self.seat_model_selection(scope, seat).await?.current_route,
                     crate::SeatModelRouteStatus::Unavailable { .. }

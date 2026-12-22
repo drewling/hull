@@ -6,7 +6,7 @@ use hull_core::{
 use hull_runtime::{
     HostProviderRouteSettings, Provider, ProviderId, ProviderRegistration, Route, RouteId, Runtime,
     ShutdownMode,
-    testing::{ScriptedProvider, Turn, text_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_turn},
 };
 struct ForegroundFixture {
     runtime: Runtime,
@@ -15,12 +15,12 @@ struct ForegroundFixture {
     provider: Arc<ScriptedProvider>,
 }
 
-async fn foreground_fixture(directory: &Path, turns: Vec<Turn>) -> ForegroundFixture {
+async fn foreground_fixture(directory: &Path, scripted: ScriptedProvider) -> ForegroundFixture {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let route_id = RouteId::from("foreground-test-route");
     let provider_id = ProviderId::from("foreground-test-provider");
-    let scripted = Arc::new(ScriptedProvider::new(turns));
+    let scripted = Arc::new(scripted);
     let adapter: Arc<dyn Provider> = scripted.clone();
     let route = Route::new(
         route_id.clone(),
@@ -123,7 +123,11 @@ async fn admit_routine(
 #[tokio::test]
 async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
-    let fixture = foreground_fixture(directory.path(), vec![text_turn("hi")]).await;
+    let fixture = foreground_fixture(
+        directory.path(),
+        ScriptedProvider::new(vec![text_turn("hi")]),
+    )
+    .await;
 
     let scheduled_at = Timestamp::now();
     let before_due =
@@ -195,20 +199,22 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
             }),
         )
     };
-    let fixture = foreground_fixture(
-        data,
-        vec![
-            assignment(),
-            text_turn("0755"),
-            text_turn("Executable"),
-            assignment(),
-            text_turn("0644"),
-            vec![Err(hull_runtime::ProviderError::Authentication)],
-            assignment(),
-            hull_runtime::testing::scripted_question(),
-        ],
-    )
-    .await;
+    let resuming = Arc::new(tokio::sync::Notify::new());
+    let provider = ScriptedProvider::new(vec![
+        assignment(),
+        text_turn("0755"),
+        text_turn("Executable"),
+        assignment(),
+        text_turn("0644"),
+        vec![Err(hull_runtime::ProviderError::Authentication)],
+        assignment(),
+        hull_runtime::testing::scripted_question(),
+        assignment(),
+        text_turn("0755"),
+        text_turn("Should be cancelled"),
+    ])
+    .with_gate_at_call(10, resuming.clone(), Arc::new(tokio::sync::Notify::new()));
+    let fixture = foreground_fixture(data, provider).await;
     let runtime = &fixture.runtime;
     runtime
         .create_seat(
@@ -241,6 +247,16 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
     assert!(failed.contains("sign-in"), "{failed}");
     let question = ask().await.unwrap().unwrap_err().to_string();
     assert!(question.contains("Inbox"), "{question}");
-    assert_eq!(fixture.provider.request_count(), 8);
+    let cancel = async {
+        resuming.notified().await;
+        cancellation.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(ask(), cancel)
+    })
+    .await
+    .unwrap();
+    assert!(result.unwrap().unwrap_err().to_string().contains("cancel"));
+    assert_eq!(fixture.provider.request_count(), 11);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
