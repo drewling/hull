@@ -171,7 +171,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
 }
 
 #[tokio::test]
-async fn search_skips_empty_batches_without_hiding_a_later_match() {
+async fn search_skips_empty_batches_and_removed_seats_without_hiding_a_later_match() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
@@ -213,6 +213,35 @@ async fn search_skips_empty_batches_without_hiding_a_later_match() {
                     &Message::from_text(Role::Assistant, format!("needle {index}")),
                 )?;
             }
+            // A removed seat's chat between pages must neither match nor end the history early.
+            let (removed, removed_run, removed_task) = (SeatId::new(), RunId::new(), TaskId::new());
+            store.create_seat(project, removed, "Removed", "builder")?;
+            store.create_task_with_input(CreateTaskWithInput {
+                project,
+                task: removed_task,
+                owner: removed,
+                title: "removed".into(),
+                input: vec![Message::from_text(Role::User, "needle removed input")],
+            })?;
+            store.begin_run(&NewRun {
+                id: removed_run,
+                target: RunTarget::Project {
+                    project,
+                    task: removed_task,
+                },
+                seat: removed,
+                route_id: "route".into(),
+                model: "model".into(),
+            })?;
+            for _ in 0..super::SCAN_RECORDS * 2 {
+                store.append_transcript(
+                    removed_run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, "needle removed"),
+                )?;
+            }
+            store.finish_run(removed_run, RunState::Completed, removed, None)?;
+            store.remove_seat_for_run_owner(project, removed, run, seat, || false)?;
             for _ in 0..super::SCAN_RECORDS * 3 {
                 store.append_transcript(
                     run,
@@ -229,7 +258,7 @@ async fn search_skips_empty_batches_without_hiding_a_later_match() {
     assert_eq!(first["matches"].as_array().unwrap().len(), 50);
     let second = page(
         &runtime,
-        Some(project),
+        None,
         json!({"query":"needle","cursor":first["next_cursor"]}),
     )
     .await;
@@ -251,6 +280,11 @@ async fn search_skips_empty_batches_without_hiding_a_later_match() {
         51
     );
 
+    let find = runtime
+        .search_chat_history(Some(project), Some(seat), "needle 0".into(), None)
+        .await
+        .unwrap();
+    assert_eq!(find.matches.len(), 1);
     let missing = page(&runtime, Some(project), json!({"query":"missing"})).await;
     assert!(missing["matches"].as_array().unwrap().is_empty());
     assert!(missing["next_cursor"].is_string());

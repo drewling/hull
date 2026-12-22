@@ -587,8 +587,10 @@ ALTER TABLE usage ADD COLUMN reported_cache_write INTEGER CHECK(reported_cache_w
 ALTER TABLE usage ADD COLUMN context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0);
 CREATE INDEX usage_context_readings ON usage(seat_id,id) WHERE context_total IS NOT NULL;
 ALTER TABLE seats ADD COLUMN context_reading_after INTEGER NOT NULL DEFAULT 0;",
-    // Finding a task's runs must not scan every run.
-    "CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);",
+    // Finding a task's runs, and paging chat history newest first, must not scan the history.
+    "CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);
+CREATE INDEX runs_by_started_at ON runs(started_at);
+CREATE INDEX transcripts_by_created_at ON transcripts(created_at);",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
