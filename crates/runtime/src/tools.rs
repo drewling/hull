@@ -1647,7 +1647,7 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "description": "Load an installed skill by exact name. Query unfamiliar procedures or references first, then reuse loaded material.",
+                "description": "Load a skill by name, search by query, or omit both to browse installed skills.",
                 "properties": {
                     "name": {
                         "type": "string",
@@ -1659,7 +1659,7 @@ impl ToolRegistration {
                     },
                     "offset": {
                         "type": "integer",
-                        "description": "When listing, skip this many skills. The listing says which offset continues it."
+                        "description": "Continue a search or listing at the returned offset. Keep the same query."
                     }
                 },
                 "additionalProperties": false

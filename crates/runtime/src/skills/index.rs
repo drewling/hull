@@ -8,8 +8,11 @@ impl SkillRegistry {
     /// `offset` skills in.
     #[must_use]
     pub fn list(&self, offset: usize) -> SkillListPage {
-        let entries = self
-            .entries
+        self.page(self.model_entries(), offset)
+    }
+
+    fn model_entries(&self) -> impl Iterator<Item = &SkillMetadata> {
+        self.entries
             .iter()
             .filter(|entry| entry.scope == SkillScope::BuiltIn)
             .chain(
@@ -18,14 +21,16 @@ impl SkillRegistry {
                     .filter(|entry| entry.scope != SkillScope::BuiltIn),
             )
             .filter(|entry| !entry.disable_model_invocation)
-            .collect::<Vec<_>>();
-        self.page(&entries, offset)
     }
 
-    fn page(&self, source: &[&SkillMetadata], offset: usize) -> SkillListPage {
-        let entries = source
-            .iter()
-            .skip(offset)
+    fn page<'a>(
+        &self,
+        source: impl Iterator<Item = &'a SkillMetadata>,
+        offset: usize,
+    ) -> SkillListPage {
+        let mut remaining = source.skip(offset);
+        let entries = remaining
+            .by_ref()
             .take(MAX_SKILL_LIST_ENTRIES)
             .map(|entry| {
                 let description = entry
@@ -46,10 +51,9 @@ impl SkillRegistry {
             .iter()
             .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery);
 
-        let omitted = source.len().saturating_sub(offset + entries.len());
         SkillListPage {
             entries,
-            omitted,
+            omitted: remaining.count(),
             discovery_incomplete,
         }
     }
@@ -58,38 +62,22 @@ impl SkillRegistry {
     /// with the skill tool.
     #[must_use]
     pub fn model_index(&self) -> String {
-        const ON_DEMAND_NOTICE: &str =
-            "Installed skill metadata is available on demand through skill query.\n";
-        let base = String::from(
-            "Skills are available with skill. Load a user-named skill. Before searching files for unfamiliar procedures or references, use skill with query, then load the exact match. Reuse loaded material. Browse with neither name nor query.\n",
+        const NOTICE: &str = "More skills are available on demand. Search with skill query before searching files for unfamiliar procedures or references.\n";
+        let mut index = String::from(
+            "Use the skill tool to load and follow skills the user names (including `/name`) or that clearly fit the task. Reuse loaded instructions. Avoid guessing between ambiguous matches.\n",
         );
-        let mut builtins = String::new();
-        for entry in self
-            .entries
-            .iter()
-            .filter(|entry| entry.scope == SkillScope::BuiltIn)
-            .filter(|entry| !entry.disable_model_invocation)
-        {
+        let mut builtins_end = index.len();
+        for entry in self.model_entries() {
             let line = format!("- {}: {}\n", entry.name, entry.description);
-            if base.len() + builtins.len() + line.len() + ON_DEMAND_NOTICE.len()
-                > MAX_MODEL_SKILL_INDEX_BYTES
-            {
-                return format!("{base}{builtins}{ON_DEMAND_NOTICE}");
-            }
-            builtins.push_str(&line);
-        }
-        let mut index = format!("{base}{builtins}");
-        for entry in self
-            .entries
-            .iter()
-            .filter(|entry| entry.scope != SkillScope::BuiltIn)
-            .filter(|entry| !entry.disable_model_invocation)
-        {
-            let line = format!("- {}: {}\n", entry.name, entry.description);
-            if index.len() + line.len() + ON_DEMAND_NOTICE.len() > MAX_MODEL_SKILL_INDEX_BYTES {
-                return format!("{base}{builtins}{ON_DEMAND_NOTICE}");
+            if index.len() + line.len() + NOTICE.len() > MAX_MODEL_SKILL_INDEX_BYTES {
+                index.truncate(builtins_end);
+                index.push_str(NOTICE);
+                break;
             }
             index.push_str(&line);
+            if entry.scope == SkillScope::BuiltIn {
+                builtins_end = index.len();
+            }
         }
         index
     }
@@ -105,7 +93,7 @@ impl SkillRegistry {
             .map(str::to_lowercase)
             .collect::<Vec<_>>();
         if words.is_empty() {
-            return self.page(&[], offset);
+            return self.page(std::iter::empty(), offset);
         }
         let query = query.trim().to_lowercase();
         let mut matches = self
@@ -129,10 +117,6 @@ impl SkillRegistry {
                 .cmp(left_score)
                 .then_with(|| left.name.cmp(&right.name))
         });
-        let entries = matches
-            .into_iter()
-            .map(|(_, entry)| entry)
-            .collect::<Vec<_>>();
-        self.page(&entries, offset)
+        self.page(matches.into_iter().map(|(_, entry)| entry), offset)
     }
 }
