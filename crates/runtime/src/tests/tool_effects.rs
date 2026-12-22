@@ -320,9 +320,6 @@ async fn stream_failures_after_tool_work_survive_reopen_without_replaying_the_ca
         ProviderError::MalformedResponse,
         ProviderError::MalformedToolCall,
         ProviderError::UnfinishedToolCall,
-        ProviderError::StreamEnded {
-            after_activity: true,
-        },
         ProviderError::Protocol,
     ] {
         let expected = error.response_reason();

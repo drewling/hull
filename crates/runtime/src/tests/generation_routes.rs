@@ -168,6 +168,14 @@ async fn lost_stream_retries_after_completed_tool_and_stops_after_exhaustion() {
             .flat_map(Message::content)
             .any(|block| matches!(block, ContentBlock::ToolResult(_)))
     }));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
+    assert_eq!(
+        record.error.as_deref(),
+        Some(error.response_reason().as_str())
+    );
 }
 
 #[tokio::test]
