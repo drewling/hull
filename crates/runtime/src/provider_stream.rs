@@ -13,6 +13,9 @@ use std::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+/// Silence before the chat says so. Long enough that an ordinary reply never shows it.
+const QUIET_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub(super) struct ProviderTurn {
     pub(super) text: String,
     /// The readable reasoning summary the model shared before this output.
@@ -96,6 +99,21 @@ impl Runtime {
         });
         self.collect_provider_stream(adapter, request, cancellation, publication, None, false)
             .await
+    }
+
+    /// Waits on the provider, saying so in the chat once nothing has arrived for a while.
+    async fn saying_when_quiet<T>(&self, run: RunId, wait: impl Future<Output = T>) -> T {
+        let mut wait = std::pin::pin!(wait);
+        if let Ok(value) = tokio::time::timeout(QUIET_NOTICE_AFTER, &mut wait).await {
+            return value;
+        }
+        self.inner.tool_activity.set_provider_status(
+            run,
+            Some("Nothing from the provider for over a minute. Still waiting.".to_owned()),
+        );
+        let value = wait.await;
+        self.inner.tool_activity.set_provider_status(run, None);
+        value
     }
 
     async fn publish_provisional(
@@ -239,11 +257,15 @@ impl Runtime {
             )
             .await;
         }
+        // Only a published reply has a chat to tell; other requests match no run.
+        let run = publication
+            .as_ref()
+            .map_or_else(RunId::new, |value| value.run);
         let started = std::time::Instant::now();
         let stream: ProviderStream = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
-            result = adapter.stream(request, cancellation.clone()) => match result {
+            result = self.saying_when_quiet(run, adapter.stream(request, cancellation.clone())) => match result {
                 Ok(stream) => stream,
                 Err(error) => {
                     tracing::warn!(
@@ -265,7 +287,7 @@ impl Runtime {
             let next = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
-                item = stream.next() => item,
+                item = self.saying_when_quiet(run, stream.next()) => item,
             };
             if !turn.activity_started && matches!(&next, Some(Ok(event)) if event.starts_answer()) {
                 turn.activity_started = true;

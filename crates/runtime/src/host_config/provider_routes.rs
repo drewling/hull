@@ -306,7 +306,8 @@ pub struct OAuthRouteProfile {
 /// provider-specific and require a Hull-managed credential bound to the route. API keys
 /// remain in the provider's credential source, not in this file. A missing
 /// `connect_timeout_seconds` defaults to 10 seconds and must be positive. The
-/// `stream_idle_timeout_seconds` field defaults to 600 seconds. Set it to `null` to disable only
+/// `stream_idle_timeout_seconds` field defaults to 300 seconds for `openai` and `anthropic` and
+/// 600 for other providers. Set it to `null` to disable only
 /// the stream read-idle timeout for that route. Explicit cancellation remains active. These are
 /// Hull policy defaults, not provider guarantees about maximum thinking time. A missing file means
 /// routes are not yet configured.

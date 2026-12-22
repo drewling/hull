@@ -310,6 +310,62 @@ async fn authentication_and_cancellation_do_not_change_routes() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_quiet_provider_is_said_in_the_chat_until_it_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let primary = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Recovered")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let route = Route::new(
+        RouteId::from("primary"),
+        ProviderId::from("primary"),
+        "https://primary.invalid",
+        "scripted-model",
+        None,
+    );
+    let runtime = Runtime::open_with_providers(
+        root.path(),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: primary,
+        }],
+    )
+    .await
+    .unwrap();
+    let run = RunId::new();
+    let mut activity = runtime.prepare_tool_activity(run).unwrap();
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            message(run, runtime.hull_seat_id()),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let sent = tokio::time::Instant::now();
+    let quiet = activity
+        .receiver_mut()
+        .wait_for(|snapshot| snapshot.description.is_some())
+        .await
+        .unwrap()
+        .description
+        .clone();
+    assert!(quiet.unwrap().starts_with("Nothing from the provider"));
+    assert!(sent.elapsed() >= Duration::from_secs(60));
+    release.notify_one();
+    activity
+        .receiver_mut()
+        .wait_for(|snapshot| snapshot.description.is_none())
+        .await
+        .unwrap();
+    delivery.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn cancelling_a_held_provider_never_changes_routes() {
     let root = tempfile::tempdir().unwrap();

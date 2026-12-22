@@ -622,14 +622,17 @@ impl Runtime {
                             {
                                 match recovery.next(provider_failure, activity_started) {
                                     retry::Recovery::Wait { retry, delay } => {
-                                        self.inner.tool_activity.set_retry(run, Some((retry, delay)));
+                                        self.inner.tool_activity.set_provider_status(
+                                            run,
+                                            Some(format!("Retry {retry} after {}s", delay.as_secs())),
+                                        );
                                         tokio::select! {
                                             () = cancellation.cancelled() => {
                                                 provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
                                                 break;
                                             }
                                             () = tokio::time::sleep(delay) => {
-                                                self.inner.tool_activity.set_retry(run, None);
+                                                self.inner.tool_activity.set_provider_status(run, None);
                                                 final_landing = final_landing_turn;
                                                 continue 'generation_turns;
                                             }
