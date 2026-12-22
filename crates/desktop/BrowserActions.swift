@@ -1,9 +1,11 @@
 import Foundation
 
 extension BrowserTab {
-    private func point(_ args: BrowserJSON) throws -> (Double, Double) {
-        let position = args["ref"] == nil ? args : try element(args, """
-            e.scrollIntoView({block:'nearest', inline:'nearest',behavior:'instant'})
+    private func point(_ args: BrowserJSON, scroll: Bool = true) throws -> (Double, Double) {
+        var input = args
+        input["scrollToTarget"] = scroll
+        let position = args["ref"] == nil ? args : try element(input, """
+            if (a.scrollToTarget) e.scrollIntoView({block:'nearest', inline:'nearest',behavior:'instant'})
             const b=e.getBoundingClientRect()
             const x=(Math.max(0,b.left)+Math.min(innerWidth,b.right))/2
             const y=(Math.max(0,b.top)+Math.min(innerHeight,b.bottom))/2
@@ -76,6 +78,10 @@ extension BrowserTab {
             try send("mouseWheel", ["deltaX": dx, "deltaY": dy])
         case "drag":
             let (endX,endY) = try point(["ref":args["destination_ref"], "x":args["to_x"], "y":args["to_y"]].compactMapValues { $0 })
+            let (currentX, currentY) = try point(args, scroll: false)
+            guard currentX == x && currentY == y else {
+                throw ToolError("Drag source moved while revealing the destination; choose visible targets.")
+            }
             try send("mouseMoved")
             try send("mousePressed", ["button":"left", "clickCount":1])
             let release: BrowserJSON = ["button":"left", "clickCount":1, "x":endX, "y":endY]

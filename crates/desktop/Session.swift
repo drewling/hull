@@ -35,15 +35,14 @@ final class Sessions {
       return ["sessions": desktops.keys.sorted().map { ["session": $0, "status": "active"] }]
     }
     if name == "end_session" {
-      if let desktop = desktops[session] {
-        if let recording = recordings[session] {
-          _ = try recording.call("stop_recording", [:], desktop: desktop)
-        }
-        _ = try desktop.call("set_agent_cursor_enabled", ["enabled": false])
+      defer {
         desktops.removeValue(forKey: session)
         recordings.removeValue(forKey: session)
+        ended.insert(session)
       }
-      ended.insert(session)
+      if let desktop = desktops[session], let recording = recordings[session] {
+        _ = try recording.call("stop_recording", [:], desktop: desktop)
+      }
       return ["session": session, "status": "ended"]
     }
     if name == "get_session" {
