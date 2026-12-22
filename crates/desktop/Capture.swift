@@ -103,12 +103,25 @@ final class Capture {
       frames[id] = Frame(image: image, pid: pid, window: wid, size: size)
       latest = id
       zoomFrame = nil
-      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-      else { throw ToolError("PNG encoding failed") }
+      let format = args["screenshot_format"] as? String ?? "png"
+      let encoding: NSBitmapImageRep.FileType
+      let properties: [NSBitmapImageRep.PropertyKey: Any]
+      switch format {
+      case "png":
+        encoding = .png
+        properties = [:]
+      case "jpeg":
+        encoding = .jpeg
+        properties = [.compressionFactor: (args["screenshot_quality"] as? Double ?? 85) / 100]
+      default: throw ToolError("screenshot_format must be png or jpeg")
+      }
+      guard let data = NSBitmapImageRep(cgImage: image).representation(using: encoding, properties: properties)
+      else { throw ToolError("Screenshot encoding failed") }
       var result: [String: Any] = [
         "capture_id": id, "screenshot_width": image.width, "screenshot_height": image.height,
         "screen_width": size.width, "screen_height": size.height,
         "scale_factor": CGFloat(image.width) / size.width,
+        "screenshot_format": format,
       ]
       if let path = args["screenshot_out_file"] as? String {
         let expanded = (path as NSString).expandingTildeInPath
@@ -186,29 +199,37 @@ final class Capture {
             ],
           ]
         }
-      if kinds.contains("icon") {
+      if kinds.contains("icon") || kinds.contains("rectangle") {
         let rectangles = VNDetectRectanglesRequest()
         rectangles.maximumObservations = 100
         rectangles.minimumConfidence = options["min_confidence"] as? Float ?? 0.5
         try VNImageRequestHandler(cgImage: frame.image).perform([rectangles])
         for (index, observation) in (rectangles.results ?? []).enumerated() {
           let r = observation.boundingBox
-          regions.append([
-            "id": "shape-\(index)", "kind": "icon", "confidence": observation.confidence,
-            "interactive": false,
-            "bounds": [
-              "x": Int(r.minX * CGFloat(frame.image.width)),
-              "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
-              "width": Int(r.width * CGFloat(frame.image.width)),
-              "height": Int(r.height * CGFloat(frame.image.height)),
-            ],
-          ])
+          let bounds: Fields = [
+            "x": Int(r.minX * CGFloat(frame.image.width)),
+            "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
+            "width": Int(r.width * CGFloat(frame.image.width)),
+            "height": Int(r.height * CGFloat(frame.image.height)),
+          ]
+          if kinds.contains("icon") {
+            regions.append([
+              "id": "icon-candidate-\(index)", "kind": "icon_candidate",
+              "confidence": observation.confidence, "interactive": false, "bounds": bounds,
+            ])
+          }
+          if kinds.contains("rectangle") {
+            regions.append([
+              "id": "rectangle-\(index)", "kind": "rectangle",
+              "confidence": observation.confidence, "interactive": false, "bounds": bounds,
+            ])
+          }
         }
       }
       return [
         "regions": Array(regions.prefix(max(0, options["max_regions"] as? Int ?? regions.count))),
         "note":
-          "Icon regions are rectangular visual candidates, not recognized or verified controls.",
+          "Icon candidates and rectangles are visual candidates, not recognized or verified controls.",
       ]
     default: throw ToolError("unsupported capture operation: \(name)")
     }

@@ -39,6 +39,9 @@ def exercise(panel, first, second, directory):
     call("start_session")
     state = call("get_window_state", **window, include_screenshot=False)
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
+    changed = call("get_window_state", **window, include_screenshot=False,
+                   since="latest", timeout_ms=100)
+    assert changed["since_status"] == "changed"
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]
     send(first, "run_steps", {**window, "steps": batch, "delay_ms": 1500})
@@ -52,13 +55,17 @@ def exercise(panel, first, second, directory):
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
     call("click", **window, element_token=token, reject=True)
-    state = call("get_window_state", **window)
+    state = call("get_window_state", **window, screenshot_format="jpeg", screenshot_quality=80)
+    assert state["screenshot_format"] == "jpeg"
     button = next(e for e in state["tree"] if e.get("title") == "Clear")
     scale = state["scale_factor"]
     x, y = [(button["bounds"][k] - state["bounds"][k] + button["bounds"][size] / 2) * scale
             for k, size in (("x", "width"), ("y", "height"))]
     call("click", **window, capture_id=state["capture_id"], x=x, y=y)
     assert read(panel) == "Clear"
+    regions = call("parse_visual_regions", capture_id=state["capture_id"],
+                   options={"kinds": ["icon", "rectangle"], "max_regions": 4})
+    assert all(region["kind"] in ("icon_candidate", "rectangle") for region in regions["regions"])
     folder = str(directory / "recording")
     call("start_recording", output_dir=folder)
     call("click", **window, element_token=button["element_token"])

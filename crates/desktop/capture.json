@@ -49,7 +49,7 @@
     "name": "get_screen_size"
   },
   {
-    "description": "Capture the primary desktop as PNG; use capture_id to parse its visual regions.",
+    "description": "Capture the primary desktop as PNG or JPEG; use capture_id to parse its visual regions.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -59,6 +59,15 @@
         },
         "screenshot_out_file": {
           "type": "string"
+        },
+        "screenshot_format": {
+          "enum": ["png", "jpeg"],
+          "type": "string"
+        },
+        "screenshot_quality": {
+          "minimum": 1,
+          "maximum": 95,
+          "type": "integer"
         },
         "session": {
           "type": "string"
@@ -108,7 +117,7 @@
     "name": "zoom"
   },
   {
-    "description": "Find text and rectangular visual candidates in a capture; candidates are not verified controls.",
+    "description": "Find text, icon candidates, or generic rectangles in a capture; candidates are not verified controls.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -124,7 +133,8 @@
               "items": {
                 "enum": [
                   "text",
-                  "icon"
+                  "icon",
+                  "rectangle"
                 ],
                 "type": "string"
               },

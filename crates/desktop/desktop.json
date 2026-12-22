@@ -36,7 +36,7 @@
   },
   {
     "name": "get_window_state",
-    "description": "Read a window and its fresh tree[].element_token handles. Set include_screenshot:false for AX only or capture_mode:vision for pixels only.",
+    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Set include_screenshot:false for AX only or capture_mode:vision for pixels only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -71,8 +71,28 @@
         "screenshot_out_file": {
           "type": "string"
         },
+        "screenshot_format": {
+          "enum": [
+            "png",
+            "jpeg"
+          ],
+          "type": "string"
+        },
+        "screenshot_quality": {
+          "maximum": 95,
+          "minimum": 1,
+          "type": "integer"
+        },
         "session": {
           "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "maximum": 120000,
+          "minimum": 100,
+          "type": "integer"
         },
         "window_id": {
           "type": "integer"

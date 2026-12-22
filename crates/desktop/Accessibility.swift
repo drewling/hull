@@ -78,9 +78,14 @@ struct Snapshot {
     let depthLimit = args["max_depth"] as? Int ?? 40
     let countLimit = args["max_elements"] as? Int ?? 1000
     let query = args["query"] as? String ?? ""
+    let deadline = Date(timeIntervalSinceNow: max(100, args["timeout_ms"] as? Double ?? 1000) / 1000)
     var pending = [(window, 0)]
     var seen = Set<AXUIElement>()
     while let (node, depth) = pending.popLast() {
+      if Date() >= deadline {
+        partial = true
+        break
+      }
       guard seen.insert(node).inserted else { continue }
       if depth > depthLimit {
         partial = true
@@ -142,6 +147,12 @@ struct Snapshot {
   }
 }
 
+private func rowSignature(_ row: [String: Any]) -> String {
+  ["role", "title", "value", "enabled", "selected", "focused", "bounds"].map {
+    "\($0)=\(String(describing: row[$0]))"
+  }.joined(separator: "|")
+}
+
 extension Desktop {
   func target(_ args: [String: Any]) throws -> (
     pid: pid_t, id: CGWindowID, window: AXUIElement, frame: CGRect, element: AXUIElement?
@@ -168,11 +179,25 @@ extension Desktop {
       && args["capture_mode"] as? String != "vision"
     {
       let window = try axWindow(pid, id)
+      let previous = snapshots[id]
       let snapshot = try Snapshot(window: window, args: args)
       snapshots[id] = snapshot
       result["title"] = label(window)
       result["bounds"] = bounds(try axFrame(window))
-      result["tree"] = snapshot.rows
+      if let since = args["since"] as? String,
+        let previous,
+        since == "latest" || since == previous.id
+      {
+        result["tree"] = snapshot.rows.enumerated().compactMap { index, row in
+          previous.rows.indices.contains(index) && rowSignature(previous.rows[index]) == rowSignature(row)
+            ? nil : row
+        }
+        result["removed_element_count"] = max(0, previous.rows.count - snapshot.rows.count)
+        result["since_status"] = "changed"
+      } else {
+        result["tree"] = snapshot.rows
+        if args["since"] != nil { result["since_status"] = "full_snapshot" }
+      }
       result["snapshot_id"] = snapshot.id
       result["ui_tree_revision"] = snapshot.revision
       result["truncated"] = snapshot.partial
