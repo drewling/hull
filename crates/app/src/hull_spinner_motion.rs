@@ -78,7 +78,14 @@ impl LoaderMode {
         let phase = cycles.fract();
         match self {
             Self::Thinking => rock(phase),
-            Self::Working => hop(phase, if cycles as u64 % 2 == 0 { 1.0 } else { -1.0 }),
+            Self::Working => hop(
+                phase,
+                if (cycles as u64).is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                },
+            ),
             Self::Compacting => press(phase),
         }
     }
