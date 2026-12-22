@@ -47,16 +47,16 @@ The 2026-12-22 read-only audit found 18 OpenAI and 17 Anthropic configured route
 one saved catalogue per provider identity. The refreshed OpenAI subscription catalogue had nine
 models. Six reported 272K context, including Astra, and three reported 500K. It did not report a
 maximum output for any of them. Astra's 1.05M published window therefore remains unverified for
-that account, and Hull correctly preserves the observed 272K cap. The refreshed Anthropic
+that account, and Hull correctly preserves the observed 272K value. The refreshed Anthropic
 catalogue had sixteen models: fourteen reported 1M context and 128K output, while two older
-models reported 200K and 64K. There were no missing limits in either saved catalogue. A model
+models reported 200K and 64K. All models in both saved catalogues reported context limits. A model
 switch resolves only the exact selected-model record, so another model's larger window is never
 borrowed. Refreshing a model source replaces the recorded limits.
 
 Compaction's usable input is the resolved window less the requested output or reserve, whichever
 is larger. It reports the provider window separately from that usable capacity. Sources checked
 2026-12-22 are the OpenAI
-[models documentation](https://developers.openai.com/api/docs/models) and Anthropic
+[models documentation](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and Anthropic
 [models overview](https://platform.claude.com/docs/en/models/overview).
 
 ## Busy seats
