@@ -31,6 +31,8 @@ pub struct SeatTranscriptRunSource {
     pub started_at: hull_core::Timestamp,
     /// Who asked for the fresh start this run began with, and why.
     pub fresh_start: Option<String>,
+    /// The source run whose shell completion this continuation carries.
+    pub shell_completion_source: Option<RunId>,
 }
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;

@@ -7,7 +7,7 @@ The app and CLI share data. The app bundles the command at `Hull.app/Contents/Ma
 
 With Hull open, status, seat, work, inbox and project commands run inside the app through `hull.sock` in the data directory, so changes appear in the app at once. With Hull closed they run standalone.
 
-`hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. Once the app has it, a lost connection never resubmits it, and Ctrl-C stops that run only. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
+`hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. It follows replies from teammates the CLI seat delegates to; once the app has it, a lost connection never resubmits it. Ctrl-C stops the active turns for that request, including delegated work, without stopping unrelated work. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
 
 ## Which project a command uses
 

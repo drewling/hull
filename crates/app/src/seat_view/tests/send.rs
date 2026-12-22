@@ -745,7 +745,7 @@ impl HullChatResponseFixture {
         for run in runs {
             let (page, _) = self
                 .executor
-                .block_on(self.data.load_transcript_page(target, run.run, None))
+                .block_on(self.data.load_transcript_page(target, run.run, None, Vec::new()))
                 .unwrap();
             for block in page.blocks {
                 if block.message.role() == hull_core::Role::Assistant {
@@ -996,7 +996,7 @@ async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui
     assert_eq!(runs.len(), 1);
     let (page, _) = fixture
         .executor
-        .block_on(fixture.data.load_transcript_page(target, runs[0].run, None))
+        .block_on(fixture.data.load_transcript_page(target, runs[0].run, None, Vec::new()))
         .unwrap();
     let sent = page
         .blocks

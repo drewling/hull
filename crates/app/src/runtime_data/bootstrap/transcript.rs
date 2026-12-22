@@ -70,7 +70,8 @@ impl RuntimeHostData {
         target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
-    ) -> Result<(TranscriptPage, Option<(RunId, Vec<hull_core::ToolResult>)>), ProjectLoadError>
+        shell_completion_wakes: Vec<RunId>,
+    ) -> Result<(TranscriptPage, Vec<(RunId, Vec<hull_core::ToolResult>)>), ProjectLoadError>
     {
         let project = target.project;
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
@@ -96,15 +97,17 @@ impl RuntimeHostData {
                     )
                     .await
                     .map_err(ProjectLoadError::from)?;
-                let completion = if after.is_none() {
-                    runtime
-                        .shell_completion_activity(project, run)
+                let mut completions = Vec::new();
+                for wake in shell_completion_wakes {
+                    if let Some(completion) = runtime
+                        .shell_completion_activity(project, wake)
                         .await
                         .map_err(ProjectLoadError::from)?
-                } else {
-                    None
-                };
-                Ok((page, completion))
+                    {
+                        completions.push(completion);
+                    }
+                }
+                Ok((page, completions))
             })
             .await
             .map_err(super::map_join_error)?

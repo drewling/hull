@@ -233,7 +233,7 @@ enum OlderRunLoadState {
 #[derive(Clone)]
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
-    shell_completion: Option<(RunId, Vec<ToolResult>)>,
+    shell_completions: Vec<(RunId, Vec<ToolResult>)>,
     descriptor_index: usize,
     /// Cursor past the last page ever loaded; it loads when the chat is read at its end.
     next_cursor: Option<TranscriptCursor>,
@@ -251,7 +251,7 @@ impl LoadedTranscriptRun {
         Self {
             metadata,
             descriptor_index,
-            shell_completion: None,
+            shell_completions: Vec::new(),
             next_cursor: None,
             fragment_cursor: None,
             fragment_assembly: None,
@@ -1019,6 +1019,7 @@ impl TranscriptView {
             user_messages: Vec::new(),
             started_at: hull_core::Timestamp::now(),
             fresh_start: None,
+            shell_completion_source: None,
         };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
@@ -1373,7 +1374,7 @@ impl TranscriptView {
         for (source, results) in self
             .loaded_runs
             .iter()
-            .filter_map(|run| run.shell_completion.as_ref())
+            .flat_map(|run| run.shell_completions.iter())
         {
             for result in results {
                 pairs.results.insert(

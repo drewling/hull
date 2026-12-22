@@ -211,9 +211,12 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
         hull_runtime::testing::scripted_question(),
         assignment(),
         text_turn("0755"),
+        hull_runtime::testing::scripted_question(),
+        assignment(),
+        text_turn("0755"),
         text_turn("Should be cancelled"),
     ])
-    .with_gate_at_call(10, resuming.clone(), Arc::new(tokio::sync::Notify::new()));
+    .with_gate_at_call(13, resuming.clone(), Arc::new(tokio::sync::Notify::new()));
     let fixture = foreground_fixture(data, provider).await;
     let runtime = &fixture.runtime;
     runtime
@@ -247,6 +250,8 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
     assert!(failed.contains("sign-in"), "{failed}");
     let question = ask().await.unwrap().unwrap_err().to_string();
     assert!(question.contains("Inbox"), "{question}");
+    let resumed_question = ask().await.unwrap().unwrap_err().to_string();
+    assert!(resumed_question.contains("Inbox"), "{resumed_question}");
     let cancel = async {
         resuming.notified().await;
         cancellation.cancel();
@@ -257,6 +262,6 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
     .await
     .unwrap();
     assert!(result.unwrap().unwrap_err().to_string().contains("cancel"));
-    assert_eq!(fixture.provider.request_count(), 11);
+    assert_eq!(fixture.provider.request_count(), 14);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -106,6 +106,8 @@ impl Store {
                 let state = parse_run_state(&row.get::<_, String>(3)?)?;
                 if state == RunState::Running {
                     active.push(run);
+                } else if own && delegated && question {
+                    return Ok(TaskReplies::Question);
                 } else if own {
                     runs.push(run);
                     ended |= question || state != RunState::Completed;
@@ -137,10 +139,13 @@ impl Store {
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
                 "SELECT r.id,r.task_id,wi.input_json,r.state,r.error,r.started_at,
-                        (SELECT requester_name || ': ' || reason FROM chat_resets WHERE seat_id=?2 AND first_run=r.id)
+                        (SELECT requester_name || ': ' || reason FROM chat_resets WHERE seat_id=?2 AND first_run=r.id),
+                        wake.source_run_id
                    FROM runs r
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
+                  LEFT JOIN wake_intents wake
+                     ON wake.delivered_run_id=r.id AND wake.shell_task_id IS NOT NULL
                   WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
                     -- Positive markers are transcript cutoffs. Negative markers are run
                     -- boundaries, so a clear also excludes completed runs with no transcript.
@@ -164,12 +169,13 @@ impl Store {
                         row.get::<_, Option<String>>(4)?,
                         row.get::<_, String>(5)?,
                         row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
                     ))
                 },
             )?;
             let mut sources = Vec::new();
             for row in rows {
-                let (run, task, input, state, error, started_at, fresh_start) = row?;
+                let (run, task, input, state, error, started_at, fresh_start, shell_completion_source) = row?;
                 if project.is_some() != task.is_some() {
                     return Err(StoreError::Persistence(
                         crate::PersistenceError::MalformedRecord,
@@ -185,6 +191,10 @@ impl Store {
                         .transpose()?,
                     started_at: crate::parse_timestamp(&started_at)?,
                     fresh_start,
+                    shell_completion_source: shell_completion_source
+                        .as_deref()
+                        .map(parse_id::<RunId>)
+                        .transpose()?,
                 });
             }
             drop(statement);
