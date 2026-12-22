@@ -470,6 +470,7 @@ impl Runtime {
                     providers: provider_map,
                     host_settings: None,
                     seat_preference: Default::default(),
+                    auto_compact_percent: super::DEFAULT_AUTO_COMPACT_PERCENT,
                 }),
                 provider_config_writes: Mutex::new(()),
                 user_profile_rewrite_gate: AsyncMutex::new(()),

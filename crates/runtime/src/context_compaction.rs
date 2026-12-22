@@ -46,15 +46,24 @@ pub(super) struct CompactionLimits {
     /// The route's model limits are known, rather than the conservative defaults.
     pub known: bool,
     pub context_window: u32,
-    /// Conservative threshold reserve. When the request leaves its output unspecified, this is
-    /// the model's published maximum, not a claim about the adapter's selected default.
-    pub output_reserve: u32,
-    pub max_output: u32,
+    pub request_output: Option<u32>,
     pub recent_target: u32,
     pub summary_output: u32,
 }
 
 impl Runtime {
+    pub(super) async fn compaction_limits(
+        &self,
+        route: &Route,
+        adapter: &dyn Provider,
+        configured: Option<u32>,
+    ) -> CompactionLimits {
+        let known = self.route_model_limits(route).await;
+        let requested =
+            adapter.request_output_limit(configured, known.and_then(|model| model.max_output));
+        CompactionLimits::new(known, requested)
+    }
+
     /// The route model's limits from Hull's built-in entry and the saved provider catalogue.
     pub(super) async fn route_model_limits(&self, route: &Route) -> Option<ModelLimits> {
         let built_in = model_info(&route.model);
@@ -90,8 +99,7 @@ impl CompactionLimits {
         Self {
             known: known.is_some(),
             context_window,
-            output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
-            max_output,
+            request_output: configured_output,
             recent_target: (context_window / 10)
                 .max(TARGET_RECENT_TOKENS.min(context_window / 4))
                 .min(MAX_RECENT_TOKENS),
@@ -101,22 +109,21 @@ impl CompactionLimits {
         }
     }
 
-    /// Whether the last provider-reported context size is at most half the compaction target,
-    /// so the next request cannot plausibly need compacting and needs no count round trip.
-    pub(super) fn clearly_fits(self, last_context_tokens: u64) -> bool {
-        last_context_tokens <= u64::from(self.compaction_target() / 2)
-    }
-
-    /// Keep up to eight recent-history batches before rolling older work into a summary.
-    /// Even on million-token routes the target stays at or below 256k tokens.
-    pub(super) fn compaction_target(self) -> u32 {
-        self.input_limit().min(8 * self.recent_target)
+    pub(super) fn compaction_target(self, percent: u8) -> u32 {
+        let target = u64::from(self.context_window) * u64::from(percent) / 100;
+        self.input_limit()
+            .min(u32::try_from(target).unwrap_or(u32::MAX))
     }
 
     pub(super) fn input_limit(self) -> u32 {
+        let reserve = self
+            .request_output
+            .unwrap_or_default()
+            .max(headroom(self.context_window));
+        // However much output is configured, a small model keeps some room for input.
         self.context_window
-            .saturating_sub(headroom(self.context_window))
-            .min(self.full_window_input())
+            .saturating_sub(reserve)
+            .max(self.context_window / 4)
     }
 
     /// Room for the prompt, tools and recent messages once the summary is in place.
@@ -124,25 +131,17 @@ impl CompactionLimits {
         self.input_limit().saturating_sub(self.summary_output)
     }
 
-    /// Most a summary request may send. It asks for far less output than a normal turn.
+    /// Leave room for estimation error in the serialized summary source, even when the
+    /// generation request doesn't specify an output limit.
     fn summary_input_limit(self) -> u32 {
-        (self.context_window / 8 * 7)
-            .saturating_sub(self.summary_output)
-            .max(self.full_window_input())
-            .min(self.context_window.saturating_sub(self.summary_output))
-    }
-
-    fn full_window_input(self) -> u32 {
-        let reserve = self.output_reserve.max(headroom(self.context_window));
-        // However much output is configured, a small model keeps some room for input.
-        (self.context_window.saturating_sub(reserve)).max(self.context_window / 4)
+        (self.context_window / 8 * 7).saturating_sub(self.summary_output)
     }
 
     pub(super) fn budget(self, prompt_tokens: u32) -> EffectiveBudget {
         let input_limit = self.input_limit();
         EffectiveBudget {
             context_tokens: self.context_window,
-            output_tokens: self.output_reserve,
+            output_tokens: self.request_output.unwrap_or_default(),
             prompt_tokens,
             needs_compaction: prompt_tokens > input_limit,
         }
@@ -222,7 +221,7 @@ pub(super) async fn count_outbound_request(
     let adapter = count.adapter.clone();
     let images = count.images.len();
     let request = count.into_request(cache_key);
-    let estimate = estimated_tokens(&request, images)?;
+    let estimate = estimated_tokens(&request, images);
     let result = tokio::select! {
         () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
         result = adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
@@ -251,18 +250,35 @@ pub(super) async fn count_outbound_request(
     }
 }
 
-fn estimated_tokens(request: &ProviderRequest, images: usize) -> Result<u32, RuntimeError> {
-    let mut bytes = 0;
-    for message in request.messages() {
-        bytes += serde_json::to_string(message.content())
-            .map_err(|_| RuntimeError::CommandPayloadEncoding)?
-            .len();
+/// Count model-facing content, not the transcript JSON or opaque reasoning ciphertext.
+pub(super) fn estimated_tokens(request: &ProviderRequest, images: usize) -> u32 {
+    fn bytes(block: &ContentBlock) -> usize {
+        match block {
+            ContentBlock::Text { text } => text.len(),
+            ContentBlock::ToolCall(call) => call.name().len() + call.arguments().to_string().len(),
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => content.iter().map(bytes).sum(),
+                ToolOutcome::Error { message, .. } => message.len(),
+                ToolOutcome::Denied { reason } => reason.len(),
+                ToolOutcome::Cancelled => 0,
+            },
+            ContentBlock::File { name, .. } => name.len(),
+            ContentBlock::Image { .. } => 0,
+        }
     }
-    for tool in request.tools() {
-        bytes += tool.schema.to_string().len();
-    }
-    let tokens = bytes / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
-    Ok(u32::try_from(tokens).unwrap_or(u32::MAX))
+    let content = request
+        .messages()
+        .iter()
+        .flat_map(Message::content)
+        .map(bytes)
+        .sum::<usize>();
+    let tools = request
+        .tools()
+        .iter()
+        .map(|tool| tool.name.len() + tool.schema.to_string().len())
+        .sum::<usize>();
+    let tokens = (content + tools) / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
+    u32::try_from(tokens).unwrap_or(u32::MAX)
 }
 
 pub(super) struct SplitRequest {
@@ -662,11 +678,26 @@ fn build_summary_request(
     what_to_keep: Option<&str>,
 ) -> Result<Vec<Message>, RuntimeError> {
     let mut summary_history = older.to_vec();
+    summary_history
+        .iter_mut()
+        .for_each(Message::clear_provider_reasoning);
     crate::provider_dispatch::deduplicate_skills(&mut summary_history);
+    #[derive(serde::Serialize)]
+    struct SummaryMessage<'a> {
+        role: Role,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender_label: Option<&'a str>,
+        content: &'a [ContentBlock],
+    }
     let history = serde_json::to_string(
         &summary_history
             .iter()
             .filter(|message| message.role() != Role::HookNote)
+            .map(|message| SummaryMessage {
+                role: message.role(),
+                sender_label: message.sender_label(),
+                content: message.content(),
+            })
             .collect::<Vec<_>>(),
     )
     .map_err(|_| RuntimeError::CommandPayloadEncoding)?;

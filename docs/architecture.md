@@ -131,7 +131,7 @@ Numbers are the requirement numbers in GOAL.md.
 | GOAL | Modules |
 |---|---|
 | 2 MCP | `mcp`, `runtime/project_mcp_config.rs`, `runtime/tool_dispatch/` |
-| 3 Providers, fallback, cost | `providers`, `runtime/provider_*.rs`, `store/usage.rs` |
+| 3 Providers, selected-route retries, cost | `providers`, `runtime/provider_*.rs`, `store/usage.rs` |
 | 4, 5 UI, seats, chat | `app/shell/`, `app/seat_view/`, `app/transcript/`, `runtime/seat_view/` |
 | 6, 9 Work, Hull chat, inbox | `runtime/host_conversation/`, `runtime/project_lead.rs`, `store/decision/`, `app/decisions_view/` |
 | 7 Routines | `runtime/routines/`, `runtime/routine_scheduler.rs`, `store/routine/` |

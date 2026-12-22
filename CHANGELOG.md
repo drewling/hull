@@ -2,6 +2,24 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.42 (2026-12-22) — Staying Power
+
+### New
+
+- Choose when Hull summarizes long conversations in Settings → Providers. The default is 90% of the selected model’s context window, with room for its reply.
+
+### Improved
+
+- Hull uses the maximum window your signed-in OpenAI account reports. Long conversations can continue past the old 256k cutoff, and summaries leave out private reasoning and display details.
+- When building a team, agents can refresh a provider’s model list and check image support and output limits. New seats use your reasoning defaults unless you specify an effort.
+- The Mac menu bar now shows the new Hull symbol.
+
+### Fixed
+
+- Runs stay on the model and account you chose, even after a rate limit, outage or interrupted response.
+- Newer Claude models use their listed output allowance instead of cutting off at 4,096 tokens.
+- Enabling a model no longer copies the reasoning effort from another model.
+
 ## v0.1.1-beta.41 (2026-12-22) — Fresh Coat
 
 ### Improved

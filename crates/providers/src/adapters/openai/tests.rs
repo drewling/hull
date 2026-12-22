@@ -1,6 +1,6 @@
 use crate::{
     Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId,
-    adapters::{AuthError, CredentialSource, OpenAiAdapter, Secret},
+    adapters::{AuthError, CredentialSource, OpenAiAdapter, OpenAiSiwcSessionManager, Secret},
 };
 use futures_util::StreamExt;
 use hull_core::{
@@ -36,6 +36,28 @@ fn route(endpoint: String, provider: &str) -> Route {
 
 fn request(endpoint: String, provider: &str, messages: Vec<Message>) -> ProviderRequest {
     ProviderRequest::new(route(endpoint, provider), messages, Vec::new(), Some(128))
+}
+
+#[test]
+fn request_output_limit_stays_unset_for_siwc_and_configured_for_api_keys() {
+    let api_key = OpenAiAdapter::new(
+        ProviderId::from("api-key"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let siwc = OpenAiAdapter::with_siwc_and_timeouts(
+        ProviderId::from("siwc"),
+        Arc::new(OpenAiSiwcSessionManager::new(directory.path()).unwrap()),
+        Duration::from_secs(1),
+        None,
+    );
+
+    assert_eq!(
+        api_key.request_output_limit(Some(8_000), Some(128_000)),
+        Some(8_000)
+    );
+    assert_eq!(siwc.request_output_limit(Some(8_000), Some(128_000)), None);
 }
 
 #[test]

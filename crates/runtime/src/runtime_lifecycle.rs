@@ -210,7 +210,7 @@ impl Runtime {
     /// Prepares an authoritative, redacted activity watch before a generation is submitted.
     ///
     /// The subscription begins Pending. It reports Active only while an authorized tool
-    /// invocation is awaited, updates its attempt when route fallback changes attempts, and
+    /// invocation is awaited, keeps its selected-route attempt current, and
     /// reaches Finished when the run generation exits. Dropping the subscription unregisters
     /// it. A duplicate live subscription for the same run is rejected.
     ///

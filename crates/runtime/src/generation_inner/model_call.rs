@@ -47,6 +47,8 @@ pub(super) async fn run(
             Ok((sizes, schema_bytes)) => tracing::debug!(
                 system_bytes = sizes.system,
                 history_bytes = sizes.history,
+                argument_bytes = sizes.arguments,
+                replay_bytes = sizes.replay,
                 tool_bytes = sizes.tool_results,
                 skill_bytes = sizes.skills,
                 schema_bytes,
@@ -109,15 +111,19 @@ pub(super) async fn run(
 }
 
 /// Serialized content bytes by kind: diagnostic sizes, not provider token counts.
-#[derive(Default)]
-struct ContentSizes {
+#[derive(Debug, Default)]
+pub(super) struct ContentSizes {
+    arguments: usize,
+    replay: usize,
     system: usize,
     history: usize,
     tool_results: usize,
     skills: usize,
 }
 
-fn context_sizes(messages: &[hull_core::Message]) -> Result<ContentSizes, serde_json::Error> {
+pub(super) fn context_sizes(
+    messages: &[hull_core::Message],
+) -> Result<ContentSizes, serde_json::Error> {
     use hull_core::{ContentBlock, Role};
     let skill_calls: std::collections::HashSet<_> = messages
         .iter()
@@ -131,6 +137,13 @@ fn context_sizes(messages: &[hull_core::Message]) -> Result<ContentSizes, serde_
     for message in messages {
         for block in message.content() {
             let size = match block {
+                ContentBlock::ToolCall(call) => {
+                    sizes.arguments += serialized_size(call.arguments())?;
+                    if !call.provider_reasoning().is_empty() {
+                        sizes.replay += serialized_size(call.provider_reasoning())?;
+                    }
+                    continue;
+                }
                 ContentBlock::ToolResult(result) if skill_calls.contains(&result.call_id()) => {
                     &mut sizes.skills
                 }

@@ -263,6 +263,7 @@ impl Runtime {
         let mut registry = RouteRegistry {
             catalog_identities: loaded.catalog_identities.iter().cloned().collect(),
             seat_preference: loaded.seat_preference,
+            auto_compact_percent: loaded.auto_compact_percent,
             ..RouteRegistry::default()
         };
         for route in loaded.routes.iter().cloned() {

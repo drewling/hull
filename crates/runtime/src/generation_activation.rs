@@ -1,7 +1,4 @@
-use crate::{
-    DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, generation_setup::FallbackRoutes,
-    host_config::CatalogIdentity,
-};
+use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route};
 use hull_core::{AttemptId, ContentBlock, Message, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
 use tokio_util::sync::CancellationToken;
@@ -14,8 +11,6 @@ pub(super) struct GenerationActivation {
     pub(super) effort: Option<ProviderEffort>,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
-    pub(super) connection: Option<CatalogIdentity>,
-    pub(super) fallbacks: FallbackRoutes,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,

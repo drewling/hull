@@ -425,6 +425,31 @@ impl Message {
         }
     }
 
+    /// Drops opaque provider reasoning from a prompt copy while keeping each tool call intact.
+    ///
+    /// Provider reasoning is only valid for the in-progress exchange that produced it. Call this
+    /// on replayed history, never on the message kept in the transcript.
+    pub fn clear_provider_reasoning(&mut self) {
+        let replacements: Vec<_> = self
+            .content
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| match block {
+                ContentBlock::ToolCall(call) if !call.provider_reasoning.is_empty() => Some(index),
+                _ => None,
+            })
+            .collect();
+        if replacements.is_empty() {
+            return;
+        }
+        let content = Arc::make_mut(&mut self.content);
+        for index in replacements {
+            if let Some(ContentBlock::ToolCall(call)) = content.get_mut(index) {
+                call.provider_reasoning.clear();
+            }
+        }
+    }
+
     /// Replace attachments in a prompt copy, preserving the saved message and its notes.
     pub fn project_attachments(
         &mut self,
@@ -474,4 +499,39 @@ pub struct ToolSchema {
     pub version: u32,
     pub schema: JsonValue,
     pub schema_hash: ContentHash,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clearing_provider_reasoning_keeps_the_tool_call_and_saved_copy() {
+        let call = ToolCall::new(ToolCallId::new(), "shell", json!({"command": "pwd"}))
+            .unwrap()
+            .with_provider_reasoning(vec![json!({"encrypted_content": "opaque"})]);
+        let saved = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        let mut projected = saved.clone();
+
+        projected.clear_provider_reasoning();
+
+        let ContentBlock::ToolCall(projected_call) = &projected.content()[0] else {
+            panic!("tool call");
+        };
+        assert!(projected_call.provider_reasoning().is_empty());
+        let ContentBlock::ToolCall(saved_call) = &saved.content()[0] else {
+            panic!("tool call");
+        };
+        assert_eq!(
+            saved_call.provider_reasoning(),
+            &[json!({"encrypted_content": "opaque"})]
+        );
+        assert_eq!(saved_call.id(), projected_call.id());
+        assert_eq!(saved_call.arguments(), projected_call.arguments());
+    }
 }

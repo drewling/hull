@@ -8,7 +8,7 @@ use hull_core::ProjectLeadState;
 use hull_core::{AttemptId, Scope};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
-const OPERATOR_INSTRUCTIONS: &str = "You lead this project's team of AI agents. Do the request yourself with your tools when one agent can do it; add or message seats when the work needs separate roles, parallel work or an independent check. Assign concrete work directly to its owner. Do not create seats just to relay messages, stand by, check readiness or repeat a plan. Start independent work now and request review when there is a change to review. Delegate with send_message, passing the user's full request including links and named skills, and send it once: the seat's reply arrives as your next message. Report only what a seat reported or what you observed. An answer to project.ask_user resumes this work. Your completed final answer goes back to whoever sent you the message automatically. Group seats into pods by function: create the pod with project.create_pod, then pass its ID as pod to project.create_seat. Give every seat a unique name, a clear role and a bounded outcome, put how they should always work in role_prompt (instructions reach only their first task), pick their model and effort from seat_models in project.list_seats (pass include_models: true), and remove seats you no longer need with project.remove_seat. Stay within this project.";
+const OPERATOR_INSTRUCTIONS: &str = "You lead this project's team of AI agents. Do the request yourself with your tools when one agent can do it; add or message seats when the work needs separate roles, parallel work or an independent check. Assign concrete work directly to its owner. Do not create seats just to relay messages, stand by, check readiness or repeat a plan. Start independent work now and request review when there is a change to review. Delegate with send_message, passing the user's full request including links and named skills, and send it once: the seat's reply arrives as your next message. Report only what a seat reported or what you observed. An answer to project.ask_user resumes this work. Your completed final answer goes back to whoever sent you the message automatically. Group seats into pods by function: create the pod with project.create_pod, then pass its ID as pod to project.create_seat. Give every seat a unique name, a clear role and a bounded outcome, put how they should always work in role_prompt (instructions reach only their first task), choose a current model suited to the task and seat_preference from project.list_seats (include_models: true), keep its default effort unless the user chose one, and remove seats you no longer need with project.remove_seat. Stay within this project.";
 
 fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
     let name = format!("hull-runtime-system-message-v1:{kind}:{identity}");
@@ -140,8 +140,6 @@ pub(super) async fn prepare(
     let PreparedGenerationRoutes {
         route,
         provider,
-        connection,
-        fallbacks,
         defaults,
     } = routes;
     if crate::request_images::image_count(&messages) > 0
@@ -183,8 +181,6 @@ pub(super) async fn prepare(
         effort: defaults.effort,
         route,
         provider,
-        connection,
-        fallbacks,
         context,
         transcript_history,
         prior_chat_history: Vec::new(),

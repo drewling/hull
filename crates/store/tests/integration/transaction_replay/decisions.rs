@@ -399,19 +399,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             request,
         })
         .unwrap();
-    assert!(matches!(
-        store.switch_route(
-            run,
-            "route",
-            "model",
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Assistant,
-                vec![]
-            )
-        ),
-        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
-    ));
     let interval = hull_core::AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {

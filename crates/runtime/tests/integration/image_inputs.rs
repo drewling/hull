@@ -23,7 +23,7 @@ fn picture(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
     bytes
 }
 
-/// Opens a Runtime whose `claude` route has Claude's image limits and falls back to `other`.
+/// Opens a Runtime whose `claude` route has Claude's image limits and `other` does not.
 async fn runtime(
     data: &Path,
     claude: Vec<Turn>,
@@ -110,7 +110,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
             text_turn("many"),
             text_turn("large"),
         ],
-        vec![text_turn("seen")],
+        vec![text_turn("seen"), text_turn("original")],
     )
     .await;
     let originals = [
@@ -138,9 +138,17 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     send(&runtime, "other", vec![image(2)]).await.unwrap();
     assert!(sent(&other, &artifacts) == originals);
 
-    // Back on Claude with text only. The first try falls back, the second answers.
-    for prompt in ["first", "second"] {
-        send(&runtime, "claude", text(prompt)).await.unwrap();
+    // An output stop must not resend the images to the other provider.
+    let stopped = send(&runtime, "claude", text("first")).await;
+    assert!(matches!(
+        stopped,
+        Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+    ));
+    assert_eq!(other.request_count(), 1);
+    for attempt in 0..2 {
+        if attempt == 1 {
+            send(&runtime, "claude", text("second")).await.unwrap();
+        }
         let copies = sent(&claude, &artifacts);
         let png = image::load_from_memory_with_format(&copies[0], ImageFormat::Png).unwrap();
         assert_eq!(png.dimensions(), (3_000, 375));
@@ -151,6 +159,10 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
         assert!(copies[2] == originals[2]);
         assert!(sent(&other, &artifacts) == originals);
     }
+    send(&runtime, "other", text("compare original"))
+        .await
+        .unwrap();
+    assert!(sent(&other, &artifacts) == originals);
     assert_eq!((claude.request_count(), other.request_count()), (3, 2));
 
     // A full-resolution screenshot over 5 MiB is stored whole, and Claude gets a copy in its limit.
