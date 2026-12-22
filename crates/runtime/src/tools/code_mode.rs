@@ -1004,7 +1004,7 @@ const overlapping = index => {{
   let result;
   const force = () => result ??= toolResult(__join(index));
   return new Proxy({{}}, {{
-    get: (_, key) => key === 'then' ? (resolve, reject) => {{ try {{ resolve(force()); }} catch (error) {{ reject(error); }} }} : force()[key],
+    get: (_, key) => ['then', 'catch', 'finally'].includes(key) ? (...handlers) => new Promise(resolve => resolve(force()))[key](...handlers) : force()[key],
     has: (_, key) => key in force(),
     ownKeys: () => Reflect.ownKeys(force()),
     getOwnPropertyDescriptor: (_, key) => Object.getOwnPropertyDescriptor(force(), key)

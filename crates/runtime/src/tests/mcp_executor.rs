@@ -405,7 +405,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
 #[tokio::test]
 async fn code_mode_overlaps_only_read_only_mcp_calls() {
     // The script reads one result without awaiting it, and awaits the rest together.
-    let script = "const slow = ['slow a', 'slow b', 'slow c']; const calls = slow.map(text => tools.mcp__fixture__echo({text})); const first = calls[0].text[0]; const results = await Promise.all(calls); return [first, ...results.map(result => result.text[0])].join()";
+    let script = "const slow = ['slow a', 'slow b', 'slow c']; const calls = slow.map(text => tools.mcp__fixture__echo({text})); const first = calls[0].text[0]; const chained = calls[1].then ? await calls[1].then(result => result.text[0]).catch(String).finally(() => {}) : calls[1].text[0]; if (chained !== 'slow b') throw new Error(`chained ${chained}`); const results = await Promise.all(calls); return [first, ...results.map(result => result.text[0])].join()";
     for read_only in [true, false] {
         let root = tempfile::tempdir().unwrap();
         let (mut config, log) = server(root.path());
