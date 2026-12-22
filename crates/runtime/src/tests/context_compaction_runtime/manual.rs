@@ -391,7 +391,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     runtime.compact_context(again).await.unwrap();
     let second_summary = format!("{:?}", observed_requests.lock().unwrap()[2]);
     assert!(
-        second_summary.contains("Objective: continue the fixture")
+        second_summary.contains("Retain the user's goal, key decision, and next action.")
             && !second_summary.contains("Authored compact intent"),
         "compacting again takes in the earlier summary instead of what it covered"
     );

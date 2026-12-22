@@ -93,9 +93,13 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
 
 #[test]
 fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
-    let call = ToolCall::new(hull_core::ToolCallId::new(), "shell", json!({"command": "pwd"}))
-        .unwrap()
-        .with_provider_reasoning(vec![json!({"opaque_reasoning": "z".repeat(800_000)})]);
+    let call = ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "shell",
+        json!({"command": "pwd"}),
+    )
+    .unwrap()
+    .with_provider_reasoning(vec![json!({"opaque_reasoning": "z".repeat(800_000)})]);
     let message = Message::new(
         MessageId::new(),
         Role::Assistant,
