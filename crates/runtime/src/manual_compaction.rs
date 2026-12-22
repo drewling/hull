@@ -271,10 +271,9 @@ impl Runtime {
         }
 
         let (route, adapter) = self.compaction_route(&input.route)?;
-        let limits = CompactionLimits::new(
-            self.route_model_limits(&route).await,
-            input.max_output_tokens,
-        );
+        let limits = self
+            .compaction_limits(&route, &*adapter, input.max_output_tokens)
+            .await;
         let older = self
             .older_compaction_prefix(CompactionPrefixInput {
                 cancellation: &input.cancellation,

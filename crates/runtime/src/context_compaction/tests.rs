@@ -398,7 +398,8 @@ fn tool_rounds_use_reported_input_plus_growth_when_counting_is_unavailable() {
         }),
         None,
     );
-    assert_eq!(limits.compaction_target(), 144_000);
+    assert_eq!(limits.compaction_target(90), 244_800);
+    assert_eq!(limits.summary_input_limit(), 221_000);
     let previous = Some((125_000, 92_000));
     let mut size = InputSize {
         tokens: 150_000,
@@ -409,23 +410,26 @@ fn tool_rounds_use_reported_input_plus_growth_when_counting_is_unavailable() {
     size.counted = true;
     assert_eq!(size.prompt_tokens(previous), 150_000);
     size.counted = false;
-    size.tokens = 180_000;
-    assert!(size.prompt_tokens(previous) > limits.compaction_target());
+    size.tokens = 300_000;
+    assert!(size.prompt_tokens(previous) > limits.input_limit());
 }
 
 #[test]
-fn large_models_compact_before_the_hard_limit() {
+fn large_models_use_the_window_less_requested_output() {
     let limits = CompactionLimits::new(
         Some(ModelLimits {
             context_window: 1_000_000,
             max_output: Some(128_000),
         }),
-        None,
+        Some(128_000),
     );
-    assert_eq!(limits.compaction_target(), 256_000);
-    assert!(limits.input_limit() > limits.compaction_target());
-    assert!(limits.clearly_fits(100_000));
-    assert!(!limits.clearly_fits(140_000));
+    assert_eq!(limits.compaction_target(90), 872_000);
+    assert_eq!(limits.compaction_target(80), 800_000);
+    let uncapped = CompactionLimits {
+        request_output: None,
+        ..limits
+    };
+    assert_eq!(uncapped.compaction_target(90), 900_000);
     assert_eq!(limits.recent_target, 32_000);
 }
 

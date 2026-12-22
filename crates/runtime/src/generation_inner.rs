@@ -6,9 +6,9 @@ use super::{
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
 mod context;
-mod retry;
 mod model_call;
 mod response;
+mod retry;
 mod setup;
 mod tool_turn;
 
@@ -275,13 +275,10 @@ impl Runtime {
                         current_transcript_ids.contains(&id)
                             || messages.iter().any(|message| message.id() == id)
                     };
-                    let compaction_limits = context_compaction::CompactionLimits::new(
-                        self.route_model_limits(&route).await,
-                        max_output_tokens,
-                    );
-                    let effective_history =
-                        context_compaction::covered_summary_projection(&compaction_history);
-                    let prompt_history = effective_history;
+                    let compaction_limits = self.compaction_limits(&route, &*provider.adapter, max_output_tokens).await;
+                    let max_output_tokens = compaction_limits.request_output;
+                    let target = compaction_limits.compaction_target(self.auto_compact_percent());
+                    let prompt_history = context_compaction::covered_summary_projection(&compaction_history);
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
                         &prompt_history,
@@ -324,7 +321,7 @@ impl Runtime {
                     // A recent provider-reported size far below the limit makes the count request
                     // pure latency; a context-window failure still forces a compaction.
                     if !context_window_retry_pending
-                        && last_context_tokens.is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
+                        && last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
                     {
                         outbound_request = count.into_request(Some(owner.to_string()));
                         break 'prepare_compaction;
@@ -342,7 +339,7 @@ impl Runtime {
                     }
                     estimated_input = (!size.counted).then_some(size.tokens);
                     let prompt_tokens = size.prompt_tokens(previous_input);
-                    let over_limit = prompt_tokens > compaction_limits.compaction_target();
+                    let over_limit = prompt_tokens >= target;
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
                             let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
                             let fixed_context = context_compaction::complete_projection(
@@ -364,7 +361,7 @@ impl Runtime {
                                     protected_context: fixed_context,
                                     history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
-                                    max_tokens: compaction_limits.kept_limit().min(compaction_limits.compaction_target().saturating_sub(compaction_limits.summary_output)),
+                                    max_tokens: target.saturating_sub(compaction_limits.summary_output),
                                     force_prefix: true,
                                 },
                                 cancellation.clone(),
@@ -694,10 +691,10 @@ impl Runtime {
                     .iter()
                     .any(|layer| layer.source.is_some() && !layer.content.is_empty())
             {
-                let limits = context_compaction::CompactionLimits::new(
-                    self.route_model_limits(&route).await,
-                    max_output_tokens,
-                );
+                let limits = self
+                    .compaction_limits(&route, &*provider.adapter, max_output_tokens)
+                    .await;
+                let max_output_tokens = limits.request_output;
                 let count = context_compaction::CountRequest {
                     adapter: provider.adapter.clone(),
                     route: route.clone(),
