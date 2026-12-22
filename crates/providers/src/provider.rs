@@ -518,6 +518,11 @@ impl ProviderError {
                 "Rate limited. Try again in {} seconds.",
                 wait.as_secs().max(1)
             ),
+            // An error event Hull cannot classify, such as spent credit, is not an unreadable
+            // response: carrying on is no way past it.
+            Self::Protocol if matches!(self, Self::Reported { .. }) => {
+                "The provider reported an error Hull does not recognize. Check your provider account, then try again.".to_owned()
+            }
             _ => cause.to_string(),
         };
         match self {
@@ -526,6 +531,36 @@ impl ProviderError {
             }
             _ => reason,
         }
+    }
+
+    /// Whether sending "Continue" can get past the failure with this
+    /// [`Self::response_reason`]. Runs keep only the reason, so deciding from it gives live and
+    /// reopened chats the same answer.
+    #[must_use]
+    pub fn reason_continues(reason: &str) -> bool {
+        let http = reason
+            .strip_prefix("The provider returned HTTP ")
+            .and_then(|rest| rest.split_once(". "));
+        let cause = http.map_or(reason, |(_, cause)| cause);
+        cause.starts_with("Rate limited.")
+            || cause.starts_with("The provider is temporarily unavailable.")
+            // With a status, this text is a refusal such as HTTP 402.
+            || (http.is_none() && cause == Self::Protocol.to_string())
+            || [
+                Self::RateLimited { retry_after: None },
+                Self::Transient,
+                Self::TimedOut { source: None },
+                Self::connection_dropped(fmt::Error),
+                Self::StreamEnded { after_activity: false },
+                Self::StreamEnded { after_activity: true },
+                Self::StreamEndedDuringToolCall,
+                Self::MalformedResponse,
+                Self::MalformedToolCall,
+                Self::IncompleteResponse,
+                Self::UnfinishedToolCall,
+            ]
+            .iter()
+            .any(|error| cause == error.to_string())
     }
 
     /// The typed cause, without HTTP or stream text supplied by the provider.

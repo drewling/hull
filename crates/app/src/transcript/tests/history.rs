@@ -995,10 +995,10 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
                 .collect::<Vec<_>>()
         );
         assert!(
-            snapshots
+            !snapshots
                 .iter()
                 .any(|item| item.label() == Some("Continue")),
-            "the latest failed run offers to continue"
+            "continuing cannot get past a rejected sign-in"
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
@@ -1188,6 +1188,30 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 .count(),
             1,
             "only the latest interruption invites a manual follow-up"
+        );
+    });
+    // The latest run failing in a way carrying on can get past offers to.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut latest = view
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == ids[2])
+                .unwrap()
+                .metadata
+                .clone();
+            latest.state = Some(RunState::Failed);
+            latest.error = Some(hull_runtime::ProviderError::Transient.response_reason());
+            view.remove_run(ids[2]);
+            view.insert_loaded_run(latest, 0, cx);
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Continue"))
         );
     });
 }

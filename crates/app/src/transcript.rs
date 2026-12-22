@@ -916,6 +916,8 @@ impl TranscriptView {
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         if target_changed {
             self.refresh_context_usage(cx);
+            // A reload of the same chat keeps it: the composer is still showing that failure.
+            self.live_failure = None;
         }
         self.reset_history(cx);
     }
@@ -946,7 +948,6 @@ impl TranscriptView {
         self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.run_descriptors.clear();
-        self.live_failure = None;
         self.loaded_runs.clear();
         self.edit_rows(Vec::clear);
         self.navigator.selection = None;

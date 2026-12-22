@@ -508,6 +508,11 @@ impl TranscriptView {
                 }
                 // Only the latest failure can be continued, and not once another run has started.
                 let continues = loaded.metadata.state == Some(hull_core::RunState::Failed)
+                    && loaded
+                        .metadata
+                        .error
+                        .as_deref()
+                        .is_some_and(hull_runtime::ProviderError::reason_continues)
                     && loaded.descriptor_index == 0
                     && self.run.is_none_or(|run| run == loaded.metadata.run);
                 let notice = match loaded.metadata.state {

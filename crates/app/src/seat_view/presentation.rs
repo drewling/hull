@@ -54,6 +54,7 @@ pub(super) fn turn_failure_message(
         _ => None,
     }
 }
+
 /// Failures that sending "Continue" can get past. The chat shows these once, on the run's own
 /// notice; the rest keep the composer notice that hands the message back.
 pub(super) fn continues_in_chat(
@@ -62,14 +63,8 @@ pub(super) fn continues_in_chat(
         tokio::sync::oneshot::error::RecvError,
     >,
 ) -> bool {
-    matches!(
-        result,
-        Ok(Err(hull_runtime::RuntimeError::Provider(error)))
-            if matches!(
-                error.failure_kind(),
-                hull_runtime::FailureKind::Transient | hull_runtime::FailureKind::RateLimited
-            ) || matches!(error, hull_runtime::ProviderError::Protocol)
-    )
+    matches!(result, Ok(Err(hull_runtime::RuntimeError::Provider(error)))
+        if hull_runtime::ProviderError::reason_continues(&error.response_reason()))
 }
 
 fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
