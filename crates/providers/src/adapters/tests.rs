@@ -349,4 +349,15 @@ fn routes_limit_images_as_their_provider_does() {
     );
     assert_eq!(longest(&openrouter, "openai/gpt-5.5", 21), Some(5_500));
     assert_eq!(longest(&openrouter, "google/gemini", 21), None);
+
+    // One more image leaves earlier ones as they were sent, so the provider's cache still matches.
+    let limits = |images| {
+        anthropic
+            .image_limits(&route(base.to_owned()), images)
+            .unwrap()
+    };
+    assert_eq!(limits(33), limits(64));
+    for images in 1..200 {
+        assert!(limits(images).max_bytes * images <= limits(images).attachment_budget.unwrap());
+    }
 }

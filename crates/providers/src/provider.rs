@@ -137,7 +137,9 @@ impl ImageLimits {
     #[must_use]
     pub const fn claude(image_count: usize) -> Self {
         // 10 MB as base64 each, and together under the 32 MB request limit with room for text.
-        let share = CLAUDE_ATTACHMENT_BUDGET / if image_count == 0 { 1 } else { image_count };
+        // The share changes only as the count passes a power of two: resizing an earlier image
+        // changes its bytes, and the provider then rereads the conversation instead of its cache.
+        let share = CLAUDE_ATTACHMENT_BUDGET / image_count.next_power_of_two();
         Self {
             max_side: if image_count > 20 { 3_000 } else { 8_000 },
             attachment_budget: Some(CLAUDE_ATTACHMENT_BUDGET),
