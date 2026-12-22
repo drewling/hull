@@ -111,7 +111,12 @@ pub(super) async fn list_codex_models(
             model
                 .as_object_mut()?
                 .insert("id".into(), Value::String(id));
-            parse_model(&model).ok()
+            let mut parsed = parse_model(&model).ok()?;
+            // Signed-in accounts distinguish the default window from the available maximum.
+            if let Some(maximum) = positive_limit(&model, "/max_context_window") {
+                parsed.context_window_tokens = Some(maximum);
+            }
+            Some(parsed)
         })
         .collect();
     Ok(ProviderModelList {
@@ -120,6 +125,14 @@ pub(super) async fn list_codex_models(
         source_host,
         http_status,
     })
+}
+
+fn positive_limit(value: &Value, pointer: &str) -> Option<u32> {
+    value
+        .pointer(pointer)?
+        .as_u64()
+        .and_then(|number| u32::try_from(number).ok())
+        .filter(|number| *number > 0)
 }
 
 pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError> {
@@ -141,13 +154,6 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
                 .collect::<String>()
         })
         .filter(|name| !name.trim().is_empty());
-    let positive = |pointer: &str| {
-        value
-            .pointer(pointer)
-            .and_then(Value::as_u64)
-            .and_then(|number| u32::try_from(number).ok())
-            .filter(|number| *number > 0)
-    };
     let price = |key: &str| {
         value
             .get("pricing")
@@ -177,12 +183,12 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
     Ok(ProviderModel {
         id: id.to_owned(),
         display_name,
-        context_window_tokens: positive("/max_input_tokens")
-            .or_else(|| positive("/top_provider/context_length"))
-            .or_else(|| positive("/context_length"))
-            .or_else(|| positive("/context_window")),
-        max_output_tokens: positive("/max_tokens")
-            .or_else(|| positive("/top_provider/max_completion_tokens")),
+        context_window_tokens: positive_limit(value, "/max_input_tokens")
+            .or_else(|| positive_limit(value, "/top_provider/context_length"))
+            .or_else(|| positive_limit(value, "/context_length"))
+            .or_else(|| positive_limit(value, "/context_window")),
+        max_output_tokens: positive_limit(value, "/max_tokens")
+            .or_else(|| positive_limit(value, "/top_provider/max_completion_tokens")),
         pricing,
         accepts_images: ["/architecture/input_modalities", "/input_modalities"]
             .iter()
