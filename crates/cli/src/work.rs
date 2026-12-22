@@ -100,7 +100,12 @@ pub(super) async fn work_create(
             tokio::spawn(async move {
                 let started = start_created_work(&runtime, created, message, route, use_seat_model);
                 if let Err(error) = Box::pin(started).await {
-                    // `work status` reports the work blocked with this error.
+                    // A failed run already carries its error. Only block work that never ended.
+                    if let Ok(Some((_, RunState::Failed))) =
+                        runtime.work_run_status(project, run).await
+                    {
+                        return;
+                    }
                     let reason = format!("Could not run this work: {error}");
                     if let Err(error) = runtime.block_work(project, task, seat, reason).await {
                         tracing::warn!(%error, "could not record a detached work failure");
@@ -209,7 +214,19 @@ pub(super) async fn work_status(
         Err(error) => return Err(error.into()),
     };
     let latest_run = runtime.latest_run_for_task(project, task).await?;
-    let status = if work.blocked_reason.is_some() {
+    let mut blocked_reason = work.blocked_reason;
+    if blocked_reason.is_none()
+        && work.state == TaskState::Cancelled
+        && work.cancellation.is_none()
+        && let Some((run, RunState::Failed)) = latest_run
+    {
+        blocked_reason = runtime
+            .run_record(Some(project), run)
+            .await?
+            .and_then(|record| record.error)
+            .map(|error| format!("Could not run this work: {error}"));
+    }
+    let status = if blocked_reason.is_some() {
         "blocked"
     } else {
         task_state_name(work.state)
@@ -249,7 +266,7 @@ pub(super) async fn work_status(
         "run": latest_run.as_ref().map(|(run, _)| run),
         "run_status": latest_run.as_ref().map(|(_, state)| state.as_str()),
         "owner": work.owner,
-        "blocked_reason": work.blocked_reason,
+        "blocked_reason": blocked_reason,
         "evidence": work.evidence,
         "accepted_at": work.accepted_at,
         "result": result,

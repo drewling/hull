@@ -160,7 +160,8 @@ pub(crate) fn close_ended_task(
 ) -> Result<(), StoreError> {
     transaction.execute(
         "UPDATE tasks SET revision=revision+1,
-             state=CASE last.state WHEN 'completed' THEN 'completed' ELSE 'cancelled' END
+             state=CASE WHEN last.state='completed' AND tasks.cancellation_revision IS NULL
+                 THEN 'completed' ELSE 'cancelled' END
          FROM runs last
          WHERE tasks.id=?1 AND tasks.state='pending' AND tasks.blocked_reason IS NULL
              AND last.rowid=(SELECT rowid FROM runs WHERE task_id=tasks.id
