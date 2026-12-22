@@ -128,52 +128,6 @@
               "type": "number",
               "minimum": 0
             },
-            "effects": {
-              "type": "object",
-              "properties": {
-                "glow": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "magnet": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "ripple": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "squish": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "trail": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
             "end_handle": {
               "type": "number",
               "minimum": 0,

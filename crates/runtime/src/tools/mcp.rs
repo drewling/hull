@@ -148,11 +148,21 @@ impl crate::Runtime {
                 .shell_environment
                 .current()
                 .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
+            // The cursor's label names the seat that is acting.
+            let mut server = server.clone();
+            let seat = if active.owner == self.hull_seat_id() {
+                "Hull".to_owned()
+            } else {
+                self.seat_display_name(active.owner).await
+            };
+            server
+                .environment
+                .push(("HULL_SEAT_NAME".into(), seat.into()));
             tokio::time::timeout(
                 CONNECT_TIMEOUT,
                 crate::project_mcp_config::start_desktop_worker(
                     session.key().clone(),
-                    server.clone(),
+                    server,
                     &environment.values,
                     active.cancellation.child_token(),
                 ),

@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
@@ -17,7 +18,8 @@ def read(process):
 
 def worker():
     return subprocess.Popen([sys.argv[1], "computer-use"], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, text=True,
+                            env={**os.environ, "HULL_SEAT_NAME": "Review\u202eer\n"})
 
 
 def exercise(panel, first, second, directory):
@@ -37,11 +39,12 @@ def exercise(panel, first, second, directory):
         return reply.get("structuredContent", {})
 
     call("start_session", cursor_motion=dict(style="comet_swoop", arc_flow=-0.5,
-         start_handle=0.1, end_handle=0.8, effects=dict(glow="on", trail="on")))
-    call("set_agent_cursor_motion", spring=0.6, effects={"squish": "on", "ripple": "on"})
+         start_handle=0.1, end_handle=0.8))
+    call("set_agent_cursor_motion", spring=0.6)
     cursor = call("get_agent_cursor_state")
     assert cursor["motion"]["arc_flow"] == -0.5
-    assert cursor["motion"]["effects"]["trail"] == "on"
+    # Hull names the seat; the session name is not the label, and it arrives as plain text.
+    assert cursor["label"] == "Reviewer" and cursor["theme_id"] == "orange"
     call("set_agent_cursor_motion", spring=0, reject=True)
     assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
     assert "capture_id" not in call("get_window_state", **window)
@@ -130,6 +133,10 @@ def exercise(panel, first, second, directory):
     call("stop_recording")
     assert (directory / "shared/turn-00001/after.png").exists()
     call("run_script", script="desktop.sleep(1); desktop.listApps()", max_calls=1, reject=True)
+    call("set_agent_cursor_theme", theme_id="blue", reduced_motion="on")
+    call("run_steps", **window, steps=batch)
+    assert read(panel) == "Pear" and read(panel) == "Elm"
+    assert call("get_agent_cursor_state")["motion_reduced"]
     call("invoke_menu", **window, path=["File", " Save As... "])
     assert read(panel) == "Saved"
     call("end_session")
