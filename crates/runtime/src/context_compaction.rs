@@ -348,6 +348,8 @@ pub(super) fn has_ample_room(
 pub(super) struct ReportedRequest {
     pub(super) messages: HashSet<MessageId>,
     pub(super) tools: Arc<[ToolSchema]>,
+    /// The reading it belongs to: a response can lack one, or leave an older one in place.
+    pub(super) context_total: Option<u64>,
 }
 
 /// The most tokens the input `reported` did not cover can take: one per byte, plus framing and

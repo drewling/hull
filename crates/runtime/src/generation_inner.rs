@@ -126,6 +126,7 @@ impl Runtime {
                     .lock()
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?
                     .get(&owner)
+                    .filter(|reported| reported.context_total == last_context_tokens)
                     .cloned()
                     .unwrap_or_default();
                 let mut tool_round: u64 = 1;
@@ -322,6 +323,7 @@ impl Runtime {
                     projected_request = context_compaction::ReportedRequest {
                         messages: full_projection.iter().map(Message::id).collect(),
                         tools: call_tools.clone(),
+                        context_total: None,
                     };
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
                         self, full_projection, true,
@@ -596,8 +598,11 @@ impl Runtime {
                             previous_input = None;
                             if let Some(usage) = &turn.tokens {
                                 let input = usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0);
-                                last_context_tokens = Some(input + usage.output);
-                                reported_request = projected_request;
+                                last_context_tokens = usage.context_total.map(|_| input + usage.output);
+                                reported_request = context_compaction::ReportedRequest {
+                                    context_total: usage.context_total,
+                                    ..projected_request
+                                };
                                 self.inner
                                     .reported_requests
                                     .lock()
