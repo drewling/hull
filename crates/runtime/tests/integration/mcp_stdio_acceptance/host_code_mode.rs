@@ -179,8 +179,15 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
     let (endpoint, server) = provider(vec![
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
         sse_tool_call("code_mode", &serde_json::json!({"code":r#"
-            const result = await tools.mcp__fixture__echo({text: '🌱'.repeat(300000) + 'last-window'});
-            if (!result.detail.content[0].value.text.endsWith('last-window')) throw new Error('missing preview');
+            const results = [];
+            for (let i = 0; i < 12; i++) {
+                const result = await tools.mcp__fixture__echo({text: 'Window 123 ' + '🌱'.repeat(300000) + 'last-window'});
+                if (result.status !== 'success' || !result.output_id || result.output_bytes <= 1000000) throw new Error('missing metadata');
+                const preview = result.detail.content[0].value.text;
+                if (!/Window \d+/.test(preview) || preview.length > 32768) throw new Error('invalid preview');
+                results.push(result);
+            }
+            const result = results[results.length - 1];
             let page = codeOutput(result.output_id, 0), bytes = 0, found = false;
             do {
                 if (page.status !== 'success') throw new Error('page failed');

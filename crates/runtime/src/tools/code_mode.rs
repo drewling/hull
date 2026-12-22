@@ -507,7 +507,7 @@ fn retain_nested_output(
             .iter()
             .find_map(|block| match block {
                 ContentBlock::Text { text } => {
-                    Some(&text[..text.floor_char_boundary(2 * 1024 * 1024)])
+                    Some(&text[..text.floor_char_boundary(OUTPUT_PAGE_BYTES)])
                 }
                 _ => None,
             })
