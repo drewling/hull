@@ -100,6 +100,17 @@ fn without_location(value: &str) -> &str {
 /// `~/notes.md`, `/tmp/out.log` or `Cargo.toml`.
 fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     let path = without_location(word);
+    if !path.contains("://")
+        && is_html_path(Path::new(
+            path.split_once('#').map_or(path, |(file, _)| file),
+        ))
+        && path
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-~@+ %#".contains(c))
+        && valid_escapes(path)
+    {
+        return true;
+    }
     if path.is_empty()
         || !path
             .chars()
@@ -147,8 +158,8 @@ fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     }
 }
 
-/// Turns file paths mentioned in assistant Markdown into links, so every mention opens in the
-/// file viewer. Existing links, URLs and fenced code are left alone; an inline code span that
+/// Turns local paths in assistant Markdown into links. Existing links, URLs and
+/// fenced code are left alone. An inline code span that
 /// holds exactly one path becomes a link around the code.
 pub(crate) fn linkify_paths<'a>(text: &'a str, known_file_names: &[&str]) -> Cow<'a, str> {
     let mut output = String::with_capacity(text.len());
@@ -203,9 +214,7 @@ fn linkify_line(line: &str, known_file_names: &[&str], output: &mut String) -> b
         if ticks == 1
             && !code.contains('`')
             && bracket_depth == 0
-            && (looks_like_path(code.trim(), known_file_names)
-                || (!code.contains("://")
-                    && is_html_path(Path::new(code.trim().split('#').next().unwrap_or("")))))
+            && looks_like_path(code.trim(), known_file_names)
         {
             output.push_str(&format!(
                 "[{delimiter}{code}{delimiter}](<{}>)",
@@ -550,7 +559,7 @@ pub(crate) fn is_html_path(path: &Path) -> bool {
 
 pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window, cx: &mut App) {
     use objc2_app_kit::{NSWorkspace, NSWorkspaceOpenConfiguration};
-    use objc2_foundation::{NSArray, NSString, NSURL};
+    use objc2_foundation::{NSAppleEventDescriptor, NSString, NSURL};
 
     let url = safe_external_file(path).and_then(|path| url::Url::from_file_path(path).ok());
     let Some(mut url) = url else {
@@ -561,8 +570,7 @@ pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window
     let workspace = NSWorkspace::sharedWorkspace();
     let browser = NSURL::URLWithString(&NSString::from_str("https://example.com"))
         .and_then(|url| workspace.URLForApplicationToOpenURL(&url));
-    let target = NSURL::URLWithString(&NSString::from_str(url.as_str()));
-    let (Some(browser), Some(target)) = (browser, target) else {
+    let Some(browser) = browser else {
         notify_file_unavailable(window, cx);
         return;
     };
@@ -584,10 +592,20 @@ pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window
             tracing::warn!("Couldn’t open HTML in the default browser");
         }
     });
-    workspace.openURLs_withApplicationAtURL_configuration_completionHandler(
-        &NSArray::from_slice(&[&*target]),
+    // Launch Services treats file URLs as documents and drops fragments. Send Get URL instead.
+    let get_url = u32::from_be_bytes(*b"GURL");
+    let event = NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
+        get_url, get_url, None, -1, 0,
+    );
+    event.setParamDescriptor_forKeyword(
+        &NSAppleEventDescriptor::descriptorWithString(&NSString::from_str(url.as_str())),
+        u32::from_be_bytes(*b"----"),
+    );
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setAppleEvent(Some(&event));
+    workspace.openApplicationAtURL_configuration_completionHandler(
         &browser,
-        &NSWorkspaceOpenConfiguration::configuration(),
+        &config,
         Some(&completion),
     );
 }
@@ -715,6 +733,8 @@ mod tests {
             );
         }
         assert!(resolve_link("index.html#%0A", Some(base)).is_none());
+        assert!(super::linkify_paths("See page.htm#intro", &[]).contains("](<page.htm#intro>)"));
+        assert_eq!(super::linkify_paths("`bad>.html`", &[]), "`bad>.html`");
         assert!(
             super::linkify_paths("Open `docs/my page.html#intro`", &[])
                 .contains("](<docs/my page.html#intro>)")
