@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 class Page(http.server.BaseHTTPRequestHandler):
@@ -23,10 +24,15 @@ class Page(http.server.BaseHTTPRequestHandler):
                 <input aria-label="Message" value="Old">
                 <select aria-label="Fruit"><option>Oak<option>Pear</select>
                 <input aria-label="Attachment" type=file>
+                <div style="height:180vh"></div>
                 <button onclick="this.textContent='Done'">Submit</button>
                 <button onclick="alert('Question')">Alert</button>
                 <a href=/sample download>Download</a>"""
         self.end_headers()
+        if self.path == "/slow":
+            self.wfile.write(b"<!doctype html><html><head>")
+            self.wfile.flush()
+            time.sleep(0.25)
         self.wfile.write(body)
 
     def log_message(self, *_):
@@ -52,7 +58,7 @@ def exercise(worker, origin, folder):
     opened = call("browser_prepare", allow_launch=True)
     target.update(target_id=opened["target_id"], tab_id=opened["tabs"][0]["tab_id"])
     call("get_browser_state", reject=True, session="other")
-    landing = call("browser_navigate", url=origin, observe=True)
+    landing = call("browser_navigate", url=origin + "/slow", observe=True)
     assert landing["observation"]["title"] == "Browser fixture"
     call("browser_motion_policy", mode="reduce")
     state = call("get_browser_state", include_screenshot=True)

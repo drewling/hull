@@ -59,7 +59,7 @@ private func existingEndpoint(_ app: NSRunningApplication) throws -> URL {
     return url
 }
 
-private func nativeBounds(_ app: NSRunningApplication, _ window: CGWindowID) throws -> CGRect {
+func nativeBounds(_ app: NSRunningApplication, _ window: CGWindowID) throws -> CGRect {
     guard let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [BrowserJSON],
           let info = windows.first, info[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier,
           let bounds = info[kCGWindowBounds as String] as? BrowserJSON,
@@ -229,7 +229,8 @@ final class Browser {
         let tab = try target.tab(id)
         var result = try tab.call(name, args)
         if args["observe"] as? Bool == true, name != "get_browser_state", result["dialog"] == nil {
-            do { result["observation"] = try tab.call("get_browser_state", [:]) }
+            let loader = result.removeValue(forKey: "loaderId") as? String
+            do { result["observation"] = try tab.snapshot([:], loader: loader) }
             catch { result["observation_error"] = error.localizedDescription }
         }
         result["target_id"] = target.id

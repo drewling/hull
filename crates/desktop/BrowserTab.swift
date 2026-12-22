@@ -42,6 +42,9 @@ final class BrowserTab {
             world = nil
             let navigation = try command("Page.navigate", ["url": url.absoluteString])
             if let error = navigation["errorText"] as? String { throw ToolError("Navigation failed. \(error)") }
+            if let loader = navigation["loaderId"] as? String, args["observe"] as? Bool == true {
+                return ["dispatched": true, "loaderId": loader]
+            }
         case "browser_motion_policy":
             guard browser.owned, let mode = args["mode"] as? String, ["reduce", "default"].contains(mode) else {
                 throw ToolError("Motion emulation supports reduce or default on an isolated tab.")
@@ -93,11 +96,14 @@ final class BrowserTab {
 
     // Element handles live only in an isolated execution world on this exact tab.
     // Navigation destroys that world. Never resolve an old reference against a new DOM.
-    func evaluate(_ script: String, args: BrowserJSON, object: Bool = false) throws -> BrowserJSON {
+    func evaluate(_ script: String, args: BrowserJSON, object: Bool = false, waitForDOM: Bool = false) throws -> BrowserJSON {
         guard let world else { throw ToolError("Read this tab with get_browser_state to obtain current refs.") }
         let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        let expression = "((a)=>{\n\(script)\n})(\(json))"
+        let ready = "new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}))"
         let result = try command("Runtime.evaluate", [
-            "expression": "((a)=>{\n\(script)\n})(\(json))", "contextId": world, "returnByValue": !object
+            "expression": waitForDOM ? "(document.readyState === 'loading' ? \(ready) : Promise.resolve()).then(()=>\(expression))" : expression,
+            "awaitPromise": waitForDOM, "contextId": world, "returnByValue": !object
         ])
         if result["dialog"] != nil { return result }
         if let error = result["exceptionDetails"] as? BrowserJSON {
@@ -113,7 +119,7 @@ final class BrowserTab {
 
     func element(_ args: BrowserJSON, _ body: String, object: Bool = false) throws -> BrowserJSON {
         // Never send host paths or unrelated tool arguments into the page.
-        let input = args.filter { ["ref", "value", "label", "replace", "action", "delta_x", "delta_y", "multiple", "destination_ref"].contains($0.key) }
+        let input = args.filter { ["ref", "value", "label", "replace", "action", "delta_x", "delta_y", "multiple", "destination_ref", "scrollToTarget"].contains($0.key) }
         return try evaluate("""
             const e = globalThis.hullElements?.get(a.ref)
             if (!e?.isConnected) throw Error('Stale element ref. Read the current tab again.')
@@ -121,10 +127,13 @@ final class BrowserTab {
             """, args: input, object: object)
     }
 
-    func snapshot(_ args: BrowserJSON) throws -> BrowserJSON {
+    func snapshot(_ args: BrowserJSON, loader: String? = nil) throws -> BrowserJSON {
         guard let tree = try command("Page.getFrameTree")["frameTree"] as? BrowserJSON,
               let top = tree["frame"] as? BrowserJSON, let id = top["id"] as? String else {
             throw ToolError("No active frame.")
+        }
+        if let loader, top["loaderId"] as? String != loader {
+            throw ToolError("The page changed during navigation. Read the current tab again.")
         }
         frame = id
         world = try command("Page.createIsolatedWorld", ["frameId": id, "worldName": "Hull-\(session)"])["executionContextId"] as? Int
@@ -132,7 +141,7 @@ final class BrowserTab {
         if args["include_snapshot"] as? Bool != false {
             var input = args.filter { ["query", "scope_ref", "continuation", "snapshot_format"].contains($0.key) }
             input["prefix"] = "p" + UUID().uuidString
-            result = try evaluate(Self.readPage, args: input)
+            result = try evaluate(Self.readPage, args: input, waitForDOM: loader != nil)
         }
         if args["include_screenshot"] as? Bool == true {
             let format = args["screenshot_format"] as? String ?? "png"

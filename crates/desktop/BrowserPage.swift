@@ -21,14 +21,31 @@ func readBrowserPage(_ args: BrowserJSON) throws -> BrowserJSON {
         }))))(\(json))
         """
         let literal = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        // Chromium's AppleScript window ID is a session ID, not a CGWindowID.
+        let frame = try nativeBounds(app, id)
+        let rect = [frame.minX, frame.minY, frame.maxX, frame.maxY].map { String(Int($0)) }.joined(separator: ",")
         let operation = bundle.hasPrefix("com.apple.Safari")
-            ? "do JavaScript \"\(literal)\" in current tab of window id \(id)"
-            : "execute active tab of window id \(id) javascript \"\(literal)\""
+            ? "do JavaScript \"\(literal)\" in current tab of targetWindow"
+            : "execute active tab of targetWindow javascript \"\(literal)\""
+        let source = """
+        tell application id "\(bundle)"
+            set targetWindow to missing value
+            repeat with candidate in windows
+                if bounds of candidate is {\(rect)} then
+                    if targetWindow is not missing value then error "Ambiguous browser window"
+                    set targetWindow to window id (id of candidate)
+                end if
+            end repeat
+            if targetWindow is missing value then error "Window unavailable"
+            return \(operation)
+        end tell
+        """
         var error: NSDictionary?
-        guard let code = NSAppleScript(source: "tell application id \"\(bundle)\" to \(operation)"),
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: bundle).map(\.processIdentifier) == [pid],
+              let code = NSAppleScript(source: source),
               let value = code.executeAndReturnError(&error).stringValue,
               let rows = try JSONSerialization.jsonObject(with: Data(value.utf8)) as? [BrowserJSON] else {
-            throw ToolError("Cannot read the requested window's DOM. Check the selector and browser permission for JavaScript from Apple Events.")
+            throw ToolError("Cannot read the requested window's DOM. Check for overlapping windows or multiple browser profiles, the selector and permission for JavaScript from Apple Events.")
         }
         return ["source":"javascript", "elements":rows]
     }
