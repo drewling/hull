@@ -220,12 +220,12 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let row = transaction
                 .query_row(
-                    "SELECT project_id,target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1",
+                    "SELECT project_id,target_seat,revision,state,stop_reason,task_id FROM wake_intents WHERE id=?1",
                     [wake.to_string()],
-                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?)),
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?)),
                 )
                 .optional()?;
-            let Some((wake_project, target_seat, stored_revision, state, stop_reason)) = row else {
+            let Some((wake_project, target_seat, stored_revision, state, stop_reason, task)) = row else {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
@@ -255,6 +255,9 @@ impl Store {
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                 ],
             )?;
+            if let Some(task) = task {
+                crate::runs::close_ended_task(&transaction, parse_id(&task)?)?;
+            }
             transaction.commit()?;
             Ok(())
         })

@@ -35,6 +35,19 @@ impl Store {
                 consume_pending_message(&transaction, run, pending, initial_user_turn)?;
             }
             if let RunTarget::Project { task, .. } = run.target {
+                // Only a new user turn can retry failed or interrupted work on the same task.
+                if wake.is_none() && pending_message.is_none()
+                    && initial_user_turn.is_some_and(|m| m.role() == hull_core::Role::User && m.sender_label().is_none())
+                {
+                    transaction.execute(
+                        "UPDATE tasks SET state='pending',revision=revision+1
+                         WHERE id=?1 AND state='cancelled' AND cancellation_revision IS NULL
+                             AND outcome_revision IS NULL AND reply_message_id IS NULL
+                             AND (SELECT state FROM runs WHERE task_id=?1 ORDER BY started_at DESC,rowid DESC LIMIT 1)
+                                 IN ('failed','interrupted')",
+                        [task.to_string()],
+                    )?;
+                }
                 crate::chat_reset::apply_chat_reset(&transaction, run.seat, run.id, task)?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;

@@ -190,7 +190,11 @@ async fn blank_final_answer_fails_without_completing_work() {
         project,
         seat,
         task,
-        Arc::new(ScriptedProvider::new(vec![text_turn(" "), text_turn(" ")])),
+        Arc::new(ScriptedProvider::new(vec![
+            text_turn(" "),
+            text_turn(" "),
+            text_turn("Report ready"),
+        ])),
     )
     .await;
     assert!(matches!(
@@ -198,8 +202,14 @@ async fn blank_final_answer_fails_without_completing_work() {
         Err(RuntimeError::EmptyResponse)
     ));
     let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_eq!(snapshot.state, hull_core::TaskState::Pending);
+    assert_eq!(snapshot.state, hull_core::TaskState::Cancelled);
     assert!(snapshot.completion.is_none());
+    run_task(&runtime, project, seat, task, RunId::new())
+        .await
+        .unwrap();
+    let retried = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert_eq!(retried.state, hull_core::TaskState::Completed);
+    assert_eq!(retried.completion.unwrap().result, "Report ready");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
