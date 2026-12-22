@@ -12,6 +12,9 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
+/// What a command's result keeps of output longer than one read. Errors end up last.
+const RESULT_HEAD_BYTES: usize = 8 * 1024;
+const RESULT_TAIL_BYTES: usize = 24 * 1024;
 // Each registered command holds an open output file, even when delivery fails.
 const MAX_REGISTERED_TASKS: usize = 1024;
 const WAKE_TASK_RETENTION: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -439,6 +442,35 @@ impl ShellTasks {
         })
     }
 
+    /// A command's own result: its whole output, or the start and end of output longer than one
+    /// read, with `next_offset` at the start of what was left out.
+    pub(super) fn read_result(
+        &self,
+        id: &str,
+        project: Option<ProjectId>,
+        owner: SeatId,
+        run: RunId,
+    ) -> Result<ShellTaskView, ShellTaskAccessError> {
+        let mut view = self.read(id, project, owner, run, 0, MAX_READ_BYTES)?;
+        if view.output_bytes <= MAX_READ_BYTES as u64 {
+            return Ok(view);
+        }
+        let head = self.read(id, project, owner, run, 0, RESULT_HEAD_BYTES)?;
+        let tail_start = view.output_bytes - RESULT_TAIL_BYTES as u64;
+        let tail = self.read(id, project, owner, run, tail_start, RESULT_TAIL_BYTES)?;
+        view.output = format!(
+            "{}\n[... {} bytes left out; read them with action read and after_offset {} ...]\n{}",
+            head.output,
+            tail_start - head.next_offset,
+            head.next_offset,
+            tail.output,
+        );
+        view.next_offset = head.next_offset;
+        view.has_more = true;
+        view.gap = true;
+        Ok(view)
+    }
+
     /// The tail of the output a run's `shell` call has retained so far. Reads the output file.
     pub(super) fn live_output(&self, run: RunId, call: ToolCallId) -> Option<LiveShellOutput> {
         let task = self
@@ -480,11 +512,9 @@ impl ShellTasks {
         drop(join);
         let manager = self.clone();
         let id = id.to_owned();
-        tokio::task::spawn_blocking(move || {
-            manager.read(&id, project, owner, run, 0, MAX_READ_BYTES)
-        })
-        .await
-        .map_err(|_| ShellTaskAccessError::Unavailable)?
+        tokio::task::spawn_blocking(move || manager.read_result(&id, project, owner, run))
+            .await
+            .map_err(|_| ShellTaskAccessError::Unavailable)?
     }
 
     /// The run that started a command has read its finished output to the end, so nothing needs

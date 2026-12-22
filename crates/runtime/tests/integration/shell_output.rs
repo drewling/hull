@@ -228,7 +228,8 @@ fn continue_after_denied_read(
     );
 }
 
-fn assert_first_page(request: &Value, result: &Value, fail: bool) {
+/// Checks a long command's own result and returns its start, ahead of what was left out.
+fn assert_first_page<'a>(request: &Value, result: &'a Value, fail: bool) -> &'a str {
     assert_eq!(result["status"], if fail { "failed" } else { "completed" });
     assert_eq!(result["has_more"], true);
     if fail {
@@ -236,6 +237,12 @@ fn assert_first_page(request: &Value, result: &Value, fail: bool) {
         let last = last_tool_text(request);
         assert!(last.contains("unsuccessfully") && last.contains("Retained output page: "));
     }
+    let output = result["output"].as_str().unwrap();
+    assert!(output.starts_with("START🦀") && output.ends_with("END"));
+    assert!(output.len() < 33 * 1024);
+    let (head, rest) = output.split_once("\n[... ").unwrap();
+    assert!(rest.starts_with(&format!("{} bytes left out", 100_012 - 32 * 1024)));
+    head
 }
 
 fn shell_provider(
@@ -263,9 +270,8 @@ fn shell_provider(
             } else {
                 let result = tool_result(&request).expect("shell result in provider context");
                 if action == "run" && index == 1 {
-                    assert_first_page(&request, &result, fail);
+                    output.push_str(assert_first_page(&request, &result, fail));
                     task_id = result["task_id"].as_str().unwrap().to_owned();
-                    output.push_str(result["output"].as_str().unwrap());
                     first_after = result["next_offset"].as_u64().unwrap();
                     completed = true;
                     response(
