@@ -257,8 +257,8 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
                 mission: None,
                 model: "test-model".into(),
                 tokens: TokenUsage {
-                    input: 100,
-                    context_total: Some(100),
+                    input: 7_000,
+                    context_total: Some(7_000),
                     ..Default::default()
                 },
                 cost_microusd: None,
@@ -310,4 +310,97 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn fresh_turn_uses_matching_saved_context_reading_before_counting() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count_mode = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(CountingCompactionProvider {
+        calls,
+        count_mode: count_mode.clone(),
+        observed_requests: Arc::default(),
+        counted_requests: Arc::default(),
+        options: CompactionProviderOptions {
+            context_window_calls: Vec::new(),
+            second_tool_call: None,
+            transient_summary_call: None,
+            fail_after_summary: false,
+            fixed_input_tokens: None,
+            saved_plan: None,
+            plan_read_started: Arc::new(AtomicUsize::new(0)),
+        },
+    });
+    let (mut route, registration) = test_route_and_provider(provider);
+    route.model = "gpt-6-luna".into();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+    )
+    .unwrap();
+    let (project, seat, task, previous) =
+        (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: previous,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "scripted-route".into(),
+                model: "gpt-6-luna".into(),
+            })?;
+            store.finish_run(previous, RunState::Completed, seat, None)?;
+            store.record_usage(&hull_core::ResponseUsage {
+                run: previous,
+                attempt: AttemptId::FIRST,
+                seat,
+                project: Some(project),
+                mission: None,
+                model: "gpt-6-luna".into(),
+                tokens: TokenUsage {
+                    context_total: Some(100),
+                    ..Default::default()
+                },
+                cost_microusd: None,
+            })
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        runtime
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    count_mode.store(3, Ordering::SeqCst);
+    runtime
+        .generate(
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::from_text(Role::User, "fresh request")],
+            None,
+        )
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

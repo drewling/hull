@@ -247,15 +247,47 @@ pub(super) async fn count_outbound_request(
     cache_key: Option<String>,
     cancellation: CancellationToken,
 ) -> Result<(InputSize, ProviderRequest), RuntimeError> {
-    ensure_not_cancelled(&cancellation)?;
+    let (adapter, request, estimate) = prepare_outbound_request(count, cache_key);
+    count_prepared_outbound_request(adapter, request, estimate, cancellation).await
+}
+
+pub(super) fn prepare_outbound_request(
+    count: CountRequest,
+    cache_key: Option<String>,
+) -> (Arc<dyn Provider>, ProviderRequest, u32) {
     let adapter = count.adapter.clone();
     let images = count.images.len();
     let request = count.into_request(cache_key);
     let estimate = estimated_tokens(&request, images);
+    (adapter, request, estimate)
+}
+
+pub(super) async fn count_prepared_outbound_request(
+    adapter: Arc<dyn Provider>,
+    request: ProviderRequest,
+    estimate: u32,
+    cancellation: CancellationToken,
+) -> Result<(InputSize, ProviderRequest), RuntimeError> {
+    ensure_not_cancelled(&cancellation)?;
+    let started = std::time::Instant::now();
+    tracing::info!(stage = "input_token_count", "provider preflight started");
     let result = tokio::select! {
-        () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
+        () = cancellation.cancelled() => {
+            tracing::info!(stage = "input_token_count", status = "cancelled", elapsed_ms = started.elapsed().as_millis(), "provider preflight finished");
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        },
         result = adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
     };
+    tracing::info!(
+        stage = "input_token_count",
+        status = if result.is_ok() {
+            "complete"
+        } else {
+            "unavailable"
+        },
+        elapsed_ms = started.elapsed().as_millis(),
+        "provider preflight finished"
+    );
     match result {
         Ok(tokens) => Ok((
             InputSize {
@@ -278,6 +310,20 @@ pub(super) async fn count_outbound_request(
             ))
         }
     }
+}
+
+/// A conservative upper bound for requests without images, including tool schemas and framing.
+pub(super) fn request_token_upper_bound(
+    request: &ProviderRequest,
+    has_images: bool,
+) -> Option<u32> {
+    (!has_images).then(|| {
+        estimated_tokens(request, 0)
+            .saturating_mul(u32::try_from(ESTIMATED_BYTES_PER_TOKEN).unwrap_or(u32::MAX))
+            .saturating_add(
+                u32::try_from(request.messages().len().saturating_mul(32)).unwrap_or(u32::MAX),
+            )
+    })
 }
 
 /// Count model-facing content, not the transcript JSON or opaque reasoning ciphertext.

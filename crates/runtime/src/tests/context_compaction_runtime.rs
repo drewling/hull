@@ -75,6 +75,12 @@ impl CountingCompactionProvider {
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
+        if self.count_mode.load(Ordering::SeqCst) == 3 {
+            return Ok(Box::pin(stream::iter([
+                Ok(ProviderEvent::TextDelta("fresh answer".to_owned())),
+                Ok(ProviderEvent::Completed),
+            ])));
+        }
         if self.options.fail_after_summary && invocation == 2 {
             return Err(ProviderError::Protocol);
         }
@@ -303,6 +309,7 @@ impl Provider for CountingCompactionProvider {
                     return Ok(u32::MAX);
                 }
                 2 => return Err(ProviderError::UnsupportedCapability),
+                3 => panic!("fresh turn unexpectedly counted provider input"),
                 _ => {}
             }
             if let Some(tokens) = self.options.fixed_input_tokens {

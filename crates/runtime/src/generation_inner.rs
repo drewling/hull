@@ -12,6 +12,17 @@ mod retry;
 mod setup;
 mod tool_turn;
 
+fn can_skip_context_count(
+    last_context_tokens: Option<u64>,
+    estimated_tokens: u32,
+    request_upper_bound: Option<u32>,
+    target: u32,
+) -> bool {
+    estimated_tokens <= target / 2
+        && (last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
+            || request_upper_bound.is_some_and(|tokens| tokens <= target / 2))
+}
+
 impl Runtime {
     #[expect(
         clippy::too_many_lines,
@@ -88,7 +99,16 @@ impl Runtime {
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
             let mut final_landing = false;
-            let mut last_context_tokens: Option<u64> = None;
+            // A saved full-context report belongs to this selected route and model.  It avoids a
+            // serial provider count for a fresh turn that is safely far from compaction.
+            let mut last_context_tokens = match self.restore_context_usage(project, owner).await? {
+                Some((_, crate::ContextUsageState::Reported(reading)))
+                    if reading.route == route.id && reading.model == route.model =>
+                {
+                    reading.tokens.context_total.map(u64::from)
+                }
+                _ => None,
+            };
             let mut previous_input = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
@@ -320,17 +340,31 @@ impl Runtime {
                     };
                     // A recent provider-reported size far below the limit makes the count request
                     // pure latency; a context-window failure still forces a compaction.
+                    let has_images = !images.is_empty();
+                    let (count_adapter, request, estimate) =
+                        context_compaction::prepare_outbound_request(
+                            count,
+                            Some(owner.to_string()),
+                        );
+                    let request_upper_bound =
+                        context_compaction::request_token_upper_bound(&request, has_images);
                     if !context_window_retry_pending
-                        && last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
+                        && can_skip_context_count(
+                            last_context_tokens,
+                            estimate,
+                            request_upper_bound,
+                            target,
+                        )
                     {
-                        outbound_request = count.into_request(Some(owner.to_string()));
+                        outbound_request = request;
                         // Keep the baseline for the first round that needs a count.
-                        estimated_input = Some(context_compaction::estimated_tokens(&outbound_request, images.len()));
+                        estimated_input = Some(estimate);
                         break 'prepare_compaction;
                     }
-                    let (size, request) = context_compaction::count_outbound_request(
-                        count,
-                        Some(owner.to_string()),
+                    let (size, request) = context_compaction::count_prepared_outbound_request(
+                        count_adapter,
+                        request,
+                        estimate,
                         cancellation.clone(),
                     )
                     .await?;
@@ -875,6 +909,20 @@ impl Runtime {
             }
             outcome.into_result()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_skip_context_count;
+
+    #[test]
+    fn saved_reading_skips_only_small_estimated_requests() {
+        assert!(can_skip_context_count(Some(100), 100, None, 1_000));
+        assert!(can_skip_context_count(None, 100, Some(100), 1_000));
+        assert!(!can_skip_context_count(Some(100), 501, None, 1_000));
+        assert!(!can_skip_context_count(Some(501), 100, None, 1_000));
+        assert!(!can_skip_context_count(None, 100, None, 1_000));
     }
 }
 
