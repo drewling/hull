@@ -91,6 +91,7 @@ impl Runtime {
             let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
             let mut last_context_tokens: Option<u64> = None;
+            let mut previous_input = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
             let mut answer_requested = false;
@@ -268,6 +269,7 @@ impl Runtime {
                     let mut compaction_applied = false;
                     let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
                     let mut outbound_request;
+                    let mut estimated_input = None;
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
@@ -340,11 +342,8 @@ impl Runtime {
                         // Neither the size nor the limit is known: let the request report its outcome.
                         break 'prepare_compaction;
                     }
-                    let prompt_tokens = if size.counted {
-                        size.tokens
-                    } else {
-                        size.tokens.max(u32::try_from(last_context_tokens.unwrap_or(0)).unwrap_or(u32::MAX))
-                    };
+                    estimated_input = (!size.counted).then_some(size.tokens);
+                    let prompt_tokens = size.prompt_tokens(previous_input);
                     let over_limit = prompt_tokens > compaction_limits.compaction_target();
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
                             let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
@@ -506,6 +505,7 @@ impl Runtime {
                             self.invalidate_context_usage(owner);
                             compaction_history.push(summary_message.clone());
                             last_anchor = compacted_anchor;
+                            estimated_input = (!compacted_size.counted).then_some(compacted_size.tokens);
                             outbound_request = request;
                             last_context_tokens = None;
                             compaction_applied = true;
@@ -542,8 +542,11 @@ impl Runtime {
                         model_call::ProviderCallOutcome::Turn(turn) => {
                             recovery.reset();
                             context_recovery = None;
+                            previous_input = None;
                             if let Some(usage) = &turn.tokens {
-                                last_context_tokens = Some(usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0) + usage.output);
+                                let input = usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0);
+                                last_context_tokens = Some(input + usage.output);
+                                previous_input = estimated_input.zip(u32::try_from(input).ok());
                             }
                             turn
                         }
@@ -589,6 +592,7 @@ impl Runtime {
                                         // The next provider gets the originals, not copies made for this one.
                                         images.clear();
                                         context_recovery = None;
+                                        previous_input = None;
                                         last_context_tokens = None;
                                         final_landing = final_landing_turn;
                                         continue 'generation_turns;
