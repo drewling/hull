@@ -314,7 +314,7 @@
           "type": "object"
         },
         "post_action_wait": {
-          "description": "Wait by default after each action for up to 300 ms. Use none to keep a batch moving.",
+          "description": "Wait by default after each action for up to 100 ms. Use none to keep a batch moving.",
           "enum": [
             "default",
             "none"
