@@ -215,7 +215,19 @@ impl Runtime {
         if !eligible {
             return Err(RuntimeError::SeatModelRouteUnavailable);
         }
-        self.discover_route_models(source, cancellation).await
+        let mut result = self
+            .discover_route_models(source.clone(), cancellation)
+            .await?;
+        // Discovery can succeed even when the list used to create seats could not be saved.
+        if let crate::RouteModelDiscovery::Complete { models } = &result.outcome
+            && self.recorded_models(&source).await?.as_slice() != models
+        {
+            result.outcome = crate::RouteModelDiscovery::Failed {
+                reason: "Hull couldn't save the refreshed model list. The choices below may be outdated.".into(),
+                retryable: true,
+            };
+        }
+        Ok(result)
     }
 
     /// The route a new seat starts on. An omitted model follows the creating seat; an omitted

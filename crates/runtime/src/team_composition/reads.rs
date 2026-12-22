@@ -193,7 +193,7 @@ async fn seat_page_outcome(
         "seat_preference": runtime.inner.data_dir.as_deref().map(|dir| runtime.seat_preference(dir)).unwrap_or_default().as_str(),
     });
     let refreshed = match refresh_source {
-        Some(source) if !include_models => {
+        Some(_) if !include_models => {
             return crate::tools::tool_error(
                 "model_refresh_requires_models",
                 "Pass include_models: true when refreshing a model source.",
