@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.44 (2026-12-22) — Right on Cue
+
+### Improved
+
+- Teammates can correct a running assignment without requesting another reply. The seat reads the correction at its next model call, after the current response or tools finish.
+- Agents get guidance to group predictable steps in a desktop demo and use direct sources for API, file and data tasks.
+- Seat headers leave more room for the title and pull request. Check cache details in the context ring and usage in Project Home.
+
+### Fixed
+
+- On macOS, agents can show a separate pointer during a desktop demonstration while you keep control of your mouse. Stop ends the remaining clicks for that turn.
+- Stopping a seat with a follow-up waiting on its current task no longer leaves the seat marked as running.
+- A separate assignment now says “Queued” while the seat is busy. “Next model call” is reserved for messages that can join the current turn.
+
 ## v0.1.1-beta.43 (2026-12-22) — Room Check
 
 ### New

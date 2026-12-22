@@ -701,31 +701,52 @@ impl Store {
         })
     }
 
-    /// Whether a seat's next model call would read anything new.
+    /// Messages the seat's current turn can claim, for queue labels and shell waits.
     ///
     /// # Errors
-    /// Returns an error when the waiting messages cannot be read.
-    pub fn has_waiting_messages(&self, run: RunId) -> Result<bool, StoreError> {
+    /// Returns an error when the running turn or its messages cannot be read.
+    pub fn next_call_messages(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(RunId, std::collections::HashSet<MessageId>)>, StoreError> {
         self.with_connection(|connection| {
-            let record = crate::runs::load_run(connection, run)?;
-            if record.state != RunState::Running {
-                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-            }
-            let context = record.context;
-            let pending = Self::read_pending(
-                connection,
-                context.project(),
-                Some(context.owner),
-                None,
-                false,
-            )?;
-            for row in &pending {
-                if joins_running_turn(connection, row, &context)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+            let run: Option<String> = connection
+                .query_row(
+                    "SELECT id FROM runs WHERE project_id IS ?1 AND seat_id=?2 AND state='running'",
+                    params![project.map(|id| id.to_string()), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(run) = run else { return Ok(None) };
+            let context = crate::runs::load_run(connection, parse_id(&run)?)?.context;
+            let waiting = Self::waiting_messages(connection, &context)?;
+            Ok(Some((
+                context.run,
+                waiting.into_iter().map(|row| row.id).collect(),
+            )))
         })
+    }
+
+    fn waiting_messages(
+        connection: &rusqlite::Connection,
+        context: &crate::RunContext,
+    ) -> Result<Vec<PendingMessage>, StoreError> {
+        let pending = Self::read_pending(
+            connection,
+            context.project(),
+            Some(context.owner),
+            None,
+            false,
+        )?;
+        pending
+            .into_iter()
+            .filter_map(|row| {
+                joins_running_turn(connection, &row, context)
+                    .map(|joins| joins.then_some(row))
+                    .transpose()
+            })
+            .collect()
     }
 
     /// Attaches notices and final answers for this work to a running seat, including delivery that
@@ -747,18 +768,9 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let pending = Self::read_pending(
-                &transaction,
-                context.project(),
-                Some(context.owner),
-                None,
-                false,
-            )?;
+            let pending = Self::waiting_messages(&transaction, &context)?;
             let mut claimed = Vec::with_capacity(pending.len());
             for mut row in pending {
-                if !joins_running_turn(&transaction, &row, &context)? {
-                    continue;
-                }
                 let message = match row.user_message.take() {
                     Some(notice) => notice,
                     None => steered_delivery(&transaction, row)?,
@@ -1049,25 +1061,29 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for task in stopped_tasks {
-                transaction.execute(
-                    "UPDATE tasks SET state='cancelled', revision=revision+1 WHERE id=?1 AND project_id=?2 AND state='pending'",
-                    params![task.to_string(), project.to_string()],
-                )?;
-            }
             let seats = "SELECT id FROM seats WHERE project_id=?1 AND (?2 IS NULL OR id=?2)";
-            let arguments = params![project.to_string(), seat.map(|seat| seat.to_string())];
+            let arguments = params![
+                project.to_string(),
+                seat.map(|seat| seat.to_string()),
+                serde_json::to_string(stopped_tasks)?,
+            ];
+            // A composer follow-up or a prior stop pass can share the active task. The run must end first.
             transaction.execute(
-                &format!("UPDATE tasks SET state='cancelled', revision=revision+1 WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE seat_id IN ({seats}))"),
+                &format!("UPDATE tasks SET state='cancelled', revision=revision+1
+                    WHERE project_id=?1 AND state='pending' AND id IN (
+                        SELECT task_id FROM pending_messages WHERE seat_id IN ({seats})
+                        UNION SELECT value FROM json_each(?3)
+                    )
+                    AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')"),
                 arguments,
             )?;
             let messages = transaction.execute(
                 &format!("DELETE FROM pending_messages WHERE is_notice=0 AND seat_id IN ({seats})"),
-                arguments,
+                &arguments[..2],
             )?;
             let wakes = transaction.execute(
                 &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
-                arguments,
+                &arguments[..2],
             )?;
             transaction.commit()?;
             Ok(messages + wakes)
@@ -1462,7 +1478,7 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
 mod tests {
     use super::*;
     use crate::NewRun;
-    use hull_core::{RunTarget, SeatId, TaskId};
+    use hull_core::{RunTarget, SeatId, TaskId, TaskState};
 
     use tempfile::TempDir;
 
@@ -2203,6 +2219,13 @@ mod tests {
                 model: "model".into(),
             })
             .unwrap();
+        store
+            .stop_pending_seat_work(project, None, &[task])
+            .unwrap();
+        assert_eq!(
+            store.work_snapshot(project, task, 1).unwrap().state,
+            TaskState::Pending
+        );
         let pending = |from_seat, work| PendingMessage {
             id: MessageId::new(),
             seat: owner,
@@ -2220,7 +2243,13 @@ mod tests {
             Ok(())
         }).unwrap();
         store.insert_pending_message(&unrelated, None).unwrap();
-        assert!(!store.has_waiting_messages(run).unwrap());
+        let has_waiting_messages = || {
+            store
+                .next_call_messages(Some(project), owner)
+                .unwrap()
+                .is_some_and(|(id, ids)| id == run && !ids.is_empty())
+        };
+        assert!(!has_waiting_messages());
         assert!(
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
@@ -2231,7 +2260,7 @@ mod tests {
         store
             .insert_notice(&notice, Some(project), None, &[])
             .unwrap();
-        assert!(store.has_waiting_messages(run).unwrap());
+        assert!(has_waiting_messages());
         assert_eq!(
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
@@ -2239,17 +2268,17 @@ mod tests {
                 .id(),
             notice.id
         );
-        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(!has_waiting_messages());
         let same_requester = pending(requester, Some((project, make_task())));
         store.insert_pending_message(&same_requester, None).unwrap();
-        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(!has_waiting_messages());
         assert!(
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
                 .unwrap()
                 .is_empty()
         );
-        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(!has_waiting_messages());
     }
 
     #[test]
@@ -2327,9 +2356,15 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(store.has_waiting_messages(run).unwrap());
+        let has_waiting_messages = || {
+            store
+                .next_call_messages(Some(project), seat)
+                .unwrap()
+                .is_some_and(|(id, ids)| id == run && !ids.is_empty())
+        };
+        assert!(has_waiting_messages());
         assert_eq!(claim()[0].id(), pending.id);
-        assert!(!store.has_waiting_messages(run).unwrap());
+        assert!(!has_waiting_messages());
         assert!(claim().is_empty());
         assert!(store.pending_messages(Some(project)).unwrap().is_empty());
         assert_eq!(

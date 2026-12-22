@@ -92,7 +92,7 @@ pub(crate) enum Settle {
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
     /// Work the recipient performs without returning an answer to its sender.
-    OneWay,
+    OneWay(Option<TaskId>),
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
     /// The automatic answer to these requests, whose task takes the first one's title.
@@ -117,9 +117,9 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a revision, pass its task ID; its mission is inherited and any explicit mission must match."},
+                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. A seat working on it reads the change at the next model call. Inherits the original mission."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
-                "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
+                "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
@@ -171,10 +171,12 @@ pub(crate) async fn send_message(
             return tool_error("invalid_message", hint);
         }
     };
-    if arguments.revises_task_id.is_some() && (arguments.no_reply || arguments.interrupt) {
+    if arguments.revises_task_id.is_some()
+        && (arguments.requires_work == Some(false) || arguments.interrupt)
+    {
         return tool_error(
             "invalid_message",
-            "revises_task_id is only for a new assignment expecting a result.",
+            "revises_task_id requires work and cannot interrupt.",
         );
     }
     if arguments.text.trim().is_empty() {
@@ -289,7 +291,7 @@ pub(crate) async fn send_message(
                 )
             } else if arguments.no_reply {
                 if arguments.requires_work == Some(true) {
-                    Settle::OneWay
+                    Settle::OneWay(arguments.revises_task_id)
                 } else {
                     Settle::Inform
                 }
@@ -342,15 +344,19 @@ pub(crate) async fn send_message(
             } else {
                 String::new()
             };
-            let reported_work = (!arguments.no_reply).then_some(work).flatten();
+            let correction = if work.is_some() {
+                " For changes to this work, pass task as revises_task_id, even with no_reply."
+            } else {
+                ""
+            };
             crate::tools::tool_success(
                 serde_json::json!({
                     "recipient": recipient,
                     "seat": seat,
                     "project": recipient_project,
-                    "task": reported_work.map(|(_, task)| task),
+                    "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
+                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply.{correction}"),
                 })
                 .to_string(),
             )
@@ -491,7 +497,9 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
-        if matches!(settles, Settle::Revision(_)) && (project.is_none() || run.is_none()) {
+        if matches!(settles, Settle::Revision(_) | Settle::OneWay(Some(_)))
+            && (project.is_none() || run.is_none())
+        {
             return Err(SendMessageFailure::Revision);
         }
         if seat == from_seat {
@@ -560,7 +568,7 @@ impl Runtime {
             && matches!(
                 settles,
                 Settle::No
-                    | Settle::OneWay
+                    | Settle::OneWay(_)
                     | Settle::Revision(_)
                     | Settle::Interrupt(Answer::Owed | Answer::OneWay)
             );
@@ -638,7 +646,9 @@ impl Runtime {
         };
         let no_reply = matches!(
             settles,
-            Settle::Inform | Settle::OneWay | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
+            Settle::Inform
+                | Settle::OneWay(_)
+                | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
         );
         if is_notice
             && let (Some(project), Some((active_run, active)), Some(gate)) =
@@ -722,7 +732,7 @@ impl Runtime {
                 };
                 let settles_requests = match &settles {
                     Settle::No
-                    | Settle::OneWay
+                    | Settle::OneWay(_)
                     | Settle::Revision(_)
                     | Settle::Inform
                     | Settle::Interrupt(_) => Vec::new(),
@@ -746,6 +756,7 @@ impl Runtime {
                             no_reply,
                             match &settles {
                                 Settle::Revision(task) => Some(*task),
+                                Settle::OneWay(revises) => *revises,
                                 _ => None,
                             },
                         )

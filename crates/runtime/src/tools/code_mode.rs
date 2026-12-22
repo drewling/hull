@@ -36,7 +36,7 @@ const DIRECT_ONLY: [&str; 4] = [
     "send_message",
 ];
 
-pub(crate) const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), for example `return (await tools[\"x\"]({})).text;`. Use toolSchema(name) for a listed tool's authoritative arguments and server guidance. Calls return {status, detail}; inspect a non-success result. Large results include a text preview and output_id. Read the full serialized result with codeOutput(output_id, 0), then follow next_offset until null. A script may start at most 32 tool calls. tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
+pub(crate) const DESCRIPTION: &str = "Run async JavaScript. Use `return (await tools[\"tool.name\"](args)).text` or text(value). No console. toolSchema(name) returns a listed tool's schema, with .properties for arguments and .description for guidance. Calls return {status, detail}; inspect a non-success result. Large results include a text preview and output_id. Read the full serialized result with codeOutput(output_id, 0), then follow next_offset until null. A script may start at most 32 tool calls. tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
 
 #[derive(Default)]
 pub(crate) struct OutputCache {
@@ -69,7 +69,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nFor computer use, refresh window state after each change and use only tokens from that read.");
+            description.push_str("\nUse computer tools for UI only. Read APIs, files and data directly. Check availability here without probing. Inspect needed toolSchema(name).properties together, returning only relevant fields. Group predictable actions in short run_steps batches with observe:{} for fresh state and tokens. Check effects before retrying. For visible demos pace element clicks in one named session. Check get_agent_cursor_state for a rendered cursor at the target, move_cursor only if needed, then end_session. Leave the physical mouse alone.");
         }
     }
     tool_schema(
@@ -802,7 +802,7 @@ mod tests {
         let description = schema.schema["description"].as_str().unwrap_or_default();
         assert!(description.contains("mcp__fixture__nested: Creates a nested fixture"));
         assert!(!description.contains("required:"));
-        assert!(!description.contains("computer use"));
+        assert!(!description.contains("run_steps"));
     }
 
     #[test]
@@ -813,7 +813,7 @@ mod tests {
         );
         let schema = schema(&[tool]);
         let description = schema.schema["description"].as_str().unwrap_or_default();
-        assert!(description.contains("refresh window state"));
+        assert!(description.contains("run_steps"));
     }
 
     #[test]

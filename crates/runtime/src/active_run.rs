@@ -5,11 +5,15 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
+    #[cfg(target_os = "macos")]
+    pub(super) cursor_worker: tokio::sync::OnceCell<crate::project_mcp_config::CursorWorker>,
     /// Serializes a selected user correction with the loop's final boundary.
     pub(super) steering_gate: tokio::sync::Mutex<bool>,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,
+    /// Store's queue projection, refreshed on admission and incoming deliveries.
+    pub(super) next_call: std::sync::Mutex<std::collections::HashSet<hull_core::MessageId>>,
     pub(super) done: CancellationToken,
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
     pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,

@@ -127,11 +127,29 @@ impl HttpHeaders {
 
 /// A child MCP server process configuration. Its environment values are not
 /// included in diagnostics and should contain only explicitly scoped values.
+#[derive(Clone)]
 pub struct StdioServer {
     pub program: PathBuf,
     pub arguments: Vec<OsString>,
     pub working_directory: PathBuf,
     pub environment: Vec<(OsString, OsString)>,
+}
+
+impl StdioServer {
+    /// Build the command in the same environment for a proxy and its private worker.
+    pub fn command(&self, inherited: &[(OsString, OsString)]) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .env_clear()
+            .current_dir(&self.working_directory)
+            .envs(
+                inherited
+                    .iter()
+                    .chain(&self.environment)
+                    .map(|(k, v)| (k, v)),
+            );
+        command
+    }
 }
 
 /// The tools returned by one discovery and the exact revision used to guard dispatch.
@@ -144,6 +162,7 @@ pub struct McpToolCatalog {
 pub struct McpSession {
     key: SessionKey,
     peer: Peer<RoleClient>,
+    run_server: Option<StdioServer>,
     /// Held only to close the connection; calls go through `peer`.
     // why: RMCP loses its cleanup handle on timeout or cancellation, so a later close must not report success.
     service: Mutex<(Service, Option<bool>)>,
@@ -374,6 +393,17 @@ fn initialization_failure_cause(error: &ClientInitializeError) -> Option<Failure
 }
 
 impl McpSession {
+    /// Terminate a private worker even when the dispatched request is dropped.
+    pub fn stopped(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.cancellation.clone().cancelled_owned()
+    }
+
+    /// A catalog-only connection dispatches through an isolated server for each run.
+    #[must_use]
+    pub fn run_server(&self) -> Option<&StdioServer> {
+        self.run_server.as_ref()
+    }
+
     /// Launch and initialize a real MCP child process over stdio. The child
     /// starts from `inherited_environment` with the server's own environment on top.
     ///
@@ -382,23 +412,21 @@ impl McpSession {
     pub async fn connect_stdio(
         key: SessionKey,
         server: StdioServer,
-        inherited_environment: Vec<(OsString, OsString)>,
+        inherited_environment: &[(OsString, OsString)],
+        run_server: Option<StdioServer>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
-        let mut command = Command::new(server.program);
-        command
-            .env_clear()
-            .args(server.arguments)
-            .current_dir(server.working_directory)
-            .envs(inherited_environment)
-            .envs(server.environment);
+        let mut command = server.command(inherited_environment);
+        command.args(server.arguments);
         let transport = TokioChildProcess::new(command).map_err(|source| {
             McpError::caused(
                 McpError::Connection("MCP stdio server failed to start".into()),
                 source,
             )
         })?;
-        Self::from_transport(key, transport, cancellation).await
+        let mut session = Self::from_transport(key, transport, cancellation).await?;
+        session.run_server = run_server;
+        Ok(session)
     }
 
     /// Connect to a Streamable HTTP MCP endpoint. `headers` are kept out
@@ -543,6 +571,7 @@ impl McpSession {
         Ok(Self {
             key,
             peer: service.peer().clone(),
+            run_server: None,
             service: Mutex::new((service, None)),
             catalog_dirty,
             catalog: RwLock::new(Catalog::default()),
@@ -672,6 +701,30 @@ impl McpSession {
         F: FnOnce() -> G + Send,
         G: Send,
     {
+        self.invoke_on(self, call, cancellation, on_dispatch).await
+    }
+
+    /// Keep admission, retirement and status with the approved catalog, even for an isolated worker.
+    ///
+    /// # Errors
+    /// Rejects a different server or catalog before dispatch. Otherwise see `invoke_with_dispatch_hook`.
+    pub async fn invoke_on<F, G>(
+        &self,
+        target: &Self,
+        call: &McpCall,
+        cancellation: &CancellationToken,
+        on_dispatch: F,
+    ) -> Result<(ToolResult, Vec<(String, Vec<u8>)>), McpError>
+    where
+        F: FnOnce() -> G + Send,
+        G: Send,
+    {
+        if self.key != target.key
+            || target.run_server.is_some()
+            || (self.run_server.is_none() && !std::ptr::eq(self, target))
+        {
+            return Err(McpError::StaleCatalog);
+        }
         let _admission = {
             let retiring = self.retiring.lock().map_err(|_| McpError::Closed)?;
             if *retiring {
@@ -688,11 +741,11 @@ impl McpSession {
         {
             return Err(McpError::ScopeMismatch);
         }
-        if self.catalog_dirty.load(Ordering::SeqCst) {
-            self.discover_tools().await?;
+        if target.catalog_dirty.load(Ordering::SeqCst) {
+            target.discover_tools().await?;
         }
         {
-            let catalog = self.catalog.read().await;
+            let catalog = target.catalog.read().await;
             if catalog.revision.as_ref() != Some(&call.catalog_revision) {
                 return Err(McpError::StaleCatalog);
             }
@@ -710,9 +763,17 @@ impl McpSession {
             .as_object()
             .cloned()
             .ok_or(McpError::InvalidArguments)?;
-        if let Some(error) = self.interrupted(cancellation, deadline) {
+        if let Some(error) = self
+            .interrupted(cancellation, deadline)
+            .or_else(|| target.interrupted(cancellation, deadline))
+        {
             return Err(error);
         }
+        // Losing a response cannot leave a private worker executing the rest of a desktop batch.
+        let worker = self
+            .run_server
+            .as_ref()
+            .map(|_| target.cancellation.clone().drop_guard());
         let _dispatch_guard = on_dispatch();
         let request =
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
@@ -720,21 +781,27 @@ impl McpSession {
             biased;
             () = cancellation.cancelled() => Err(McpError::CallFailed("cancelled after dispatch".into())),
             () = self.cancellation.cancelled() => Err(McpError::CallFailed("session closed after dispatch".into())),
+            () = target.cancellation.cancelled(), if worker.is_some() => Err(McpError::CallFailed("worker stopped after dispatch".into())),
             () = tokio::time::sleep_until(deadline) => Err(McpError::caused(
                 McpError::CallFailed("Hull's MCP call deadline elapsed".into()),
                 ServiceError::Timeout { timeout },
             )),
-            result = self.peer.call_tool_once(request) => result.map_err(|source| {
+            result = target.peer.call_tool_once(request) => result.map_err(|source| {
                 let error = McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source);
                 if matches!(
                     error.cause(),
                     Some(FailureCause::SessionExpired | FailureCause::ConnectionLost)
                 ) {
-                    self.lost.store(true, Ordering::SeqCst);
+                    target.lost.store(true, Ordering::SeqCst);
                 }
                 error
             }),
         };
+        if response.is_ok()
+            && let Some(guard) = worker
+        {
+            guard.disarm();
+        }
         let outcome = match &response {
             Ok(rmcp::model::CallToolResponse::Complete(reply))
                 if !reply.is_error.unwrap_or(false) =>

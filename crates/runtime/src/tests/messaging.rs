@@ -1112,6 +1112,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             .collect::<Vec<_>>(),
         [true, false]
     );
+    assert!(waiting.iter().all(|row| !row.steering));
     assert_eq!(waiting[1].message.sender_label(), Some("Queue / Alpha"));
     let request_run = waiting[1].run;
     assert!(
@@ -2637,7 +2638,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
         // Revisions of the running assignment share its next call; a new request gets a
         // separate turn even when it comes from the same sender.
-        let (_, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+        let (alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         rusqlite::Connection::open(root.path().join("store.sqlite"))
             .unwrap()
             .execute(
@@ -2663,19 +2664,52 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             .unwrap();
         started.notified().await;
         let mut changes = runtime.inner.changes.subscribe();
-        for text in ["include migration notes", "keep the changelog concise"] {
-            runtime
-                .queue_seat_message(
-                    (Some(ids.project), ids.bravo),
-                    ids.alpha,
-                    (text.into(), None),
-                    Some((alpha_run, None)),
-                    None,
-                    Settle::Revision(ids.task),
-                )
-                .await
+        let send = async |args: serde_json::Value| {
+            let context = crate::ToolExecutionContext {
+                runtime: runtime.clone(),
+                run: hull_core::RunContext {
+                    run: alpha_run,
+                    owner: ids.alpha,
+                    target: hull_core::RunTarget::Project {
+                        project: ids.project,
+                        task: alpha_task,
+                    },
+                },
+                attempt: hull_core::AttemptId::FIRST,
+                assistant_message: MessageId::new(),
+                project_root: None,
+                tool_round: 0,
+                effect: Default::default(),
+                code_mode: None,
+                code_mode_scope: None,
+            };
+            let call = hull_core::ToolCall::new(hull_core::ToolCallId::new(), "send_message", args)
                 .unwrap();
-        }
+            crate::tools::messaging::send_message(&runtime, context, &call).await
+        };
+        let revision = serde_json::json!({
+            "to": "Bravo", "text": "include migration notes", "revises_task_id": ids.task
+        });
+        assert!(matches!(send(revision).await, ToolOutcome::Success { .. }));
+        let correction = serde_json::json!({
+            "to": "Bravo", "text": "keep the changelog concise", "no_reply": true,
+            "requires_work": true, "revises_task_id": ids.task
+        });
+        let ToolOutcome::Success { content } = send(correction).await else {
+            panic!("one-way revision was rejected")
+        };
+        let [ContentBlock::Text { text }] = content.as_slice() else {
+            panic!("missing receipt")
+        };
+        let receipt: serde_json::Value = serde_json::from_str(text).unwrap();
+        let task: TaskId = serde_json::from_value(receipt["task"].clone()).unwrap();
+        runtime
+            .store_call(move |store| {
+                assert!(store.open_request(task, ids.bravo)?.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
         // A view rereads the queue only when told to, so joining and leaving it must both say so.
         let mut queued_run_changed = async |run| {
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -2691,27 +2725,40 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let queued = runtime
             .queued_seat_messages(Some(ids.project), ids.bravo)
             .unwrap();
+        assert!(queued.iter().all(|row| row.steering));
         for message in &queued {
             queued_run_changed(message.run).await;
+        }
+        if !fail_reader {
+            let independent = serde_json::json!({
+                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
+            });
+            assert!(matches!(
+                send(independent).await,
+                ToolOutcome::Success { .. }
+            ));
+            until_queued(&runtime, Some(ids.project), ids.bravo, 3).await;
+            let rows = runtime
+                .queued_seat_messages(Some(ids.project), ids.bravo)
+                .unwrap();
+            assert!(!rows[2].steering);
         }
         release.notify_one();
         for message in &queued {
             queued_run_changed(message.run).await;
         }
         assert_eq!(running.wait_for_completion().await.is_err(), fail_reader);
-        if fail_reader {
-            // An unsuccessful reader releases its claims without needing an app restart.
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                while provider.request_count() < 3 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
-        }
+        eventually("the independent or released assignment starts", || async {
+            provider.request_count() >= 3
+        })
+        .await;
         provider.requests(|requests| {
             if fail_reader {
+                // An unsuccessful reader releases its claims without needing a restart.
                 assignment_text_blocks(&requests[2], "include migration notes");
+            } else {
+                assert!(!format!("{:?}", requests[1].messages).contains("audit storage"));
+                assignment_text_blocks(&requests[2], "audit storage");
             }
             let updates = assignment_text_blocks(&requests[1], "include migration notes");
             assert!(updates.iter().any(|text| text.contains("Alpha")));
