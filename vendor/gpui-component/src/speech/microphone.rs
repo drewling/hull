@@ -1,4 +1,4 @@
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::mpsc};
 
 use anyhow::anyhow;
 use cpal::{
@@ -39,39 +39,37 @@ impl AudioInput for Microphone {
             return Err(SpeechError::PermissionDenied);
         }
 
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or(SpeechError::NoInputDevice)?;
-        let supported = device.default_input_config().map_err(SpeechError::input)?;
-        let sample_format = supported.sample_format();
-        let config: StreamConfig = supported.into();
-        let source_rate = config.sample_rate.0;
-
+        // Opening a device can take seconds, over Bluetooth for one, so it has a thread of its
+        // own. The stream cannot leave that thread, which holds it until `stop` is dropped.
         let (tx, rx) = unbounded();
-        let stream = match sample_format {
-            SampleFormat::F32 => build_stream::<f32>(&device, &config, tx),
-            SampleFormat::I16 => build_stream::<i16>(&device, &config, tx),
-            SampleFormat::U16 => build_stream::<u16>(&device, &config, tx),
-            SampleFormat::I32 => build_stream::<i32>(&device, &config, tx),
-            other => {
-                return Err(SpeechError::input(anyhow!(
-                    "unsupported sample format {other}"
-                )));
-            }
-        }?;
-        stream.play().map_err(SpeechError::input)?;
+        let (stop, stopped) = mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("microphone".into())
+            .spawn(move || match open_stream(&tx) {
+                Ok(stream) => {
+                    // Errs when the subscription drops `stop`.
+                    _ = stopped.recv();
+                    drop(stream);
+                }
+                Err(error) => _ = tx.try_send(Capture::Failed(error)),
+            })
+            .map_err(SpeechError::input)?;
 
         let task = cx.spawn(async move |cx| {
-            let mut converter = Converter::new(source_rate, format);
+            let mut converter = Converter::new(format.sample_rate(), format);
             let mut mono = Vec::new();
             while let Ok(first) = rx.recv().await {
                 // The device delivers ~10 ms chunks; forward what has queued up
                 // as one push so the state updates once per batch.
                 let mut error = None;
+                let mut failure = None;
                 for capture in
                     std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok()))
                 {
                     match capture {
+                        // Sent once, before the first samples.
+                        Capture::Opened(rate) => converter = Converter::new(rate, format),
+                        Capture::Failed(open) => failure = Some(open),
                         Capture::Samples(samples) => mono.extend_from_slice(&samples),
                         Capture::Error(message) => error = Some(message),
                     }
@@ -86,12 +84,15 @@ impl AudioInput for Microphone {
                     if let Some(message) = error.take() {
                         sink.error(SpeechError::input(anyhow!(message)), cx);
                     }
+                    if let Some(failure) = failure.take() {
+                        sink.error(failure, cx);
+                    }
                 });
             }
         });
 
         Ok(Subscription::new(move || {
-            drop(stream);
+            drop(stop);
             drop(task);
         }))
     }
@@ -110,8 +111,37 @@ fn microphone_denied() -> bool {
 }
 
 enum Capture {
+    /// The device is open and samples at this rate.
+    Opened(u32),
+    Failed(SpeechError),
     Samples(Vec<f32>),
     Error(String),
+}
+
+/// Opens the default input device and starts it.
+fn open_stream(tx: &Sender<Capture>) -> Result<cpal::Stream, SpeechError> {
+    let device = cpal::default_host()
+        .default_input_device()
+        .ok_or(SpeechError::NoInputDevice)?;
+    let supported = device.default_input_config().map_err(SpeechError::input)?;
+    let sample_format = supported.sample_format();
+    let config: StreamConfig = supported.into();
+    _ = tx.try_send(Capture::Opened(config.sample_rate.0));
+
+    let tx = tx.clone();
+    let stream = match sample_format {
+        SampleFormat::F32 => build_stream::<f32>(&device, &config, tx),
+        SampleFormat::I16 => build_stream::<i16>(&device, &config, tx),
+        SampleFormat::U16 => build_stream::<u16>(&device, &config, tx),
+        SampleFormat::I32 => build_stream::<i32>(&device, &config, tx),
+        other => {
+            return Err(SpeechError::input(anyhow!(
+                "unsupported sample format {other}"
+            )));
+        }
+    }?;
+    stream.play().map_err(SpeechError::input)?;
+    Ok(stream)
 }
 
 /// Open an input stream that sends each callback's frames, mixed down to mono,
