@@ -77,7 +77,7 @@ def dispatch(message):
             RENDEZVOUS.wait(timeout=10)
         return {"jsonrpc": "2.0", "id": request_id, "result": {
             "content": [{"type": "text", "text": text},
-                        {"type": "image", "data": "iVBORw0K", "mimeType": "image/png"}],
+                        {"type": "image", "data": os.environ.get("MCP_IMAGE", "iVBORw0K"), "mimeType": "image/png"}],
             "isError": False,
             "structuredContent": {"echo": text, "capture_id": "capture-1"}
         }}

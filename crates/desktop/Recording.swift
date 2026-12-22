@@ -203,6 +203,7 @@ final class Recording {
     func snapshot(_ phase: String) throws {
       var input = args
       input["include_screenshot"] = true
+      input["max_image_dimension"] = 0
       input["timeout_ms"] = timeout
       input["include_accessibility_tree"] = includeTree
       let state = try evidenceDesktop.call("get_window_state", input)

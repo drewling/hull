@@ -27,6 +27,8 @@ const OUTPUT_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const OUTPUT_PAGE_BYTES: usize = 32 * 1024;
 const OUTPUT_EXPIRY: Duration = Duration::from_secs(10 * 60);
 const MAX_NESTED_IMAGES: usize = 4;
+/// The bridge name behind `image(result)`, which no tool can have.
+const SHOW_IMAGE: &str = "image()";
 
 /// Tools the model must call directly, never from code.
 const DIRECT_ONLY: [&str; 4] = [
@@ -36,7 +38,7 @@ const DIRECT_ONLY: [&str; 4] = [
     "send_message",
 ];
 
-pub(crate) const DESCRIPTION: &str = "Run async JavaScript. Use `return (await tools[\"tool.name\"](args)).text` or text(value). No console. toolSchema(name) returns a listed tool's schema, with .properties for arguments and .description for guidance. Calls return {status, detail}; inspect a non-success result. Large results include a text preview and output_id. Read the full serialized result with codeOutput(output_id, 0), then follow next_offset until null. A script may start at most 32 tool calls. tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
+pub(crate) const DESCRIPTION: &str = "Run async JavaScript. Use `return (await tools[\"tool.name\"](args)).text` or text(value). No console. toolSchema(name) returns a listed tool's schema, with .properties for arguments and .description for guidance. Calls return {status, detail}; inspect a non-success result. Large results include a text preview and output_id. Read the full serialized result with codeOutput(output_id, 0), then follow next_offset until null. A script may start at most 32 tool calls. Images a call returns are not sent to you unless you pass its result to image(result). tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
 
 #[derive(Default)]
 pub(crate) struct OutputCache {
@@ -276,7 +278,10 @@ fn run_worker(
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
     let script_deadline = deadline.clone();
     let images = Rc::new(RefCell::new(Vec::new()));
-    let nested_images = images.clone();
+    let shown_images = images.clone();
+    let nested_images = RefCell::new(Vec::new());
+    let unsent = Rc::new(Cell::new(0));
+    let unsent_images = unsent.clone();
     let result = run(
         &code,
         &names,
@@ -289,6 +294,20 @@ fn run_worker(
             // A script that catches a stopped call's error must not start another.
             if cancellation.is_cancelled() {
                 return Err("the script was stopped".into());
+            }
+            if name == SHOW_IMAGE {
+                let asked: Vec<ContentBlock> =
+                    serde_json::from_str(&arguments).map_err(|error| error.to_string())?;
+                let mut shown = shown_images.borrow_mut();
+                let available = nested_images.borrow();
+                for image in asked {
+                    // Only what a call in this script returned, once.
+                    if available.contains(&image) && !shown.contains(&image) {
+                        shown.push(image);
+                        unsent_images.set(unsent_images.get() - 1);
+                    }
+                }
+                return Ok(String::new());
             }
             if !available.contains(&name) {
                 return serde_json::to_string(&if DIRECT_ONLY.contains(&name.as_str()) {
@@ -345,11 +364,26 @@ fn run_worker(
                 *entry = format!("{name}: {status}");
             }
             result.map(|(output, _, nested)| {
-                nested_images.borrow_mut().extend(nested);
+                let mut nested_images = nested_images.borrow_mut();
+                for image in nested {
+                    if !nested_images.contains(&image) {
+                        unsent_images.set(unsent_images.get() + 1);
+                        nested_images.push(image);
+                    }
+                }
                 output
             })
         },
     );
+    let result = result.map(|mut output| {
+        if unsent.get() > 0 {
+            output.push_str(&format!(
+                "\n{} returned image(s) not sent. Pass a call's result to image(result) to see it.",
+                unsent.get()
+            ));
+        }
+        output
+    });
     let reserved_bytes = call_summary(&summary_calls).len();
     let result = match result {
         Ok(output) => Ok(retain_output(
@@ -531,13 +565,18 @@ fn retain_nested_output(
             .unwrap_or_default(),
         _ => &output[..output.floor_char_boundary(OUTPUT_PAGE_BYTES)],
     };
-    let preview = preview.to_owned();
+    let mut shown = vec![serde_json::json!({"type":"text","value":{"text":preview}})];
+    shown.extend(
+        images_from(outcome)
+            .iter()
+            .filter_map(|image| serde_json::to_value(image).ok()),
+    );
     let Some(id) = cache_output(runtime, run, output) else {
         return serde_json::json!({"status":"error","detail":{"code":"output_cache_full","message":"The tool ran but the 32 MiB output cache is full. Read earlier pages and check the tool’s effects before retrying."}}).to_string();
     };
     serde_json::json!({
         "status":status, "output_id":id, "output_bytes":total,
-        "detail":{"content":[{"type":"text","value":{"text":preview}}]}
+        "detail":{"content":shown}
     })
     .to_string()
 }
@@ -716,6 +755,11 @@ fn run(
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
 globalThis.toolSchema = name => {{ const schema = __tool_schema(String(name)); return schema === undefined ? undefined : JSON.parse(schema); }};
+globalThis.image = result => {{
+  const images = result?.detail?.content?.filter(block => block.type === 'image') ?? [];
+  if (images.length) __tool('{SHOW_IMAGE}', JSON.stringify(images));
+  else output.push('image(result): that result has no image.');
+}};
 globalThis.codeOutput = (id, offset = 0, maxBytes = {OUTPUT_PAGE_BYTES}) => toolResult(__code_output(id, offset, maxBytes));
 const known = new Set(ALL_TOOLS);
 const toolResult = value => {{

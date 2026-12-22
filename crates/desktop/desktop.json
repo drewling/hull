@@ -36,7 +36,7 @@
   },
   {
     "name": "get_window_state",
-    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Set include_screenshot:false for AX only or capture_mode:vision for pixels only.",
+    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Returns the tree only; set include_screenshot:true when you need to see pixels, or capture_mode:vision for pixels only. Screenshots are scaled to fit 1568 px and about 1.1 megapixels, the space pixel coordinates use. max_image_dimension overrides the size; 0 is full resolution, which models may shrink and then misplace clicks.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -44,8 +44,9 @@ def exercise(panel, first, second, directory):
     assert cursor["motion"]["effects"]["trail"] == "on"
     call("set_agent_cursor_motion", spring=0, reject=True)
     assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
-    old_capture = call("get_window_state", **window)["capture_id"]
-    state = call("get_window_state", **window)
+    assert "capture_id" not in call("get_window_state", **window)
+    old_capture = call("get_window_state", **window, include_screenshot=True)["capture_id"]
+    state = call("get_window_state", **window, include_screenshot=True)
     text = next(e for e in state["tree"] if e.get("title") == "Paced text")
     scale = state["scale_factor"]
     x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
@@ -75,7 +76,9 @@ def exercise(panel, first, second, directory):
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
     call("click", **window, element_token=token, reject=True)
-    state = call("get_window_state", **window, screenshot_format="jpeg", screenshot_quality=80)
+    state = call("get_window_state", **window, include_screenshot=True, screenshot_format="jpeg",
+                 screenshot_quality=80, max_image_dimension=400)
+    assert state["screenshot_width"] == 400
     assert state["screenshot_format"] == "jpeg"
     button = next(e for e in state["tree"] if e.get("title") == "Clear")
     scale = state["scale_factor"]
@@ -83,6 +86,11 @@ def exercise(panel, first, second, directory):
             for k, size in (("x", "width"), ("y", "height"))]
     call("click", **window, capture_id=old_capture, x=x, y=y, reject=True)
     call("click", **window, capture_id=state["capture_id"], x=x, y=y)
+    assert read(panel) == "Clear"
+    # A zoomed pixel maps back through both the crop and the scaled screenshot.
+    half_width = button["bounds"]["width"] * scale / 2
+    zoomed = call("zoom", **window, x1=x - half_width, y1=y - 5, x2=x + half_width, y2=y + 5)
+    call("click", **window, from_zoom=True, x=zoomed["width"] / 2, y=zoomed["height"] / 2)
     assert read(panel) == "Clear"
     regions = call("parse_visual_regions", capture_id=state["capture_id"],
                    options={"kinds": ["icon", "rectangle"], "max_regions": 100})

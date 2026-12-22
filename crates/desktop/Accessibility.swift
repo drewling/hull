@@ -205,7 +205,10 @@ extension Desktop {
       result["ui_tree_revision"] = snapshot.revision
       result["truncated"] = snapshot.partial
     }
-    if args["include_screenshot"] as? Bool != false {
+    let pixelsOnly =
+      args["capture_mode"] as? String == "vision"
+      || args["include_accessibility_tree"] as? Bool == false
+    if args["include_screenshot"] as? Bool ?? pixelsOnly {
       result.merge(try capture.call("get_window_state", args)) { _, new in new }
     }
     return result
