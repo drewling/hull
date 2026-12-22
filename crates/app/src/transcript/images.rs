@@ -136,7 +136,6 @@ impl TranscriptView {
     pub(super) fn reset_live_image_tracking(&mut self) {
         self.live_image_keys.clear();
         self.live_image_owner = Arc::new(());
-        self.images_synced = None;
     }
 
     fn tracks_live_image(&self, context: &(SeatViewTarget, Arc<()>)) -> bool {
