@@ -219,6 +219,14 @@ impl Provider for AnthropicAdapter {
         Some(ImageLimits::claude(image_count))
     }
 
+    fn request_output_limit(
+        &self,
+        configured: Option<u32>,
+        model_max_output_tokens: Option<u32>,
+    ) -> Option<u32> {
+        configured.or(model_max_output_tokens)
+    }
+
     fn list_models(
         &self,
         route: &Route,

@@ -52,6 +52,25 @@ fn request_with_route(
     ProviderRequest::new(route, messages, tools, Some(128))
 }
 
+#[test]
+fn anthropic_request_output_limit_uses_a_listed_model_limit() {
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        "https://api.anthropic.com",
+        Arc::new(FixtureCredentials),
+    );
+
+    assert_eq!(
+        adapter.request_output_limit(None, Some(128_000)),
+        Some(128_000)
+    );
+    assert_eq!(
+        adapter.request_output_limit(Some(8_000), Some(128_000)),
+        Some(8_000)
+    );
+    assert_eq!(adapter.request_output_limit(None, None), None);
+}
+
 fn text_message(role: Role, text: &str) -> Message {
     Message::new(
         MessageId::new(),
