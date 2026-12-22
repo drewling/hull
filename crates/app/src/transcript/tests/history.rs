@@ -252,6 +252,7 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
                     fresh_start: None,
+                    shell_completion_source: Some(RunId::new()),
                 },
                 0,
                 cx,
@@ -277,7 +278,8 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                 next_cursor,
             };
             // The chat follows its newest message, far from the hidden page at the start.
-            let hidden = Message::from_text(Role::System, "Internal system prompt");
+            // The same words pasted by the user later must remain visible.
+            let hidden = Message::from_text(Role::User, "Background command finished.");
             view.accept_content_page(run, None, page(vec![(1, hidden)], Some(second)), cx)
                 .unwrap();
             view.loaded_runs[0].page_load_state = TranscriptPageLoadState::LoadingNextPage;
@@ -288,7 +290,7 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                     } else {
                         Role::User
                     };
-                    (sequence, Message::from_text(role, "shown"))
+                    (sequence, Message::from_text(role, "Background command finished."))
                 })
                 .collect();
             view.accept_content_page(run, Some(second), page(shown, None), cx)
