@@ -394,7 +394,7 @@ async fn complete_created_work(
     }
 
     let (_, _, message) =
-        super::transcript::pipe_assistant_transcript(runtime, project, run).await?;
+        super::transcript::pipe_assistant_transcript(runtime, project, &[run]).await?;
     let evidence = runtime
         .write_work_evidence_artifact(project, run, &message)
         .await?;

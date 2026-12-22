@@ -96,7 +96,7 @@ pub(crate) use runs::{
 };
 pub use seat_view::active_work::{ActiveWorkSeat, ActiveWorkSeatSnapshot};
 pub use seat_view::{
-    EnsureNativeSeatInput, SeatTranscriptRunSource, TaskResultCursor, TaskResultPage,
+    EnsureNativeSeatInput, SeatTranscriptRunSource, TaskReplies, TaskResultCursor, TaskResultPage,
     TaskResultPageRequest,
 };
 use seat_view::{timestamp_text, validate_project_seat};

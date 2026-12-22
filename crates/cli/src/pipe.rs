@@ -97,8 +97,11 @@ pub async fn run_pipe_prompt(
     ))
     .await?
     .run;
+    let runs = runtime
+        .wait_for_task_reply(project, run, cancellation)
+        .await?;
     let (answer, assistant_messages, _) =
-        transcript::pipe_assistant_transcript(runtime, project, run).await?;
+        transcript::pipe_assistant_transcript(runtime, project, &runs).await?;
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
     let provider_usage = runtime

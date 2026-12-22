@@ -15,7 +15,94 @@ pub(crate) use task_result_pages::capture_final_reply;
 pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 use task_result_pages::{TaskResultIdentity, task_result_page};
 
+/// The requester's own turns, plus outstanding dependencies of its answer.
+#[derive(Default)]
+pub struct TaskReplies {
+    pub runs: Vec<RunId>,
+    pub active: Vec<RunId>,
+    pub waiting: bool,
+    pub ended: bool,
+    pub pending: Vec<(ProjectId, SeatId)>,
+    pub stopped: bool,
+    pub question: bool,
+}
+
 impl Store {
+    /// Read the request and its still-owed replies in one snapshot. An answer in transit
+    /// still counts until its requester has admitted it or read it in a running turn.
+    pub fn task_replies(&self, project: ProjectId, run: RunId) -> Result<TaskReplies, StoreError> {
+        self.with_connection(|connection| {
+            let record = crate::runs::load_run(connection, run)?;
+            let task = record
+                .context
+                .task()
+                .filter(|_| record.context.project() == Some(project))
+                .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))?;
+            // Most prompts never delegate. Use the requester index before walking any history.
+            let delegated: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE requester_run=?1 AND needs_no_answer=0)",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            if !delegated {
+                return Ok(TaskReplies {
+                    runs: vec![run],
+                    ..TaskReplies::default()
+                });
+            }
+            let mut statement = connection.prepare(
+                "WITH RECURSIVE requests(task) AS (
+                    SELECT id FROM tasks WHERE id=?1 AND project_id=?2
+                    UNION
+                    SELECT sent.id FROM requests
+                    JOIN runs sender ON sender.task_id=requests.task
+                    JOIN tasks sent ON sent.requester_run=sender.id
+                    WHERE sent.needs_no_answer=0 AND (sent.reply_message_id IS NULL
+                        OR EXISTS(SELECT 1 FROM pending_messages WHERE id=sent.reply_message_id))
+                )
+                SELECT requests.task=?1, tasks.state, r.id, r.state,
+                    EXISTS(SELECT 1 FROM decisions WHERE source_run_id=r.id AND state='open'),
+                    tasks.project_id,tasks.owner
+                FROM requests JOIN tasks ON tasks.id=requests.task
+                LEFT JOIN runs r ON r.task_id=requests.task ORDER BY r.rowid",
+            )?;
+            let mut replies = TaskReplies::default();
+            let mut rows = statement.query(params![task.to_string(), project.to_string()])?;
+            while let Some(row) = rows.next()? {
+                let own: bool = row.get(0)?;
+                if own {
+                    replies.ended |= row.get::<_, bool>(4)?;
+                } else {
+                    replies.waiting = true;
+                    replies.stopped |= row.get::<_, String>(1)? == "cancelled";
+                    replies.question |= row.get::<_, bool>(4)?;
+                }
+                if let Some(id) = row.get::<_, Option<String>>(2)? {
+                    let run = parse_id(&id)?;
+                    let state = parse_run_state(&row.get::<_, String>(3)?)?;
+                    if own {
+                        replies.runs.push(run);
+                        replies.ended |= matches!(
+                            state,
+                            hull_core::RunState::Cancelled
+                                | hull_core::RunState::Interrupted
+                                | hull_core::RunState::Failed
+                        );
+                    }
+                    if state == hull_core::RunState::Running {
+                        replies.active.push(run);
+                    }
+                } else if !own && !replies.stopped {
+                    replies.pending.push((
+                        parse_id(&row.get::<_, String>(5)?)?,
+                        parse_id(&row.get::<_, String>(6)?)?,
+                    ));
+                }
+            }
+            Ok(replies)
+        })
+    }
+
     /// Returns every run after the seat's last clear with its task's saved input, oldest first.
     /// Cleared runs stay stored.
     ///
