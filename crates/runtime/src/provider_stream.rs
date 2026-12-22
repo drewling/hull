@@ -165,7 +165,7 @@ impl Runtime {
             context_usage: None,
         });
         let started = std::time::Instant::now();
-        tracing::info!(stage = "provider_stream", "provider request started");
+        tracing::info!(name: "hull.timing.provider_stream_started", stage = "provider_stream", "provider request started");
         let mut result = self
             .collect_provider_stream_inner(
                 adapter,
@@ -177,7 +177,7 @@ impl Runtime {
                 snapshot.clone(),
             )
             .await;
-        tracing::info!(
+        tracing::info!(name: "hull.timing.provider_stream_finished",
             stage = "provider_stream",
             elapsed_ms = started.elapsed().as_millis(),
             success = result.is_ok(),
@@ -267,7 +267,7 @@ impl Runtime {
             };
             if !turn.activity_started && matches!(&next, Some(Ok(event)) if event.starts_answer()) {
                 turn.activity_started = true;
-                tracing::info!(
+                tracing::info!(name: "hull.timing.provider_first_output",
                     stage = "provider_first_output",
                     elapsed_ms = started.elapsed().as_millis(),
                     "provider output started"

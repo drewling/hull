@@ -78,6 +78,11 @@ impl CountingCompactionProvider {
         if self.count_mode.load(Ordering::SeqCst) == 3 {
             return Ok(Box::pin(stream::iter([
                 Ok(ProviderEvent::TextDelta("fresh answer".to_owned())),
+                Ok(ProviderEvent::Usage(TokenUsage {
+                    input: 100,
+                    context_total: Some(100),
+                    ..Default::default()
+                })),
                 Ok(ProviderEvent::Completed),
             ])));
         }
@@ -309,7 +314,7 @@ impl Provider for CountingCompactionProvider {
                     return Ok(u32::MAX);
                 }
                 2 => return Err(ProviderError::UnsupportedCapability),
-                3 => panic!("fresh turn unexpectedly counted provider input"),
+                3 => return std::future::pending().await,
                 _ => {}
             }
             if let Some(tokens) = self.options.fixed_input_tokens {

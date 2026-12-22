@@ -16,7 +16,7 @@ const UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS: u32 = 20_000;
 const TARGET_RECENT_TOKENS: u32 = 8_000;
 /// Most recent history a compaction keeps word for word, however large the window.
 const MAX_RECENT_TOKENS: u32 = 32_000;
-/// Used only when the provider cannot count a request.
+/// Used for the preflight size check and when the provider cannot count a request.
 const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
 const ESTIMATED_IMAGE_TOKENS: usize = 1_500;
 /// The seat carries on from its summary, but text a tool returned must not gain authority by
@@ -270,15 +270,15 @@ pub(super) async fn count_prepared_outbound_request(
 ) -> Result<(InputSize, ProviderRequest), RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
     let started = std::time::Instant::now();
-    tracing::info!(stage = "input_token_count", "provider preflight started");
+    tracing::info!(name: "hull.timing.input_token_count_started", stage = "input_token_count", "provider preflight started");
     let result = tokio::select! {
         () = cancellation.cancelled() => {
-            tracing::info!(stage = "input_token_count", status = "cancelled", elapsed_ms = started.elapsed().as_millis(), "provider preflight finished");
+            tracing::info!(name: "hull.timing.input_token_count_cancelled", stage = "input_token_count", status = "cancelled", elapsed_ms = started.elapsed().as_millis(), "provider preflight finished");
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         },
         result = adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
     };
-    tracing::info!(
+    tracing::info!(name: "hull.timing.input_token_count_finished",
         stage = "input_token_count",
         status = if result.is_ok() {
             "complete"
@@ -312,18 +312,27 @@ pub(super) async fn count_prepared_outbound_request(
     }
 }
 
-/// A conservative upper bound for requests without images, including tool schemas and framing.
-pub(super) fn request_token_upper_bound(
-    request: &ProviderRequest,
-    has_images: bool,
-) -> Option<u32> {
-    (!has_images).then(|| {
-        estimated_tokens(request, 0)
-            .saturating_mul(u32::try_from(ESTIMATED_BYTES_PER_TOKEN).unwrap_or(u32::MAX))
-            .saturating_add(
-                u32::try_from(request.messages().len().saturating_mul(32)).unwrap_or(u32::MAX),
-            )
-    })
+/// Without a usage report, budget one token per byte plus message framing.
+/// A reported large context takes precedence over a small local estimate.
+pub(super) fn has_ample_room(
+    last_context_tokens: Option<u64>,
+    estimate: u32,
+    messages: usize,
+    target: u32,
+) -> bool {
+    let half = target / 2;
+    estimate <= half
+        && match last_context_tokens {
+            Some(tokens) => tokens <= u64::from(half),
+            None => {
+                usize::try_from(estimate)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(1)
+                    .saturating_mul(ESTIMATED_BYTES_PER_TOKEN)
+                    .saturating_add(messages.saturating_mul(32))
+                    <= usize::try_from(half).unwrap_or(usize::MAX)
+            }
+        }
 }
 
 /// Count model-facing content, not the transcript JSON or opaque reasoning ciphertext.

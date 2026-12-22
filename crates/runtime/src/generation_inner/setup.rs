@@ -93,7 +93,7 @@ pub(super) async fn prepare_tool_schemas(
     previous: Option<&PreparedTools>,
 ) -> Result<PreparedTools, RuntimeError> {
     let started = std::time::Instant::now();
-    tracing::info!(stage = "tool_setup", "preparing tools");
+    tracing::info!(name: "hull.timing.tool_setup_started", stage = "tool_setup", "preparing tools");
     // First discovery establishes the model-facing catalog. Reconnecting a lost server happens
     // only if that MCP tool is called, so ordinary replies remain independent of that server.
     let (github_skill_install_enabled, host_mcp) = tokio::join!(
@@ -144,7 +144,7 @@ pub(super) async fn prepare_tool_schemas(
         .chain(&code_only)
         .map(|schema| schema.name.clone())
         .collect();
-    tracing::info!(
+    tracing::info!(name: "hull.timing.tool_setup_finished",
         stage = "tool_setup",
         elapsed_ms = started.elapsed().as_millis(),
         "tools prepared"

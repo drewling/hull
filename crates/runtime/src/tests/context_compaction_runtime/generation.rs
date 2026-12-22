@@ -313,15 +313,15 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
 }
 
 #[tokio::test]
-async fn fresh_turn_uses_matching_saved_context_reading_before_counting() {
+async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
     let root = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let counted_requests = Arc::new(Mutex::new(Vec::new()));
     let count_mode = Arc::new(AtomicUsize::new(0));
     let provider = Arc::new(CountingCompactionProvider {
-        calls,
+        calls: Arc::default(),
         count_mode: count_mode.clone(),
         observed_requests: Arc::default(),
-        counted_requests: Arc::default(),
+        counted_requests: counted_requests.clone(),
         options: CompactionProviderOptions {
             context_window_calls: Vec::new(),
             second_tool_call: None,
@@ -334,15 +334,17 @@ async fn fresh_turn_uses_matching_saved_context_reading_before_counting() {
     });
     let (mut route, registration) = test_route_and_provider(provider);
     route.model = "gpt-6-luna".into();
+    let mut other = route.clone();
+    other.id = RouteId::from("other");
+    other.model = "gpt-6-astra".into();
     let runtime = Runtime::new(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
-        vec![route],
+        vec![route, other],
         vec![registration],
     )
     .unwrap();
-    let (project, seat, task, previous) =
-        (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
     runtime
         .request_seat_model_change(
@@ -352,55 +354,47 @@ async fn fresh_turn_uses_matching_saved_context_reading_before_counting() {
         )
         .await
         .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.begin_run(&hull_store::NewRun {
-                id: previous,
-                target: hull_core::RunTarget::Project { project, task },
-                seat,
-                route_id: "scripted-route".into(),
-                model: "gpt-6-luna".into(),
-            })?;
-            store.finish_run(previous, RunState::Completed, seat, None)?;
-            store.record_usage(&hull_core::ResponseUsage {
-                run: previous,
-                attempt: AttemptId::FIRST,
-                seat,
-                project: Some(project),
-                mission: None,
-                model: "gpt-6-luna".into(),
-                tokens: TokenUsage {
-                    context_total: Some(100),
-                    ..Default::default()
-                },
-                cost_microusd: None,
-            })
+    count_mode.store(3, Ordering::SeqCst);
+    let generate = |run, route: &'static str, input| {
+        runtime.generate(
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from(route),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::from_text(Role::User, input)],
+            None,
+        )
+    };
+    let deadline = std::time::Duration::from_secs(10);
+    // Only a matching usage report makes the second request small enough to bypass counting.
+    for text in ["fresh request".to_owned(), "x".repeat(500_000)] {
+        tokio::time::timeout(deadline, generate(RunId::new(), "scripted-route", text))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(counted_requests.lock().unwrap().is_empty());
+    for (route, bytes) in [("scripted-route", 2_200_000), ("other", 500_000)] {
+        let run = RunId::new();
+        let stop = async {
+            while counted_requests.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            runtime.cancel(run).await.unwrap();
+            counted_requests.lock().unwrap().clear();
+        };
+        let (result, ()) = tokio::time::timeout(deadline, async {
+            tokio::join!(generate(run, route, "x".repeat(bytes)), stop)
         })
         .await
         .unwrap();
-
-    assert!(
-        runtime
-            .restore_context_usage(Some(project), seat)
-            .await
-            .unwrap()
-            .is_some()
-    );
-
-    count_mode.store(3, Ordering::SeqCst);
-    runtime
-        .generate(
-            seat,
-            crate::SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("scripted-route"),
-                max_output_tokens: Some(1024),
-            },
-            vec![Message::from_text(Role::User, "fresh request")],
-            None,
-        )
-        .await
-        .unwrap();
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ));
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

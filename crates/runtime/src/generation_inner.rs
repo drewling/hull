@@ -12,17 +12,6 @@ mod retry;
 mod setup;
 mod tool_turn;
 
-fn can_skip_context_count(
-    last_context_tokens: Option<u64>,
-    estimated_tokens: u32,
-    request_upper_bound: Option<u32>,
-    target: u32,
-) -> bool {
-    estimated_tokens <= target / 2
-        && (last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
-            || request_upper_bound.is_some_and(|tokens| tokens <= target / 2))
-}
-
 impl Runtime {
     #[expect(
         clippy::too_many_lines,
@@ -48,6 +37,8 @@ impl Runtime {
         if active_run.cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
+        let started = std::time::Instant::now();
+        tracing::info!(name: "hull.timing.local_setup_started", stage = "local_setup", "turn preparation started");
         // The user's own turn, or one nobody asked for, has no requester to answer.
         let answers_own_task = input.wake_admission.is_some()
             || input
@@ -71,6 +62,12 @@ impl Runtime {
             setup::prepare(self, &mut activation).await
         }
         .await;
+        tracing::info!(name: "hull.timing.local_setup_finished",
+            stage = "local_setup",
+            elapsed_ms = started.elapsed().as_millis(),
+            success = prompt.is_ok(),
+            "turn preparation finished"
+        );
         let generation_activation::GenerationActivation {
             attempt,
             scope,
@@ -99,16 +96,6 @@ impl Runtime {
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
             let mut final_landing = false;
-            // A saved full-context report belongs to this selected route and model.  It avoids a
-            // serial provider count for a fresh turn that is safely far from compaction.
-            let mut last_context_tokens = match self.restore_context_usage(project, owner).await? {
-                Some((_, crate::ContextUsageState::Reported(reading)))
-                    if reading.route == route.id && reading.model == route.model =>
-                {
-                    reading.tokens.context_total.map(u64::from)
-                }
-                _ => None,
-            };
             let mut previous_input = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
@@ -123,6 +110,16 @@ impl Runtime {
                 // Subscribe first, so a tool change during preparation still reaches the next round.
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
+                // A saved full-context report belongs to this selected route and model.  It avoids a
+                // serial provider count for a fresh turn that is safely far from compaction.
+                let mut last_context_tokens = match self.restore_context_usage(project, owner).await? {
+                    Some((_, crate::ContextUsageState::Reported(reading)))
+                        if reading.route == route.id && reading.model == route.model =>
+                    {
+                        reading.tokens.context_total.map(u64::from)
+                    }
+                    _ => None,
+                };
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
@@ -340,19 +337,17 @@ impl Runtime {
                     };
                     // A recent provider-reported size far below the limit makes the count request
                     // pure latency; a context-window failure still forces a compaction.
-                    let has_images = !images.is_empty();
                     let (count_adapter, request, estimate) =
                         context_compaction::prepare_outbound_request(
                             count,
                             Some(owner.to_string()),
                         );
-                    let request_upper_bound =
-                        context_compaction::request_token_upper_bound(&request, has_images);
                     if !context_window_retry_pending
-                        && can_skip_context_count(
+                        && images.is_empty()
+                        && context_compaction::has_ample_room(
                             last_context_tokens,
                             estimate,
-                            request_upper_bound,
+                            request.messages().len(),
                             target,
                         )
                     {
@@ -909,20 +904,6 @@ impl Runtime {
             }
             outcome.into_result()
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::can_skip_context_count;
-
-    #[test]
-    fn saved_reading_skips_only_small_estimated_requests() {
-        assert!(can_skip_context_count(Some(100), 100, None, 1_000));
-        assert!(can_skip_context_count(None, 100, Some(100), 1_000));
-        assert!(!can_skip_context_count(Some(100), 501, None, 1_000));
-        assert!(!can_skip_context_count(Some(501), 100, None, 1_000));
-        assert!(!can_skip_context_count(None, 100, None, 1_000));
     }
 }
 
