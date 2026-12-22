@@ -12,7 +12,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- On macOS, agents can show a separate pointer during a desktop demonstration while you keep control of your mouse.
+- On macOS, agents can show a separate pointer during a desktop demonstration while you keep control of your mouse. Stop ends the remaining clicks for that turn.
+- Stopping a seat with a follow-up waiting on its current task no longer leaves the seat marked as running.
 - A separate assignment now says “Queued” while the seat is busy. “Next model call” is reserved for messages that can join the current turn.
 
 ## v0.1.1-beta.43 (2026-12-22) — Room Check
