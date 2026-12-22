@@ -2,6 +2,8 @@ import AppKit
 import ScreenCaptureKit
 
 final class Recording {
+    private let evidenceDesktop = Desktop("recording")
+    private let actions: Set<String> = ["click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey", "scroll", "drag", "move_cursor"]
     private var directory: URL?
     private var secrets: [String] = []
     private var includeTree = true
@@ -34,6 +36,8 @@ final class Recording {
             let url = URL(fileURLWithPath: expanded, isDirectory: true)
             let values = args["redact_values"] as? [String] ?? []
             guard !values.contains("") else { throw ToolError("redact_values cannot contain empty strings") }
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent("session.json").path) || FileManager.default.fileExists(atPath: url.appendingPathComponent("recording.mp4").path) { throw ToolError("Recording already exists in output_dir") }
+            if FileManager.default.fileExists(atPath: url.path), try FileManager.default.contentsOfDirectory(atPath: url.path).contains(where: { $0.hasPrefix("turn-") }) { throw ToolError("Recording already exists in output_dir") }
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             if args["record_video"] as? Bool == true {
                 let content = try wait { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
@@ -81,9 +85,20 @@ final class Recording {
             var results: [[String: Any]] = []
             for (index, turn) in turns.enumerated() {
                 let data = try Data(contentsOf: turn.appendingPathComponent("action.json"))
-                guard let entry = try JSONSerialization.jsonObject(with: data) as? [String: Any], let tool = entry["tool"] as? String, let input = entry["arguments"] as? [String: Any] else { throw ToolError("Invalid recorded action") }
+                guard let entry = try JSONSerialization.jsonObject(with: data) as? [String: Any], let tool = entry["tool"] as? String, var input = entry["arguments"] as? [String: Any], actions.contains(tool) else { throw ToolError("Invalid recorded action") }
                 if entry["redacted"] as? Bool == true { results.append(["status": "skipped", "reason": "redacted"]); continue }
-                do { results.append(["status": "ok", "result": try action(tool, input, desktop: desktop)]) }
+                do {
+                    if input["element_token"] != nil {
+                        guard let selector = entry["selector"] as? [String: String], let role = selector["role"], let title = selector["title"], let pid = input["pid"], let window = input["window_id"] else { throw ToolError("Stale recorded element: selector unavailable") }
+                        let state = try desktop.call("get_window_state", ["pid": pid, "window_id": window, "include_screenshot": false])
+                        guard let rows = state["tree"] as? [[String: Any]] else { throw ToolError("Stale recorded element: tree unavailable") }
+                        let matches = rows.filter { ($0["role"] as? String) == role && ($0["title"] as? String ?? "") == title }
+                        guard matches.count == 1, let token = matches[0]["element_token"] as? String else { throw ToolError("Stale recorded element: selector is not unique") }
+                        input["element_token"] = token; input.removeValue(forKey: "ui_tree_revision")
+                    }
+                    if input["capture_id"] != nil { throw ToolError("Stale recorded capture_id; capture again before acting") }
+                    results.append(["status": "ok", "result": try action(tool, input, desktop: desktop)])
+                }
                 catch { results.append(["status": "error", "error": error.localizedDescription]); if args["stop_on_error"] as? Bool ?? true { break } }
                 if index + 1 < turns.count { Thread.sleep(forTimeInterval: Double(args["delay_ms"] as? Int ?? 500) / 1000) }
             }
@@ -111,12 +126,14 @@ final class Recording {
     }
 
     func action(_ name: String, _ args: [String: Any], desktop: Desktop) throws -> [String: Any] {
-        guard let directory else { return try desktop.call(name, args) }
+        guard actions.contains(name), let directory else { return try desktop.call(name, args) }
+        var selector: [String: String]?
+        if let token = args["element_token"] as? String, let target = try? desktop.target(args), let row = desktop.snapshots[target.id]?.rows.first(where: { $0["element_token"] as? String == token }), let role = row["role"] as? String { selector = ["role": role, "title": row["title"] as? String ?? ""] }
         let turn = directory.appendingPathComponent(String(format: "turn-%05d", next)); next += 1
         try FileManager.default.createDirectory(at: turn, withIntermediateDirectories: false)
         func snapshot(_ phase: String) throws {
             var input = args; input["include_screenshot"] = true; input["include_accessibility_tree"] = includeTree
-            let state = try desktop.call("get_window_state", input)
+            let state = try evidenceDesktop.call("get_window_state", input)
             var json = state
             if let image = json.removeValue(forKey: "image") as? Data { try image.write(to: turn.appendingPathComponent("\(phase).png")); if phase == "after" { try image.write(to: turn.appendingPathComponent("screenshot.png")) } }
             try write(json, to: turn.appendingPathComponent("\(phase)_state.json"))
@@ -134,6 +151,7 @@ final class Recording {
             return false
         }
         var entry: [String: Any] = ["tool": name, "arguments": args, "timestamp": ISO8601DateFormatter().string(from: Date()), "redacted": containsSecret(args)]
+        if let selector { entry["selector"] = selector }
         switch result { case .success(let value): entry["result"] = value; entry["is_error"] = false
         case .failure(let error): entry["result"] = error.localizedDescription; entry["is_error"] = true }
         if let resultValue = entry["result"], containsSecret(resultValue) { entry["redacted"] = true }
