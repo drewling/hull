@@ -37,19 +37,29 @@ def exercise(panel, first, second, directory):
         return reply.get("structuredContent", {})
 
     call("start_session")
-    state = call("get_window_state", **window, include_screenshot=False)
+    state = call("get_window_state", **window)
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
-    changed = call("get_window_state", **window, include_screenshot=False,
-                   since="latest", timeout_ms=100)
-    assert changed["since_status"] == "changed"
+    text = next(e for e in state["tree"] if e.get("title") == "Paced text")
+    scale = state["scale_factor"]
+    x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
+            for key, size in (("x", "width"), ("y", "height"))]
+    call("type_text", **window, x=x, y=y, text="paced", delay_ms=1,
+         post_action_wait="none")
+    state = call("get_window_state", **window, include_screenshot=False)
+    assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced"
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]
     send(first, "run_steps", {**window, "steps": batch, "delay_ms": 1500})
     assert read(panel) == "Pear"
     first.stdin.close()
     first.wait(timeout=1)
+    state = call("get_window_state", **window, include_screenshot=False)
+    token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", **window, element_token=token)
     assert read(panel) == "Oak"
+    changed = call("get_window_state", **window, include_screenshot=False,
+                   since=state["snapshot_id"], timeout_ms=100)
+    assert changed["since_status"] == "changed" and changed["tree"]
     assert call("get_agent_cursor_state")["visible"]
     result = call("run_steps", **window, steps=batch, delay_ms=300, observe={})
     assert result["observation"]["tree"]
@@ -64,8 +74,11 @@ def exercise(panel, first, second, directory):
     call("click", **window, capture_id=state["capture_id"], x=x, y=y)
     assert read(panel) == "Clear"
     regions = call("parse_visual_regions", capture_id=state["capture_id"],
-                   options={"kinds": ["icon", "rectangle"], "max_regions": 4})
-    assert all(region["kind"] in ("icon_candidate", "rectangle") for region in regions["regions"])
+                   options={"kinds": ["icon", "rectangle"], "max_regions": 100})
+    assert {region["kind"] for region in regions["regions"]} == {"icon_candidate", "rectangle"}
+    icons = [region for region in regions["regions"] if region["kind"] == "icon_candidate"]
+    rectangles = [region for region in regions["regions"] if region["kind"] == "rectangle"]
+    assert min(icon["bounds"]["x"] for icon in icons) < max(rectangle["bounds"]["x"] for rectangle in rectangles)
     folder = str(directory / "recording")
     call("start_recording", output_dir=folder)
     call("click", **window, element_token=button["element_token"])

@@ -179,10 +179,12 @@ final class Capture {
       }
       let options = args["options"] as? [String: Any] ?? [:]
       let kinds = options["kinds"] as? [String] ?? ["text", "icon"]
-      let request = VNRecognizeTextRequest()
-      request.recognitionLevel = .accurate
-      try VNImageRequestHandler(cgImage: frame.image).perform([request])
-      var regions: [[String: Any]] = (kinds.contains("text") ? request.results ?? [] : [])
+      let text = VNRecognizeTextRequest()
+      text.recognitionLevel = .accurate
+      if kinds.contains("text") {
+        try VNImageRequestHandler(cgImage: frame.image).perform([text])
+      }
+      var regions: [[String: Any]] = (kinds.contains("text") ? text.results ?? [] : [])
         .enumerated().compactMap { index, observation in
           guard let text = observation.topCandidates(1).first,
             text.confidence >= (options["min_confidence"] as? Float ?? 0)
@@ -199,7 +201,7 @@ final class Capture {
             ],
           ]
         }
-      if kinds.contains("icon") || kinds.contains("rectangle") {
+      if kinds.contains("rectangle") {
         let rectangles = VNDetectRectanglesRequest()
         rectangles.maximumObservations = 100
         rectangles.minimumConfidence = options["min_confidence"] as? Float ?? 0.5
@@ -212,18 +214,31 @@ final class Capture {
             "width": Int(r.width * CGFloat(frame.image.width)),
             "height": Int(r.height * CGFloat(frame.image.height)),
           ]
-          if kinds.contains("icon") {
-            regions.append([
-              "id": "icon-candidate-\(index)", "kind": "icon_candidate",
-              "confidence": observation.confidence, "interactive": false, "bounds": bounds,
-            ])
-          }
-          if kinds.contains("rectangle") {
-            regions.append([
-              "id": "rectangle-\(index)", "kind": "rectangle",
-              "confidence": observation.confidence, "interactive": false, "bounds": bounds,
-            ])
-          }
+          regions.append([
+            "id": "rectangle-\(index)", "kind": "rectangle",
+            "confidence": observation.confidence, "interactive": false, "bounds": bounds,
+          ])
+        }
+      }
+      if kinds.contains("icon") {
+        let contours = VNDetectContoursRequest()
+        contours.contrastAdjustment = 1
+        try VNImageRequestHandler(cgImage: frame.image).perform([contours])
+        for (index, contour) in (contours.results?.first?.topLevelContours ?? []).enumerated() {
+          guard !contour.childContours.isEmpty else { continue }
+          let r = contour.normalizedPath.boundingBox
+          let width = Int(r.width * CGFloat(frame.image.width))
+          let height = Int(r.height * CGFloat(frame.image.height))
+          guard (8...128).contains(width), (8...128).contains(height) else { continue }
+          regions.append([
+            "id": "icon-candidate-\(index)", "kind": "icon_candidate",
+            "confidence": 0.5, "interactive": false,
+            "bounds": [
+              "x": Int(r.minX * CGFloat(frame.image.width)),
+              "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
+              "width": width, "height": height,
+            ],
+          ])
         }
       }
       return [

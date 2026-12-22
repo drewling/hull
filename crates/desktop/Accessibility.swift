@@ -78,11 +78,12 @@ struct Snapshot {
     let depthLimit = args["max_depth"] as? Int ?? 40
     let countLimit = args["max_elements"] as? Int ?? 1000
     let query = args["query"] as? String ?? ""
-    let deadline = Date(timeIntervalSinceNow: max(100, args["timeout_ms"] as? Double ?? 1000) / 1000)
+    let deadline = ProcessInfo.processInfo.systemUptime
+      + max(100, args["timeout_ms"] as? Double ?? 1000) / 1000
     var pending = [(window, 0)]
     var seen = Set<AXUIElement>()
     while let (node, depth) = pending.popLast() {
-      if Date() >= deadline {
+      if ProcessInfo.processInfo.systemUptime >= deadline {
         partial = true
         break
       }
