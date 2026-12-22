@@ -16,6 +16,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Fixed
 
 - Hull and teammates can find assignments they sent in earlier turns and link corrections to them. The sender can see whether the correction was linked or queued as separate work.
+- Updated the JavaScript engine used by Code Mode to fix memory safety issues.
 
 ## v0.1.1-beta.45 (2026-12-22) — Hands Free
 
