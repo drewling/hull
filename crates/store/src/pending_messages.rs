@@ -1061,28 +1061,29 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for task in stopped_tasks {
-                transaction.execute(
-                    "UPDATE tasks SET state='cancelled', revision=revision+1 WHERE id=?1 AND project_id=?2 AND state='pending'",
-                    params![task.to_string(), project.to_string()],
-                )?;
-            }
             let seats = "SELECT id FROM seats WHERE project_id=?1 AND (?2 IS NULL OR id=?2)";
-            let arguments = params![project.to_string(), seat.map(|seat| seat.to_string())];
-            // A composer follow-up can share the active task. The run must end before its task closes.
+            let arguments = params![
+                project.to_string(),
+                seat.map(|seat| seat.to_string()),
+                serde_json::to_string(stopped_tasks)?,
+            ];
+            // A composer follow-up or a prior stop pass can share the active task. The run must end first.
             transaction.execute(
                 &format!("UPDATE tasks SET state='cancelled', revision=revision+1
-                    WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE seat_id IN ({seats}))
+                    WHERE project_id=?1 AND state='pending' AND id IN (
+                        SELECT task_id FROM pending_messages WHERE seat_id IN ({seats})
+                        UNION SELECT value FROM json_each(?3)
+                    )
                     AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')"),
                 arguments,
             )?;
             let messages = transaction.execute(
                 &format!("DELETE FROM pending_messages WHERE is_notice=0 AND seat_id IN ({seats})"),
-                arguments,
+                &arguments[..2],
             )?;
             let wakes = transaction.execute(
                 &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
-                arguments,
+                &arguments[..2],
             )?;
             transaction.commit()?;
             Ok(messages + wakes)
@@ -1477,7 +1478,7 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
 mod tests {
     use super::*;
     use crate::NewRun;
-    use hull_core::{RunTarget, SeatId, TaskId};
+    use hull_core::{RunTarget, SeatId, TaskId, TaskState};
 
     use tempfile::TempDir;
 
@@ -2218,6 +2219,13 @@ mod tests {
                 model: "model".into(),
             })
             .unwrap();
+        store
+            .stop_pending_seat_work(project, None, &[task])
+            .unwrap();
+        assert_eq!(
+            store.work_snapshot(project, task, 1).unwrap().state,
+            TaskState::Pending
+        );
         let pending = |from_seat, work| PendingMessage {
             id: MessageId::new(),
             seat: owner,
