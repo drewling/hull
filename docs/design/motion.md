@@ -39,11 +39,17 @@ SwiftUI presets for reference [1][2]: `.smooth` duration 0.5 bounce 0, `.snappy`
 
 `dialogs::tests::dialog_enters_smoothly_and_leaves_faster` steps the test clock at 16ms: the surface never overshoots and the exit takes about 180ms. `reduced_motion_dialogs_crossfade` covers Reduce Motion.
 
+## Dialog entrance blur
+
+The entrance blur follows the dialog's own progress over the bounded dialog surface. The supported AppKit alternatives do not preserve that interaction: `NSVisualEffectView` selects a system material and a within-window or behind-window blend, without a controllable blur radius, while `NSGlassEffectView` supplies dynamic glass rather than a transition blur. GPUI's supported blurred-window setting also applies to the whole window. Keep the existing native backdrop layer unless GPUI or AppKit adds a bounded, variable-radius in-window blur. The implementation is in `composer_pill/control_glass.m`; it is non-interactive and remains hidden when the required layer API is unavailable.
+
 ## Sources
 
 1. Apple, WWDC23 "Animate with springs" (10158): perceptual duration and bounce, bounce 0 default, settling duration, velocity preservation on retarget.
 2. Apple, WWDC23 "Explore SwiftUI animation" (10156) and "Wind your way through advanced animations" (10157): presets and custom springs.
 3. Apple HIG, Motion and Accessibility: make motion optional, honor Reduce Motion (`accessibilityDisplayShouldReduceMotion`). The HIG pages are script-rendered and could not be fetched here; this is from memory and unverified.
 4. AppKit `NSAnimationContext` default duration 0.25s (from memory, not re-fetched). Menu timing is a convention, not a measured Apple number. App open and close springs are from third-party recordings (Salaja, "The Apple Doesn't Fall Far From the Tree", Nov 2026), not primary.
+5. Apple, [NSVisualEffectView](https://developer.apple.com/documentation/appkit/nsvisualeffectview) and [NSVisualEffectView.BlendingMode](https://developer.apple.com/documentation/appkit/nsvisualeffectview/blendingmode): material and within-window or behind-window blending.
+6. Apple, [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview): dynamic glass with style, tint and corner radius.
 
 Switching seats immediately shows the selected seat’s chat ([conversation](previews/transcript-bottom-edge-light.png), [tiled chats](previews/seat-tiled-light.png)); a file preview belongs to its original seat and is not carried across. The same applies with Reduce Motion.
