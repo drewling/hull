@@ -672,6 +672,19 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
             .is_empty(),
         "a delivered shell completion must not wake again after restart"
     );
+    let runs = restarted
+        .seat_transcript_runs(Some(project), seat)
+        .await
+        .unwrap();
+    let (source, results) = restarted
+        .shell_completion_activity(Some(project), runs[0].run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source, runs[1].run);
+    assert!(
+        matches!(results.as_slice(), [result] if matches!(result.outcome(), hull_core::ToolOutcome::Error { message, .. } if message.contains("suite failed")))
+    );
     assert_eq!(
         provider.request_count(),
         3,

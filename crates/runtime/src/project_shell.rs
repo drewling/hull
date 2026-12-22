@@ -17,6 +17,70 @@ struct ShellCompletionDelivery {
 }
 
 impl Runtime {
+    /// The chat shows a shell wake on its original calls. Providers still see a user
+    /// continuation because the calls belong to an earlier turn.
+    pub async fn shell_completion_activity(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        run: hull_core::RunId,
+    ) -> Result<Option<(hull_core::RunId, Vec<hull_core::ToolResult>)>, crate::RuntimeError> {
+        #[derive(serde::Deserialize)]
+        struct Batch {
+            results: Vec<Completion>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Completion {
+            call_id: hull_core::ToolCallId,
+            result: serde_json::Value,
+        }
+        self.store_call(move |store| {
+            let Some((source, context)) = store.delivered_shell_completion(project, run)? else {
+                return Ok(None);
+            };
+            let batch: Batch = serde_json::from_str(&context)?;
+            let results = batch
+                .results
+                .into_iter()
+                .map(|entry| {
+                    let result = entry.result;
+                    let page = ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: result.to_string(),
+                        }],
+                    };
+                    let outcome = match result["status"].as_str() {
+                        Some("completed") => page,
+                        Some("cancelled") => ToolOutcome::Cancelled,
+                        Some("denied") => ToolOutcome::Denied {
+                            reason: result["detail"]
+                                .as_str()
+                                .unwrap_or("Command denied")
+                                .to_owned(),
+                        },
+                        Some("failed") => foreground_outcome(
+                            ToolOutcome::Error {
+                                code: "shell_failed".into(),
+                                message: result["detail"]
+                                    .as_str()
+                                    .unwrap_or("Command failed")
+                                    .to_owned(),
+                            },
+                            page,
+                        ),
+                        _ => {
+                            return Err(hull_store::StoreError::Persistence(
+                                hull_store::PersistenceError::MalformedRecord,
+                            ));
+                        }
+                    };
+                    Ok(hull_core::ToolResult::new(entry.call_id, outcome))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Some((source, results)))
+        })
+        .await
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "The run, start, read and cancel actions share one tool-dispatch boundary and reuse the same run-scoped access context."

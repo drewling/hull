@@ -899,7 +899,7 @@ impl TranscriptView {
         let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
-                    let first = data.load_transcript_page(target, run, None).await?;
+                    let (first, _) = data.load_transcript_page(target, run, None).await?;
                     let high_water = first
                         .high_water_sequence
                         .unwrap_or(cursor.high_water_sequence());
@@ -919,7 +919,7 @@ impl TranscriptView {
                 };
                 data.load_transcript_page(target, run, cursor)
                     .await
-                    .map(|page| (cursor, page))
+                    .map(|(page, completion)| (cursor, page, completion))
             }
             .await;
             // The view or window may already be closed.
@@ -929,7 +929,15 @@ impl TranscriptView {
                 }
                 this.load_tasks.remove(&Some(run));
                 match result {
-                    Ok((requested_cursor, page)) => {
+                    Ok((requested_cursor, page, completion)) => {
+                        if requested_cursor.is_none()
+                            && let Some(loaded) = this
+                                .loaded_runs
+                                .iter_mut()
+                                .find(|loaded| loaded.metadata.run == run)
+                        {
+                            loaded.shell_completion = completion;
+                        }
                         if let Err(error) =
                             this.accept_content_page(run, requested_cursor, page, cx)
                         {
@@ -1197,7 +1205,9 @@ impl TranscriptView {
             .blocks
             .into_iter()
             .filter(|block| {
-                (block.message.role() != Role::System
+                // Admission persists the wake input first. Later corrections are real user messages.
+                !(block.sequence == 1 && loaded.shell_completion.is_some() && block.message.role() == Role::User)
+                    && (block.message.role() != Role::System
                     || block.message.covered_up_to().is_some()
                     || block.message.diagnostic().is_some())
                     // A committed copy can repeat the task prompt; keep its existing row and key.

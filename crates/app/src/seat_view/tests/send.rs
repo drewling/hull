@@ -743,7 +743,7 @@ impl HullChatResponseFixture {
         assert_eq!(runs.len(), expected_replies.len());
         let mut replies = Vec::new();
         for run in runs {
-            let page = self
+            let (page, _) = self
                 .executor
                 .block_on(self.data.load_transcript_page(target, run.run, None))
                 .unwrap();
@@ -994,7 +994,7 @@ async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui
         .block_on(fixture.data.load_seat_transcript_runs(target))
         .unwrap();
     assert_eq!(runs.len(), 1);
-    let page = fixture
+    let (page, _) = fixture
         .executor
         .block_on(fixture.data.load_transcript_page(target, runs[0].run, None))
         .unwrap();

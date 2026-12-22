@@ -27,6 +27,26 @@ pub enum TaskReplies {
 }
 
 impl Store {
+    /// Read only the wake that supplied this run's initial input.
+    pub fn delivered_shell_completion(
+        &self,
+        project: Option<ProjectId>,
+        run: RunId,
+    ) -> Result<Option<(RunId, String)>, StoreError> {
+        self.with_connection(|connection| {
+            let wake = connection
+                .query_row(
+                    "SELECT source_run_id, continuation_context FROM wake_intents
+                 WHERE delivered_run_id=?1 AND project_id IS ?2 AND shell_task_id IS NOT NULL",
+                    params![run.to_string(), project.map(|id| id.to_string())],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            wake.map(|(source, context)| Ok((parse_id(&source)?, context)))
+                .transpose()
+        })
+    }
+
     /// Read the request and its still-owed replies in one snapshot. An answer in transit
     /// still counts until its requester has admitted it or read it in a running turn.
     pub fn task_replies(&self, project: ProjectId, run: RunId) -> Result<TaskReplies, StoreError> {

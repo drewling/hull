@@ -233,6 +233,7 @@ enum OlderRunLoadState {
 #[derive(Clone)]
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
+    shell_completion: Option<(RunId, Vec<ToolResult>)>,
     descriptor_index: usize,
     /// Cursor past the last page ever loaded; it loads when the chat is read at its end.
     next_cursor: Option<TranscriptCursor>,
@@ -250,6 +251,7 @@ impl LoadedTranscriptRun {
         Self {
             metadata,
             descriptor_index,
+            shell_completion: None,
             next_cursor: None,
             fragment_cursor: None,
             fragment_assembly: None,
@@ -412,8 +414,8 @@ struct TranscriptToolPairs {
 enum Pairing {
     /// The result block at this row and block index.
     Result { row: usize, block: usize },
-    /// A call that was cut short, given a cancelled result.
-    Cancelled(ToolResult),
+    /// A saved completion from a later run or a cancellation inferred from history.
+    Activity(ToolResult),
 }
 
 impl TranscriptToolPairs {
@@ -430,20 +432,20 @@ impl TranscriptToolPairs {
                     _ => None,
                 }
             }
-            Pairing::Cancelled(result) => Some(result),
+            Pairing::Activity(result) => Some(result),
         }
     }
 
     /// Whether the call has a result row that the call card replaces.
     fn is_paired(&self, run: RunId, call: ToolCallId) -> bool {
-        matches!(self.results.get(&(run, call)), Some(Pairing::Result { .. }))
+        self.results.contains_key(&(run, call))
     }
 }
 
 fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
     pairs.results.insert(
         key,
-        Pairing::Cancelled(ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled)),
+        Pairing::Activity(ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled)),
     );
 }
 
@@ -1367,7 +1369,20 @@ impl TranscriptView {
             })
             .map(|loaded| loaded.metadata.run)
             .collect();
-        self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows, &ended));
+        let mut pairs = transcript_tool_pairs(&self.rows, &ended);
+        for (source, results) in self
+            .loaded_runs
+            .iter()
+            .filter_map(|run| run.shell_completion.as_ref())
+        {
+            for result in results {
+                pairs.results.insert(
+                    (*source, result.call_id()),
+                    Pairing::Activity(result.clone()),
+                );
+            }
+        }
+        self.tool_pairs = Rc::new(pairs);
         self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
         edited
     }
