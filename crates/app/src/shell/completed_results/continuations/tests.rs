@@ -131,20 +131,37 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
 }
 
 #[test]
-fn refresh_rejects_title_and_outcome_completions_started_before_it() {
-    let task = hull_core::TaskId::new();
-    let before_refresh: usize = 4;
-    let after_refresh = before_refresh.wrapping_add(1);
-    let mut details = std::collections::HashMap::from([(task, CompletedWorkDetail::default())]);
-    details.get_mut(&task).unwrap().outcome = Some(OutcomeContinuation {
-        text: "new request".to_owned(),
-        ..OutcomeContinuation::default()
-    });
-
-    // The old completion sees the new item but cannot write into its replacement detail state.
-    assert!(current_detail(&mut details, after_refresh, before_refresh, task).is_none());
-    assert_eq!(details[&task].outcome.as_ref().unwrap().text, "new request");
-    assert!(current_detail(&mut details, after_refresh, after_refresh, task).is_some());
+fn a_refresh_keeps_loaded_detail_only_for_unchanged_results() {
+    let item = |task, task_revision| hull_core::ProjectCompletedWorkItem {
+        scope: hull_core::Scope::of_project(hull_core::ProjectId::new()),
+        latest_delivery: hull_core::Timestamp::now(),
+        task,
+        task_revision,
+        title: "Result".into(),
+        title_truncated: false,
+        accepted_at: None,
+        outcome_revision: Some(1),
+        result_preview: None,
+        result_preview_has_more: false,
+        delivered_by: None,
+        path_context: None,
+    };
+    let page = |items| hull_runtime::ProjectCompletedWorkPage {
+        items,
+        next_offset: None,
+        summaries: Vec::new(),
+    };
+    let (kept, revised) = (hull_core::TaskId::new(), hull_core::TaskId::new());
+    let mut details = std::collections::HashMap::from([
+        (kept, super::super::CompletedWorkDetail::default()),
+        (revised, super::super::CompletedWorkDetail::default()),
+    ]);
+    super::super::keep_unchanged_details(
+        &mut details,
+        &page(vec![item(kept, 1), item(revised, 1)]),
+        &page(vec![item(revised, 2), item(kept, 1)]),
+    );
+    assert_eq!(details.keys().copied().collect::<Vec<_>>(), [kept]);
 }
 
 #[test]

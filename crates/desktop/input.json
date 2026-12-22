@@ -34,7 +34,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "window_id": {
           "minimum": 1,
@@ -104,7 +104,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -171,7 +171,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -244,7 +244,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -336,7 +336,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "steps": {
           "maximum": 200,
@@ -404,7 +404,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "text": {
           "type": "string"
@@ -471,7 +471,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -533,7 +533,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -580,7 +580,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -645,7 +645,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "ui_tree_revision": {
           "minimum": 0,
@@ -696,7 +696,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         }
       },
       "required": [],
@@ -717,7 +717,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "text": {
           "type": "string"
@@ -752,7 +752,7 @@
       "properties": {
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         }
       },
       "type": "object"
@@ -774,7 +774,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Session label."
+          "description": "Session name."
         },
         "x": {
           "type": "number",

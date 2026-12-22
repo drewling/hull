@@ -14,7 +14,11 @@ One token set drives every animation. Tokens live in `vendor/gpui-component/src/
 
 ## Desktop demonstrations
 
-Keep the existing native session label, pointer and click mark outside the app window. Cursor paths and effects change only the overlay. A first action places it immediately. System Reduce Motion or an explicit reduced theme skips travel and effects while keeping the target and click visible. Ending a session removes its overlay.
+The overlay draws the Hull pointer ([references/cursor.svg](references/cursor.svg), from the Cursor page of the logo design) with a label naming the acting seat, "Hull" in Hull chat. The tip stays on the target and is the pivot. The label is white with a pale border, stays upright and shortens a long name.
+
+The body hangs from the tip as a damped pendulum (3Hz, damping 0.35): a move drags it behind, at most 0.6rad, and it swings past once the tip stops. A new move starts from the current swing. Settling plays after the action is sent and never delays it. A click presses the pointer to 0.75 from the tip for 180ms. There is no click circle.
+
+A first action places the pointer immediately. System Reduce Motion or an explicit reduced theme keeps it still at the drawn angle; a click fills the body with the outline colour and fades back over 350ms. Ending a session removes its overlay.
 
 ## Tokens
 

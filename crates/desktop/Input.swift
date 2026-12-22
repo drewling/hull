@@ -76,9 +76,11 @@ extension Desktop {
       )
     }
     let stateBefore = waitsAfterAction ? activityState() : nil
+    // The wait counts from dispatch, so the cursor's travel is part of it.
+    var dispatched: TimeInterval?
     defer {
       if let (focusedBefore, windowCountBefore, frontmostBefore) = stateBefore {
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.1
+        let deadline = (dispatched ?? ProcessInfo.processInfo.systemUptime) + 0.1
         while ProcessInfo.processInfo.systemUptime < deadline {
           let (focusedNow, windowCountNow, frontmostNow) = activityState()
           let focusChanged =
@@ -206,8 +208,23 @@ extension Desktop {
       ]
       let action = args["action"] as? String ?? "press"
       let frame = try axFrame(element)
-      indicate(CGPoint(x: frame.midX, y: frame.midY), click: true)
-      let status = AXUIElementPerformAction(element, (actionNames[action] ?? action) as CFString)
+      let point = CGPoint(x: frame.midX, y: frame.midY)
+      var status = AXError.success
+      let perform = {
+        status = AXUIElementPerformAction(element, (actionNames[action] ?? action) as CFString)
+      }
+      if cursor.leads {
+        indicate(point, click: true)
+        dispatched = ProcessInfo.processInfo.systemUptime
+        perform()
+      } else {
+        // The target takes about 100 ms to press a control: travel while it does.
+        dispatched = ProcessInfo.processInfo.systemUptime
+        let pressed = DispatchGroup()
+        DispatchQueue.global(qos: .userInteractive).async(group: pressed, execute: perform)
+        indicate(point, click: true)
+        pressed.wait()
+      }
       guard status == .success else { throw ToolError("AX action failed: \(status.rawValue)") }
       return ["ok": true]
     }
@@ -332,10 +349,12 @@ extension Desktop {
       let steps = args["steps"] as? Int ?? 20
       let duration = args["duration_ms"] as? Int ?? 500
       guard steps > 0, duration >= 0 else { throw ToolError("Invalid drag timing") }
-      indicate(start, click: true)
+      let leads = name == "drag" || cursor.leads
+      if leads { indicate(start, click: true) }
       guard CFEqual(try axWindow(t.pid, t.id), t.window), try axFrame(t.window) == t.frame else {
         throw ToolError("Target changed during pointer movement")
       }
+      dispatched = ProcessInfo.processInfo.systemUptime
       try mouse(.mouseMoved, start, 0)
       for n in 1...count {
         try mouse(down, start, n)
@@ -351,6 +370,9 @@ extension Desktop {
         }
         try mouse(up, end, n)
       }
+      if !leads { indicate(start, click: true) }
+      // A drag has been moving throughout, so it still gets the whole wait.
+      if name == "drag" { dispatched = nil }
       return ["ok": true]
     }
     if name == "scroll" {
@@ -368,6 +390,7 @@ extension Desktop {
           wheel2: direction == "left" || direction == "right" ? delta : 0, wheel3: 0)
       else { throw ToolError("Cannot create scroll event") }
       event.location = p
+      dispatched = ProcessInfo.processInfo.systemUptime
       try post(event)
       indicate(p, click: false)
       return ["ok": true]

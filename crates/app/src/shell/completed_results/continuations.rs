@@ -1,6 +1,6 @@
 use super::{
-    CompletedResults, CompletedWorkDetail, ContinuationError, OutcomeContentState,
-    OutcomeContinuation, TitleContinuation,
+    CompletedResults, ContinuationError, OutcomeContentState, OutcomeContinuation,
+    TitleContinuation,
 };
 use crate::runtime_data::ProjectLoadError;
 use hull_core::{ProjectCompletedWorkItem, WorkOutcomeKind};
@@ -13,17 +13,6 @@ struct ContinuationBinding {
     revision: u64,
 }
 
-fn current_detail(
-    details: &mut std::collections::HashMap<hull_core::TaskId, CompletedWorkDetail>,
-    current_generation: usize,
-    generation: usize,
-    task: hull_core::TaskId,
-) -> Option<&mut CompletedWorkDetail> {
-    (current_generation == generation)
-        .then(|| details.get_mut(&task))
-        .flatten()
-}
-
 impl CompletedResults {
     pub(in crate::shell) fn load_full_title(
         &mut self,
@@ -34,7 +23,6 @@ impl CompletedResults {
             return;
         }
         let selection = self.selection;
-        let generation = self.details_generation;
         let task = item.task;
         let revision = item.task_revision;
         let expected_outcome_revision = item.outcome_revision;
@@ -56,9 +44,10 @@ impl CompletedResults {
                 if !view.has_current_item(selection, task, revision, expected_outcome_revision) {
                     return;
                 }
-                let Some(state) =
-                    current_detail(&mut view.details, view.details_generation, generation, task)
-                        .and_then(|detail| detail.title.as_mut())
+                let Some(state) = view
+                    .details
+                    .get_mut(&task)
+                    .and_then(|detail| detail.title.as_mut())
                 else {
                     return;
                 };
@@ -88,12 +77,7 @@ impl CompletedResults {
         if self.task.is_some() || self.accepting.is_some() {
             return;
         }
-        let (selection, generation, task, task_revision) = (
-            self.selection,
-            self.details_generation,
-            item.task,
-            item.task_revision,
-        );
+        let (selection, task, task_revision) = (self.selection, item.task, item.task_revision);
         let binding = ContinuationBinding {
             project: selection.project(),
             task,
@@ -121,9 +105,10 @@ impl CompletedResults {
                 if !view.has_current_item(selection, task, task_revision, Some(revision)) {
                     return;
                 }
-                let Some(state) =
-                    current_detail(&mut view.details, view.details_generation, generation, task)
-                        .and_then(|detail| detail.outcome.as_mut())
+                let Some(state) = view
+                    .details
+                    .get_mut(&task)
+                    .and_then(|detail| detail.outcome.as_mut())
                 else {
                     return;
                 };

@@ -526,13 +526,15 @@ pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
     if error.is_timeout() {
         return ProviderError::timed_out_with_source(error);
     }
-    // A connection cut part-way through a reply arrives as a decode error.
-    let kind = if error.is_connect() || error.is_body() || error.is_decode() {
-        FailureKind::Transient
-    } else {
-        FailureKind::Other
-    };
-    ProviderError::with_source(kind, error)
+    if error.is_connect() {
+        return ProviderError::with_source(FailureKind::Transient, error);
+    }
+    // A request error is a connection that dropped before the reply started. A connection cut
+    // part-way through a reply arrives as a body or decode error.
+    if error.is_request() || error.is_body() || error.is_decode() {
+        return ProviderError::connection_dropped(error);
+    }
+    ProviderError::with_source(FailureKind::Other, error)
 }
 
 async fn consume_error_body_prefix(

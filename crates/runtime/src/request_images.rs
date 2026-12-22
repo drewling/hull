@@ -3,13 +3,55 @@
 
 use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
 use futures_util::{StreamExt, TryStreamExt};
-use hull_core::{ContentBlock, Message, MessageId, ToolOutcome};
+use hull_core::{ContentBlock, ContentHash, Message, MessageId, ToolOutcome};
 use hull_providers::{ImageLimits, Provider, Route, RouteId};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
-use std::{io::Cursor, sync::Arc};
+use std::{
+    collections::VecDeque,
+    io::Cursor,
+    sync::{Arc, PoisonError},
+};
 
 /// Images resized at once. A decoded screenshot can take 60 MB.
 const PARALLEL_RESIZES: usize = 4;
+/// Most resized bytes kept for later turns, about three full Claude requests.
+const RESIZED_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The file and the limits a copy was resized for.
+type ResizedKey = (ContentHash, u32, usize);
+
+/// Resized copies kept across turns, least recently sent first, so a chat's images are not
+/// decoded and encoded again every turn.
+#[derive(Default)]
+pub(crate) struct ResizedImages {
+    copies: VecDeque<(ResizedKey, Arc<[u8]>)>,
+    bytes: usize,
+}
+
+impl ResizedImages {
+    fn get(&mut self, key: &ResizedKey) -> Option<Arc<[u8]>> {
+        let index = self.copies.iter().position(|(kept, _)| kept == key)?;
+        let entry = self.copies.remove(index)?;
+        let copy = entry.1.clone();
+        self.copies.push_back(entry);
+        Some(copy)
+    }
+
+    fn insert(&mut self, key: ResizedKey, copy: Arc<[u8]>) {
+        // Two requests can resize the same image at once.
+        if self.get(&key).is_some() {
+            return;
+        }
+        self.bytes += copy.len();
+        self.copies.push_back((key, copy));
+        while self.bytes > RESIZED_CACHE_BYTES {
+            let Some((_, oldest)) = self.copies.pop_front() else {
+                break;
+            };
+            self.bytes -= oldest.len();
+        }
+    }
+}
 
 /// Which attachments a request keeps when together they exceed the provider's budget.
 pub(crate) enum KeepAttachments<'a> {
@@ -21,8 +63,7 @@ pub(crate) enum KeepAttachments<'a> {
 
 impl Runtime {
     /// Projects and loads what the messages cite, as this route's provider accepts it. Every
-    /// request and token count goes through here. Passing the result back as `loaded` reuses
-    /// resized copies.
+    /// request and token count goes through here. Resized copies are reused across turns.
     pub(super) async fn load_request_attachments(
         &self,
         adapter: &dyn Provider,
@@ -39,16 +80,33 @@ impl Runtime {
         let attachments: Vec<_> = futures_util::stream::iter(attachments)
             .map(|(artifact, bytes)| {
                 let model = route.model.clone();
+                let resized_images = self.inner.resized_images.clone();
                 self.blocking_call(move || {
                     let Some(format) = image_format(artifact.media_type.as_deref()) else {
                         return Ok((artifact, bytes));
                     };
+                    let key = (
+                        artifact.content_hash.clone(),
+                        limits.max_side,
+                        limits.max_bytes,
+                    );
+                    let cache = || {
+                        resized_images
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                    };
+                    if let Some(copy) = cache().get(&key) {
+                        return Ok((artifact, copy));
+                    }
                     let resized = fit(&bytes, format, limits).map_err(|error| {
                         RuntimeError::ImagePreparation {
                             model,
                             reason: error.to_string(),
                         }
                     })?;
+                    if let Some(copy) = &resized {
+                        cache().insert(key, copy.clone());
+                    }
                     Ok((artifact, resized.unwrap_or(bytes)))
                 })
             })

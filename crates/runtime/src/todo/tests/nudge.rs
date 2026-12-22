@@ -11,11 +11,11 @@ async fn run_unfinished_plan_fixture() -> (
     TodoItem,
     TodoItem,
 ) {
-    run_plan_fixture(false, None).await
+    run_plan_fixture(None).await
 }
 
+/// One run saves the plan, then the next starts with it unfinished and completes it.
 async fn run_plan_fixture(
-    finish_after_nudge: bool,
     active_blocked_reason: Option<String>,
 ) -> (
     tempfile::TempDir,
@@ -61,7 +61,7 @@ async fn run_plan_fixture(
     );
     Arc::get_mut(&mut provider)
         .expect("the new provider has no other owners")
-        .finish_after_nudge = finish_after_nudge;
+        .finish_on_call = Some(2);
     let runtime = Runtime::new(
         store,
         root.path().join("artifacts"),
@@ -74,18 +74,7 @@ async fn run_plan_fixture(
     )
     .unwrap();
     create_todo_work(&runtime, project, seat, task).await;
-    runtime
-        .generate(
-            seat,
-            crate::SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: route_id,
-                max_output_tokens: Some(32),
-            },
-            vec![Message::from_text(Role::User, "Save this todo item")],
-            None,
-        )
+    generate_todo_run(&runtime, route_id, project, seat, task, RunId::new())
         .await
         .unwrap();
     (
@@ -102,7 +91,7 @@ async fn run_plan_fixture(
 
 #[tokio::test]
 async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
-    let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
+    let (_root, runtime, project, seat, task, provider, active_item, pending_item) =
         run_unfinished_plan_fixture().await;
     assert!(provider.calls.load(Ordering::SeqCst) >= 2);
     let receipt = {
@@ -157,20 +146,62 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
     drop(receipt);
     assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
-    let messages = provider.observed_messages.lock().unwrap().clone();
-    assert_unfinished_plan_nudge(
-        &messages,
-        &active_item.title,
-        &pending_item.title,
-        "Save this todo item",
+    generate_todo_run_with_message(
+        &runtime,
+        RouteId::from("todo-test-route"),
+        project,
+        seat,
+        task,
+        RunId::new(),
+        "Finish the saved work",
+    )
+    .await
+    .unwrap();
+    let requests = provider.observed_messages.lock().unwrap().clone();
+    let reminders = |request: &[(Role, Vec<String>)]| {
+        request
+            .iter()
+            .filter(|(_, blocks)| {
+                blocks.iter().any(|text| {
+                    text.contains(&active_item.title)
+                        && text.contains(&pending_item.title)
+                        && text.contains("current request")
+                })
+            })
+            .map(|(role, _)| *role)
+            .collect::<Vec<_>>()
+    };
+    // The agent has just seen the plan it saved, so it gets no reminder of it.
+    assert!(
+        requests[..2]
+            .iter()
+            .all(|request| reminders(request).is_empty())
     );
+    // The next run is reminded at the end, never as a system message, which providers move
+    // above the conversation.
+    assert_eq!(reminders(&requests[2]), [Role::User]);
+    assert_eq!(
+        reminders(&requests[2][requests[2].len() - 1..]),
+        [Role::User]
+    );
+    // Saving the plan adds to the request and changes nothing already in it.
+    for save in [0, 2] {
+        assert_eq!(
+            requests[save + 1][..requests[save].len()],
+            requests[save][..]
+        );
+    }
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn blocked_plan_is_not_described_as_active_work() {
-    let (_root, runtime, _project, _seat, _task, provider, _active, _pending) =
-        run_plan_fixture(false, Some("Waiting for access".into())).await;
+    let (_root, runtime, project, seat, task, provider, _active, _pending) =
+        run_plan_fixture(Some("Waiting for access".into())).await;
+    let route = RouteId::from("todo-test-route");
+    generate_todo_run(&runtime, route, project, seat, task, RunId::new())
+        .await
+        .unwrap();
     assert!(
         provider
             .observed_messages
@@ -270,10 +301,6 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
         calls_at_cancel, 2,
         "the follow-up request is already in flight"
     );
-    assert!(has_nudge_for_titles(
-        &requests_at_cancel,
-        &["Keep working until cancelled"]
-    ));
     runtime.cancel(run).await.unwrap();
     assert!(matches!(
         generation.await.unwrap(),
@@ -282,7 +309,7 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
     assert_eq!(provider.calls.load(Ordering::SeqCst), calls_at_cancel);
     assert!(
         *messages.lock().unwrap() == requests_at_cancel,
-        "cancellation must not dispatch a later provider request or nudge"
+        "cancellation must not dispatch a later provider request"
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

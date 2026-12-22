@@ -12,12 +12,22 @@ unsafe extern "C" {
 
 pub(super) struct Timings;
 
-struct Milliseconds(u64);
+struct Milliseconds {
+    ms: u64,
+    /// A fixed reason name, such as why a provider connection failed.
+    reason: Option<String>,
+}
 
 impl Visit for Milliseconds {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "reason" {
+            self.reason = Some(value.to_owned());
+        }
+    }
+
     fn record_u128(&mut self, field: &Field, value: u128) {
         if matches!(field.name(), "elapsed_ms" | "delay_ms") {
-            self.0 = u64::try_from(value).unwrap_or(u64::MAX);
+            self.ms = u64::try_from(value).unwrap_or(u64::MAX);
         }
     }
 
@@ -35,12 +45,19 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timings {
             .event_scope(event)
             .and_then(|mut scope| scope.find(|span| span.name() == "runtime.run"))
             .map_or(0, |span| span.id().into_u64());
-        let mut ms = Milliseconds(0);
-        event.record(&mut ms);
-        let Ok(stage) = CString::new(name) else {
+        let mut timing = Milliseconds {
+            ms: 0,
+            reason: None,
+        };
+        event.record(&mut timing);
+        let stage = match &timing.reason {
+            Some(reason) => format!("{name}.{reason}"),
+            None => name.to_owned(),
+        };
+        let Ok(stage) = CString::new(stage) else {
             return;
         };
-        // SAFETY: the static event name is NUL-terminated and copied during this call.
-        unsafe { hull_log_timing(stage.as_ptr(), turn, ms.0) };
+        // SAFETY: the event name is NUL-terminated and copied during this call.
+        unsafe { hull_log_timing(stage.as_ptr(), turn, timing.ms) };
     }
 }

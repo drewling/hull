@@ -311,7 +311,7 @@ impl Runtime {
                 let read_manager = manager.clone();
                 let read_id = id.clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    read_manager.read(&read_id, project, owner, run, 0, shell::MAX_READ_BYTES)
+                    read_manager.read_result(&read_id, project, owner, run)
                 })
                 .await
                 .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
@@ -333,7 +333,7 @@ impl Runtime {
                 };
                 if foreground && view.status == "running" {
                     view.detail = Some(MOVED_NOTE.to_owned());
-                } else if foreground && view.read_to_end() {
+                } else if foreground && (view.read_to_end() || view.gap) {
                     // It finished after moving, and this call returns its result.
                     manager.result_read(&id, run);
                     if let Err(outcome) = self.stop_shell_wake(&id).await {
@@ -800,7 +800,7 @@ pub(super) fn project_shell_timeout_seconds(
         .map(std::time::Duration::from_secs)
 }
 
-/// Joins how a foreground command ended with the first page of its output.
+/// Joins how a foreground command ended with its output.
 fn foreground_outcome(outcome: ToolOutcome, page: ToolOutcome) -> ToolOutcome {
     match (outcome, page) {
         (ToolOutcome::Success { .. }, page) => page,

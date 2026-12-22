@@ -11,7 +11,7 @@ mod sse;
 pub use oauth::sign_in;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     error::Error as StdError,
     ffi::OsString,
     fmt,
@@ -191,6 +191,7 @@ pub enum McpCallOutcome {
 struct Catalog {
     revision: Option<ContentHash>,
     tools: HashMap<String, ContentHash>,
+    read_only: HashSet<String>,
 }
 
 /// MCP failures. A call that fails after dispatch may have been acted on by the server; never retry it.
@@ -595,10 +596,13 @@ impl McpSession {
         &self.key
     }
 
-    /// True once the server ended the session or the connection closed, so a new session is needed.
+    /// True once the server ended the session, the connection closed or the session was stopped,
+    /// so a new one is needed.
     #[must_use]
     pub fn is_lost(&self) -> bool {
-        self.lost.load(Ordering::SeqCst) || self.peer.is_transport_closed()
+        self.lost.load(Ordering::SeqCst)
+            || self.cancellation.is_cancelled()
+            || self.peer.is_transport_closed()
     }
 
     /// The latest dispatch outcome. Listing tools does not change it.
@@ -610,6 +614,11 @@ impl McpSession {
             value if value == McpCallOutcome::NeedsSignIn as u8 => McpCallOutcome::NeedsSignIn,
             _ => McpCallOutcome::Unknown,
         }
+    }
+
+    /// True when the server marked `tool` as changing nothing. An unmarked tool is not.
+    pub async fn is_read_only(&self, tool: &str) -> bool {
+        self.catalog.read().await.read_only.contains(tool)
     }
 
     /// List every tool, including all server-provided pages, and refresh the
@@ -625,6 +634,15 @@ impl McpSession {
                 McpError::caused(McpError::Discovery("MCP tool discovery failed".into()), source)
             })?,
         };
+        let read_only = tools
+            .iter()
+            .filter(|tool| {
+                tool.annotations
+                    .as_ref()
+                    .is_some_and(|hints| hints.read_only_hint == Some(true))
+            })
+            .map(|tool| tool.name.to_string())
+            .collect();
         let mut schemas = tools
             .into_iter()
             .map(|tool| {
@@ -674,6 +692,7 @@ impl McpSession {
         *self.catalog.write().await = Catalog {
             revision: Some(revision.clone()),
             tools: tool_hashes,
+            read_only,
         };
         Ok(McpToolCatalog {
             revision,
@@ -742,7 +761,16 @@ impl McpSession {
             return Err(McpError::ScopeMismatch);
         }
         if target.catalog_dirty.load(Ordering::SeqCst) {
-            target.discover_tools().await?;
+            // The reread counts against the call: a server that never answers cannot hold it.
+            let reread = tokio::select! {
+                () = cancellation.cancelled() => Err(McpError::CancelledBeforeDispatch),
+                () = tokio::time::sleep_until(deadline) => Err(McpError::DeadlineBeforeDispatch),
+                listed = target.discover_tools() => listed.map(drop),
+            };
+            if let Err(error) = reread {
+                target.catalog_dirty.store(true, Ordering::SeqCst);
+                return Err(error);
+            }
         }
         {
             let catalog = target.catalog.read().await;

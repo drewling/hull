@@ -68,7 +68,7 @@ pub(super) async fn invoke_registered_mcp(
         None
     };
     #[cfg(target_os = "macos")]
-    let target = worker.map_or(session.as_ref(), |worker| &worker.session);
+    let target = worker.as_deref().unwrap_or(session);
     #[cfg(not(target_os = "macos"))]
     let target = session.as_ref();
     let (mut outcome, images) =

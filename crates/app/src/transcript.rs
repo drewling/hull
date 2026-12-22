@@ -184,6 +184,8 @@ pub(crate) enum TranscriptEvent {
         seat: hull_core::SeatId,
         task: Option<TaskId>,
     },
+    /// Continue on the latest run's failure notice.
+    ContinueRequested { target: SeatViewTarget },
     /// The chat was rewound; a rewound user message goes back to the composer.
     Rewound {
         target: SeatViewTarget,
@@ -468,7 +470,7 @@ fn transcript_tool_pairs(
         let Some(message) = row.message() else {
             continue;
         };
-        if message.role() == Role::Assistant {
+        if message.role() == Role::Assistant && !message.is_side_reply() {
             for key in std::mem::take(&mut waiting) {
                 if key.0 == row.run {
                     give_up(&mut pairs, key);
@@ -596,7 +598,9 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
     if message.covered_up_to().is_some() {
         return Some(Cow::Borrowed(message));
     }
-    if hull_runtime::is_default_seat_system_message(message) {
+    if hull_runtime::is_default_seat_system_message(message)
+        || hull_runtime::is_side_reply_follow_up(message)
+    {
         return None;
     }
     if message.role() == Role::HookNote
@@ -893,15 +897,16 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
-        let run = seat.filter(|_| selection_matches).and_then(current_run);
-        if selection_matches && self.target == target && self.run == run {
+        let target_changed = self.target != target;
+        // A turn starting or ending leaves the chat as it is read; run changes refresh it.
+        if selection_matches && self.history_lookup_allowed && !target_changed {
             self.data = data;
             self.seat_name = seat_name;
             cx.notify();
             return;
         }
 
-        let target_changed = self.target != target;
+        let run = seat.filter(|_| selection_matches).and_then(current_run);
         if target_changed {
             self.initial_history = InitialHistory::Pending;
         }
@@ -914,6 +919,8 @@ impl TranscriptView {
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         if target_changed {
             self.refresh_context_usage(cx);
+            // A reload of the same chat keeps it: the composer is still showing that failure.
+            self.live_failure = None;
         }
         self.reset_history(cx);
     }
@@ -944,7 +951,6 @@ impl TranscriptView {
         self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.run_descriptors.clear();
-        self.live_failure = None;
         self.loaded_runs.clear();
         self.edit_rows(Vec::clear);
         self.navigator.selection = None;

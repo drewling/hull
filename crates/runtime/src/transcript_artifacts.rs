@@ -372,15 +372,40 @@ fn answer_unfinished_tool_calls(history: Vec<Message>) -> Vec<Message> {
         })
         .collect::<HashSet<_>>();
     let mut repaired = Vec::with_capacity(history.len());
+    // A message and its answer can be saved while a call runs; they go after its result.
+    let mut open = HashSet::new();
+    let mut held = Vec::new();
     for message in history {
-        let unfinished_calls = message
+        if message.role() == hull_core::Role::Tool {
+            for block in message.content() {
+                if let ContentBlock::ToolResult(result) = block {
+                    open.remove(&result.call_id());
+                }
+            }
+            repaired.push(message);
+            if open.is_empty() {
+                repaired.append(&mut held);
+            }
+            continue;
+        }
+        if !open.is_empty()
+            && matches!(
+                message.role(),
+                hull_core::Role::User | hull_core::Role::Assistant
+            )
+        {
+            held.push(message);
+            continue;
+        }
+        let (unfinished_calls, running): (Vec<_>, Vec<_>) = message
             .content()
             .iter()
             .filter_map(|block| match block {
-                ContentBlock::ToolCall(call) if !answered.contains(&call.id()) => Some(call.id()),
+                ContentBlock::ToolCall(call) => Some(call.id()),
                 _ => None,
             })
-            .collect::<Vec<_>>();
+            .partition(|call| !answered.contains(call));
+        open.extend(running);
         let unfinished = unfinished_calls
             .iter()
             .map(|&call| {
@@ -402,6 +427,7 @@ fn answer_unfinished_tool_calls(history: Vec<Message>) -> Vec<Message> {
             repaired.push(Message::new(id, Role::Tool, unfinished));
         }
     }
+    repaired.append(&mut held);
     repaired
 }
 

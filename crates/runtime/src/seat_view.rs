@@ -156,6 +156,7 @@ impl Runtime {
             error => error,
         })?;
         self.invalidate_context_usage(seat);
+        self.discard_side_replies(|key| key == (project, seat));
         Ok(())
     }
 
@@ -187,6 +188,7 @@ impl Runtime {
                 error => error,
             })?;
         self.invalidate_context_usage(seat);
+        self.discard_side_replies(|key| key == (project, seat));
         Ok(rewound)
     }
 

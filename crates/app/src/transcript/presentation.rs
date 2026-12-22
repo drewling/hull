@@ -506,6 +506,15 @@ impl TranscriptView {
                 if Some(loaded.metadata.run) == self.live_failure {
                     return None;
                 }
+                // Only the latest failure can be continued, and not once another run has started.
+                let continues = loaded.metadata.state == Some(hull_core::RunState::Failed)
+                    && loaded
+                        .metadata
+                        .error
+                        .as_deref()
+                        .is_some_and(hull_runtime::ProviderError::reason_continues)
+                    && loaded.descriptor_index == 0
+                    && self.run.is_none_or(|run| run == loaded.metadata.run);
                 let notice = match loaded.metadata.state {
                     Some(hull_core::RunState::Failed) => (
                         loaded.metadata.error.as_deref().map_or_else(
@@ -525,7 +534,7 @@ impl TranscriptView {
                     Some(hull_core::RunState::Cancelled) => ("Stopped".to_owned(), true),
                     _ => return None,
                 };
-                Some((loaded.metadata.run, notice))
+                Some((loaded.metadata.run, (notice.0, notice.1, continues)))
             })
             .collect();
         let question_answers = self.question_answers.clone();
@@ -605,11 +614,12 @@ impl TranscriptView {
                                         (TranscriptRowKind::TerminalNotice, _) => {
                                             terminal_notices.get(&row.run).map_or_else(
                                                 || div().into_any(),
-                                                |(notice, interrupted)| {
+                                                |(notice, interrupted, continues)| {
                                                     render_run_notice(
                                                         row.run,
                                                         notice,
                                                         *interrupted,
+                                                        continues.then(|| weak.clone()),
                                                         render_context.cx,
                                                     )
                                                 },
@@ -1706,10 +1716,11 @@ fn render_run_notice(
     run: RunId,
     notice: &str,
     interrupted: bool,
+    continues: Option<gpui::WeakEntity<TranscriptView>>,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
-    div()
+    let text = div()
         .id(format!("run-failure-{run}"))
         .role(gpui::Role::Status)
         .aria_label(notice.to_owned())
@@ -1724,6 +1735,34 @@ fn render_run_notice(
         .when(!interrupted, |notice| notice.text_color(theme.status_error))
         .text_size(px(crate::theme::META_SIZE))
         .child(notice.to_owned())
-        .test_support()
+        .test_support();
+    let Some(view) = continues else {
+        return text.into_any_element();
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(crate::theme::spacing::XS))
+        .child(text)
+        .child(
+            div().px(px(crate::theme::spacing::MD)).child(
+                crate::components::action_button(
+                    "continue-failed-run",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .label("Continue")
+                .on_click(move |_, _, cx| {
+                    // The transcript may close while its row is still on screen.
+                    view.update(cx, |view, cx| {
+                        cx.emit(TranscriptEvent::ContinueRequested {
+                            target: view.target,
+                        });
+                    })
+                    .ok();
+                }),
+            ),
+        )
         .into_any_element()
 }

@@ -1,7 +1,7 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Actor, AttemptId, ContentHash, Message, TodoItem, TodoItemId, TodoPlanContent, TodoPlanCursor,
-    TodoPlanPage, ToolCall, ToolOutcome, ToolSchema,
+    Actor, AttemptId, ContentHash, Message, MessageId, TodoItem, TodoItemId, TodoPlanContent,
+    TodoPlanCursor, TodoPlanPage, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, StoreError};
 use serde::{Deserialize, Serialize};
@@ -40,12 +40,12 @@ impl PlanWatch {
         }
     }
 
-    pub(super) fn mark_stale(&mut self) {
+    fn mark_stale(&mut self) {
         self.stale = true;
     }
 
     /// True when a save of this seat's plan (or a missed signal) means the plan must be read again.
-    pub(super) fn take_stale(&mut self) -> bool {
+    fn take_stale(&mut self) -> bool {
         use tokio::sync::broadcast::error::TryRecvError;
         loop {
             match self.changes.try_recv() {
@@ -63,12 +63,93 @@ impl PlanWatch {
     }
 }
 
+/// A run's saved-plan reminders. Each is added at the end of the request and then left as it is,
+/// so a plan save never changes text the provider has cached.
+pub(super) struct PlanReminders {
+    watch: PlanWatch,
+    /// Each reminder and the message it follows.
+    added: Vec<(Message, MessageId)>,
+    /// The chat was summarized, which may have taken the agent's last view of its plan.
+    summarized: bool,
+}
+
+impl PlanReminders {
+    pub(super) fn new(
+        runtime: &Runtime,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Self {
+        Self {
+            watch: PlanWatch::new(runtime, project, seat),
+            added: Vec::new(),
+            summarized: false,
+        }
+    }
+
+    pub(super) fn added(&self) -> &[(Message, MessageId)] {
+        &self.added
+    }
+
+    /// Replaces the reminders with the current plan: the request before the summary is gone.
+    pub(super) fn chat_summarized(&mut self) {
+        self.summarized = true;
+        self.watch.mark_stale();
+    }
+
+    /// Adds a reminder when the plan changed in a way the agent has not seen. A failed read is
+    /// tried again rather than ending unrelated work.
+    pub(super) async fn refresh(
+        &mut self,
+        runtime: &Runtime,
+        run: hull_core::RunId,
+        attempt: AttemptId,
+        seat: hull_core::SeatId,
+    ) {
+        if !self.watch.take_stale() {
+            return;
+        }
+        match runtime
+            .unfinished_todo_nudge(run, attempt, seat, self.summarized)
+            .await
+        {
+            Ok(nudge) => {
+                if std::mem::take(&mut self.summarized) {
+                    self.added.clear();
+                }
+                // No message has this ID, so it goes at the end.
+                self.added
+                    .extend(nudge.map(|nudge| (nudge, MessageId::new())));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "saved work plan unreadable; continuing without a new reminder");
+                self.watch.mark_stale();
+            }
+        }
+    }
+
+    /// Keeps each reminder where `request` put it.
+    pub(super) fn placed(&mut self, request: &[Message]) {
+        for (reminder, after) in &mut self.added {
+            if let Some(index) = request
+                .iter()
+                .position(|message| message.id() == reminder.id())
+                && let Some(previous) = index.checked_sub(1)
+            {
+                *after = request[previous].id();
+            }
+        }
+    }
+}
+
 impl Runtime {
-    pub(super) async fn unfinished_todo_nudge(
+    /// The reminder for the seat's unfinished plan, unless this run has already seen that
+    /// revision and `seen_too` is off.
+    async fn unfinished_todo_nudge(
         &self,
         run: hull_core::RunId,
         attempt: AttemptId,
         seat: hull_core::SeatId,
+        seen_too: bool,
     ) -> Result<Option<Message>, RuntimeError> {
         let plan = self
             .store_call(move |store| store.continuing_owner_todo_plan(run, attempt, seat))
@@ -76,6 +157,16 @@ impl Runtime {
         let Some(plan) = plan else {
             return Ok(None);
         };
+        let seen = self
+            .inner
+            .displayed_todo_revisions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(run, seat))
+            == Some(&plan.revision);
+        if seen && !seen_too {
+            return Ok(None);
+        }
         let nudge = crate::todo_nudge::unfinished_plan_nudge(&plan);
         if nudge.is_some() {
             self.inner

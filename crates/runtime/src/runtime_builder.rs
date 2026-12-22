@@ -63,7 +63,15 @@ pub(super) struct RuntimeInner {
     pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
     pub(super) store_workers: tokio_util::task::TaskTracker,
+    pub(super) pending_summaries: Mutex<
+        HashMap<
+            crate::generation_inner::compaction::SummarySeat,
+            crate::generation_inner::compaction::PendingSummary,
+        >,
+    >,
     pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
+    /// Messages answered beside a turn, with their answers, that the seat has yet to read.
+    pub(super) side_replies: Mutex<HashMap<SeatKey, crate::side_reply::UnreadReplies>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
     /// only while a worker is draining it.
@@ -88,6 +96,7 @@ pub(super) struct RuntimeInner {
     pub(super) shutting_down: Mutex<bool>,
     pub(super) operations: tokio_util::task::TaskTracker,
     pub(super) shell_tasks: Arc<shell::ShellTasks>,
+    pub(super) resized_images: Arc<Mutex<crate::request_images::ResizedImages>>,
 }
 
 impl Runtime {
@@ -492,6 +501,8 @@ impl Runtime {
                     idle_sessions: Vec::new(),
                     retired: Vec::new(),
                     start_pending: false,
+                    connecting: HashMap::new(),
+                    listed: HashMap::new(),
                     last_used: tokio::time::Instant::now(),
                     reaper_running: false,
                 }),
@@ -506,7 +517,9 @@ impl Runtime {
                 file_claims: Mutex::default(),
                 mcp_sessions,
                 store_workers,
+                pending_summaries: Mutex::default(),
                 active: Mutex::new(HashMap::new()),
+                side_replies: Mutex::default(),
                 queued_seat_messages: Mutex::new(HashMap::new()),
                 seat_deliveries: Mutex::new(HashMap::new()),
                 seat_submission_gate: tokio::sync::Mutex::new(()),
@@ -520,6 +533,7 @@ impl Runtime {
                 shutting_down: Mutex::new(false),
                 operations: tokio_util::task::TaskTracker::new(),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
+                resized_images: Arc::default(),
             }),
         })
     }

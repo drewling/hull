@@ -173,6 +173,24 @@ impl TranscriptView {
         mut descriptors: Vec<SeatTranscriptRun>,
         cx: &mut Context<Self>,
     ) {
+        // The list leaves out cleared and rewound runs, so they leave the chat too. A running
+        // turn can be newer than the list.
+        let gone: Vec<_> = self
+            .loaded_runs
+            .iter()
+            .map(|loaded| &loaded.metadata)
+            .filter(|loaded| {
+                (Some(loaded.run) != self.run || loaded.state != Some(hull_core::RunState::Running))
+                    && !descriptors.iter().any(|item| item.run == loaded.run)
+            })
+            .map(|loaded| loaded.run)
+            .collect();
+        for run in gone {
+            self.remove_run(run);
+            if self.run == Some(run) {
+                self.run = None;
+            }
+        }
         let old_order = self.row_run_order();
         if let Some(run) = self.run
             && !descriptors.iter().any(|descriptor| descriptor.run == run)

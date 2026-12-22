@@ -62,6 +62,10 @@ is larger. It reports the provider window separately from that usable capacity. 
 [models documentation](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and Anthropic
 [models overview](https://platform.claude.com/docs/en/models/overview).
 
+Hull starts the summary at 85% of that trigger, on its own task, and the run swaps it in at the next
+step boundary after it is ready. The run waits only when the trigger is reached first. An unfinished
+summary stays in memory across the seat's runs; Stop, a manual compaction and quitting discard it.
+
 ## Busy seats
 
 A busy seat reads user messages, teammate updates and answers for its current work before its
@@ -75,6 +79,14 @@ A foreground shell command does not hold a message back. Once something is waiti
 has two seconds to finish, then moves to the background and wakes the seat when it exits.
 Stopping the run that was waiting for it still stops it. A request that run was serving stays open
 until the turn the exit wakes answers it.
+
+A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
+the seat's model gets the plan, the last few messages and what is running, with no tools and one
+minute. The message and the answer are then saved in the chat, and the turn reads both at its
+next step, waiting there for a reply still being written, so a requested change is still the
+turn's to make. If that turn ends first, by waiting, failing or closing, the queue worker starts
+one more turn to act on it. If the reply fails or takes too long, the message is read as usual.
+Stop, clearing the chat and rewinding discard an unread one.
 
 Any other tool gets 330 seconds to return a result, so a tool that hangs holds messages back for
 at most that long. The model is then told the outcome is unknown, the call is never replayed and a

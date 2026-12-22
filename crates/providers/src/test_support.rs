@@ -327,6 +327,14 @@ impl Provider for ScriptedProvider {
         request: ProviderRequest,
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        // Runtime's quick replies run beside a turn. Refused, they leave the script's turns in
+        // order and the message is read as usual.
+        if request
+            .cache_key()
+            .is_some_and(|key| key.ends_with("-reply"))
+        {
+            return Box::pin(async { Err(ProviderError::UnsupportedCapability) });
+        }
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let call_number = requests.len();
         let turn_index = call_number.min(self.turns.len().saturating_sub(1));

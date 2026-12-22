@@ -27,14 +27,40 @@ final class Capture {
   private var displays: [UInt32: UnsafeMutableRawPointer] = [:]
   deinit { for display in displays.values { hullDisplayRelease(display) } }
   private struct Frame {
+    /// Full resolution, for zoom and text recognition.
     let image: CGImage
+    /// Pixels of the screenshot sent out, the space every coordinate uses.
+    let pixels: CGSize
     let pid: Int?
     let window: Int?
     let size: CGSize
   }
   private var frames: [String: Frame] = [:]
   private var latest: String?
-  private var zoomFrame: (String, CGRect)?
+  /// The capture, the region a zoom shows in its pixels, and the zoomed image's size.
+  private var zoomFrame: (String, CGRect, CGSize)?
+
+  // Claude shrinks an image over 1568 px or about 1,568 patches of 28 px before reading it, and
+  // then answers in the smaller image's coordinates. Sending no more than that keeps clicks true.
+  private func fitted(_ image: CGImage, _ cap: Int?) throws -> CGImage {
+    let width = CGFloat(image.width)
+    let height = CGFloat(image.height)
+    let ratio =
+      cap.map { $0 > 0 ? CGFloat($0) / max(width, height) : 1 }
+      ?? min(1568 / max(width, height), sqrt(1_100_000 / (width * height)))
+    if ratio >= 1 { return image }
+    guard
+      let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: max(1, Int(width * ratio)), height: max(1, Int(height * ratio)),
+        bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw ToolError("Screenshot scaling failed") }
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+    guard let scaled = context.makeImage() else { throw ToolError("Screenshot scaling failed") }
+    return scaled
+  }
   private func description(_ display: CGDirectDisplayID) -> Fields {
     var result: Fields = bounds(CGDisplayBounds(display))
     result["display_id"] = display
@@ -88,19 +114,14 @@ final class Capture {
       config.width = max(1, Int(size.width * scale))
       config.height = max(1, Int(size.height * scale))
       config.showsCursor = false
-      if let cap = args["max_image_dimension"] as? Int, cap > 0,
-        max(config.width, config.height) > cap
-      {
-        let ratio = CGFloat(cap) / CGFloat(max(config.width, config.height))
-        config.width = max(1, Int(CGFloat(config.width) * ratio))
-        config.height = max(1, Int(CGFloat(config.height) * ratio))
-      }
       let image = try awaitCapture {
         try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
       }
       let id = UUID().uuidString
       frames = frames.filter { $0.value.window != wid || $0.value.pid != pid }
-      frames[id] = Frame(image: image, pid: pid, window: wid, size: size)
+      let sent = try fitted(image, args["max_image_dimension"] as? Int)
+      let pixels = CGSize(width: sent.width, height: sent.height)
+      frames[id] = Frame(image: image, pixels: pixels, pid: pid, window: wid, size: size)
       latest = id
       zoomFrame = nil
       let format = args["screenshot_format"] as? String ?? "png"
@@ -115,12 +136,12 @@ final class Capture {
         properties = [.compressionFactor: (args["screenshot_quality"] as? Double ?? 85) / 100]
       default: throw ToolError("screenshot_format must be png or jpeg")
       }
-      guard let data = NSBitmapImageRep(cgImage: image).representation(using: encoding, properties: properties)
+      guard let data = NSBitmapImageRep(cgImage: sent).representation(using: encoding, properties: properties)
       else { throw ToolError("Screenshot encoding failed") }
       var result: [String: Any] = [
-        "capture_id": id, "screenshot_width": image.width, "screenshot_height": image.height,
+        "capture_id": id, "screenshot_width": sent.width, "screenshot_height": sent.height,
         "screen_width": size.width, "screen_height": size.height,
-        "scale_factor": CGFloat(image.width) / size.width,
+        "scale_factor": CGFloat(sent.width) / size.width,
         "screenshot_format": format,
       ]
       if let path = args["screenshot_out_file"] as? String {
@@ -164,14 +185,22 @@ final class Capture {
       guard let x1 = args["x1"] as? Double, let y1 = args["y1"] as? Double,
         let x2 = args["x2"] as? Double, let y2 = args["y2"] as? Double, x2 > x1, y2 > y1
       else { throw ToolError("invalid zoom bounds") }
-      let rect = CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1).insetBy(
+      let full = CGFloat(frame.image.width) / frame.pixels.width
+      let region = CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1).insetBy(
         dx: -(x2 - x1) * 0.2, dy: -(y2 - y1) * 0.2
-      ).intersection(CGRect(x: 0, y: 0, width: frame.image.width, height: frame.image.height))
+      ).applying(CGAffineTransform(scaleX: full, y: full))
+        .intersection(CGRect(x: 0, y: 0, width: frame.image.width, height: frame.image.height))
         .integral
-      guard !rect.isEmpty, let image = frame.image.cropping(to: rect),
-        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-      else { throw ToolError("zoom region is outside screenshot") }
-      zoomFrame = (id, rect)
+      guard !region.isEmpty, let crop = frame.image.cropping(to: region) else {
+        throw ToolError("zoom region is outside screenshot")
+      }
+      let image = try fitted(crop, nil)
+      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { throw ToolError("Screenshot encoding failed") }
+      zoomFrame = (
+        id, region.applying(CGAffineTransform(scaleX: 1 / full, y: 1 / full)),
+        CGSize(width: image.width, height: image.height)
+      )
       return ["image": data, "width": image.width, "height": image.height]
     case "parse_visual_regions":
       guard let id = args["capture_id"] as? String, let frame = frames[id] else {
@@ -194,10 +223,10 @@ final class Capture {
             "id": "\(index)", "kind": "text", "text": text.string, "confidence": text.confidence,
             "interactive": false,
             "bounds": [
-              "x": Int(r.minX * CGFloat(frame.image.width)),
-              "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
-              "width": Int(r.width * CGFloat(frame.image.width)),
-              "height": Int(r.height * CGFloat(frame.image.height)),
+              "x": Int(r.minX * frame.pixels.width),
+              "y": Int((1 - r.maxY) * frame.pixels.height),
+              "width": Int(r.width * frame.pixels.width),
+              "height": Int(r.height * frame.pixels.height),
             ],
           ]
         }
@@ -209,10 +238,10 @@ final class Capture {
         for (index, observation) in (rectangles.results ?? []).enumerated() {
           let r = observation.boundingBox
           let bounds: Fields = [
-            "x": Int(r.minX * CGFloat(frame.image.width)),
-            "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
-            "width": Int(r.width * CGFloat(frame.image.width)),
-            "height": Int(r.height * CGFloat(frame.image.height)),
+            "x": Int(r.minX * frame.pixels.width),
+            "y": Int((1 - r.maxY) * frame.pixels.height),
+            "width": Int(r.width * frame.pixels.width),
+            "height": Int(r.height * frame.pixels.height),
           ]
           regions.append([
             "id": "rectangle-\(index)", "kind": "rectangle",
@@ -227,15 +256,15 @@ final class Capture {
         for (index, contour) in (contours.results?.first?.topLevelContours ?? []).enumerated() {
           guard !contour.childContours.isEmpty else { continue }
           let r = contour.normalizedPath.boundingBox
-          let width = Int(r.width * CGFloat(frame.image.width))
-          let height = Int(r.height * CGFloat(frame.image.height))
+          let width = Int(r.width * frame.pixels.width)
+          let height = Int(r.height * frame.pixels.height)
           guard (8...128).contains(width), (8...128).contains(height) else { continue }
           regions.append([
             "id": "icon-candidate-\(index)", "kind": "icon_candidate",
             "confidence": 0.5, "interactive": false,
             "bounds": [
-              "x": Int(r.minX * CGFloat(frame.image.width)),
-              "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
+              "x": Int(r.minX * frame.pixels.width),
+              "y": Int((1 - r.maxY) * frame.pixels.height),
               "width": width, "height": height,
             ],
           ])
@@ -267,15 +296,17 @@ final class Capture {
     }
     var p = point
     if args["from_zoom"] as? Bool == true {
-      guard let (zoomID, rect) = zoomFrame, zoomID == id else {
+      guard let (zoomID, rect, pixels) = zoomFrame, zoomID == id else {
         throw ToolError("zoom_context_missing")
       }
-      p = CGPoint(x: rect.minX + p.x, y: rect.minY + p.y)
+      p = CGPoint(
+        x: rect.minX + p.x * rect.width / pixels.width,
+        y: rect.minY + p.y * rect.height / pixels.height)
     }
-    guard p.x >= 0, p.y >= 0, p.x < CGFloat(frame.image.width), p.y < CGFloat(frame.image.height)
+    guard p.x >= 0, p.y >= 0, p.x < frame.pixels.width, p.y < frame.pixels.height
     else { throw ToolError("point outside capture") }
     return CGPoint(
-      x: p.x * frame.size.width / CGFloat(frame.image.width),
-      y: p.y * frame.size.height / CGFloat(frame.image.height))
+      x: p.x * frame.size.width / frame.pixels.width,
+      y: p.y * frame.size.height / frame.pixels.height)
   }
 }

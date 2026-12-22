@@ -47,6 +47,48 @@ impl SharedModel {
         Arc::clone(models.entry(root.to_owned()).or_default())
     }
 
+    /// Loads the model while the recording that will need it is still being spoken. Returns when
+    /// it was loaded, if this call did it.
+    async fn preload(self: Arc<Self>, root: PathBuf) -> Option<Instant> {
+        let mut guard = self.loaded.lock().await;
+        let now = Instant::now();
+        if let Some(loaded) = guard.as_mut() {
+            // Keeps an older idle timer from dropping it mid-recording.
+            loaded.last_used = now;
+            drop(guard);
+            tokio::spawn(self.unload_when_idle(now + IDLE_UNLOAD));
+            return None;
+        }
+        match ParakeetTranscriber::load(&root).await {
+            Ok(transcriber) => {
+                let last_used = Instant::now();
+                *guard = Some(Loaded {
+                    transcriber,
+                    last_used,
+                });
+                Some(last_used)
+            }
+            // The decode tries again and reports it.
+            Err(error) => {
+                tracing::warn!(%error, "could not load the speech model ahead of transcription");
+                None
+            }
+        }
+    }
+
+    /// Frees a model loaded for a recording that was cancelled, unless another has used it.
+    async fn unload_unused(self: Arc<Self>, preload: JoinHandle<Option<Instant>>) {
+        if let Ok(Some(loaded_at)) = preload.await {
+            let mut loaded = self.loaded.lock().await;
+            if loaded
+                .as_ref()
+                .is_some_and(|loaded| loaded.last_used == loaded_at)
+            {
+                *loaded = None;
+            }
+        }
+    }
+
     /// Loads the model unless it is still in memory; a failed load is retried by the next
     /// recording. Holding the lock throughout keeps a decode from losing its model.
     async fn transcribe(
@@ -116,10 +158,13 @@ impl SpeechRecognizer for Parakeet {
     fn start(
         &self,
         sink: SpeechSink,
-        cx: &mut App,
+        _: &mut App,
     ) -> Result<Box<dyn RecognitionSession>, SpeechError> {
-        sink.ready(cx);
+        let preload = self
+            .executor
+            .spawn(Arc::clone(&self.model).preload(self.root.clone()));
         Ok(Box::new(Session {
+            preload: Some(preload),
             samples: Vec::new(),
             pieces: Vec::new(),
             sink,
@@ -131,6 +176,8 @@ impl SpeechRecognizer for Parakeet {
 }
 
 struct Session {
+    /// The model load started with this recording, until the recording is finished.
+    preload: Option<JoinHandle<Option<Instant>>>,
     /// Audio not yet sent for recognition.
     samples: Vec<i16>,
     /// Earlier pieces of the recording, in order, each being or already transcribed. A cancelled
@@ -151,8 +198,21 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(preload) = self.preload.take() {
+            self.executor
+                .spawn(Arc::clone(&self.model).unload_unused(preload));
+        }
+    }
+}
+
 impl RecognitionSession for Session {
-    fn push_audio(&mut self, samples: &[i16], _: &mut App) {
+    fn push_audio(&mut self, samples: &[i16], cx: &mut App) {
+        // Audio is arriving, so the microphone is open.
+        if self.samples.is_empty() && self.pieces.is_empty() {
+            self.sink.ready(cx);
+        }
         self.samples.extend_from_slice(samples);
         while let Some(piece) = take_piece(&mut self.samples) {
             let job = self.transcribe(piece);
@@ -161,6 +221,8 @@ impl RecognitionSession for Session {
     }
 
     fn finish(&mut self, cx: &mut App) {
+        // The decode owns the model from here and frees it when idle.
+        self.preload = None;
         let rest = std::mem::take(&mut self.samples);
         let last = self.transcribe(rest);
         let mut pieces = std::mem::take(&mut self.pieces);

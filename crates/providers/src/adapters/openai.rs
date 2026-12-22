@@ -49,19 +49,15 @@ impl OpenAiCredentials {
             Self::Siwc(sessions) => sessions
                 .valid_access_token(credential_ref)
                 .await
-                .map_err(|source| match source {
-                    super::OAuthError::Refused { status, code } => {
-                        ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
-                    }
-                    source => ProviderError::with_source(FailureKind::Authentication, source),
-                })?
+                .map_err(super::OAuthError::into_refresh_error)?
                 .ok_or(ProviderError::MissingOAuthProfile),
         }
     }
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+const DEFAULT_IDLE_TIMEOUT: Duration =
+    Duration::from_secs(crate::route_config::MEASURED_STREAM_IDLE_TIMEOUT_SECONDS);
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 
 impl OpenAiAdapter {

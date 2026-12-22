@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
@@ -17,7 +18,8 @@ def read(process):
 
 def worker():
     return subprocess.Popen([sys.argv[1], "computer-use"], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, text=True,
+                            env={**os.environ, "HULL_SEAT_NAME": "Review\u202eer\n"})
 
 
 def exercise(panel, first, second, directory):
@@ -30,22 +32,24 @@ def exercise(panel, first, second, directory):
         process.stdin.write(json.dumps(request) + "\n")
         process.stdin.flush()
 
-    def call(name, reject=False, **args):
-        send(second, name, args)
+    def call(tool, reject=False, **args):
+        send(second, tool, args)
         reply = json.loads(read(second))["result"]
-        assert reply["isError"] == reject, (name, reply["content"][:1] if reject else str(reply)[:240])
+        assert reply["isError"] == reject, (tool, reply["content"][:1] if reject else str(reply)[:240])
         return reply.get("structuredContent", {})
 
     call("start_session", cursor_motion=dict(style="comet_swoop", arc_flow=-0.5,
-         start_handle=0.1, end_handle=0.8, effects=dict(glow="on", trail="on")))
-    call("set_agent_cursor_motion", spring=0.6, effects={"squish": "on", "ripple": "on"})
+         start_handle=0.1, end_handle=0.8))
+    call("set_agent_cursor_motion", spring=0.6)
     cursor = call("get_agent_cursor_state")
     assert cursor["motion"]["arc_flow"] == -0.5
-    assert cursor["motion"]["effects"]["trail"] == "on"
+    # Hull names the seat; the session name is not the label, and it arrives as plain text.
+    assert cursor["label"] == "Reviewer" and cursor["theme_id"] == "orange"
     call("set_agent_cursor_motion", spring=0, reject=True)
     assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
-    old_capture = call("get_window_state", **window)["capture_id"]
-    state = call("get_window_state", **window)
+    assert "capture_id" not in call("get_window_state", **window)
+    old_capture = call("get_window_state", **window, include_screenshot=True)["capture_id"]
+    state = call("get_window_state", **window, include_screenshot=True)
     text = next(e for e in state["tree"] if e.get("title") == "Paced text")
     scale = state["scale_factor"]
     x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
@@ -75,7 +79,20 @@ def exercise(panel, first, second, directory):
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
     call("click", **window, element_token=token, reject=True)
-    state = call("get_window_state", **window, screenshot_format="jpeg", screenshot_quality=80)
+    # A step with expect waits on its check, for a slow demo cursor too.
+    call("set_agent_cursor_motion", glide_duration_ms=150)
+    result = call("run_steps", **window, steps=[
+        {"tool": "click", "args": {"name": title, "role": "button"},
+         "expect": [{"role": "statictext", "text": title}]} for title in ("Pear", "Elm")])
+    assert read(panel) == "Pear" and read(panel) == "Elm"
+    call("set_agent_cursor_motion", glide_duration_ms=100)
+    running = call("list_apps")["apps"]
+    assert running and all(app["running"] for app in running)
+    found = call("list_apps", name="textedit")["apps"]
+    assert [app["name"] for app in found] == ["TextEdit"]
+    state = call("get_window_state", **window, include_screenshot=True, screenshot_format="jpeg",
+                 screenshot_quality=80, max_image_dimension=400)
+    assert state["screenshot_width"] == 400
     assert state["screenshot_format"] == "jpeg"
     button = next(e for e in state["tree"] if e.get("title") == "Clear")
     scale = state["scale_factor"]
@@ -83,6 +100,11 @@ def exercise(panel, first, second, directory):
             for k, size in (("x", "width"), ("y", "height"))]
     call("click", **window, capture_id=old_capture, x=x, y=y, reject=True)
     call("click", **window, capture_id=state["capture_id"], x=x, y=y)
+    assert read(panel) == "Clear"
+    # A zoomed pixel maps back through both the crop and the scaled screenshot.
+    half_width = button["bounds"]["width"] * scale / 2
+    zoomed = call("zoom", **window, x1=x - half_width, y1=y - 5, x2=x + half_width, y2=y + 5)
+    call("click", **window, from_zoom=True, x=zoomed["width"] / 2, y=zoomed["height"] / 2)
     assert read(panel) == "Clear"
     regions = call("parse_visual_regions", capture_id=state["capture_id"],
                    options={"kinds": ["icon", "rectangle"], "max_regions": 100})
@@ -111,6 +133,10 @@ def exercise(panel, first, second, directory):
     call("stop_recording")
     assert (directory / "shared/turn-00001/after.png").exists()
     call("run_script", script="desktop.sleep(1); desktop.listApps()", max_calls=1, reject=True)
+    call("set_agent_cursor_theme", theme_id="blue", reduced_motion="on")
+    call("run_steps", **window, steps=batch)
+    assert read(panel) == "Pear" and read(panel) == "Elm"
+    assert call("get_agent_cursor_state")["motion_reduced"]
     call("invoke_menu", **window, path=["File", " Save As... "])
     assert read(panel) == "Saved"
     call("end_session")

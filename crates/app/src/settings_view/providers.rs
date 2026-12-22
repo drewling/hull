@@ -306,28 +306,22 @@ impl ProviderProfiles {
                 }
             },
         );
-        let mut groups =
-            std::collections::BTreeMap::<&str, Vec<&hull_runtime::ConfiguredRouteSummary>>::new();
-        if let Some(routes) = routes {
-            for route in routes.iter().filter(|route| {
-                route.enabled && (route.has_credential_metadata || route.allows_keyless)
-            }) {
-                groups.entry(route.provider_name).or_default().push(route);
-            }
-        }
-        let options: Vec<_> = groups
-            .into_iter()
-            .flat_map(|(provider, routes)| {
-                routes.into_iter().map(move |route| {
-                    (
-                        provider.to_owned(),
-                        route.id.clone(),
-                        crate::model_display::name(&route.model),
+        // The chat picker's rows, so a model appears once per account here too.
+        let choices = settings.as_ref().map_or_else(Vec::new, |settings| {
+            crate::model_picker::choices::choices(
+                settings,
+                selected.as_ref().map(hull_runtime::RouteId::as_str),
+                &[],
+            )
+        });
+        let disabled = self.default_saving
+            || !choices.iter().any(|choice| {
+                !choice.disabled
+                    && matches!(
+                        choice.target,
+                        Some(crate::composer_pill::ModelChoiceTarget::Configured(_))
                     )
-                })
-            })
-            .collect();
-        let disabled = options.is_empty() || self.default_saving;
+            });
         let select = crate::components::select_trigger("settings-default-model", disabled, cx)
             .label(label)
             .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
@@ -335,25 +329,6 @@ impl ProviderProfiles {
         let select = if disabled {
             select.into_any_element()
         } else {
-            let mut group = String::new();
-            let choices = options
-                .into_iter()
-                .map(|(provider, id, model)| {
-                    let heading = (group != provider).then(|| provider.clone());
-                    group = provider;
-                    crate::composer_pill::ModelPickerChoice {
-                        heading,
-                        label: model,
-                        selected: selected.as_ref() == Some(&id),
-                        target: Some(crate::composer_pill::ModelChoiceTarget::Configured(
-                            hull_core::SeatModelRoute {
-                                route_id: id.as_str().to_owned(),
-                            },
-                        )),
-                        ..Default::default()
-                    }
-                })
-                .collect::<Vec<_>>();
             let menu = window
                 .use_keyed_state("settings-default-model-menu", cx, |_, _| {
                     std::rc::Rc::new(std::cell::RefCell::<

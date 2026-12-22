@@ -232,49 +232,24 @@ impl AppShell {
         self.completed_results = Some(results);
     }
 
-    pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
-        self.request_project_home_load_inner(false, cx);
-    }
-
-    pub(super) fn request_project_entry_load(&mut self, cx: &mut Context<Self>) {
-        self.request_project_home_load_inner(true, cx);
-    }
-
-    fn request_project_home_load_inner(
+    /// Keeps the delivered results already shown for this project and reads them again; another
+    /// project or host gets its own.
+    fn show_completed_results(
         &mut self,
-        ensure_project_context: bool,
+        data: &RuntimeProjectData,
+        selection: ProjectSelection,
+        scope: Option<hull_core::Scope>,
         cx: &mut Context<Self>,
     ) {
-        let Some(data) = self.runtime_data.clone() else {
-            return;
-        };
-        let scope = self
-            .destination
-            .scope()
-            .filter(|scope| scope.project() == data.project());
-        let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
-        drop(self.lead_read_retry_task.take());
-        self.lead_read_failure = self.lead_read_failure.take().and_then(|failure| {
-            (failure.selection.project() == selection.project()
-                && failure.host.same_host(&data.host_data()))
-            .then(|| {
-                Rc::new(LeadReadFailure {
-                    selection,
-                    host: failure.host.clone(),
-                })
-            })
-        });
-        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
-        if let Some(previous) = self
-            .project_home
-            .as_ref()
-            .filter(|home| home.project == selection.project())
+        let scope = scope.unwrap_or_else(|| hull_core::Scope::of_project(selection.project()));
+        if let Some(results) = &self.completed_results
+            && results.read(cx).reads(data)
         {
-            home.root_recovery_issue = previous.root_recovery_issue;
-            home.root_recovery_path
-                .clone_from(&previous.root_recovery_path);
-            home.root_recovery_checking = previous.root_recovery_checking;
-            home.root_recovery_result = previous.root_recovery_result;
+            results.update(cx, |results, cx| {
+                results.set_scope(scope, cx);
+                results.refresh(cx);
+            });
+            return;
         }
         if let Some(previous) = self.completed_results.take() {
             let window = self.window_handle;
@@ -308,16 +283,62 @@ impl AppShell {
                 cx,
             )
         });
-        if let Some(scope) = scope {
-            results.update(cx, |results, cx| results.set_scope(scope, cx));
-        }
+        results.update(cx, |results, cx| results.set_scope(scope, cx));
         self.set_completed_results(results, cx);
+    }
+
+    pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
+        self.request_project_home_load_inner(false, cx);
+    }
+
+    pub(super) fn request_project_entry_load(&mut self, cx: &mut Context<Self>) {
+        self.request_project_home_load_inner(true, cx);
+    }
+
+    fn request_project_home_load_inner(
+        &mut self,
+        ensure_project_context: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        let scope = self
+            .destination
+            .scope()
+            .filter(|scope| scope.project() == data.project());
+        let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
+        drop(self.lead_read_retry_task.take());
+        self.lead_read_failure = self.lead_read_failure.take().and_then(|failure| {
+            (failure.selection.project() == selection.project()
+                && failure.host.same_host(&data.host_data()))
+            .then(|| {
+                Rc::new(LeadReadFailure {
+                    selection,
+                    host: failure.host.clone(),
+                })
+            })
+        });
+        let previous = self
+            .project_home
+            .take()
+            .filter(|home| home.project == selection.project());
+        let home = match previous {
+            Some(mut home) => {
+                home.reload(selection, data.project_name());
+                home
+            }
+            None => ProjectHomeModel::new(selection, data.project_name().to_owned()),
+        };
+        self.show_completed_results(&data, selection, scope, cx);
         self.project_home = Some(home);
         self.sync_project_home_rows(cx);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
         let window_handle = self.window_handle;
+        // This load supersedes any in flight, and reads what was waiting to be read again.
         drop(self.project_home_task.take());
+        self.project_home_refresh_queued = false;
         #[cfg(feature = "offscreen-capture")]
         if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
             cx.notify();
@@ -332,20 +353,8 @@ impl AppShell {
             // A dropped task or released window no longer owns this projection.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    match project_changed(&mut changes, selection.project()) {
-                        Ok(true) => {
-                            shell.refresh_change_home(data.clone(), window_handle, cx);
-                            return;
-                        }
-                        Ok(false) => {}
-                        Err(()) => {
-                            shell.new_work_notice =
-                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
-                            drop(shell.project_home_task.take());
-                            cx.notify();
-                            return;
-                        }
-                    }
+                    // A replaced load is dropped, so the stored task is this one.
+                    drop(shell.project_home_task.take());
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
                     let current = shell.runtime_data.as_ref().map(RuntimeProjectData::project)
                         == Some(selection.project())
@@ -392,16 +401,39 @@ impl AppShell {
                             shell.project_home.as_mut(),
                             cx,
                         );
-                        drop(shell.project_home_task.take());
                         cx.notify();
                     }
                     shell.sync_seat_view(window, cx);
+                    shell.run_queued_home_refresh(&mut changes, selection.project(), cx);
                 })
                 .ok();
             })
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Reads the project once more when something changed while the last load was running.
+    pub(super) fn run_queued_home_refresh(
+        &mut self,
+        changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = match project_changed(changes, project) {
+            Ok(changed) => changed,
+            Err(()) => {
+                self.new_work_notice =
+                    Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
+                cx.notify();
+                return;
+            }
+        };
+        if (std::mem::take(&mut self.project_home_refresh_queued) || changed)
+            && let Some(data) = self.runtime_data.clone()
+        {
+            self.refresh_change_home(data, self.window_handle, cx);
+        }
     }
 
     pub(super) fn reconcile_project_lead_failure(&mut self) {

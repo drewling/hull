@@ -112,3 +112,45 @@ fn caused_provider_error_preserves_source_and_safe_classification() {
             .contains("secret provider response marker")
     );
 }
+
+#[test]
+fn only_failures_that_carrying_on_can_get_past_offer_to_continue() {
+    let continues =
+        |error: ProviderError| ProviderError::reason_continues(&error.response_reason());
+    let http = |status, source| ProviderError::HttpResponse {
+        status,
+        message: None,
+        source: Box::new(source),
+    };
+    let reported = |source| ProviderError::Reported {
+        message: "insufficient credit".to_owned(),
+        source: Box::new(source),
+    };
+    let wait = Some(Duration::from_secs(5));
+    for error in [
+        ProviderError::connection_dropped(std::fmt::Error),
+        ProviderError::TimedOut { source: None },
+        ProviderError::RateLimited { retry_after: wait },
+        ProviderError::ServiceUnavailable {
+            retry_after: Duration::from_secs(5),
+        },
+        ProviderError::MalformedResponse,
+        ProviderError::Protocol,
+        http(500, ProviderError::Transient),
+        http(429, ProviderError::RateLimited { retry_after: wait }),
+        reported(ProviderError::Transient),
+    ] {
+        assert!(continues(error.clone()), "{error:?}");
+    }
+    for error in [
+        ProviderError::Authentication,
+        ProviderError::InvalidRequest,
+        ProviderError::ContextWindowExceeded,
+        http(401, ProviderError::Authentication),
+        http(402, ProviderError::Protocol),
+        ProviderError::oauth_refresh_error(400, None),
+        reported(ProviderError::Protocol),
+    ] {
+        assert!(!continues(error.clone()), "{error:?}");
+    }
+}

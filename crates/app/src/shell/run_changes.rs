@@ -100,7 +100,6 @@ impl AppShell {
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        drop(self.project_home_task.take());
         if self.lead_read_failure.as_ref().is_some_and(|failure| {
             failure.selection.project() == data.project()
                 && failure.host.same_host(&data.host_data())
@@ -111,9 +110,15 @@ impl AppShell {
         if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
             return;
         }
+        // One load at a time with one more queued: restarting on each change would leave a busy
+        // team's status behind for as long as it stays busy.
+        if self.project_home_task.is_some() {
+            self.project_home_refresh_queued = true;
+            return;
+        }
+        self.project_home_refresh_queued = false;
         let project = data.project();
         let selection = ProjectSelection::new(project, CommandId::new());
-        let window_handle = window;
         let needs_context = self
             .project_home
             .as_ref()
@@ -124,25 +129,12 @@ impl AppShell {
             }
             let mut changes = data.subscribe_changes();
             let outcome = data.load_project_home(selection).await;
-            // Dropping the previous task prevents an older load applying after this one.
             cx.update_window(window, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    match super::project_events::project_changed(&mut changes, project) {
-                        Ok(true) => {
-                            shell.refresh_change_home(data.clone(), window_handle, cx);
-                            return;
-                        }
-                        Ok(false) => {}
-                        Err(()) => {
-                            shell.new_work_notice =
-                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
-                            drop(shell.project_home_task.take());
-                            cx.notify();
-                            return;
-                        }
-                    }
-                    shell.apply_run_change_home(project, &outcome, window, cx);
+                    // A replaced load is dropped, so the stored task is this one.
                     drop(shell.project_home_task.take());
+                    shell.apply_run_change_home(project, &outcome, window, cx);
+                    shell.run_queued_home_refresh(&mut changes, project, cx);
                 })
                 .ok();
             })

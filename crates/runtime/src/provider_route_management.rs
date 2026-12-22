@@ -209,16 +209,56 @@ impl Runtime {
         Ok(())
     }
 
+    /// Changes the reasoning effort of a seat running on `route`. When a saved route already is
+    /// that model on the same account at `effort`, the seat moves to it; editing `route` instead
+    /// would leave two copies of one route.
+    ///
+    /// # Errors
+    /// Returns an error if the route cannot be edited, or the change cannot be saved or refreshed.
+    pub async fn set_seat_effort(
+        &self,
+        data_dir: &Path,
+        project: impl Into<Option<hull_core::ProjectId>>,
+        seat: hull_core::SeatId,
+        route: &crate::RouteId,
+        effort: Option<crate::ProviderEffort>,
+    ) -> Result<(), HostProviderConfigError> {
+        let registry = self
+            .route_registry_snapshot()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let saved = registry
+            .host_settings
+            .as_ref()
+            .and_then(|settings| saved_route_at(settings, route, effort.as_deref()));
+        if let Some(saved) = saved {
+            let target = hull_core::SeatModelRoute {
+                route_id: saved.as_str().to_owned(),
+            };
+            self.request_seat_model_change(project, seat, target)
+                .await
+                .map_err(HostProviderConfigError::Runtime)?;
+            return Ok(());
+        }
+        let runtime = self.clone();
+        let data_dir = data_dir.to_path_buf();
+        let route = route.clone();
+        tokio::task::spawn_blocking(move || {
+            runtime.set_provider_route_effort(&data_dir, &route, effort)
+        })
+        .await
+        .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?
+    }
+
     /// Saves a single route's effort default and refreshes the active settings.
     ///
     /// # Errors
     /// Returns an error if the route cannot be edited or the settings cannot be saved or refreshed.
-    pub fn set_provider_route_effort(
+    fn set_provider_route_effort(
         &self,
         data_dir: &Path,
         route: &crate::RouteId,
         effort: Option<crate::ProviderEffort>,
-    ) -> Result<crate::HostProviderRouteSettings, HostProviderConfigError> {
+    ) -> Result<(), HostProviderConfigError> {
         let _operation = self
             .begin_public_operation()
             .map_err(HostProviderConfigError::Runtime)?;
@@ -250,7 +290,8 @@ impl Runtime {
             entry.remove("effort");
         }
         editor.save()?;
-        self.refresh_host_provider_routes_admitted(data_dir)
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
     }
 
     /// Saves enabled models for a provider without removing routes used by seats.
@@ -492,6 +533,39 @@ impl Runtime {
             read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
         snapshot_from_file(file)
     }
+}
+
+/// Another enabled route for `route`'s model and account that already runs at `effort`.
+fn saved_route_at(
+    settings: &crate::HostProviderRouteSettings,
+    route: &crate::RouteId,
+    effort: Option<&str>,
+) -> Option<crate::RouteId> {
+    let summaries = &settings.route_summaries;
+    let current = summaries.iter().find(|summary| &summary.id == route)?;
+    let account = |summary: &crate::ConfiguredRouteSummary| {
+        summary
+            .credential_route
+            .clone()
+            .unwrap_or_else(|| summary.id.clone())
+    };
+    let runs_at = |id: &crate::RouteId| {
+        settings
+            .request_defaults
+            .iter()
+            .find(|(candidate, _)| candidate == id)
+            .and_then(|(_, defaults)| defaults.effort.as_deref())
+    };
+    summaries
+        .iter()
+        .find(|other| {
+            other.id != current.id
+                && other.enabled
+                && other.model == current.model
+                && account(other) == account(current)
+                && runs_at(&other.id) == effort
+        })
+        .map(|other| other.id.clone())
 }
 
 /// Adds the previewed route unless an earlier attempt already saved it; returns whether it was.

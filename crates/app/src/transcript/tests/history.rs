@@ -900,7 +900,7 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.set_target(host, hull, "Hull".into(), None, cx);
+            view.set_target(host.clone(), hull, "Hull".into(), None, cx);
         });
     });
     drop(blocked_reads);
@@ -916,6 +916,24 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
             "Hull's conversation"
         );
     });
+    // A finished turn hands the same chat back with no current run: it stays where it was read.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.list.scroll_to(gpui::ListOffset::default());
+            view.expanded_message_details.insert(view.rows[0].key());
+            view.set_target(host.clone(), hull, "Hull".into(), None, cx);
+            assert!(!view.list.is_following_tail());
+            assert!(view.expanded_message_details.contains(&view.rows[0].key()));
+        });
+    });
+    // A clear from outside this view, such as `hull seat send /clear`, still empties it.
+    executor
+        .block_on(host.runtime.clear_transcript_context(None, hull.seat))
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    window
+        .condition(&view, |view, _| view.rows.is_empty())
+        .await;
 }
 
 #[gpui::test]
@@ -993,6 +1011,12 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
                 .iter()
                 .filter_map(|s| s.label())
                 .collect::<Vec<_>>()
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Continue")),
+            "continuing cannot get past a rejected sign-in"
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
@@ -1182,6 +1206,30 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 .count(),
             1,
             "only the latest interruption invites a manual follow-up"
+        );
+    });
+    // The latest run failing in a way carrying on can get past offers to.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut latest = view
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == ids[2])
+                .unwrap()
+                .metadata
+                .clone();
+            latest.state = Some(RunState::Failed);
+            latest.error = Some(hull_runtime::ProviderError::Transient.response_reason());
+            view.remove_run(ids[2]);
+            view.insert_loaded_run(latest, 0, cx);
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Continue"))
         );
     });
 }

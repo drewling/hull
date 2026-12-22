@@ -229,26 +229,27 @@ async fn max_tokens_after_earlier_tool_work_stays_on_selected_route() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn retry_never_replays_an_attempt_after_output_or_tool_activity() {
+#[tokio::test(start_paused = true)]
+async fn an_overload_mid_reply_is_retried_without_running_the_cut_off_tool() {
     let error = || Err(ProviderError::Transient);
     let mut partial_tool = tool_turn("pending", "list_projects", serde_json::json!({}));
     partial_tool.truncate(1);
     partial_tool.push(error());
     let scenarios = [
-        vec![vec![
-            Ok(ProviderEvent::TextDelta("partial".into())),
-            error(),
-        ]],
-        vec![partial_tool],
+        vec![Ok(ProviderEvent::TextDelta("partial".into())), error()],
+        partial_tool,
     ];
-    for turns in scenarios {
+    for cut_off in scenarios {
         let root = tempfile::tempdir().unwrap();
-        let expected_calls = turns.len();
-        let (runtime, primary, fallback) =
-            runtime(root.path(), 0, turns, vec![text_turn("Recovered")]).await;
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            0,
+            vec![cut_off, text_turn("Recovered")],
+            vec![],
+        )
+        .await;
         let run = RunId::new();
-        let _result = runtime
+        runtime
             .send_to_seat_with_cancellation(
                 message(run, runtime.hull_seat_id()),
                 tokio_util::sync::CancellationToken::new(),
@@ -256,12 +257,24 @@ async fn retry_never_replays_an_attempt_after_output_or_tool_activity() {
             .await
             .unwrap()
             .wait_for_completion()
-            .await;
-        assert_eq!(primary.request_count(), expected_calls);
-        assert_eq!(fallback.request_count(), 0);
+            .await
+            .unwrap();
+        assert_eq!((primary.request_count(), fallback.request_count()), (2, 0));
+        primary.requests(|requests| {
+            assert!(
+                !requests[1]
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.content())
+                    .any(|block| matches!(
+                        block,
+                        ContentBlock::ToolCall(_) | ContentBlock::ToolResult(_)
+                    ))
+            );
+        });
         let record = runtime.run_record(None, run).await.unwrap().unwrap();
         assert_eq!(record.attempt.get(), 1);
-        assert_ne!(record.state, RunState::Completed);
+        assert_eq!(record.state, RunState::Completed);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
@@ -295,6 +308,62 @@ async fn authentication_and_cancellation_do_not_change_routes() {
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_provider_is_said_in_the_chat_until_it_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let primary = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Recovered")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let route = Route::new(
+        RouteId::from("primary"),
+        ProviderId::from("primary"),
+        "https://primary.invalid",
+        "scripted-model",
+        None,
+    );
+    let runtime = Runtime::open_with_providers(
+        root.path(),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: primary,
+        }],
+    )
+    .await
+    .unwrap();
+    let run = RunId::new();
+    let mut activity = runtime.prepare_tool_activity(run).unwrap();
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            message(run, runtime.hull_seat_id()),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let sent = tokio::time::Instant::now();
+    let quiet = activity
+        .receiver_mut()
+        .wait_for(|snapshot| snapshot.description.is_some())
+        .await
+        .unwrap()
+        .description
+        .clone();
+    assert!(quiet.unwrap().starts_with("Nothing from the provider"));
+    assert!(sent.elapsed() >= Duration::from_secs(60));
+    release.notify_one();
+    activity
+        .receiver_mut()
+        .wait_for(|snapshot| snapshot.description.is_none())
+        .await
+        .unwrap();
+    delivery.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

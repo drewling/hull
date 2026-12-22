@@ -463,8 +463,6 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     .detach();
 }
 
-const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
-
 fn active_window_do(cx: &mut App, action: fn(&Window)) {
     if let Some(window) = cx.active_window() {
         window.update(cx, |_, window, _| action(window)).ok(); // the window may be closing
@@ -475,22 +473,28 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
     open_about(cx).detach();
 }
 
-fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::WindowHandle<AboutWindow>>> {
-    let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
-    let bounds = Bounds::centered(None, about_size, cx);
-    let opening = cx.open_window(
+fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::Entity<AboutWindow>>> {
+    // A starting height only: the window fits its content once it is laid out.
+    let bounds = Bounds::centered(None, size(px(about::ABOUT_WIDTH), px(324.)), cx);
+    let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
+                // Not drawn over the artwork, but still the window's accessible title.
                 title: Some("About Hull".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(
+                    px(TITLEBAR_LIGHT_POSITION),
+                    px(TITLEBAR_LIGHT_POSITION),
+                )),
             }),
-            window_min_size: Some(about_size),
+            is_resizable: false,
             ..Default::default()
         },
+        cx,
         |window, cx| {
             install_quit_guard(window, cx);
-            cx.new(AboutWindow::new)
+            cx.new(|cx| AboutWindow::new(window, cx))
         },
     );
     cx.spawn(async move |_| {
@@ -498,6 +502,7 @@ fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::WindowHandle<AboutWindow>
             .await
             .inspect_err(|error| tracing::error!(%error, "failed to open About Hull window"))
             .ok()
+            .map(|(_, about)| about)
     })
 }
 
@@ -505,7 +510,7 @@ fn install_cli(_: &InstallCli, cx: &mut App) {
     let opening = open_about(cx);
     cx.spawn(async move |cx| {
         if let Some(about) = opening.await {
-            cx.update(|cx| about.update(cx, |about, _, cx| about.install_cli(cx)).ok());
+            cx.update(|cx| about.update(cx, |about, cx| about.install_cli(cx)));
         }
     })
     .detach();

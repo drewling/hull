@@ -12,6 +12,11 @@ mod openai;
 mod openai_siwc;
 mod shared;
 
+/// An HTTP/2 connection that leaves a ping unanswered is closed, so a connection that died with a
+/// network change costs seconds, and the retry opens a new one.
+const KEEP_ALIVE_PING_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+const KEEP_ALIVE_PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 fn provider_client(
     connect_timeout: std::time::Duration,
     idle_timeout: Option<std::time::Duration>,
@@ -19,7 +24,10 @@ fn provider_client(
 ) -> Result<reqwest::Client, crate::ProviderError> {
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(connect_timeout);
+        .connect_timeout(connect_timeout)
+        .http2_keep_alive_interval(KEEP_ALIVE_PING_AFTER)
+        .http2_keep_alive_timeout(KEEP_ALIVE_PING_TIMEOUT)
+        .http2_keep_alive_while_idle(true);
     if let Some(user_agent) = user_agent {
         builder = builder.user_agent(user_agent);
     }

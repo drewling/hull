@@ -575,6 +575,11 @@ impl SeatView {
                     seat: *seat,
                     task: *task,
                 }),
+                crate::transcript::TranscriptEvent::ContinueRequested { target } => {
+                    if view.target == *target {
+                        view.continue_failed_run(cx);
+                    }
+                }
                 crate::transcript::TranscriptEvent::Rewound { target, restored } => {
                     match (view.target == *target, restored) {
                         (true, Some(taken)) => view.restore_taken_back(taken.clone(), window, cx),
@@ -1123,6 +1128,12 @@ impl SeatView {
                             Some(
                                 RuntimeChange::Run(change) | RuntimeChange::Transcript(change),
                             ) => {
+                                // Any teammate's tool call may have written or committed files.
+                                if target.project.is_some() && change.project == target.project {
+                                    view.file_preview.update(cx, |preview, cx| {
+                                        preview.project_files_changed(cx)
+                                    });
+                                }
                                 if change.project != target.project || change.owner != target.seat {
                                     return;
                                 }
@@ -1487,7 +1498,11 @@ impl SeatView {
             };
             let succeeded = matches!(&result, Ok(Ok(RunState::Completed)));
             let cancelled = matches!(&result, Ok(Ok(RunState::Cancelled)));
-            let failure = presentation::turn_failure_message(&result);
+            // The transcript already shows this failure, with a Continue action under it.
+            let in_transcript = presentation::continues_in_chat(&result);
+            let failure = (!in_transcript)
+                .then(|| presentation::turn_failure_message(&result))
+                .flatten();
             if let Ok(result) = result {
                 // A closed transcript no longer needs the completion.
                 drop(sender.send(result));
@@ -1501,7 +1516,7 @@ impl SeatView {
                     if let Some(failure) = failure {
                         this.record_failed_sent_draft(run, failure, cx);
                     }
-                    if cancelled {
+                    if cancelled || in_transcript {
                         this.pending_sent_drafts
                             .retain(|pending| pending.run != run);
                     }

@@ -6,11 +6,13 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
     #[cfg(target_os = "macos")]
-    pub(super) browser_worker: tokio::sync::OnceCell<crate::project_mcp_config::DesktopWorker>,
+    pub(super) browser_worker: crate::project_mcp_config::DesktopWorkerSlot,
     #[cfg(target_os = "macos")]
-    pub(super) desktop_worker: tokio::sync::OnceCell<crate::project_mcp_config::DesktopWorker>,
+    pub(super) desktop_worker: crate::project_mcp_config::DesktopWorkerSlot,
     /// Serializes a selected user correction with the loop's final boundary.
     pub(super) steering_gate: tokio::sync::Mutex<bool>,
+    /// Cancels quick replies still being written when the turn closes that gate.
+    pub(super) replies: CancellationToken,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,

@@ -205,6 +205,8 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    /// A change arrived during that load, so one more follows it.
+    project_home_refresh_queued: bool,
     project_metadata_task: Option<(ProjectSelection, Task<()>)>,
     project_mission_tree_task: Option<(ProjectSelection, Task<()>)>,
     project_seats_task: Option<(ProjectSelection, Task<()>)>,
@@ -643,6 +645,7 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            project_home_refresh_queued: false,
             project_metadata_task: None,
             project_mission_tree_task: None,
             project_seats_task: None,

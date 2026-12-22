@@ -493,7 +493,7 @@ pub(super) fn complete_projection(
     history: &[Message],
     request_messages: &[Message],
     current_transcript_ids: &HashSet<MessageId>,
-    todo_nudge: Option<(&Message, MessageId)>,
+    reminders: &[(Message, MessageId)],
     stop_continuation: Option<&(MessageId, Vec<Message>)>,
 ) -> Vec<Message> {
     let request_ids = request_messages
@@ -533,8 +533,8 @@ pub(super) fn complete_projection(
             .map_or(messages.len(), |index| index + 1);
         messages.splice(position..position, extra.iter().cloned());
     };
-    if let Some((nudge, anchor)) = todo_nudge {
-        insert_after(anchor, std::slice::from_ref(nudge));
+    for (reminder, anchor) in reminders {
+        insert_after(*anchor, std::slice::from_ref(reminder));
     }
     if let Some((anchor, pair)) = stop_continuation {
         insert_after(*anchor, pair);
@@ -542,10 +542,26 @@ pub(super) fn complete_projection(
     messages
 }
 
-/// The last stored message a summary of `prefix` covers. An earlier summary is saved after recent
-/// messages it left out, so it stands for the boundary it covers and not for its own position.
-pub(super) fn covered_through(prefix: &[Message]) -> Option<MessageId> {
-    let last = prefix.last()?;
+/// The last stored message a summary of `prefix` covers, passing over `unsaved` ones. An earlier
+/// summary is saved after recent messages it left out, so it stands for the boundary it covers and
+/// not for its own position. Side messages are saved while a call runs, before its result, so a
+/// prefix ending in them covers through that result.
+pub(super) fn covered_through(
+    prefix: &[Message],
+    unsaved: &HashSet<MessageId>,
+) -> Option<MessageId> {
+    let mut saved = prefix
+        .iter()
+        .rev()
+        .filter(|message| !unsaved.contains(&message.id()));
+    let mut last = saved.next()?;
+    if last.is_side_reply()
+        && let Some(before) =
+            saved.find(|message| !message.is_side_reply() && message.role() != Role::User)
+        && before.role() == Role::Tool
+    {
+        last = before;
+    }
     Some(last.covered_up_to().unwrap_or(last.id()))
 }
 
@@ -585,6 +601,17 @@ pub(super) fn covered_summary_projection(history: &[Message]) -> std::borrow::Co
 }
 
 fn include_complete_tool_groups(messages: &[Message], mut split: usize) -> usize {
+    // A message answered beside the turn, its answer and the reminder stay with what they follow:
+    // the chat holds them before that result, so a summary ending between the two loses them.
+    let is_reply = |at: usize| messages.get(at).is_some_and(Message::is_side_reply);
+    while split > 0
+        && messages.get(split).is_some_and(|message| {
+            message.is_side_reply()
+                || message.role() == Role::User && (is_reply(split - 1) || is_reply(split + 1))
+        })
+    {
+        split -= 1;
+    }
     loop {
         let mut required = split;
         for message in &messages[split..] {

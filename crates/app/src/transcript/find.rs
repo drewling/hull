@@ -67,6 +67,23 @@ impl FindSegment {
             .as_ref()
             .is_some_and(|rich| rich.read(cx).rendered_text().source() != self.text)
     }
+
+    /// This segment's matches, in the rendered text when it has a Markdown view.
+    fn matches(&self, key: SegmentKey, needle: &[char], cx: &gpui::App) -> Vec<FindMatch> {
+        let text = self.rich.as_ref().map(|rich| rich.read(cx).rendered_text());
+        find_ranges(
+            text.as_ref()
+                .map_or(self.text.as_str(), |text| text.as_str()),
+            needle,
+        )
+        .into_iter()
+        .map(|range| FindMatch {
+            row: self.row,
+            segment: key,
+            range,
+        })
+        .collect()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -431,31 +448,51 @@ impl TranscriptView {
     ) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
-        let results = Rc::make_mut(&mut find.results);
         let needle: Vec<_> = if query.trim().is_empty() {
             Vec::new()
         } else {
             query.chars().flat_map(char::to_lowercase).collect()
         };
-        let mut matches = Vec::new();
-        for (key, segment) in &results.segments {
-            let text = segment
-                .rich
-                .as_ref()
-                .map(|rich| rich.read(cx).rendered_text());
-            for range in find_ranges(
-                text.as_ref()
-                    .map_or(segment.text.as_str(), |text| text.as_str()),
-                &needle,
-            ) {
-                matches.push(FindMatch {
-                    row: segment.row,
-                    segment: *key,
-                    range,
-                });
-            }
+        // A view that only repainted its highlights, or parsed its text, changes at most its
+        // own matches. Reading every segment again each time grows with the square of the chat.
+        let changed = changed_rich.filter(|_| !rebuilt).and_then(|id| {
+            find.results.segments.iter().find(|(_, segment)| {
+                segment
+                    .rich
+                    .as_ref()
+                    .is_some_and(|rich| rich.entity_id() == id)
+            })
+        });
+        let changed = changed.map(|(key, segment)| {
+            let span = find.results.span(segment.row, key.1);
+            (*key, span, segment.matches(*key, &needle, cx))
+        });
+        if let (Some((_, span, fresh)), Some(id)) = (&changed, changed_rich)
+            && find.results.matches[span.clone()] == fresh[..]
+            && !find.results.pending_query_reveal.contains(&id)
+        {
+            return;
         }
-        matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
+        let results = Rc::make_mut(&mut find.results);
+        let previous = results.matches.get(results.selected).cloned();
+        let (matches, changed, unchanged) = match changed {
+            Some((key, span, fresh)) => {
+                let unchanged = results.matches[span.clone()] == fresh[..];
+                let mut matches = std::mem::take(&mut results.matches);
+                matches.splice(span, fresh);
+                (matches, Some(key), unchanged)
+            }
+            None => {
+                let mut matches: Vec<_> = results
+                    .segments
+                    .iter()
+                    .flat_map(|(key, segment)| segment.matches(*key, &needle, cx))
+                    .collect();
+                matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
+                let unchanged = matches == results.matches;
+                (matches, None, unchanged)
+            }
+        };
         if query_changed {
             results.pending_query_reveal.clear();
             if !needle.is_empty() && matches.is_empty() {
@@ -489,16 +526,17 @@ impl TranscriptView {
         {
             results.pending_query_reveal.remove(&id);
         }
-        if matches == results.matches && !rebuilt && pending_match.is_none() {
+        if unchanged && !rebuilt && pending_match.is_none() {
+            results.matches = matches;
             return;
         }
-        let selected = results.matches.get(results.selected);
         let selected = if query_changed {
             0
         } else if let Some(index) = pending_match {
             index
         } else {
-            selected
+            previous
+                .as_ref()
                 .and_then(|selected| {
                     matches.iter().position(|item| {
                         item.segment == selected.segment && item.range == selected.range
@@ -512,7 +550,18 @@ impl TranscriptView {
         }
         results.matches = matches;
         results.selected = selected;
-        self.apply_find_highlights(cx);
+        match changed {
+            Some(changed) => {
+                let selected = results.matches.get(selected).map(|item| item.segment);
+                for key in [Some(changed), previous.map(|item| item.segment), selected]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.highlight_find_segment(key, cx);
+                }
+            }
+            None => self.apply_find_highlights(cx),
+        }
         if reveal {
             self.reveal_find_match(cx);
         }
@@ -532,34 +581,53 @@ impl TranscriptView {
             return;
         }
         let results = Rc::make_mut(&mut find.results);
+        let left = results
+            .matches
+            .get(results.selected)
+            .map(|item| item.segment);
         results.selected = if previous {
             (results.selected + count - 1) % count
         } else {
             (results.selected + 1) % count
         };
-        self.apply_find_highlights(cx);
+        let entered = results
+            .matches
+            .get(results.selected)
+            .map(|item| item.segment);
+        if let Some(left) = left.filter(|left| Some(*left) != entered) {
+            self.highlight_find_segment(left, cx);
+        }
+        if let Some(entered) = entered {
+            self.highlight_find_segment(entered, cx);
+        }
         self.reveal_find_match(cx);
         cx.notify();
     }
 
     fn apply_find_highlights(&self, cx: &mut Context<Self>) {
         let Some(find) = &self.find else { return };
-        for (key, segment) in &find.results.segments {
-            if let Some(rich) = &segment.rich {
-                let highlights = find
-                    .results
-                    .ranges(*key, cx)
-                    .into_iter()
-                    .map(|(range, style)| {
-                        RangeHighlight::new(range, style.background_color.unwrap_or_default())
-                    });
-                rich.update(cx, |state, cx| {
-                    if let Err(error) = state.set_range_highlights(highlights, cx) {
-                        tracing::warn!(?error, "Could not highlight transcript search matches");
-                    }
-                });
-            }
+        for key in find.results.segments.keys() {
+            self.highlight_find_segment(*key, cx);
         }
+    }
+
+    fn highlight_find_segment(&self, key: SegmentKey, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else { return };
+        let Some(rich) = find.results.rich(key.0, key.1) else {
+            return;
+        };
+        let highlights = find
+            .results
+            .ranges(key, cx)
+            .into_iter()
+            .map(|(range, style)| {
+                RangeHighlight::new(range, style.background_color.unwrap_or_default())
+            });
+        rich.update(cx, |state, cx| {
+            if let Err(error) = state.set_range_highlights(highlights, cx) {
+                tracing::warn!(?error, "Could not highlight transcript search matches");
+            }
+        });
     }
 
     fn reveal_find_match(&mut self, cx: &mut Context<Self>) {
@@ -703,15 +771,29 @@ impl FindResults {
             .map_or_else(Vec::new, |(key, _)| self.ranges(*key, cx))
     }
 
+    /// Where a segment's matches sit in `matches`, which is ordered by row and then segment.
+    fn span(&self, row: usize, segment: usize) -> Range<usize> {
+        let order = (row, segment);
+        let start = self
+            .matches
+            .partition_point(|item| (item.row, item.segment.1) < order);
+        let end = self
+            .matches
+            .partition_point(|item| (item.row, item.segment.1) <= order);
+        start..end
+    }
+
     pub(super) fn ranges(
         &self,
         key: SegmentKey,
         cx: &gpui::App,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        self.matches
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.segment == key)
+        let Some(segment) = self.segments.get(&key) else {
+            return Vec::new();
+        };
+        let span = self.span(segment.row, key.1);
+        span.clone()
+            .zip(&self.matches[span])
             .map(|(index, item)| {
                 (
                     item.range.clone(),

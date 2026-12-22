@@ -97,6 +97,7 @@ mod seat_view;
 mod seat_working_directory_tool;
 mod setup_transfer;
 mod shell;
+mod side_reply;
 pub use project_shell::ShellActivity;
 pub use setup_transfer::{
     SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
@@ -147,6 +148,7 @@ pub use hull_core::{
     WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
+pub use side_reply::is_side_reply_follow_up;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub use hooks::{
@@ -451,6 +453,10 @@ struct HostMcpContext {
     retired: Vec<Arc<McpSession>>,
     /// Local servers left unstarted at open; the first run that lists tools starts them.
     start_pending: bool,
+    /// Servers connecting in the background.
+    connecting: HashMap<hull_mcp::SessionKey, host_mcp_lifecycle::ConnectingHostMcp>,
+    /// Whether each server's last attempt listed its tools.
+    listed: HashMap<hull_mcp::SessionKey, bool>,
     /// When a run or call last needed the host servers; they stop after a few idle minutes.
     last_used: tokio::time::Instant,
     reaper_running: bool,

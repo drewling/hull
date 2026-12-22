@@ -228,6 +228,52 @@ impl SeatView {
         cx.notify();
     }
 
+    /// Asks the seat to carry on after a failed run, leaving any draft in the composer alone.
+    pub(super) fn continue_failed_run(&mut self, cx: &mut Context<Self>) {
+        if self.composer_sending || self.stoppable_run().is_some() {
+            return;
+        }
+        if let Some(blocker) = self.send_blocker(cx) {
+            if let SendBlocker::ComposerError(reason) = blocker {
+                self.composer_error = Some(reason.into());
+                cx.notify();
+            }
+            return;
+        }
+        self.composer_sending = true;
+        self.composer_error = None;
+        let data = self.data.clone();
+        let project_seat = self.project_seat.clone();
+        let target = self.target;
+        let run = RunId::new();
+        let window_handle = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .send_seat_message(
+                    target,
+                    project_seat,
+                    "Continue".to_owned(),
+                    run,
+                    Vec::new(),
+                    false,
+                )
+                .await;
+            // The view or window may already be closed.
+            window_handle
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        if this.target == target {
+                            this.apply_send_result(result, run, window, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// A detached admission receipt can outlive a target switch. Remove only the exact draft it
     /// admitted; any edit queued after the switch remains the newer source of truth.
     pub(super) fn clear_admitted_draft_after_switch(

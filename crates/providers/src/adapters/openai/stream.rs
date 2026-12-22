@@ -484,13 +484,17 @@ pub(super) fn map_api_error(event: &Value) -> ProviderError {
     let code = api_error_code(event).unwrap_or_default();
     match code {
         "rate_limit_exceeded" => ProviderError::RateLimited { retry_after: None },
-        "server_error" | "service_unavailable" => ProviderError::Transient,
+        "server_error" | "service_unavailable" | "server_is_overloaded" | "slow_down" => {
+            ProviderError::Transient
+        }
         "invalid_api_key" | "authentication_error" => ProviderError::Authentication,
         "context_length_exceeded" => ProviderError::ContextWindowExceeded,
         "invalid_request_error" => ProviderError::InvalidRequest,
         _ => match api_error_type(event) {
             Some("rate_limit_exceeded") => ProviderError::RateLimited { retry_after: None },
-            Some("server_error" | "service_unavailable") => ProviderError::Transient,
+            Some("server_error" | "service_unavailable" | "overloaded_error") => {
+                ProviderError::Transient
+            }
             Some("invalid_api_key" | "authentication_error") => ProviderError::Authentication,
             Some("invalid_request_error") => ProviderError::InvalidRequest,
             _ => ProviderError::Protocol,

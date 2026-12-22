@@ -427,3 +427,40 @@ async fn retryable_statuses_preserve_retry_after_headers() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_connection_dropped_before_the_reply_is_temporary() {
+    use std::io::Read as _;
+    // Closing with the request unread resets the connection; reading it first closes it.
+    for (read_all, expected) in [(true, "connection_closed"), (false, "connection_reset")] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = vec![0; if read_all { 64 * 1024 } else { 1 }];
+            assert_ne!(socket.read(&mut request).unwrap(), 0);
+        });
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let result = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+                CancellationToken::new(),
+            )
+            .await;
+        server.join().unwrap();
+        let Err(error) = result else {
+            panic!("expected a dropped connection");
+        };
+        assert_eq!(error.failure_kind(), FailureKind::Transient);
+        assert_eq!(error.connection_failure(), Some(expected));
+        assert!(
+            error
+                .to_string()
+                .contains("connection to the provider dropped")
+        );
+    }
+}

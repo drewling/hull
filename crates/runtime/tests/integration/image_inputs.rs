@@ -145,11 +145,14 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
         Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
     ));
     assert_eq!(other.request_count(), 1);
+    let resized = sent(&claude, &artifacts);
     for attempt in 0..2 {
         if attempt == 1 {
             send(&runtime, "claude", text("second")).await.unwrap();
         }
         let copies = sent(&claude, &artifacts);
+        // A later turn sends the same copy instead of resizing the file again.
+        assert!(Arc::ptr_eq(&copies[0], &resized[0]) && Arc::ptr_eq(&copies[1], &resized[1]));
         let png = image::load_from_memory_with_format(&copies[0], ImageFormat::Png).unwrap();
         assert_eq!(png.dimensions(), (3_000, 375));
         assert_eq!(png.get_pixel(300, 100).0[0], 255);

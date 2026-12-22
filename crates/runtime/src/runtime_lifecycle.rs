@@ -288,6 +288,7 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
+        self.stop_pending_summaries().await;
         self.flush_shell_completion_persistence().await?;
         self.inner.shell_tasks.shutdown().await;
         self.flush_shell_completion_persistence().await?;
@@ -304,6 +305,7 @@ impl Runtime {
     }
 
     async fn close_host_mcp_sessions(&self) -> Result<(), RuntimeError> {
+        self.stop_connecting_host_mcp().await;
         let mut sessions = self.inner.mcp_sessions.clone();
         if let Ok(host_mcp) = self.inner.host_mcp.read() {
             sessions.extend(host_mcp.sessions.iter().cloned());

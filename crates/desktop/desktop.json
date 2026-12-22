@@ -1,10 +1,11 @@
 [
   {
     "name": "list_apps",
-    "description": "List installed and running apps with bundle IDs and pids.",
+    "description": "List running apps with bundle IDs and pids. Pass name to also find installed apps whose name, bundle ID or path contains it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "name": {"type": "string"},
         "session": {
           "type": "string"
         }
@@ -36,7 +37,7 @@
   },
   {
     "name": "get_window_state",
-    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Set include_screenshot:false for AX only or capture_mode:vision for pixels only.",
+    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Returns the tree only; set include_screenshot:true when you need to see pixels, or capture_mode:vision for pixels only. Screenshots are scaled to fit 1568 px and about 1.1 megapixels, the space pixel coordinates use. max_image_dimension overrides the size; 0 is full resolution, which models may shrink and then misplace clicks.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -283,7 +284,7 @@
   },
   {
     "name": "set_agent_cursor_motion",
-    "description": "Tune the labelled overlay. Use arc_flow and handles for curves, spring for damping, turn_radius for classic. Effects respect Reduce Motion. Zero idle_hide_ms stays visible.",
+    "description": "Tune how the labelled overlay travels. Use arc_flow and handles for curves, spring for damping, turn_radius for classic. The pointer swings from its tip; Reduce Motion holds it still. Zero idle_hide_ms stays visible.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -300,52 +301,6 @@
         "dwell_after_click_ms": {
           "type": "number",
           "minimum": 0
-        },
-        "effects": {
-          "type": "object",
-          "properties": {
-            "glow": {
-              "type": "string",
-              "enum": [
-                "on",
-                "off",
-                "default"
-              ]
-            },
-            "magnet": {
-              "type": "string",
-              "enum": [
-                "on",
-                "off",
-                "default"
-              ]
-            },
-            "ripple": {
-              "type": "string",
-              "enum": [
-                "on",
-                "off",
-                "default"
-              ]
-            },
-            "squish": {
-              "type": "string",
-              "enum": [
-                "on",
-                "off",
-                "default"
-              ]
-            },
-            "trail": {
-              "type": "string",
-              "enum": [
-                "on",
-                "off",
-                "default"
-              ]
-            }
-          },
-          "additionalProperties": false
         },
         "end_handle": {
           "type": "number",
@@ -410,7 +365,7 @@
   },
   {
     "name": "set_agent_cursor_theme",
-    "description": "Choose blue, green, orange or purple for this session.",
+    "description": "The pointer is orange. Choose blue, green or purple to tell sessions apart.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -439,7 +394,7 @@
   },
   {
     "name": "set_agent_cursor_badge",
-    "description": "Show or hide the session label.",
+    "description": "Show or hide the label naming the seat that is acting. Hull supplies the name.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -535,46 +490,6 @@
           ],
           "type": "string"
         },
-        "cursor.motion.effects.glow": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
-        "cursor.motion.effects.magnet": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
-        "cursor.motion.effects.ripple": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
-        "cursor.motion.effects.squish": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
-        "cursor.motion.effects.trail": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
         "cursor.motion.style": {
           "enum": [
             "classic",
@@ -609,32 +524,6 @@
         },
         "session": {
           "type": "string"
-        },
-        "cursor.float": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
-        "cursor.halo": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default"
-          ]
-        },
-        "cursor.rotate": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "default",
-            "heading",
-            "lean"
-          ]
         }
       },
       "type": "object"

@@ -84,7 +84,7 @@ pub fn resolve_route(
     session: RouteSession,
 ) -> Result<Arc<dyn Provider>, ProviderError> {
     let connect_timeout = configured_connect_timeout(entry.connect_timeout_seconds)?;
-    let stream_idle_timeout = configured_stream_idle_timeout(entry.stream_idle_timeout_seconds)?;
+    let stream_idle_timeout = entry.stream_idle_timeout()?;
     match entry.auth.unwrap_or(RouteAuth::ApiKey) {
         RouteAuth::ApiKey => resolve_api_key(
             data_dir,

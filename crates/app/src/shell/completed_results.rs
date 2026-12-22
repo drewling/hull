@@ -61,8 +61,6 @@ pub(super) struct CompletedResults {
     pub(super) task: Option<Task<()>>,
     pub(super) refresh_pending: bool,
     pub(super) details: HashMap<hull_core::TaskId, CompletedWorkDetail>,
-    /// Invalidates title and outcome continuations when a result page is replaced.
-    pub(super) details_generation: usize,
 }
 
 #[derive(Default)]
@@ -107,6 +105,24 @@ pub(super) enum ContinuationError {
     Changed,
 }
 
+/// Keeps what was loaded for results the new page reports unchanged, so an open one stays as it
+/// is being read.
+fn keep_unchanged_details(
+    details: &mut HashMap<hull_core::TaskId, CompletedWorkDetail>,
+    shown: &hull_runtime::ProjectCompletedWorkPage,
+    next: &hull_runtime::ProjectCompletedWorkPage,
+) {
+    let revisions = |page: &hull_runtime::ProjectCompletedWorkPage, task| {
+        page.items
+            .iter()
+            .find(|item| item.task == task)
+            .map(|item| (item.task_revision, item.outcome_revision))
+    };
+    details.retain(|task, _| {
+        revisions(shown, *task).is_some_and(|shown| revisions(next, *task) == Some(shown))
+    });
+}
+
 impl CompletedResults {
     pub(super) fn new(
         data: RuntimeProjectData,
@@ -136,8 +152,12 @@ impl CompletedResults {
             task: None,
             refresh_pending: false,
             details: HashMap::new(),
-            details_generation: 0,
         }
+    }
+
+    /// Whether these are `data`'s project's results, read from the same host.
+    pub(super) fn reads(&self, data: &RuntimeProjectData) -> bool {
+        self.data.project() == data.project() && self.data.host_data().same_host(&data.host_data())
     }
 
     pub(super) fn status(&self, items: &[hull_core::ProjectCompletedWorkItem]) -> String {
@@ -486,8 +506,6 @@ impl CompletedResults {
         if self.accepting.is_some() {
             return;
         }
-        self.details_generation = self.details_generation.wrapping_add(1);
-        self.details.clear();
         self.error = None;
         self.failed_page = None;
         self.loading_offset = Some(offset);
@@ -512,6 +530,12 @@ impl CompletedResults {
                 view.loading_offset = None;
                 match result {
                     Ok(items) => {
+                        match &view.items {
+                            CompletedResultsPage::Ready(shown) => {
+                                keep_unchanged_details(&mut view.details, shown, &items)
+                            }
+                            _ => view.details.clear(),
+                        }
                         view.offset = offset;
                         view.items = CompletedResultsPage::Ready(items);
                         view.error = None;

@@ -666,7 +666,7 @@ impl FilePreview {
         if let Some(path) = self.file_viewer.as_ref().and_then(|viewer| {
             matches!(viewer.content, FileContent::GitChanges(_, _)).then(|| viewer.path.clone())
         }) {
-            self.request_git_diff(path, window, cx);
+            self.reload_git_diff(path, window, cx);
             return;
         }
         if let Some(identity) = self.text_identity.clone()
@@ -688,15 +688,9 @@ impl FilePreview {
                         Ok(refreshed) if refreshed == identity && refreshed.is_reliable() => {
                             this.stale = None
                         }
-                        Ok(_) => {
-                            // An insert before this chunk invalidates its byte offset and every
-                            // cached line range. Start over rather than showing mislabeled text.
-                            let lines = this
-                                .file_viewer
-                                .as_ref()
-                                .and_then(|viewer| viewer.lines.clone());
-                            this.open_confirmed_file(path.clone(), lines, window, cx);
-                        }
+                        // An insert before this chunk invalidates its byte offset and every
+                        // cached line range, so the page is found again by its first line.
+                        Ok(_) => this.reload_text_page(path.clone(), window, cx),
                         Err(reason) => {
                             this.stale = Some(
                                 format!("Couldn’t refresh; showing the last version. {reason}")
@@ -791,6 +785,115 @@ impl FilePreview {
         }));
     }
 
+    /// Reads the shown page again from the line it starts on, keeping it on screen until the
+    /// new text arrives and the reader where they were in it.
+    fn reload_text_page(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first_line) = self
+            .text_page
+            .and_then(|index| self.text_pages.get(index))
+            .map(|page| page.first_line)
+        else {
+            return;
+        };
+        let data = self.data.clone();
+        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let read = data
+                .read_user_confirmed_file_page_at_line(path.clone(), first_line)
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(FileViewer {
+                    path: shown,
+                    content: FileContent::Source(editor),
+                    ..
+                }) = &this.file_viewer
+                else {
+                    return;
+                };
+                if *shown != path {
+                    return;
+                }
+                match read {
+                    Ok(page) => {
+                        let Ok(text) = std::str::from_utf8(&page.bytes) else {
+                            let lines = this
+                                .file_viewer
+                                .as_ref()
+                                .and_then(|viewer| viewer.lines.clone());
+                            this.open_confirmed_file(path.clone(), lines, window, cx);
+                            return;
+                        };
+                        replace_text(editor, text, window, cx);
+                        let text_page = TextPage::new(&page, first_line);
+                        // A file cut down to one page is watched like any other from here on.
+                        if text_page.offset == 0 && text_page.next.is_none() {
+                            this.loaded = Some((path.clone(), bytes_hash(&page.bytes)));
+                            this.text_pages.clear();
+                            this.text_page = None;
+                            this.text_identity = None;
+                        } else {
+                            this.text_pages = vec![text_page];
+                            this.text_page = Some(0);
+                            this.text_identity = Some(page.identity);
+                        }
+                        this.stale = None;
+                    }
+                    Err(reason) => {
+                        this.stale = Some(
+                            format!("Couldn’t refresh; showing the last version. {reason}").into(),
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the shown diff again, keeping it on screen until the new one arrives.
+    fn reload_git_diff(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .file_tree
+            .as_ref()
+            .and_then(|tree| tree.git_root_for(&path))
+        else {
+            return;
+        };
+        let data = self.data.clone();
+        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.git_file_diff(root, path.clone()).await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(viewer) = this
+                    .file_viewer
+                    .as_mut()
+                    .filter(|viewer| viewer.path == path)
+                else {
+                    return;
+                };
+                let FileContent::GitChanges(editor, truncated) = &mut viewer.content else {
+                    return;
+                };
+                match result {
+                    Ok(Some(diff)) => {
+                        replace_text(editor, &diff.text, window, cx);
+                        *truncated = diff.truncated;
+                        this.stale = None;
+                    }
+                    Ok(None) => {
+                        viewer.content =
+                            FileContent::Error("No uncommitted changes were found.".into());
+                    }
+                    Err(reason) => {
+                        this.stale = Some(
+                            format!("Couldn’t refresh; showing the last version. {reason}").into(),
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Swaps in new bytes: a source file keeps its editor, so scroll, focus and a still-valid
     /// selection stay; anything else is drawn afresh and the old image is released.
     fn redraw_open_file(
@@ -807,18 +910,7 @@ impl FilePreview {
             .ok()
             .filter(|text| !text.contains('\0'));
         if let (FileContent::Source(editor), Some(text)) = (&viewer.content, text) {
-            editor.update(cx, |state, cx| {
-                let (scroll, selection) = (state.scroll_offset(), state.selected_range());
-                let reversed = state.is_selection_reversed();
-                let old = state.value();
-                let keep = old.get(selection.clone()) == text.get(selection.clone())
-                    && text.get(selection.clone()).is_some();
-                state.set_value(text.to_owned(), window, cx);
-                state.set_scroll_offset(scroll, cx);
-                if keep {
-                    state.set_selected_range_with_direction(selection, reversed, cx);
-                }
-            });
+            replace_text(editor, text, window, cx);
             return;
         }
         viewer.content = file_content(path, bytes, 1, viewer.lines.clone(), true, window, cx);
@@ -2180,6 +2272,31 @@ fn file_content(
         });
     }
     FileContent::Source(editor)
+}
+
+/// Gives a source view new text, keeping its scroll position and a selection that still reads
+/// the same.
+fn replace_text(
+    editor: &Entity<EditorState>,
+    text: &str,
+    window: &mut Window,
+    cx: &mut Context<FilePreview>,
+) {
+    editor.update(cx, |state, cx| {
+        let (scroll, selection) = (state.scroll_offset(), state.selected_range());
+        let reversed = state.is_selection_reversed();
+        let old = state.value();
+        if old.as_str() == text {
+            return;
+        }
+        let keep = old.get(selection.clone()) == text.get(selection.clone())
+            && text.get(selection.clone()).is_some();
+        state.set_value(text.to_owned(), window, cx);
+        state.set_scroll_offset(scroll, cx);
+        if keep {
+            state.set_selected_range_with_direction(selection, reversed, cx);
+        }
+    });
 }
 
 fn git_diff_content(

@@ -171,7 +171,8 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
         root.path().join("mcp.json"),
         serde_json::json!({"mcpServers": {"fixture": {
             "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
-            "env": {"MCP_CALL_LOG": root.path().join("calls")},
+            // A whole 1x1 PNG, so Hull keeps it for the model.
+            "env": {"MCP_CALL_LOG": root.path().join("calls"), "MCP_IMAGE": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"},
         }}})
         .to_string(),
     )
@@ -197,6 +198,7 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
                 bytes = page.next_offset;
                 page = codeOutput(result.output_id, bytes);
             } while (true);
+            image(result);
             return found && bytes > 1000000 ? 'paged all windows' : 'missing data';
         "#})),
         "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
@@ -206,6 +208,15 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
     server.join().unwrap();
     assert!(results.contains("via host"), "{results}");
     assert!(results.contains("paged all windows"), "{results}");
+    // The model gets only the images a script asks for, also from a result too large to inline.
+    let [unasked, asked] = results.lines().collect::<Vec<_>>()[..] else {
+        panic!("{results}");
+    };
+    assert!(
+        !unasked.contains("Image {") && unasked.contains("returned image(s) not sent"),
+        "{unasked}"
+    );
+    assert!(asked.contains("Image {"), "{asked}");
 }
 
 #[tokio::test]

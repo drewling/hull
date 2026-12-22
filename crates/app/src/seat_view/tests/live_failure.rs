@@ -85,3 +85,21 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
     assert_eq!(notice.to_ascii_lowercase().matches("settings").count(), 1);
     assert!(!notice.contains("Check the transcript before sending again."));
 }
+
+#[test]
+fn only_failures_that_continuing_can_pass_are_left_to_the_chat() {
+    use super::super::presentation::continues_in_chat;
+    use hull_runtime::{ProviderError, RuntimeError};
+
+    for (error, expected) in [
+        (ProviderError::Transient, true),
+        (ProviderError::Protocol, true),
+        (ProviderError::Authentication, false),
+        (ProviderError::ContextWindowExceeded, false),
+    ] {
+        assert_eq!(
+            continues_in_chat(&Ok(Err(RuntimeError::Provider(error)))),
+            expected
+        );
+    }
+}

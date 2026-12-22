@@ -62,3 +62,11 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
 
 The highlighter registry lists built-in names immediately and loads each grammar and its queries on first use.
 Input defaults are also cached on first use so opening Hull does not compile Python indentation rules (#7049).
+
+## Microphone opens off the main thread
+
+`speech::Microphone::start` opened the input device before returning, which froze the window while a
+slow device (Bluetooth) woke. `src/speech/microphone.rs` now opens it on a thread that owns the
+stream until the subscription drops; open failures arrive through the sink. A recognizer should
+call `SpeechSink::ready` from its first `push_audio`, so the state stays `Connecting` until audio
+flows. Drop this patch when upstream offers an equivalent.

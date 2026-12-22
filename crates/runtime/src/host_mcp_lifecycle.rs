@@ -4,7 +4,13 @@ use std::{
     time::Duration,
 };
 
-use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
+use hull_mcp::SessionKey;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    HostMcpTestFailure, McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration,
+    tools::ConnectedMcpServer,
+};
 
 /// Where OAuth tokens for HTTP servers live, next to `mcp.json`.
 pub(crate) fn auth_directory(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -14,6 +20,18 @@ pub(crate) fn auth_directory(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// How long host MCP servers may go unused before their processes are stopped to save memory.
 /// The next run or call starts them again.
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(5 * 60);
+
+/// How long a turn waits for a server it has not tried before. A slower one joins when it connects.
+const FIRST_CONNECT_GRACE: Duration = Duration::from_secs(1);
+
+/// One host server still connecting in the background.
+pub(crate) struct ConnectingHostMcp {
+    /// Abandons the attempt. Never cancel it after success: the session's token descends from it.
+    abandon: CancellationToken,
+    /// Cancelled once the attempt is published or discarded.
+    done: CancellationToken,
+    started: tokio::time::Instant,
+}
 
 impl Runtime {
     /// Records that a run or call needs the host servers, postponing idle shutdown.
@@ -38,20 +56,128 @@ impl Runtime {
         }
     }
 
-    /// Connects the local servers left unstarted at open. Concurrent first callers queue on the
-    /// mutation gate, so one of them connects and the rest find the servers live.
-    pub(crate) async fn start_host_mcp(&self) -> Result<(), RuntimeError> {
+    /// Reconnects stopped or lost servers for a call to `tool`, and waits only for the server
+    /// that owns it.
+    pub(crate) async fn start_host_mcp_for(&self, tool: &str) -> Result<(), RuntimeError> {
         self.start_host_mcp_when(|context| {
             context.start_pending || context.sessions.iter().any(|session| session.is_lost())
         })
-        .await
+        .await?;
+        let owners: Vec<_> = self.inner.host_mcp.read().map_or_else(
+            |_| Vec::new(),
+            |context| {
+                context
+                    .connecting
+                    .iter()
+                    .filter(|(key, _)| {
+                        tool.starts_with(&crate::tools::mcp_tool_name(key.server(), ""))
+                    })
+                    .map(|(_, attempt)| attempt.done.clone())
+                    .collect()
+            },
+        );
+        for done in owners {
+            done.cancelled().await;
+        }
+        Ok(())
     }
 
-    /// Starts only the first configured-server discovery. A lost session reconnects when its MCP
-    /// tool is invoked, so an ordinary response never waits for that server.
+    /// Starts the first configured-server discovery without letting a slow server hold the turn:
+    /// waits for servers that connected before, briefly for untried ones and not at all for ones
+    /// that failed. A lost session reconnects when its MCP tool is invoked.
     pub(crate) async fn start_pending_host_mcp(&self) -> Result<(), RuntimeError> {
         self.start_host_mcp_when(|context| context.start_pending)
-            .await
+            .await?;
+        let waits: Vec<_> = self.inner.host_mcp.read().map_or_else(
+            |_| Vec::new(),
+            |context| {
+                context
+                    .connecting
+                    .iter()
+                    .filter_map(|(key, attempt)| {
+                        let limit = match context.listed.get(key) {
+                            Some(true) => None,
+                            Some(false) => return None,
+                            None => Some(attempt.started + FIRST_CONNECT_GRACE),
+                        };
+                        Some((attempt.done.clone(), limit))
+                    })
+                    .collect()
+            },
+        );
+        futures_util::future::join_all(waits.into_iter().map(|(done, limit)| async move {
+            match limit {
+                Some(limit) => {
+                    // Running out of grace is expected; the server joins the list later.
+                    tokio::time::timeout_at(limit, done.cancelled()).await.ok();
+                }
+                None => done.cancelled().await,
+            }
+        }))
+        .await;
+        Ok(())
+    }
+
+    /// Waits for every server still connecting; the connect timeout bounds each one.
+    pub(crate) async fn host_mcp_connected(&self) {
+        let pending: Vec<_> = self.inner.host_mcp.read().map_or_else(
+            |_| Vec::new(),
+            |context| {
+                context
+                    .connecting
+                    .values()
+                    .map(|attempt| attempt.done.clone())
+                    .collect()
+            },
+        );
+        for done in pending {
+            done.cancelled().await;
+        }
+    }
+
+    /// The names of the servers still connecting.
+    pub(crate) fn connecting_host_mcp(&self) -> HashSet<String> {
+        self.inner.host_mcp.read().map_or_else(
+            |_| HashSet::new(),
+            |context| {
+                context
+                    .connecting
+                    .keys()
+                    .map(|key| key.server().to_owned())
+                    .collect()
+            },
+        )
+    }
+
+    /// Abandons attempts for servers `keep` rejects, so their results are discarded.
+    pub(crate) fn abandon_connecting_host_mcp(&self, keep: impl Fn(&SessionKey) -> bool) {
+        if let Ok(mut context) = self.inner.host_mcp.write() {
+            context.connecting.retain(|key, attempt| {
+                let keep = keep(key);
+                if !keep {
+                    attempt.abandon.cancel();
+                }
+                keep
+            });
+        }
+    }
+
+    /// Abandons every attempt and waits for it to end, for shutdown.
+    pub(crate) async fn stop_connecting_host_mcp(&self) {
+        let attempts: Vec<_> = self.inner.host_mcp.write().map_or_else(
+            |_| Vec::new(),
+            |mut context| {
+                context
+                    .connecting
+                    .drain()
+                    .map(|(_, attempt)| attempt)
+                    .collect()
+            },
+        );
+        for attempt in attempts {
+            attempt.abandon.cancel();
+            attempt.done.cancelled().await;
+        }
     }
 
     async fn start_host_mcp_when(
@@ -85,6 +211,8 @@ impl Runtime {
     }
 
     /// Caller holds the host MCP mutation permit and an admitted public-operation token.
+    /// Removes what the registry no longer names and starts connecting the rest in the
+    /// background. Release the permit before waiting with `host_mcp_connected`.
     pub(crate) async fn refresh_host_mcp(&self) -> Result<(), RuntimeError> {
         let data_dir = self
             .inner
@@ -99,95 +227,85 @@ impl Runtime {
                     .map_err(|_| RuntimeError::StoreWorkerFailed)
             })
             .await?;
-        let idle_server_keys: HashSet<_> = registrations
+        let wanted: HashSet<_> = registrations
             .iter()
-            .filter(|registration| {
-                matches!(&registration.transport, crate::McpTransportConfig::Stdio(_))
-            })
             .map(|registration| registration.key.clone())
             .collect();
-        let (old_tools, old_sessions) = {
-            let context = self
-                .inner
-                .host_mcp
-                .read()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            (context.tools.clone(), context.sessions.clone())
-        };
-        let mut tools = HashMap::new();
-        let mut sessions = Vec::new();
-        let mut to_connect = Vec::new();
-        for registration in registrations {
-            if let Some(session) = old_sessions
-                .iter()
-                .find(|session| session.key() == &registration.key && !session.is_lost())
-            {
-                tools.extend(old_tools.iter().filter(|(_, tool)| {
-                    matches!(&tool.backend, crate::ToolBackend::Mcp { session: owner, .. } if Arc::ptr_eq(owner, session))
-                }).map(|(name, tool)| (name.clone(), tool.clone())));
-                sessions.push(session.clone());
-            } else {
-                to_connect.push(registration);
-            }
-        }
-        let removed: Vec<_> = old_sessions
-            .into_iter()
-            .filter(|old| !sessions.iter().any(|current| Arc::ptr_eq(old, current)))
-            .collect();
-        self.retire_host_mcp_sessions(&removed).await?;
-        let retired_servers: HashSet<_> = self
+        self.abandon_connecting_host_mcp(|key| wanted.contains(key));
+        let removed: Vec<_> = self
             .inner
             .host_mcp
             .read()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .retired
+            .sessions
             .iter()
-            .map(|session| session.key().server().to_owned())
+            .filter(|session| !wanted.contains(session.key()) || session.is_lost())
+            .cloned()
             .collect();
-        to_connect.retain(|registration| {
-            if retired_servers.contains(registration.key.server()) {
-                failures.push(McpServerFailure {
-                    server: registration.key.server().to_owned(),
-                    reason: "MCP server shutdown failed.".into(),
-                });
-                false
-            } else {
-                true
-            }
-        });
+        self.retire_host_mcp_sessions(&removed).await?;
         let environment = self.inner.shell_environment.current();
-        let (connected, failed) = crate::tools::connect_mcp_servers(
-            to_connect,
-            environment.as_ref(),
-            Some(&auth_directory),
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await;
-        failures.extend(failed.into_iter().map(|(_, failure)| failure));
-        for entry in connected {
-            let session = entry.session.clone();
-            match register_host_mcp_catalog(&mut tools, entry) {
-                Ok(()) => sessions.push(session),
-                Err(failure) => {
-                    crate::tools::close_logged(std::slice::from_ref(&session)).await;
-                    failures.push(failure);
-                }
-            }
-        }
         {
             let mut context = self
                 .inner
                 .host_mcp
                 .write()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            context.tools = tools;
-            context.sessions = sessions;
-            context.idle_sessions = context
-                .sessions
+            let retired_servers: HashSet<_> = context
+                .retired
                 .iter()
-                .filter(|session| idle_server_keys.contains(session.key()))
-                .cloned()
+                .map(|session| session.key().server().to_owned())
                 .collect();
+            let mut to_connect = Vec::new();
+            for registration in registrations {
+                let key = &registration.key;
+                if retired_servers.contains(key.server()) {
+                    failures.push(McpServerFailure {
+                        server: key.server().to_owned(),
+                        reason: "MCP server shutdown failed.".into(),
+                    });
+                } else if !context.connecting.contains_key(key)
+                    && !context.sessions.iter().any(|session| session.key() == key)
+                {
+                    to_connect.push(registration);
+                }
+            }
+            // Before the attempts start, so none of their failures is overwritten.
+            self.inner
+                .mcp_failures
+                .write()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .insert(None, failures);
+            for registration in to_connect {
+                let key = registration.key.clone();
+                let attempt = ConnectingHostMcp {
+                    abandon: CancellationToken::new(),
+                    done: CancellationToken::new(),
+                    started: tokio::time::Instant::now(),
+                };
+                let abandon = attempt.abandon.clone();
+                let done = attempt.done.clone().drop_guard();
+                context.connecting.insert(key.clone(), attempt);
+                let local = matches!(&registration.transport, crate::McpTransportConfig::Stdio(_));
+                let weak = std::sync::Arc::downgrade(&self.inner);
+                let environment = environment.clone();
+                let auth_directory = auth_directory.clone();
+                tokio::spawn(async move {
+                    let _done = done;
+                    let result = crate::tools::connect_with_timeout(
+                        registration,
+                        environment.as_ref(),
+                        Some(&auth_directory),
+                        abandon.clone(),
+                    )
+                    .await;
+                    // A dropped Runtime drops the session, which stops its child.
+                    if let Some(inner) = weak.upgrade() {
+                        Runtime { inner }
+                            .publish_host_mcp(key, local, &abandon, result)
+                            .await;
+                    }
+                });
+            }
             // Keep a retry pending if a login-shell capture completed while this deferred
             // refresh was trying without an environment. This lock deliberately precedes the
             // shell-state read, matching `Runtime::replace_shell_environment`.
@@ -199,13 +317,66 @@ impl Runtime {
                 .changes
                 .send(crate::RuntimeChange::Tools { project: None }),
         );
-        self.start_idle_host_mcp_reaper();
-        self.inner
-            .mcp_failures
-            .write()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .insert(None, failures);
         Ok(())
+    }
+
+    /// Adds a connected server's tools, or records why it failed, unless it was abandoned.
+    async fn publish_host_mcp(
+        &self,
+        key: SessionKey,
+        local: bool,
+        abandon: &CancellationToken,
+        result: Result<ConnectedMcpServer, HostMcpTestFailure>,
+    ) {
+        let unused = {
+            let Ok(mut context) = self.inner.host_mcp.write() else {
+                return;
+            };
+            // Read under the lock that abandons: the key may now hold this attempt's replacement.
+            if abandon.is_cancelled() || context.connecting.remove(&key).is_none() {
+                result.ok().map(|entry| entry.session)
+            } else {
+                let mut unused = None;
+                let published = match result {
+                    Ok(entry) => {
+                        let session = entry.session.clone();
+                        match register_host_mcp_catalog(&mut context.tools, entry) {
+                            Ok(()) => {
+                                if local {
+                                    context.idle_sessions.push(session.clone());
+                                }
+                                context.sessions.push(session);
+                                Ok(())
+                            }
+                            Err(failure) => {
+                                unused = Some(session);
+                                Err(failure)
+                            }
+                        }
+                    }
+                    Err(reason) => Err(McpServerFailure {
+                        server: key.server().to_owned(),
+                        reason: reason.reason().into(),
+                    }),
+                };
+                context.listed.insert(key, published.is_ok());
+                if let Err(failure) = published
+                    && let Ok(mut failures) = self.inner.mcp_failures.write()
+                {
+                    failures.entry(None).or_default().push(failure);
+                }
+                unused
+            }
+        };
+        if let Some(session) = unused {
+            crate::tools::close_logged(std::slice::from_ref(&session)).await;
+        }
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
+        self.start_idle_host_mcp_reaper();
     }
 
     async fn retire_host_mcp_sessions(
@@ -352,5 +523,40 @@ mod tests {
             "a_",
             ["b"].into_iter(),
         ));
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_attempt_leaves_its_replacement_connecting() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = crate::tests::test_runtime_with_tools(
+            root.path(),
+            std::sync::Arc::new(crate::testing::ScriptedProvider::new(Vec::new())),
+            Vec::new(),
+        );
+        let key = hull_mcp::SessionKey::host("fixture", ContentHash::sha256(b"fixture"));
+        let abandoned = tokio_util::sync::CancellationToken::new();
+        abandoned.cancel();
+        let replacement = super::ConnectingHostMcp {
+            abandon: Default::default(),
+            done: Default::default(),
+            started: tokio::time::Instant::now(),
+        };
+        runtime
+            .inner
+            .host_mcp
+            .write()
+            .unwrap()
+            .connecting
+            .insert(key.clone(), replacement);
+        runtime
+            .publish_host_mcp(
+                key.clone(),
+                false,
+                &abandoned,
+                Err(crate::HostMcpTestFailure::CouldNotConnect),
+            )
+            .await;
+        let context = runtime.inner.host_mcp.read().unwrap();
+        assert!(context.connecting.contains_key(&key));
     }
 }

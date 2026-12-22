@@ -20,6 +20,12 @@ impl Runtime {
     /// # Errors
     /// Returns a redacted error when the registry or recorded status is unavailable.
     pub async fn host_mcp_servers(&self) -> Result<Vec<HostMcpSummary>, RuntimeError> {
+        self.host_mcp_connected().await;
+        self.host_mcp_summaries().await
+    }
+
+    /// The same list without waiting: a server still connecting reads as not observed.
+    pub(crate) async fn host_mcp_summaries(&self) -> Result<Vec<HostMcpSummary>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let _permit = self
             .inner
@@ -176,7 +182,7 @@ impl Runtime {
         if self.live_host_mcp_tools(key)?.is_some() {
             return Ok(());
         }
-        let _permit = self
+        let permit = self
             .inner
             .host_mcp_mutation_gate
             .acquire()
@@ -188,7 +194,10 @@ impl Runtime {
         }
         self.refresh_host_mcp()
             .await
-            .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+            .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+        drop(permit);
+        self.host_mcp_connected().await;
+        Ok(())
     }
 
     /// Adds, edits or renames a host server using the displayed revision for an edit.
@@ -253,16 +262,20 @@ impl Runtime {
             )
             .await
             .map_err(|_| RuntimeError::McpSignInFailed)?;
-            let _permit = runtime
+            let permit = runtime
                 .inner
                 .host_mcp_mutation_gate
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
+            // An attempt started before sign-in would report it as still needed.
+            runtime.abandon_connecting_host_mcp(|key| key.server() != name);
             runtime
                 .refresh_host_mcp()
                 .await
                 .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+            drop(permit);
+            runtime.host_mcp_connected().await;
             Ok(())
         })
         .await
@@ -355,7 +368,7 @@ impl Runtime {
         // A dropped UI observer cannot interrupt reconciliation after the file commits.
         tokio::spawn(async move {
             let _operation = operation;
-            let _permit = runtime
+            let permit = runtime
                 .inner
                 .host_mcp_mutation_gate
                 .acquire()
@@ -376,7 +389,10 @@ impl Runtime {
             runtime
                 .refresh_host_mcp()
                 .await
-                .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+                .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+            drop(permit);
+            runtime.host_mcp_connected().await;
+            Ok(())
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?

@@ -84,6 +84,39 @@ impl OAuthError {
         matches!(self, Self::CallbackPortInUse)
     }
 
+    /// The retryable error for a refresh that failed without the sign-in being judged: the
+    /// token endpoint was unreachable, busy or broken. `None` means sign in again.
+    pub(super) fn temporary_provider_error(&self) -> Option<crate::ProviderError> {
+        use crate::ProviderError;
+        match self {
+            Self::Refused { status: 429, .. } => {
+                Some(ProviderError::RateLimited { retry_after: None })
+            }
+            Self::Refused { status, .. } if *status == 408 || *status >= 500 => {
+                Some(ProviderError::Transient)
+            }
+            Self::OtherCause(cause) => cause
+                .downcast_ref::<reqwest::Error>()
+                .filter(|error| {
+                    error.is_request() || error.is_body() || error.is_decode() || error.is_timeout()
+                })
+                .map(|_| ProviderError::with_source(crate::FailureKind::Transient, self.clone())),
+            _ => None,
+        }
+    }
+
+    /// The provider error for a token refresh that did not give a token.
+    pub(super) fn into_refresh_error(self) -> crate::ProviderError {
+        use crate::ProviderError;
+        self.temporary_provider_error()
+            .unwrap_or_else(|| match self {
+                Self::Refused { status, code } => {
+                    ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
+                }
+                source => ProviderError::with_source(crate::FailureKind::Authentication, source),
+            })
+    }
+
     pub(super) fn with_source<E>(error: E) -> Self
     where
         E: StdError + Send + Sync + 'static,

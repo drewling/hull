@@ -161,7 +161,7 @@ impl Store {
             connection.execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
             )?;
-            initialize_schema(&mut connection, path)?;
+            let upgraded = initialize_schema(&mut connection, path)?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let (id, count): (Option<String>, i64) = transaction.query_row(
@@ -178,6 +178,10 @@ impl Store {
             crate::restart_interrupt::interrupt_unfinished(&transaction)?;
             crate::pending_messages::release_held_progress(&transaction, hull_seat)?;
             transaction.commit()?;
+            // Only now is the upgraded database known to open, so older copies can go.
+            if upgraded && let Err(error) = remove_old_upgrade_backups(path) {
+                tracing::warn!(%error, "could not remove old database backups");
+            }
             Ok(hull_seat)
         })();
         let hull_seat = result.map_err(|source| match moved_aside_as.as_ref() {
@@ -210,6 +214,9 @@ impl Store {
         self.inner.moved_aside_as.as_deref()
     }
 }
+
+/// Copies taken before schema upgrades that are kept; each is the size of the database.
+const KEPT_UPGRADE_BACKUPS: usize = 3;
 
 /// Opens the database file, first moving any other non-empty file at that path aside.
 ///
@@ -587,16 +594,22 @@ ALTER TABLE usage ADD COLUMN reported_cache_write INTEGER CHECK(reported_cache_w
 ALTER TABLE usage ADD COLUMN context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0);
 CREATE INDEX usage_context_readings ON usage(seat_id,id) WHERE context_total IS NOT NULL;
 ALTER TABLE seats ADD COLUMN context_reading_after INTEGER NOT NULL DEFAULT 0;",
+    // Finding a task's runs, and paging chat history newest first, must not scan the history.
+    "CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);
+CREATE INDEX runs_by_started_at ON runs(started_at);
+CREATE INDEX transcripts_by_created_at ON transcripts(created_at);",
 ];
 
-fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
+/// Creates the schema or upgrades it; `true` when an existing database was upgraded.
+fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<bool, StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == CURRENT_SCHEMA_VERSION {
-        return Ok(());
+        return Ok(false);
     }
     if version >= BASELINE_SCHEMA_VERSION {
         backup_before_migration(connection, path, version)?;
-        return migrate(connection, MIGRATIONS, version);
+        migrate(connection, MIGRATIONS, version)?;
+        return Ok(true);
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
@@ -605,7 +618,7 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), Sto
     transaction.pragma_update(None, "application_id", HULL_APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     transaction.commit()?;
-    Ok(())
+    Ok(false)
 }
 
 /// Applies each step after `version` in its own transaction and bumps `user_version` with it.
@@ -663,6 +676,34 @@ fn backup_before_migration(
             tracing::warn!(%cleanup, "could not remove incomplete migration backup");
         }
         return Err(error.into());
+    }
+    Ok(())
+}
+
+/// Removes all but the newest pre-upgrade copies. Databases moved aside are named
+/// `<name>.v<N>.bak`, not `<name>.pre-v<N>.bak`, and are never removed.
+fn remove_old_upgrade_backups(path: &Path) -> std::io::Result<()> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let prefix = format!("{}.pre-v", name.to_string_lossy());
+    let mut backups = Vec::new();
+    for entry in std::fs::read_dir(parent)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name.ends_with(".bak") {
+            backups.push((entry.metadata()?.modified()?, entry.path()));
+        }
+    }
+    backups.sort_by(|a, b| b.cmp(a));
+    for (_, backup) in backups.into_iter().skip(KEPT_UPGRADE_BACKUPS) {
+        std::fs::remove_file(backup)?;
     }
     Ok(())
 }

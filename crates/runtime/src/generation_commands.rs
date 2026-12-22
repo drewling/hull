@@ -238,8 +238,10 @@ impl Runtime {
         let submission_receipt = input.submission_receipt.take();
         let run = input.run;
         let done = tokio_util::sync::CancellationToken::new();
+        let cancellation = tokio_util::sync::CancellationToken::new();
         let active = std::sync::Arc::new(crate::ActiveRun {
-            cancellation: tokio_util::sync::CancellationToken::new(),
+            replies: cancellation.child_token(),
+            cancellation,
             #[cfg(target_os = "macos")]
             browser_worker: Default::default(),
             #[cfg(target_os = "macos")]

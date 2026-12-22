@@ -1,19 +1,22 @@
 //! Shared loader for labeled in-flight work states: the Hull symbol in motion.
 
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::Duration;
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled, Window, canvas, point, px,
+    AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled, TransformationMatrix,
+    Window, canvas, point, px,
 };
 
 pub(crate) use crate::hull_spinner_motion::LoaderMode;
-use crate::hull_spinner_motion::{FRAME, Outline, Pose, outlines};
+use crate::hull_spinner_motion::{FRAME, Outline, Pose, outlines, resting};
 
 const REDUCED_MOTION_OPACITY: f32 = 0.6;
-
-static EPOCH: OnceLock<Instant> = OnceLock::new();
+/// The loader moves at 60 frames a second, on faster displays too.
+const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// Atlas keys for the resting bowl and block, in that order.
+const PARTS: [&str; 2] = ["hull-loader-bowl", "hull-loader-block"];
 
 /// Spinner footprints for inline and hero waiting states.
 pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
@@ -55,28 +58,79 @@ pub(crate) fn hull_spinner_inked(
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
-            let (pose, color) = if high_contrast {
-                (Pose::default(), static_ink.into())
+            let color = if high_contrast {
+                static_ink.into()
             } else if cx.reduce_motion() {
-                (
-                    Pose::default(),
-                    Hsla::from(static_ink).opacity(REDUCED_MOTION_OPACITY),
-                )
+                Hsla::from(static_ink).opacity(REDUCED_MOTION_OPACITY)
             } else {
-                window.request_animation_frame();
-                let elapsed = EPOCH.get_or_init(Instant::now).elapsed();
-                (
-                    mode.pose_at(elapsed.div_duration_f32(mode.cycle())),
-                    ink.into(),
-                )
+                paint_moving(mode, bounds, ink.into(), window, cx);
+                return;
             };
-            for outline in outlines(pose) {
+            for outline in outlines(Pose::default()) {
                 paint_outline(bounds, &outline, color, window);
             }
         },
     )
     .size(px(size))
     .into_any_element()
+}
+
+/// Paints the resting shapes once; the window then moves them before each frame, so a
+/// working spinner redraws nothing else.
+fn paint_moving(
+    mode: LoaderMode,
+    bounds: Bounds<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+    cx: &gpui::App,
+) {
+    static SHAPES: OnceLock<[String; 2]> = OnceLock::new();
+    let shapes = SHAPES.get_or_init(|| resting().map(|outline| svg(&outline)));
+    let device = window.scale_factor();
+    let origin = (
+        f32::from(bounds.origin.x) * device,
+        f32::from(bounds.origin.y) * device,
+    );
+    let scale = f32::from(bounds.size.width) * device / FRAME;
+    for (part, (path, shape)) in PARTS.into_iter().zip(shapes).enumerate() {
+        let motion = move |elapsed: Duration| {
+            let pose = mode.pose_at(elapsed.div_duration_f32(mode.cycle()));
+            let placement = pose.placements()[part];
+            let [[a, b], [c, d]] = placement.linear;
+            // `placement` is in frame units; the sprite is moved in device pixels.
+            TransformationMatrix {
+                rotation_scale: placement.linear,
+                translation: [
+                    origin.0 + scale * placement.shift.0 - (a * origin.0 + b * origin.1),
+                    origin.1 + scale * placement.shift.1 - (c * origin.0 + d * origin.1),
+                ],
+            }
+        };
+        if let Err(error) = window.paint_sampled_svg(
+            bounds,
+            path.into(),
+            shape.as_bytes(),
+            color,
+            FRAME_INTERVAL,
+            motion,
+            cx,
+        ) {
+            tracing::warn!(%error, "could not paint the loader");
+        }
+    }
+}
+
+fn svg(outline: &Outline) -> String {
+    let at = |(x, y): (f32, f32)| format!("{x} {y}");
+    let curves: String = outline
+        .curves
+        .iter()
+        .map(|&(a, b, end)| format!("C{} {} {}", at(a), at(b), at(end)))
+        .collect();
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{FRAME}\" height=\"{FRAME}\"><path d=\"M{}{curves}Z\"/></svg>",
+        at(outline.start)
+    )
 }
 
 fn paint_outline(bounds: Bounds<Pixels>, outline: &Outline, color: Hsla, window: &mut Window) {

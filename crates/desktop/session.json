@@ -128,52 +128,6 @@
               "type": "number",
               "minimum": 0
             },
-            "effects": {
-              "type": "object",
-              "properties": {
-                "glow": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "magnet": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "ripple": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "squish": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                },
-                "trail": {
-                  "type": "string",
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
             "end_handle": {
               "type": "number",
               "minimum": 0,
@@ -314,7 +268,7 @@
           "type": "object"
         },
         "post_action_wait": {
-          "description": "Wait by default after each action for up to 100 ms. Use none to keep a batch moving.",
+          "description": "Wait by default after each action for up to 100 ms; a step with expect waits on that check instead. Use none to keep a batch moving.",
           "enum": [
             "default",
             "none"

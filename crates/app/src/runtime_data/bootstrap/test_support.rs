@@ -57,9 +57,21 @@ pub(crate) fn gated_provider(
     .unwrap();
     let (requested, request_seen) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        for _ in 0..connections {
+        let mut gated = 0;
+        while gated < connections {
             let (mut socket, _) = listener.accept().unwrap();
             let request = read_provider_request(&mut socket);
+            // Refuse quick replies to a steered message, so the turn reads the message itself.
+            if request
+                .to_string()
+                .contains("the user has just sent you a message")
+            {
+                socket
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .unwrap();
+                continue;
+            }
+            gated += 1;
             if let Some(forbidden) = forbidden {
                 assert!(!request.to_string().contains(forbidden));
             }

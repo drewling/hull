@@ -308,3 +308,44 @@ async fn editing_one_route_keeps_the_others_and_never_rewrites_an_unreadable_fil
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn changing_a_seats_effort_never_makes_two_copies_of_a_route() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    let path = crate::host_provider_routes_path(data_dir);
+    let document = r#"{"default_route":"low","routes":[
+        {"id":"low","provider_id":"low","provider":"openai","endpoint":"https://api.openai.com/v1","model":"m","effort":"low"},
+        {"id":"medium","provider_id":"medium","credential_route":"low","provider":"openai","endpoint":"https://api.openai.com/v1","model":"m","effort":"medium"}]}"#;
+    std::fs::write(&path, document).unwrap();
+    let runtime = new_runtime(data_dir);
+    runtime.refresh_host_provider_routes(data_dir).unwrap();
+    let hull = runtime.hull_seat_id();
+    let seat_route = async || {
+        let view = runtime.seat_model_selection(None, hull).await.unwrap();
+        view.selection.current.unwrap().route_id
+    };
+    let change = async |route: &str, effort: &str| {
+        runtime
+            .set_seat_effort(data_dir, None, hull, &route.into(), Some(effort.into()))
+            .await
+            .unwrap();
+    };
+
+    // A saved route already runs at medium: the seat moves to it and no route is edited.
+    change("low", "medium").await;
+    assert_eq!(seat_route().await, "medium");
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::from_str::<serde_json::Value>(document).unwrap()
+    );
+
+    // None runs at high, so the seat's own route changes.
+    change("medium", "high").await;
+    assert_eq!(seat_route().await, "medium");
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["routes"][0]["effort"], "low");
+    assert_eq!(saved["routes"][1]["effort"], "high");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
