@@ -2664,15 +2664,15 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             .unwrap();
         started.notified().await;
         let mut changes = runtime.inner.changes.subscribe();
-        let send = async |args: serde_json::Value| {
+        let send = async |sender_task, sender_run, args: serde_json::Value| {
             let context = crate::ToolExecutionContext {
                 runtime: runtime.clone(),
                 run: hull_core::RunContext {
-                    run: alpha_run,
+                    run: sender_run,
                     owner: ids.alpha,
                     target: hull_core::RunTarget::Project {
                         project: ids.project,
-                        task: alpha_task,
+                        task: sender_task,
                     },
                 },
                 attempt: hull_core::AttemptId::FIRST,
@@ -2690,12 +2690,24 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let revision = serde_json::json!({
             "to": "Bravo", "text": "include migration notes", "revises_task_id": ids.task
         });
-        assert!(matches!(send(revision).await, ToolOutcome::Success { .. }));
+        assert!(matches!(
+            send(alpha_task, alpha_run, revision).await,
+            ToolOutcome::Success { .. }
+        ));
+        runtime
+            .store_call(move |store| {
+                store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
+            })
+            .await
+            .unwrap();
+        // A later sender turn retains the same seat identity but has none of the first turn's
+        // tool receipt. It can still link the correction to the assignment it sent.
+        let (later_task, later_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         let correction = serde_json::json!({
             "to": "Bravo", "text": "keep the changelog concise", "no_reply": true,
             "requires_work": true, "revises_task_id": ids.task
         });
-        let ToolOutcome::Success { content } = send(correction).await else {
+        let ToolOutcome::Success { content } = send(later_task, later_run, correction).await else {
             panic!("one-way revision was rejected")
         };
         let [ContentBlock::Text { text }] = content.as_slice() else {
@@ -2734,7 +2746,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
             });
             assert!(matches!(
-                send(independent).await,
+                send(later_task, later_run, independent).await,
                 ToolOutcome::Success { .. }
             ));
             until_queued(&runtime, Some(ids.project), ids.bravo, 3).await;
