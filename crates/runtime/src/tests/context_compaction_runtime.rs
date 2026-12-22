@@ -80,7 +80,7 @@ impl CountingCompactionProvider {
                 Ok(ProviderEvent::TextDelta("fresh answer".to_owned())),
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 100,
-                    context_total: Some(100),
+                    context_total: Some(205_000),
                     ..Default::default()
                 })),
                 Ok(ProviderEvent::Completed),

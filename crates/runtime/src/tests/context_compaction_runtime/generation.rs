@@ -369,15 +369,21 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
         )
     };
     let deadline = std::time::Duration::from_secs(10);
-    // Only a matching usage report makes the second request small enough to bypass counting.
-    for text in ["fresh request".to_owned(), "x".repeat(500_000)] {
+    // The empty reading uses the full request bound; the matching 205k-token reading then skips
+    // a stalled count for another small turn in the 1M-token model.
+    for text in [
+        "fresh request".to_owned(),
+        "another fresh request".to_owned(),
+    ] {
         tokio::time::timeout(deadline, generate(RunId::new(), "scripted-route", text))
             .await
             .unwrap()
             .unwrap();
     }
     assert!(counted_requests.lock().unwrap().is_empty());
-    for (route, bytes) in [("scripted-route", 2_200_000), ("other", 500_000)] {
+    // Dense text can use one token per byte: count it even when the usual four-byte estimate and
+    // matching prior reading are both below half the compaction target.
+    for route in ["scripted-route", "other"] {
         let run = RunId::new();
         let stop = async {
             while counted_requests.lock().unwrap().is_empty() {
@@ -387,7 +393,7 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
             counted_requests.lock().unwrap().clear();
         };
         let (result, ()) = tokio::time::timeout(deadline, async {
-            tokio::join!(generate(run, route, "x".repeat(bytes)), stop)
+            tokio::join!(generate(run, route, "x".repeat(500_000)), stop)
         })
         .await
         .unwrap();

@@ -342,12 +342,18 @@ impl Runtime {
                             count,
                             Some(owner.to_string()),
                         );
+                    let new_input_upper_bound = context_compaction::new_input_upper_bound(
+                        &messages,
+                        &compaction_history,
+                        &current_transcript_ids,
+                    );
                     if !context_window_retry_pending
                         && images.is_empty()
                         && context_compaction::has_ample_room(
                             last_context_tokens,
                             estimate,
                             request.messages().len(),
+                            new_input_upper_bound,
                             target,
                         )
                     {

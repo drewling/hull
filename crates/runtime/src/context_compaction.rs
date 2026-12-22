@@ -318,12 +318,13 @@ pub(super) fn has_ample_room(
     last_context_tokens: Option<u64>,
     estimate: u32,
     messages: usize,
+    new_input_upper_bound: u32,
     target: u32,
 ) -> bool {
     let half = target / 2;
     estimate <= half
         && match last_context_tokens {
-            Some(tokens) => tokens <= u64::from(half),
+            Some(tokens) => tokens <= u64::from(half) && new_input_upper_bound <= half,
             None => {
                 usize::try_from(estimate)
                     .unwrap_or(usize::MAX)
@@ -335,8 +336,47 @@ pub(super) fn has_ample_room(
         }
 }
 
+/// A new turn may be token-dense even when the already-accounted context is not. Count its
+/// content at one token per byte, plus framing, before trusting the prior provider reading.
+pub(super) fn new_input_upper_bound(
+    request_messages: &[Message],
+    history: &[Message],
+    current_transcript_ids: &HashSet<MessageId>,
+) -> u32 {
+    let mut bytes = 0usize;
+    let mut messages = 0usize;
+    for message in request_messages
+        .iter()
+        .chain(history.iter().filter(|message| {
+            current_transcript_ids.contains(&message.id())
+                && !request_messages
+                    .iter()
+                    .any(|request| request.id() == message.id())
+        }))
+    {
+        messages = messages.saturating_add(1);
+        bytes = bytes.saturating_add(message_content_bytes(message));
+    }
+    u32::try_from(bytes.saturating_add(messages.saturating_mul(32))).unwrap_or(u32::MAX)
+}
+
 /// Count model-facing content, not the transcript JSON or opaque reasoning ciphertext.
 pub(super) fn estimated_tokens(request: &ProviderRequest, images: usize) -> u32 {
+    let content = request
+        .messages()
+        .iter()
+        .map(message_content_bytes)
+        .sum::<usize>();
+    let tools = request
+        .tools()
+        .iter()
+        .map(|tool| tool.name.len() + tool.schema.to_string().len())
+        .sum::<usize>();
+    let tokens = (content + tools) / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
+    u32::try_from(tokens).unwrap_or(u32::MAX)
+}
+
+fn message_content_bytes(message: &Message) -> usize {
     fn bytes(block: &ContentBlock) -> usize {
         match block {
             ContentBlock::Text { text } => text.len(),
@@ -351,19 +391,7 @@ pub(super) fn estimated_tokens(request: &ProviderRequest, images: usize) -> u32 
             ContentBlock::Image { .. } => 0,
         }
     }
-    let content = request
-        .messages()
-        .iter()
-        .flat_map(Message::content)
-        .map(bytes)
-        .sum::<usize>();
-    let tools = request
-        .tools()
-        .iter()
-        .map(|tool| tool.name.len() + tool.schema.to_string().len())
-        .sum::<usize>();
-    let tokens = (content + tools) / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
-    u32::try_from(tokens).unwrap_or(u32::MAX)
+    message.content().iter().map(bytes).sum()
 }
 
 pub(super) struct SplitRequest {
