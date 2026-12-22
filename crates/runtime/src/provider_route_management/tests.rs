@@ -47,7 +47,7 @@ async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
     let path = crate::host_provider_routes_path(data_dir);
     let auth_path = data_dir.join("provider-auth.json");
     let base = hull_providers::RouteId::from("base");
-    let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-primary","provider":"openai","endpoint":"https://api.openai.com/v1","model":"model-a","auth":"openai_siwc"}]}"#;
+    let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-primary","provider":"openai","endpoint":"https://api.openai.com/v1","model":"model-a","effort":"high","auth":"openai_siwc"}]}"#;
     std::fs::write(&path, original).unwrap();
     let runtime = new_runtime(data_dir);
     std::fs::write(&auth_path, b"{").unwrap();
@@ -62,6 +62,9 @@ async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
         Err(HostProviderConfigError::ModelsSavedRefreshFailed)
     ));
     let saved = std::fs::read(&path).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(document["routes"][0]["effort"], "high");
+    assert!(document["routes"][1].get("effort").is_none());
     std::fs::remove_file(&auth_path).unwrap();
     let settings = runtime.refresh_host_provider_routes(data_dir).unwrap();
     assert!(

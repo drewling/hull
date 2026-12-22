@@ -318,6 +318,11 @@ impl Runtime {
                 continue;
             }
             let mut route = source.clone();
+            // Enabling another model does not choose its reasoning level.
+            route
+                .as_object_mut()
+                .ok_or(HostProviderConfigError::Invalid)?
+                .remove("effort");
             let id = format!("catalog-{}", uuid::Uuid::now_v7());
             route["id"] = id.clone().into();
             route["provider_id"] = id.into();
