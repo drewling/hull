@@ -71,8 +71,7 @@ impl RuntimeHostData {
         run: RunId,
         after: Option<TranscriptCursor>,
         shell_completion_wakes: Vec<RunId>,
-    ) -> Result<(TranscriptPage, Vec<(RunId, Vec<hull_core::ToolResult>)>), ProjectLoadError>
-    {
+    ) -> Result<(TranscriptPage, Vec<(RunId, Vec<hull_core::ToolResult>)>), ProjectLoadError> {
         let project = target.project;
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));

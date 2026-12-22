@@ -292,7 +292,10 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                     } else {
                         Role::User
                     };
-                    (sequence, Message::from_text(role, "Background command finished."))
+                    (
+                        sequence,
+                        Message::from_text(role, "Background command finished."),
+                    )
                 })
                 .collect();
             view.accept_content_page(run, Some(second), page(shown, None), cx)
