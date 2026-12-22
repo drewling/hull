@@ -29,6 +29,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Computer and browser use recover after a stalled or stopped step.
 - Each model appears once in the Default model menu.
 - Old database backups are cleared away after upgrades.
+- Hull gives freed memory back to macOS. After updating from an earlier version, quit and open Hull once for this to take effect.
 
 ## v0.1.1-beta.49 (2026-12-22) — Home Turf
 
