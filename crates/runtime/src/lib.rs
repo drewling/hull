@@ -97,6 +97,7 @@ mod seat_view;
 mod seat_working_directory_tool;
 mod setup_transfer;
 mod shell;
+pub use project_shell::ShellActivity;
 pub use setup_transfer::{
     SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
     SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,

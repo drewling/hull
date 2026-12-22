@@ -173,15 +173,6 @@ impl TranscriptView {
         mut descriptors: Vec<SeatTranscriptRun>,
         cx: &mut Context<Self>,
     ) {
-        let known_shell_completions: HashSet<_> = self
-            .run_descriptors
-            .iter()
-            .filter_map(|descriptor| {
-                descriptor
-                    .shell_completion_source
-                    .map(|source| (descriptor.run, source))
-            })
-            .collect();
         let old_order = self.row_run_order();
         if let Some(run) = self.run
             && !descriptors.iter().any(|descriptor| descriptor.run == run)
@@ -236,24 +227,6 @@ impl TranscriptView {
                 .map(|descriptor| descriptor.run);
         }
         self.recalculate_loaded_run_count();
-        let new_shell_completion_sources: Vec<_> = self
-            .run_descriptors
-            .iter()
-            .filter_map(|descriptor| {
-                descriptor
-                    .shell_completion_source
-                    .filter(|source| !known_shell_completions.contains(&(descriptor.run, *source)))
-            })
-            .collect();
-        for source in new_shell_completion_sources {
-            if self
-                .loaded_runs
-                .iter()
-                .any(|loaded| loaded.metadata.run == source)
-            {
-                self.queue_run_refresh(source);
-            }
-        }
     }
 
     /// Older history continues past the oldest loaded run; runs dropped between it and the newest
@@ -920,21 +893,13 @@ impl TranscriptView {
         loaded.page_load_state = loaded.page_load_state.begin_loading();
         let target = self.target;
         let data = self.data.clone();
-        let shell_completion_wakes = self
-            .run_descriptors
-            .iter()
-            .filter(|descriptor| descriptor.shell_completion_source == Some(run))
-            .map(|descriptor| descriptor.run)
-            .collect::<Vec<_>>();
         self.error = None;
         self.failed_page = None;
         self.sync_error_toast(cx);
         let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
-                    let (first, _) = data
-                        .load_transcript_page(target, run, None, Vec::new())
-                        .await?;
+                    let (first, _) = data.load_transcript_page(target, run, None).await?;
                     let high_water = first
                         .high_water_sequence
                         .unwrap_or(cursor.high_water_sequence());
@@ -952,9 +917,9 @@ impl TranscriptView {
                 } else {
                     cursor
                 };
-                data.load_transcript_page(target, run, cursor, shell_completion_wakes)
+                data.load_transcript_page(target, run, cursor)
                     .await
-                    .map(|(page, completion)| (cursor, page, completion))
+                    .map(|(page, activity)| (cursor, page, activity))
             }
             .await;
             // The view or window may already be closed.
@@ -964,14 +929,13 @@ impl TranscriptView {
                 }
                 this.load_tasks.remove(&Some(run));
                 match result {
-                    Ok((requested_cursor, page, completion)) => {
-                        if !completion.is_empty()
-                            && let Some(loaded) = this
-                                .loaded_runs
-                                .iter_mut()
-                                .find(|loaded| loaded.metadata.run == run)
+                    Ok((requested_cursor, page, activity)) => {
+                        if let Some(loaded) = this
+                            .loaded_runs
+                            .iter_mut()
+                            .find(|loaded| loaded.metadata.run == run)
                         {
-                            loaded.shell_completions = completion;
+                            loaded.shell_activity = activity;
                         }
                         if let Err(error) =
                             this.accept_content_page(run, requested_cursor, page, cx)
@@ -1032,7 +996,22 @@ impl TranscriptView {
         cx.notify();
     }
 
+    pub(crate) fn refresh_shell_activity(&mut self, cx: &mut Context<Self>) {
+        if self.loaded_runs.iter().any(|loaded| {
+            !loaded.shell_activity.running.is_empty() || loaded.page_load_state.is_loading()
+        }) {
+            self.refresh_from_durable_event(cx);
+        }
+    }
+
     pub(crate) fn refresh_from_durable_event(&mut self, cx: &mut Context<Self>) {
+        for loaded in &self.loaded_runs {
+            if (!loaded.shell_activity.running.is_empty() || loaded.page_load_state.is_loading())
+                && !self.pending_run_refreshes.contains(&loaded.metadata.run)
+            {
+                self.pending_run_refreshes.push(loaded.metadata.run);
+            }
+        }
         if let Some(run) = self.run {
             self.queue_run_refresh(run);
         }
@@ -1297,6 +1276,7 @@ impl TranscriptView {
             }
             loaded.page_load_state = TranscriptPageLoadState::Loaded;
         }
+        self.watch_live_shell(cx);
         self.prepare_question_answers(cx);
         true
     }

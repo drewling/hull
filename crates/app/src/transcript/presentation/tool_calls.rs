@@ -2,8 +2,8 @@ mod row;
 
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
-    MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, SeatViewTarget, ToolCallId, ToolFileCardDetails,
-    ToolResult, TranscriptMessageKey, TranscriptRenderContext, TranscriptRow, TranscriptToolPairs,
+    MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, ToolCallId, ToolFileCardDetails, ToolResult,
+    TranscriptMessageKey, TranscriptRenderContext, TranscriptRow, TranscriptToolPairs,
     TranscriptView, append_content, bounded_text, div, inbox_question_result_for_tool_result, px,
     redact_embedded_urls, render_plain_message_row, research_result_from_content,
     transcript_message_for_display, transcript_message_without_paired_results, visible_tool_error,
@@ -12,7 +12,7 @@ use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
@@ -308,7 +308,11 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
     }
     let id = format!("transcript-tool-group-{}", start_key.suffix());
     let running = calls.iter().rev().find(|(_, result)| result.is_none());
-    let unloaded = running.is_some() && render_context.unloaded_runs.contains(&start_key.run());
+    let unloaded = running.is_some_and(|(call, _)| {
+        !render_context
+            .tool_pairs
+            .is_paired(start_key.run(), call.id())
+    }) && render_context.unloaded_runs.contains(&start_key.run());
     let now = if unloaded {
         Some(("More results on next page".to_owned(), None))
     } else if let Some((call, _)) = running {
@@ -563,6 +567,28 @@ fn shell_command_action(call: &hull_core::ToolCall) -> Option<&str> {
     matches!(action, "run" | "start").then_some(action)
 }
 
+pub(in crate::transcript) fn background_shell_task(
+    call: &hull_core::ToolCall,
+    result: &ToolResult,
+) -> Option<String> {
+    if shell_command_action(call)? == "start" && call.arguments()["wake_on_exit"] != true {
+        return None;
+    }
+    let hull_core::ToolOutcome::Success { content } = result.outcome() else {
+        return None;
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        return None;
+    };
+    #[derive(serde::Deserialize)]
+    struct Page {
+        status: String,
+        task_id: String,
+    }
+    let page: Page = serde_json::from_str(text).ok()?;
+    matches!(page.status.as_str(), "running" | "queued").then_some(page.task_id)
+}
+
 fn elapsed_label(elapsed: std::time::Duration) -> String {
     let seconds = elapsed.as_secs();
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
@@ -600,80 +626,94 @@ fn live_shell_text(
 }
 
 impl TranscriptView {
-    /// Reads the latest output and elapsed time of the active run's running shell calls.
-    pub(in crate::transcript) async fn refresh_live_shell(
-        this: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
-        target: SeatViewTarget,
-        run: RunId,
-    ) {
-        let Ok(Some((runtime, calls))) = this.update(cx, |this, _| {
-            (this.target == target && this.run == Some(run))
-                .then(|| (this.data.runtime.clone(), this.running_shell_calls(run)))
-        }) else {
-            return;
-        };
-        if calls.is_empty() {
+    pub(in crate::transcript) fn watch_live_shell(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.live_shell_task.is_some() || self.running_shell_calls().is_empty() {
             return;
         }
-        // Reading the retained output touches a file, so keep it off the UI thread.
-        let live = cx
-            .background_executor()
-            .spawn(async move {
-                calls
-                    .into_iter()
-                    .filter_map(|call| Some((call, runtime.live_shell_output(run, call)?)))
-                    .collect::<HashMap<_, _>>()
-            })
-            .await;
-        // The view may already be closed.
-        this.update(cx, |this, cx| {
-            if this.target != target || this.run != Some(run) {
-                return;
-            }
-            this.live_shell = std::rc::Rc::new(live);
-            // Only open running rows change height.
-            for (index, row) in this.rows.iter().enumerate() {
-                let open = row.message().is_some_and(|message| {
-                    message.content().iter().any(|block| {
-                        matches!(block, ContentBlock::ToolCall(call)
-                        if this.live_shell.contains_key(&call.id())
-                            && this.expanded_tool_calls.is_open(&(row.key(), call.id())))
+        let runtime = self.data.runtime.clone();
+        self.live_shell_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(super::super::LIVE_SHELL_TICK)
+                    .await;
+                let Ok(calls) = this.update(cx, |view, cx| {
+                    let calls = view.running_shell_calls();
+                    if calls.is_empty() {
+                        view.live_shell_task = None;
+                        view.show_live_shell(HashMap::new(), cx);
+                    }
+                    calls
+                }) else {
+                    break;
+                };
+                if calls.is_empty() {
+                    break;
+                }
+                let runtime = runtime.clone();
+                // Reading the retained output touches a file, so keep it off the UI thread.
+                let live = cx
+                    .background_executor()
+                    .spawn(async move {
+                        calls
+                            .into_iter()
+                            .filter_map(|(run, call)| {
+                                Some((call, runtime.live_shell_output(run, call)?))
+                            })
+                            .collect()
                     })
-                });
-                if open {
-                    this.list.remeasure_items(index..index + 1);
+                    .await;
+                if this
+                    .update(cx, |view, cx| view.show_live_shell(live, cx))
+                    .is_err()
+                {
+                    break;
                 }
             }
-            cx.notify();
-        })
-        .ok();
+        }));
     }
 
-    fn running_shell_calls(&self, run: RunId) -> Vec<ToolCallId> {
+    fn show_live_shell(
+        &mut self,
+        live: HashMap<ToolCallId, hull_runtime::LiveShellOutput>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        for (index, row) in self.rows.iter().enumerate() {
+            let open = row.message().is_some_and(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::ToolCall(call)
+                    if (live.contains_key(&call.id()) || self.live_shell.contains_key(&call.id()))
+                    && self.expanded_tool_calls.is_open(&(row.key(), call.id())))
+                })
+            });
+            if open {
+                self.list.remeasure_items(index..index + 1);
+            }
+        }
+        self.live_shell = std::rc::Rc::new(live);
+        cx.notify();
+    }
+
+    fn running_shell_calls(&self) -> Vec<(RunId, ToolCallId)> {
         let mut calls = Vec::new();
-        let mut finished = HashSet::new();
-        for row in self.rows.iter().filter(|row| row.run == run) {
+        for row in self.rows.iter() {
             for block in row
                 .message()
                 .into_iter()
                 .flat_map(|message| message.content())
             {
-                match block {
-                    ContentBlock::ToolCall(call) if shell_command_action(call).is_some() => {
-                        calls.push(call.id());
-                    }
-                    ContentBlock::ToolResult(result) => {
-                        finished.insert(result.call_id());
-                    }
-                    ContentBlock::ToolCall(_)
-                    | ContentBlock::Text { .. }
-                    | ContentBlock::Image { .. }
-                    | ContentBlock::File { .. } => {}
+                if let ContentBlock::ToolCall(call) = block
+                    && (self.tool_pairs.is_paired(row.run, call.id())
+                        || (self.stream_task.is_some() && self.run == Some(row.run)))
+                    && self
+                        .tool_pairs
+                        .result(&self.rows, row.run, call.id())
+                        .is_none()
+                    && shell_command_action(call).is_some()
+                {
+                    calls.push((row.run, call.id()));
                 }
             }
         }
-        calls.retain(|call| !finished.contains(call));
         calls
     }
 }
@@ -690,7 +730,11 @@ fn render_tool_call_card(
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
     let file_details = tool_file_card_details(call, result);
-    let unloaded = result.is_none() && render_context.unloaded_runs.contains(&message_key.run());
+    let unloaded = result.is_none()
+        && !render_context
+            .tool_pairs
+            .is_paired(message_key.run(), call.id())
+        && render_context.unloaded_runs.contains(&message_key.run());
     let status = if unloaded {
         "Result on next page"
     } else {

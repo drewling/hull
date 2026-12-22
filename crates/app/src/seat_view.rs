@@ -1098,6 +1098,11 @@ impl SeatView {
                                 return;
                             }
                             Some(RuntimeChange::Data { project, .. }) => {
+                                if project == target.project {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.refresh_shell_activity(cx)
+                                    });
+                                }
                                 if project.is_none() {
                                     view.transcript.update(cx, |transcript, cx| {
                                         transcript.refresh_context_usage(cx)
