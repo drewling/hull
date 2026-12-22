@@ -36,7 +36,7 @@ const DIRECT_ONLY: [&str; 4] = [
     "send_message",
 ];
 
-pub(crate) const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), for example `return (await tools[\"x\"]({})).text;`. Use toolSchema(name) for a listed tool's authoritative arguments and server guidance. Calls return {status, detail}; inspect a non-success result. Large results include a text preview and output_id. Read the full serialized result with codeOutput(output_id, 0), then follow next_offset until null. A script may start at most 32 tool calls. tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
+pub(crate) const DESCRIPTION: &str = "Run async JavaScript. Use `return (await tools[\"tool.name\"](args)).text` or text(value). No console. Use toolSchema(name) for a listed tool's authoritative arguments and server guidance. Calls return {status, detail}; inspect a non-success result. Large results include a text preview and output_id. Read the full serialized result with codeOutput(output_id, 0), then follow next_offset until null. A script may start at most 32 tool calls. tools[name] is undefined for a name not listed here. Ask, complete, answer decisions and send messages must be called directly.";
 
 #[derive(Default)]
 pub(crate) struct OutputCache {
@@ -69,7 +69,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nUse computer use only to inspect or operate a UI. Prefer direct APIs, files or data. Check availability in this list without calling tools. For UI work, refresh window state after each change and use only tokens from that read.");
+            description.push_str("\nReserve computer use for UI tasks. Prefer direct APIs, files or data. Check availability here without probing. Group predictable actions with run_steps and observe the result. For dependent steps in one script, refresh window state after changes and use only fresh tokens. Check effects before retrying. For demos, verify cursor visibility before promising it and pace actions so people can follow.");
         }
     }
     tool_schema(
