@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
 REQUEST_PAUSE_ENTERED = False
+LIST_HANGS = False
 RENDEZVOUS = threading.Barrier(2)
 # Legacy HTTP+SSE: replies to POSTs to /messages travel over the one open GET /sse stream.
 SSE = os.environ.get("MCP_TRANSPORT") == "sse"
@@ -20,7 +21,7 @@ SSE_EVENTS = queue.Queue()
 
 
 def dispatch(message):
-    global REQUEST_PAUSE_ENTERED
+    global REQUEST_PAUSE_ENTERED, LIST_HANGS
     gate = os.environ.get("MCP_REQUEST_GATE")
     if gate and not REQUEST_PAUSE_ENTERED:
         REQUEST_PAUSE_ENTERED = True
@@ -51,6 +52,8 @@ def dispatch(message):
             "instructions": "Pass a session label on every call.",
         }}
     if method == "tools/list":
+        if LIST_HANGS:
+            return None
         properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}
         if os.path.exists(os.environ.get("MCP_SCHEMA_CHANGE", "")):
             properties["changed"] = {"type": "boolean"}
@@ -69,8 +72,14 @@ def dispatch(message):
             with socket.create_connection((host, int(port)), timeout=60) as barrier:
                 barrier.recv(1)
         text = (params.get("arguments") or {}).get("text", "ok")
+        if text == "change tools":
+            # Say the list changed, then never answer the read that follows.
+            LIST_HANGS = True
+            print(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}), flush=True)
         if text == "fixture error":
             return {"jsonrpc": "2.0", "id": request_id, "result": {"isError": True, "content": []}}
+        if text.startswith("slow"):
+            time.sleep(1)
         if text == "stall":
             time.sleep(0.5)
         if text == "rendezvous":

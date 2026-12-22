@@ -284,3 +284,120 @@ async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
     drop(permit);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("user-data");
+    fs::create_dir_all(&data).unwrap();
+    let (fixture, _log) = server(root.path());
+    let config = serde_json::json!({"mcpServers": {
+        "fixture": {"command": "python3", "cwd": root.path(), "args": fixture.arguments.iter()
+            .map(|argument| argument.to_str().unwrap()).collect::<Vec<_>>()},
+        "silent": {"command": "sleep", "cwd": root.path(), "args": ["600"]},
+    }});
+    fs::write(data.join("mcp.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+    let list = || {
+        tool_turn(
+            "list-call",
+            "mcp_servers",
+            serde_json::json!({"action": "list"}),
+        )
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        list(),
+        text_turn("done"),
+        text_turn("done"),
+        text_turn("done"),
+    ]));
+    let (route, registration) = test_route_and_provider(provider.clone());
+    let environment = crate::capture_login_shell_environment(
+        Path::new("/bin/sh"),
+        vec![
+            ("HOME".into(), root.path().as_os_str().to_owned()),
+            ("PATH".into(), std::env::var_os("PATH").unwrap()),
+        ],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        Some(data.clone()),
+        vec![route],
+        vec![registration],
+        Vec::new(),
+        crate::project_mcp_config::host_mcp_servers(&data)
+            .unwrap()
+            .0,
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir: data.clone(),
+            user_root: environment.user_root.clone(),
+            scope: crate::hooks::HookScope::Host { cwd: data.clone() },
+        }),
+        Some(environment),
+    )
+    .await
+    .unwrap();
+    let turn = || async {
+        let started = std::time::Instant::now();
+        let delivery = runtime
+            .send_to_seat_with_cancellation(
+                crate::DeliverSeatMessageInput {
+                    steer_busy: false,
+                    seat: runtime.hull_seat_id(),
+                    message: Message::from_text(Role::User, "list the servers"),
+                    execution: crate::SeatMessageExecution {
+                        run: RunId::new(),
+                        work: None,
+                        route: RouteId::from("scripted-route"),
+                        max_output_tokens: Some(64),
+                    },
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        delivery.admitted.await.unwrap().unwrap();
+        delivery.completion.await.unwrap().unwrap();
+        let elapsed = started.elapsed();
+        eprintln!("turn took {elapsed:?}");
+        elapsed
+    };
+    // The first chat waits only the short grace, and the next one not much more.
+    assert!(turn().await < Duration::from_secs(8));
+    assert!(turn().await < Duration::from_secs(8));
+    // After the idle stop the silent server has failed and the healthy one comes back.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(5 * 60 + 1)).await;
+    tokio::time::resume();
+    eventually("the idle servers should stop", || async {
+        runtime.inner.host_mcp.read().unwrap().sessions.is_empty()
+    })
+    .await;
+    assert!(turn().await < Duration::from_secs(8));
+    provider.requests(|requests| {
+        let [first, listed, second, third] = requests else {
+            panic!("expected four requests")
+        };
+        for request in [first, second, third] {
+            let code_mode = request
+                .tools
+                .iter()
+                .find(|tool| tool.name == "code_mode")
+                .unwrap();
+            let description = code_mode.schema["description"].as_str().unwrap();
+            assert!(description.contains(ECHO), "{description}");
+        }
+        let listed = format!("{:?}", listed.messages);
+        assert!(listed.contains("connecting"), "{listed}");
+    });
+    let servers = runtime.host_mcp_servers().await.unwrap();
+    let silent = servers
+        .iter()
+        .find(|server| server.name == "silent")
+        .unwrap();
+    assert_eq!(silent.status, crate::HostMcpRecordedStatus::Skipped);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

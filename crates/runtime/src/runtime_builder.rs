@@ -502,6 +502,8 @@ impl Runtime {
                     idle_sessions: Vec::new(),
                     retired: Vec::new(),
                     start_pending: false,
+                    connecting: HashMap::new(),
+                    listed: HashMap::new(),
                     last_used: tokio::time::Instant::now(),
                     reaper_running: false,
                 }),

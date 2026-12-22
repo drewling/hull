@@ -113,7 +113,7 @@ pub(crate) const SIGN_IN_NEEDED: &str = "Sign in needed";
 
 impl HostMcpTestFailure {
     /// The redacted reason recorded for a server that failed to register.
-    fn reason(&self) -> &'static str {
+    pub(crate) fn reason(&self) -> &'static str {
         match self {
             Self::NeedsSignIn => SIGN_IN_NEEDED,
             Self::CommandNotFound(_) => "MCP server command was not found.",

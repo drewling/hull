@@ -288,6 +288,31 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         hull_mcp::McpCallOutcome::Failed
     );
 
+    // The reread after a list change counts against the call, so a server that never answers
+    // it cannot hold the call, and nothing is sent.
+    let mut change = call.clone();
+    change.call =
+        ToolCall::new(ToolCallId::new(), "echo", json!({"text": "change tools"})).unwrap();
+    session
+        .invoke_with_dispatch_hook(&change, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    let logged = log_lines(&call_log);
+    let mut unread = call.clone();
+    for _ in 0..2 {
+        unread.deadline =
+            Timestamp::from_utc(Timestamp::now().as_utc() + Duration::from_millis(150)).unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(10),
+            session.invoke_with_dispatch_hook(&unread, &CancellationToken::new(), || ()),
+        )
+        .await
+        .expect("the reread must end with the call's deadline")
+        .unwrap_err();
+        assert!(matches!(error, hull_mcp::McpError::DeadlineBeforeDispatch));
+    }
+    assert_eq!(log_lines(&call_log), logged);
+
     session.close().await.unwrap();
     session.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), exit_notification.accept())

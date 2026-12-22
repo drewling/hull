@@ -742,7 +742,16 @@ impl McpSession {
             return Err(McpError::ScopeMismatch);
         }
         if target.catalog_dirty.load(Ordering::SeqCst) {
-            target.discover_tools().await?;
+            // The reread counts against the call: a server that never answers cannot hold it.
+            let reread = tokio::select! {
+                () = cancellation.cancelled() => Err(McpError::CancelledBeforeDispatch),
+                () = tokio::time::sleep_until(deadline) => Err(McpError::DeadlineBeforeDispatch),
+                listed = target.discover_tools() => listed.map(drop),
+            };
+            if let Err(error) = reread {
+                target.catalog_dirty.store(true, Ordering::SeqCst);
+                return Err(error);
+            }
         }
         {
             let catalog = target.catalog.read().await;

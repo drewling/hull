@@ -540,7 +540,7 @@ impl Runtime {
         let lost = registration.as_ref().is_none_or(|tool| {
             matches!(&tool.backend, ToolBackend::Mcp { project: None, session, .. } if session.is_lost())
         });
-        if lost && self.start_host_mcp().await.is_ok() {
+        if lost && self.start_host_mcp_for(call.name()).await.is_ok() {
             registration = self.scope_tool(scope, call.name())?;
         }
         let Some(mut registration) = registration else {
@@ -628,7 +628,7 @@ impl Runtime {
             registration = if let Some(latest) = latest {
                 latest
             } else {
-                self.start_host_mcp().await?;
+                self.start_host_mcp_for(call.name()).await?;
                 self.scope_tool(scope, call.name())?
                     .ok_or(RuntimeError::UnknownTool)?
             };

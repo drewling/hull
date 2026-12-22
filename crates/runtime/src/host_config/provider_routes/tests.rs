@@ -69,7 +69,12 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     // Two first callers share one connection attempt.
     let starts = tokio::spawn({
         let runtime = runtime.clone();
-        async move { tokio::join!(runtime.start_host_mcp(), runtime.start_host_mcp()) }
+        async move {
+            tokio::join!(
+                runtime.start_host_mcp_for("mcp__fixture__echo"),
+                runtime.start_host_mcp_for("mcp__fixture__echo")
+            )
+        }
     });
     let mut gate = tokio::time::timeout(Duration::from_secs(60), listener.accept())
         .await
@@ -153,14 +158,20 @@ async fn repaired_shell_environment_requeues_deferred_host_mcp() {
         .unwrap()
         .runtime;
 
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     assert!(
         !start_marker.exists(),
         "missing shell must not start stdio MCP"
     );
 
     runtime.replace_shell_environment(environment(directory.path()).await);
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     assert!(
         runtime
             .scope_tools(None)
@@ -207,7 +218,10 @@ async fn a_failed_host_mcp_shutdown_keeps_that_server_unavailable_without_blocki
             .await
             .unwrap()
             .runtime;
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__stuck__echo")
+        .await
+        .unwrap();
 
     fs::write(
         &path,
@@ -228,6 +242,7 @@ async fn a_failed_host_mcp_shutdown_keeps_that_server_unavailable_without_blocki
         .unwrap();
     runtime.refresh_host_mcp().await.unwrap();
     drop(permit);
+    runtime.host_mcp_connected().await;
 
     assert!(
         runtime
@@ -292,7 +307,10 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
         .await
         .unwrap()
         .runtime;
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     let starts = || {
         fs::read_to_string(&start_marker)
             .unwrap_or_default()
@@ -305,7 +323,10 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     // the idle timer is on the paused clock.
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
     assert!(!exit_marker.exists(), "a used server keeps running");
     tokio::time::advance(Duration::from_secs(2 * 60)).await;
@@ -314,7 +335,10 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     }
     tokio::time::resume();
 
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     assert_eq!(starts(), 2, "the next run starts the server again");
     assert!(
         runtime
@@ -349,9 +373,17 @@ async fn host_mcp_retries_after_a_temporary_registry_read_failure() {
             .unwrap()
             .runtime;
     fs::write(&path, b"{").unwrap();
-    assert!(runtime.start_host_mcp().await.is_err());
+    assert!(
+        runtime
+            .start_host_mcp_for("mcp__fixture__echo")
+            .await
+            .is_err()
+    );
     fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     assert!(
         runtime
             .scope_tools(None)
@@ -403,7 +435,10 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
         .await
         .unwrap()
         .runtime;
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     let registration = || {
         runtime
             .scope_tools(None)
@@ -459,7 +494,10 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
         1
     );
 
-    runtime.start_host_mcp().await.unwrap();
+    runtime
+        .start_host_mcp_for("mcp__fixture__echo")
+        .await
+        .unwrap();
     let (fresh, revision, _) = registration();
     assert!(!std::sync::Arc::ptr_eq(&session, &fresh));
     assert_eq!(
