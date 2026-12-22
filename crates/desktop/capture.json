@@ -1,0 +1,182 @@
+[
+  {
+    "description": "Create, list or remove a virtual display the agent works on, so app windows can be moved off the user's screen with set_window_frame (use the returned x, y, width, height as the target area; screenshots of a virtual display are 1:1, not Retina). `create` adds an extra display of width x height pixels owned by the calling session, removed by `remove`, when that session ends or idles out, or when the daemon exits; `list` returns the displays this daemon created; `remove` needs a display_id. Requires no TCC permissions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create a display, list this daemon's displays, or remove one.",
+          "enum": [
+            "create",
+            "list",
+            "remove"
+          ],
+          "type": "string"
+        },
+        "display_id": {
+          "description": "remove: id returned by create or list.",
+          "type": "integer"
+        },
+        "height": {
+          "description": "create: pixels, default 1080.",
+          "type": "integer"
+        },
+        "name": {
+          "description": "create: display name, default \"Agent Desktop\".",
+          "type": "string"
+        },
+        "session": {
+          "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
+          "type": "string"
+        },
+        "width": {
+          "description": "create: pixels, default 1920.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "agent_display"
+  },
+  {
+    "description": "Return the logical size of the main display in points plus its backing scale factor. Agents click in points; Retina displays have scale_factor 2.0. Requires no TCC permissions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_screen_size"
+  },
+  {
+    "description": "Capture the full display. The long edge is capped at `max_image_dimension` (the configured default unless given); pixels of the returned image map back to the screen through its capture. Use its PNG as the coordinate source for actions whose target is {kind:\"desktop\",display_id:\"primary\"}. Returns the true screen size and backing scale factor. Vision-only: no AX tree walk.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_image_dimension": {
+          "description": "Optional long-edge cap for the returned PNG, in pixels (aspect ratio preserved). Omitted or 0 returns the full-size capture. When the cap downsizes the image, the response reports `screenshot_original_width/height`, and x/y read off it for this session's later scope:\"desktop\" actions (or passed with its `capture_id`) are mapped back to the full-size frame automatically.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "screenshot_out_file": {
+          "description": "Write PNG here instead of base64.",
+          "type": "string"
+        },
+        "session": {
+          "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_desktop_state"
+  },
+  {
+    "description": "Capture a cropped JPEG of a window region (x1,y1)\u2013(x2,y2) in screenshot pixel coordinates, with 20% padding added on each side. The output image is at most 500 px wide. Corners, not a size: x1,y1 is the top-left and x2,y2 the bottom-right (x,y,width,height is also accepted and converted).\n\nAfter a zoom, pass `from_zoom=true` to click/type_text to auto-translate coordinates back to full-window space. Coordinate actions return `screenshot_context_missing` when no current snapshot contains a screenshot owned by this session. `from_zoom` actions return `zoom_context_missing` when the zoom was never created or was replaced; call `get_window_state`, then `zoom`, again on the same connection.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "description": "Optional target pid. When omitted, the driver resolves the unique current snapshot for this session and window.",
+          "type": "integer"
+        },
+        "session": {
+          "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
+          "type": "string"
+        },
+        "window_id": {
+          "description": "CGWindowID from list_windows.",
+          "type": "integer"
+        },
+        "x1": {
+          "description": "Left edge of region in screenshot pixels.",
+          "type": "number"
+        },
+        "x2": {
+          "description": "Right edge of region in screenshot pixels.",
+          "type": "number"
+        },
+        "y1": {
+          "description": "Top edge of region in screenshot pixels.",
+          "type": "number"
+        },
+        "y2": {
+          "description": "Bottom edge of region in screenshot pixels.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "window_id",
+        "x1",
+        "y1",
+        "x2",
+        "y2"
+      ],
+      "type": "object"
+    },
+    "name": "zoom"
+  },
+  {
+    "description": "Parse one immutable registered capture into model-neutral text and icon regions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "description": "Parse one immutable screenshot capture. Pass the `capture_id` returned by\n`get_window_state` or `get_desktop_state`; the Driver capture registry\nresolves it to the exact pixels and action-coordinate transform.",
+      "properties": {
+        "capture_id": {
+          "description": "`capture_id` of a screenshot returned by get_window_state or get_desktop_state.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {
+          "additionalProperties": false,
+          "default": {},
+          "description": "Optional, model-neutral controls for one bounded parse.",
+          "properties": {
+            "kinds": {
+              "description": "Region kinds to return (`text`, `icon`). Omit for all kinds.",
+              "items": {
+                "enum": [
+                  "text",
+                  "icon"
+                ],
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 1,
+              "type": "array"
+            },
+            "max_regions": {
+              "description": "Return at most this many regions.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "min_confidence": {
+              "description": "Drop regions below this confidence (0 to 1).",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "session": {
+          "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "capture_id"
+      ],
+      "type": "object"
+    },
+    "name": "parse_visual_regions"
+  }
+]
