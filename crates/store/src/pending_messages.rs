@@ -3,7 +3,7 @@ use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_t
 use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId, Timestamp,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
 pub(crate) fn pending_matches_triage_claim(
@@ -57,6 +57,12 @@ pub struct PendingMessage {
     pub created_at: Timestamp,
     /// A saved user message or already-framed notice. Other rows are framed on delivery.
     pub user_message: Option<Message>,
+}
+
+#[derive(Default)]
+pub struct NextCallMessages {
+    pub ready: std::collections::HashSet<MessageId>,
+    pub steerable: std::collections::HashSet<MessageId>,
 }
 
 /// What a finished run's answer depends on; see [`Store::run_outcome`].
@@ -503,6 +509,35 @@ fn joins_running_turn(
         .map_err(Into::into)
 }
 
+fn steerable_one_way_task(
+    connection: &Connection,
+    project: ProjectId,
+    active_task: TaskId,
+    owner: SeatId,
+    message: MessageId,
+) -> Result<Option<TaskId>, StoreError> {
+    connection
+        .query_row(
+            "SELECT queued.id FROM tasks AS queued
+             JOIN tasks AS active ON active.id=?1
+             JOIN pending_messages AS pending ON pending.task_id=queued.id
+             WHERE queued.project_id=?2 AND queued.owner=?3
+               AND pending.id=?4 AND pending.seat_id=?3 AND pending.claimed_run IS NULL
+               AND pending.message_json IS NULL
+               AND queued.id<>active.id AND queued.state='pending' AND active.state='pending'
+               AND queued.revision_root IS NULL AND queued.needs_no_answer=1
+               AND queued.reply_message_id IS NULL AND queued.requester_seat IS NOT NULL
+               AND queued.requester_seat IS active.requester_seat
+               AND queued.mission_id IS active.mission_id AND queued.slice_id IS active.slice_id",
+            params![active_task.to_string(), project.to_string(), owner.to_string(), message.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .as_deref()
+        .map(parse_id)
+        .transpose()
+}
+
 impl Store {
     /// Frames one saved seat message for its recipient without starting a run.
     ///
@@ -703,6 +738,39 @@ impl Store {
         })
     }
 
+    /// Links an unread, one-way assignment to the recipient's active work so its normal next-call
+    /// claim can deliver it. The caller selected the message explicitly; unrelated work remains queued.
+    pub fn steer_queued_one_way_message(
+        &self,
+        run: RunId,
+        message: MessageId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let record = crate::runs::load_run(&transaction, run)?;
+            let (Some(project), Some(active_task)) = (record.context.project(), record.context.task()) else {
+                return Ok(false);
+            };
+            if record.state != RunState::Running {
+                return Ok(false);
+            }
+            let Some(queued) = steerable_one_way_task(
+                &transaction,
+                project,
+                active_task,
+                record.context.owner,
+                message,
+            )? else { return Ok(false) };
+            let changed = transaction.execute(
+                "UPDATE tasks SET revision_root=(SELECT COALESCE(revision_root,id) FROM tasks WHERE id=?2)
+                 WHERE id=?1 AND revision_root IS NULL",
+                params![queued.to_string(), active_task.to_string()],
+            )?;
+            transaction.commit()?;
+            Ok(changed == 1)
+        })
+    }
+
     /// Messages the seat's current turn can claim, for queue labels and shell waits.
     ///
     /// # Errors
@@ -711,7 +779,7 @@ impl Store {
         &self,
         project: Option<ProjectId>,
         seat: SeatId,
-    ) -> Result<Option<(RunId, std::collections::HashSet<MessageId>)>, StoreError> {
+    ) -> Result<Option<(RunId, NextCallMessages)>, StoreError> {
         self.with_connection(|connection| {
             let run: Option<String> = connection
                 .query_row(
@@ -722,10 +790,21 @@ impl Store {
                 .optional()?;
             let Some(run) = run else { return Ok(None) };
             let context = crate::runs::load_run(connection, parse_id(&run)?)?.context;
-            let waiting = Self::waiting_messages(connection, &context)?;
+            let pending = Self::read_pending(connection, context.project(), Some(context.owner), None, false)?;
+            let waiting = pending.iter().filter_map(|row| {
+                joins_running_turn(connection, row, &context).map(|joins| joins.then_some(row.id)).transpose()
+            }).collect::<Result<_, StoreError>>()?;
+            let steerable = match (context.project(), context.task()) {
+                (Some(project), Some(task)) => pending.iter().filter_map(|row| {
+                    steerable_one_way_task(connection, project, task, context.owner, row.id)
+                        .map(|eligible| eligible.map(|_| row.id))
+                        .transpose()
+                }).collect::<Result<_, StoreError>>()?,
+                _ => Default::default(),
+            };
             Ok(Some((
                 context.run,
-                waiting.into_iter().map(|row| row.id).collect(),
+                NextCallMessages { ready: waiting, steerable },
             )))
         })
     }
@@ -2250,7 +2329,7 @@ mod tests {
             store
                 .next_call_messages(Some(project), owner)
                 .unwrap()
-                .is_some_and(|(id, ids)| id == run && !ids.is_empty())
+                .is_some_and(|(id, ids)| id == run && !ids.ready.is_empty())
         };
         assert!(!has_waiting_messages());
         assert!(
@@ -2363,7 +2442,7 @@ mod tests {
             store
                 .next_call_messages(Some(project), seat)
                 .unwrap()
-                .is_some_and(|(id, ids)| id == run && !ids.is_empty())
+                .is_some_and(|(id, ids)| id == run && !ids.ready.is_empty())
         };
         assert!(has_waiting_messages());
         assert_eq!(claim()[0].id(), pending.id);

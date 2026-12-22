@@ -15,7 +15,7 @@ pub(super) struct ActiveRun {
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,
     /// Store's queue projection, refreshed on admission and incoming deliveries.
-    pub(super) next_call: std::sync::Mutex<std::collections::HashSet<hull_core::MessageId>>,
+    pub(super) next_call: std::sync::Mutex<hull_store::NextCallMessages>,
     pub(super) done: CancellationToken,
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
     pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,

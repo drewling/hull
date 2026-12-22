@@ -108,10 +108,20 @@ impl SeatView {
     }
 
     fn steer_message(&mut self, run: RunId, cx: &mut Context<Self>) {
-        if let Err(error) = self.data.steer_queued_seat_message(run) {
-            self.composer_error = Some(error.into());
-        }
-        self.refresh_queued_messages(cx);
+        let (data, target) = (self.data.clone(), self.target);
+        cx.spawn(async move |this, cx| {
+            let result = data.steer_queued_seat_message(run).await;
+            this.update(cx, |this, cx| {
+                if this.target == target {
+                    if let Err(error) = result {
+                        this.composer_error = Some(error.into());
+                    }
+                    this.refresh_queued_messages(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn take_back_message(&mut self, run: RunId, cx: &mut Context<Self>) {
@@ -326,7 +336,7 @@ impl SeatView {
                                             )
                                         }))
                                         .children(
-                                            (queued.sender.is_none() && !queued.steering).then(
+                                            (queued.steerable && !queued.steering).then(
                                                 || {
                                                     crate::components::quiet_icon_action(
                                                         format!("seat-chat.steer-{run}"),

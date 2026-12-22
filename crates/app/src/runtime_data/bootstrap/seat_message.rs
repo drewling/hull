@@ -247,6 +247,7 @@ impl super::RuntimeHostData {
             .map(|queued| QueuedMessage {
                 run: queued.run,
                 steering: queued.steering,
+                steerable: queued.steerable,
                 text: user_text(&queued.message),
                 sender: (!queued.from_user).then(|| {
                     crate::format::without_control_and_bidi(
@@ -257,9 +258,10 @@ impl super::RuntimeHostData {
             .collect())
     }
 
-    pub(crate) fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
+    pub(crate) async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
         self.runtime
             .steer_queued_seat_message(run)
+            .await
             .map_err(|error| error.to_string())
     }
 

@@ -42,6 +42,8 @@ pub struct QueuedSeatMessageInfo {
     pub from_user: bool,
     /// It joins the running turn at the next model call instead of taking a turn of its own.
     pub steering: bool,
+    /// The chat owner can explicitly join this compatible one-way update to the active turn.
+    pub steerable: bool,
 }
 
 /// A message the user typed, not one a teammate or Hull handed to the seat.
@@ -258,7 +260,10 @@ impl Runtime {
                 steering: queued.input.steer_busy
                     || next_call
                         .as_ref()
-                        .is_some_and(|ids| ids.contains(&queued.input.message.id())),
+                        .is_some_and(|ids| ids.ready.contains(&queued.input.message.id())),
+                steerable: from_user(queued) || next_call.as_ref().is_some_and(|ids| {
+                    ids.steerable.contains(&queued.input.message.id())
+                }),
             })
             .collect())
     }
@@ -323,33 +328,87 @@ impl Runtime {
         Ok(Some(message))
     }
 
-    /// Lets a user message queued behind a busy seat join whichever turn makes the seat's next model
-    /// call. Returns false once the seat has read it.
+    /// Lets the chat owner steer their own correction, or a compatible one-way teammate update,
+    /// into whichever turn makes the seat's next model call. Returns false once the seat has read it.
     ///
     /// # Errors
     /// Returns an error if queue bookkeeping fails.
-    pub fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
-        let key = {
+    pub async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        let (key, message, user) = {
             let mut queues = self
                 .inner
                 .queued_seat_messages
                 .lock()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let Some((key, queued)) = queues.iter_mut().find_map(|(key, queue)| {
-                queue
-                    .messages
-                    .iter_mut()
-                    .find(|queued| queued.input.execution.run == run && from_user(queued))
-                    .map(|queued| (*key, queued))
-            }) else {
+            let Some((key, message, user, already_steering, has_pending)) =
+                queues.iter_mut().find_map(|(key, queue)| {
+                    queue
+                        .messages
+                        .iter_mut()
+                        .find(|queued| queued.input.execution.run == run)
+                        .map(|queued| {
+                            (
+                                *key,
+                                queued.input.message.id(),
+                                from_user(queued),
+                                queued.input.steer_busy,
+                                queued.pending_message.is_some(),
+                            )
+                        })
+                })
+            else {
                 return Ok(false);
             };
-            if queued.input.steer_busy || queued.pending_message.is_none() {
+            if already_steering || !has_pending {
                 return Ok(false);
             }
-            queued.input.steer_busy = true;
-            key
+            (key, message, user)
         };
+        if !user {
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .iter()
+                .find(|(_, active)| active.project == key.0 && active.owner == key.1)
+                .map(|(run, active)| (*run, active.clone()));
+            let Some((active_run, active)) = active else {
+                return Ok(false);
+            };
+            let gate = active.steering_gate.lock().await;
+            if !*gate || active.cancellation.is_cancelled() {
+                return Ok(false);
+            }
+            if !self
+                .store_call(move |store| store.steer_queued_one_way_message(active_run, message))
+                .await?
+            {
+                return Ok(false);
+            }
+            self.refresh_next_call(key.0, key.1).await?;
+            drop(gate);
+            self.seat_queue_changed(key, run);
+            return Ok(true);
+        }
+        let mut queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let Some(queued) = queues.get_mut(&key).and_then(|queue| {
+            queue
+                .messages
+                .iter_mut()
+                .find(|queued| queued.input.execution.run == run)
+        }) else {
+            return Ok(false);
+        };
+        if queued.input.steer_busy || queued.input.message.id() != message {
+            return Ok(false);
+        }
+        queued.input.steer_busy = true;
+        drop(queues);
         self.seat_queue_changed(key, run);
         Ok(true)
     }
@@ -430,7 +489,7 @@ impl Runtime {
                 .store_call(move |store| {
                     Ok(store
                         .next_call_messages(project, owner)?
-                        .is_some_and(|(id, ids)| id == run && !ids.is_empty()))
+                        .is_some_and(|(id, ready)| id == run && !ready.ready.is_empty()))
                 })
                 .await
             {
@@ -612,7 +671,7 @@ impl Runtime {
         project: Option<ProjectId>,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
-        if let Some((run, ids)) = self
+        if let Some((run, next_call)) = self
             .store_call(move |store| store.next_call_messages(project, owner))
             .await?
             && let Some(active) = self
@@ -625,7 +684,7 @@ impl Runtime {
             *active
                 .next_call
                 .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)? = ids;
+                .map_err(|_| RuntimeError::StoreWorkerFailed)? = next_call;
         }
         Ok(())
     }

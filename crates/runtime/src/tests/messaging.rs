@@ -1346,7 +1346,7 @@ async fn steering_delivers_each_correction_once_even_across_cancellation() {
                 .await
                 .unwrap();
             until_queued(&runtime, project, seat, 1).await;
-            assert!(runtime.steer_queued_seat_message(queued).unwrap());
+            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
 
             if stop != Stop::BeforeClaim {
                 release.notify_one();
@@ -2656,6 +2656,24 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 ],
             )
             .unwrap();
+        let active = runtime
+            .store_call(move |store| {
+                store.project_tool_active_work_page_for_run_owner(
+                    (alpha_run, ids.alpha), ids.project, None, 25,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            active
+                .work
+                .items
+                .iter()
+                .zip(&active.item_metadata)
+                .find(|(item, _)| item.task == ids.task)
+                .map(|(_, metadata)| metadata.2),
+            Some(Some(ids.bravo))
+        );
         let running = runtime
             .send_to_seat_with_cancellation(
                 user_input(
@@ -2748,11 +2766,11 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             queued_run_changed(message.run).await;
         }
         if !fail_reader {
-            let independent = serde_json::json!({
-                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
+            let manual = serde_json::json!({
+                "to": "Bravo", "text": "check the release notes", "no_reply": true, "requires_work": true
             });
             assert!(matches!(
-                send(later_task, later_run, independent).await,
+                send(later_task, later_run, manual).await,
                 ToolOutcome::Success { .. }
             ));
             until_queued(&runtime, Some(ids.project), ids.bravo, 3).await;
@@ -2760,13 +2778,28 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .queued_seat_messages(Some(ids.project), ids.bravo)
                 .unwrap();
             assert!(!rows[2].steering);
+            assert!(rows[2].steerable);
+            assert!(runtime.steer_queued_seat_message(rows[2].run).await.unwrap());
+            let independent = serde_json::json!({
+                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
+            });
+            assert!(matches!(
+                send(later_task, later_run, independent).await,
+                ToolOutcome::Success { .. }
+            ));
+            until_queued(&runtime, Some(ids.project), ids.bravo, 4).await;
+            let rows = runtime
+                .queued_seat_messages(Some(ids.project), ids.bravo)
+                .unwrap();
+            assert!(!rows[3].steering);
+            assert!(!rows[3].steerable, "unrelated queued work has no Steer action");
         }
         release.notify_one();
         for message in &queued {
             queued_run_changed(message.run).await;
         }
         assert_eq!(running.wait_for_completion().await.is_err(), fail_reader);
-        eventually("the independent or released assignment starts", || async {
+        eventually("the released assignment starts", || async {
             provider.request_count() >= 3
         })
         .await;
@@ -2775,7 +2808,9 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 // An unsuccessful reader releases its claims without needing a restart.
                 assignment_text_blocks(&requests[2], "include migration notes");
             } else {
-                assert!(!format!("{:?}", requests[1].messages).contains("audit storage"));
+                let joined = format!("{:?}", requests[1].messages);
+                assert!(joined.contains("check the release notes"));
+                assert!(!joined.contains("audit storage"));
                 assignment_text_blocks(&requests[2], "audit storage");
             }
             let updates = assignment_text_blocks(&requests[1], "include migration notes");
@@ -2846,7 +2881,7 @@ async fn a_steered_message_joins_the_next_turn_when_its_own_ends_first() {
         .send_to_seat_with_cancellation(correction, CancellationToken::new())
         .await
         .unwrap();
-    assert!(runtime.steer_queued_seat_message(queued).unwrap());
+    assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
     assert!(runtime.cancel_seat_message(run).await.unwrap());
     assert!(first.wait_for_completion().await.is_err());
     assert!(matches!(

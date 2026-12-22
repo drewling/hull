@@ -324,7 +324,7 @@ async fn seat_with_waiting_messages(
         if index == 0 {
             for text in ["update one", "update two"] {
                 let (run, handle) = send(text).await;
-                assert!(runtime.steer_queued_seat_message(run).unwrap());
+                assert!(runtime.steer_queued_seat_message(run).await.unwrap());
                 waiting.push(handle);
             }
         }
