@@ -5881,6 +5881,36 @@ impl Window {
         self.paint_animated_svg(bounds, path, data, transformation, None, color, cx)
     }
 
+    /// Hull patch: [`Self::paint_svg`] for a choreography that
+    /// [`crate::TimedTransformation`] can't express. The window asks `sample`
+    /// for the sprite's transformation (in device pixels) at the time on the
+    /// app's shared animation clock, right before every present and at most
+    /// once per `min_frame_interval`, without re-rendering any view.
+    ///
+    /// The SVG is clipped and ordered by its untransformed bounds, so keep its
+    /// motion inside them.
+    pub fn paint_sampled_svg(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        path: SharedString,
+        data: &[u8],
+        color: Hsla,
+        min_frame_interval: Duration,
+        sample: impl Fn(Duration) -> TransformationMatrix + Send + Sync + 'static,
+        cx: &App,
+    ) -> Result<()> {
+        let animation = SpriteAnimation::sampled(Arc::new(sample), min_frame_interval);
+        self.paint_animated_svg(
+            bounds,
+            path,
+            Some(data),
+            TransformationMatrix::unit(),
+            Some(animation),
+            color,
+            cx,
+        )
+    }
+
     /// Like [`Self::paint_svg`], with an `animation` the window applies before every
     /// present, so the view isn't re-rendered to advance it.
     pub(crate) fn paint_animated_svg(

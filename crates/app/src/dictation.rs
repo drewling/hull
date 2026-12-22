@@ -131,8 +131,15 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = cx.subscribe_in(&speech, window, Self::on_speech_event);
-        // Level updates from the microphone redraw the meter.
-        let progress = cx.observe(&speech, |_, _, cx| cx.notify());
+        // The microphone reports a new level every 80ms, which nothing here draws: only a
+        // change of status redraws.
+        let mut status = speech.read(cx).status();
+        let progress = cx.observe(&speech, move |_, speech, cx| {
+            let next = speech.read(cx).status();
+            if std::mem::replace(&mut status, next) != next {
+                cx.notify();
+            }
+        });
         let blur = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.release_hold(cx);

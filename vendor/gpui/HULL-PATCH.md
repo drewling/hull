@@ -16,4 +16,8 @@ Pairs with the patch in `../gpui_platform_apple`. The `Cargo.lock`,
   the same bound. An allocation larger than that still gets the configured chunk size, and a
   smaller frame releases chunks it no longer needs (#7049).
 
+- `src/window.rs`: `Window::paint_sampled_svg` moves an SVG sprite by a caller's function of time
+  before each present, and `src/scene.rs`'s `SpriteAnimation` holds that function beside the timed
+  transformation. It animates the Hull loader without re-rendering views (#7661).
+
 Drop these patches when upstream gains equivalents.

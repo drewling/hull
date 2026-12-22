@@ -140,6 +140,30 @@ fn smoothstep(phase: f32, from: f32, to: f32) -> f32 {
 }
 
 impl Pose {
+    /// Where this pose moves the resting bowl and block.
+    pub(super) fn placements(self) -> [Placement; 2] {
+        let axis = FRAME * 0.5;
+        let floor = HEADROOM + BLOCK_TOP + BLOCK_HEIGHT;
+        let shoulder = HEADROOM + BOWL_SHOULDER;
+        let (sin, cos) = self.angle.sin_cos();
+        // Squashing keeps each shape's area, and everything above the floor sinks with it.
+        let height = 1.0 - self.squash;
+        let squash = Placement {
+            linear: [[height.recip(), 0.0], [0.0, height]],
+            shift: (axis - axis / height, floor - floor * height),
+        };
+        // The bowl turns about its shoulder, then rolls and lifts, before the squash.
+        let turned = (
+            axis + self.roll - (cos * axis - sin * shoulder),
+            shoulder - self.lift - (sin * axis + cos * shoulder),
+        );
+        let bowl = Placement {
+            linear: [[cos / height, -sin / height], [sin * height, cos * height]],
+            shift: squash.apply(turned),
+        };
+        [bowl, squash]
+    }
+
     /// The bowl tilted by `angle`, rolled along the block on its round underside.
     fn rocked(angle: f32) -> Self {
         Self {
@@ -150,30 +174,46 @@ impl Pose {
     }
 }
 
-/// The bowl and block outlines, inside a `FRAME` square with its origin at the top left.
-pub(super) fn outlines(pose: Pose) -> [Outline; 2] {
-    let left = (FRAME - BOWL_WIDTH) * 0.5;
-    let floor = BLOCK_TOP + BLOCK_HEIGHT;
-    let headroom = (FRAME - floor) * 0.5;
-    let center = BOWL_WIDTH * 0.5;
-    let (sin, cos) = pose.angle.sin_cos();
-    // Squashing keeps each shape's area, and everything above the floor sinks with it.
-    let height = 1.0 - pose.squash;
-    let place = move |(x, y): Point| {
-        (
-            left + center + (x - center) / height,
-            headroom + floor + (y - floor) * height,
+/// Where a pose puts a point of a resting outline: `linear` times the point, plus `shift`.
+#[derive(Clone, Copy)]
+pub(super) struct Placement {
+    pub linear: [[f32; 2]; 2],
+    pub shift: Point,
+}
+
+impl Placement {
+    fn apply(self, (x, y): Point) -> Point {
+        let [[a, b], [c, d]] = self.linear;
+        (a * x + b * y + self.shift.0, c * x + d * y + self.shift.1)
+    }
+}
+
+const LEFT: f32 = (FRAME - BOWL_WIDTH) * 0.5;
+const HEADROOM: f32 = (FRAME - BLOCK_TOP - BLOCK_HEIGHT) * 0.5;
+
+/// The resting bowl and block, inside a `FRAME` square with its origin at the top left.
+pub(super) fn resting() -> [Outline; 2] {
+    let place = |(x, y): Point| (LEFT + x, HEADROOM + y);
+    [
+        rounded(
+            0.0,
+            BOWL_HEIGHT,
+            BOWL_WIDTH * 0.5,
+            BOWL_HEIGHT - BOWL_SHOULDER,
         )
-    };
-    let bowl = rounded(0.0, BOWL_HEIGHT, center, BOWL_HEIGHT - BOWL_SHOULDER).map(|(x, y)| {
-        let (x, y) = (x - center, y - BOWL_SHOULDER);
-        place((
-            center + pose.roll + x * cos - y * sin,
-            BOWL_SHOULDER - pose.lift + x * sin + y * cos,
-        ))
-    });
-    let block = rounded(BLOCK_TOP, BLOCK_HEIGHT, CORNER, CORNER).map(place);
-    [bowl, block]
+        .map(place),
+        rounded(BLOCK_TOP, BLOCK_HEIGHT, CORNER, CORNER).map(place),
+    ]
+}
+
+/// The bowl and block outlines in `pose`.
+pub(super) fn outlines(pose: Pose) -> [Outline; 2] {
+    let [bowl, block] = resting();
+    let [bowl_place, block_place] = pose.placements();
+    [
+        bowl.map(|point| bowl_place.apply(point)),
+        block.map(|point| block_place.apply(point)),
+    ]
 }
 
 impl Outline {

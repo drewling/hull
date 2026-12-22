@@ -45,3 +45,22 @@ fn every_mode_stays_in_its_frame_and_never_jumps() {
         }
     }
 }
+
+#[gpui::test]
+fn a_moving_loader_redraws_no_view(cx: &mut gpui::TestAppContext) {
+    use gpui::{Context, IntoElement, Render, Window};
+    struct Loading(usize);
+    impl Render for Loading {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0 += 1;
+            crate::hull_spinner::hull_spinner(16.0, false, cx)
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(|_, _| Loading(0));
+    window.run_until_parked();
+    let drawn = view.read_with(window, |view, _| view.0);
+    window.update(|window, cx| window.simulate_next_frame(cx));
+    window.run_until_parked();
+    assert_eq!(view.read_with(window, |view, _| view.0), drawn);
+}

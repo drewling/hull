@@ -11,7 +11,8 @@ use crate::{
 };
 use smallvec::SmallVec;
 use std::{
-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
+    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, sync::Arc,
+    time::Duration,
 };
 
 #[expect(missing_docs)]
@@ -106,11 +107,13 @@ impl Scene {
     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
         self.animations
             .iter()
-            .map(|animation| {
-                animation
-                    .transformation
-                    .min_frame_interval()
-                    .unwrap_or_default()
+            .map(|animation| match &animation.motion {
+                SpriteMotion::Timed { transformation, .. } => {
+                    transformation.min_frame_interval().unwrap_or_default()
+                }
+                SpriteMotion::Sampled {
+                    min_frame_interval, ..
+                } => *min_frame_interval,
             })
             .min()
     }
@@ -122,9 +125,18 @@ impl Scene {
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
-            let pose = animation.transformation.at(elapsed);
-            sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
-            sprite.color = animation.base_color.opacity(pose.alpha_factor());
+            match &animation.motion {
+                SpriteMotion::Timed {
+                    transformation,
+                    center,
+                    scale_factor,
+                } => {
+                    let pose = transformation.at(elapsed);
+                    sprite.transformation = pose.into_matrix(*center, *scale_factor);
+                    sprite.color = animation.base_color.opacity(pose.alpha_factor());
+                }
+                SpriteMotion::Sampled { sample, .. } => sprite.transformation = sample(elapsed),
+            }
         }
     }
 
@@ -300,7 +312,7 @@ impl Scene {
                         && let Some(animation) =
                             prev_scene.animations.get(sprite.animation.0 as usize)
                     {
-                        self.insert_animated_sprite(*sprite, *animation);
+                        self.insert_animated_sprite(*sprite, animation.clone());
                     } else {
                         self.insert_primitive(primitive.clone());
                     }
@@ -1102,15 +1114,27 @@ impl Default for SpriteAnimationId {
     }
 }
 
-/// A [`TimedTransformation`] the window applies to a sprite right before
-/// every present, so the scene can be presented again without being redrawn.
-#[derive(Copy, Clone, Debug)]
+/// A motion the window applies to a sprite right before every present, so the
+/// scene can be presented again without being redrawn.
+#[derive(Clone)]
 pub(crate) struct SpriteAnimation {
-    transformation: TimedTransformation,
-    center: Point<Pixels>,
-    scale_factor: f32,
+    motion: SpriteMotion,
     base_color: Hsla,
     sprite_index: usize,
+}
+
+#[derive(Clone)]
+enum SpriteMotion {
+    Timed {
+        transformation: TimedTransformation,
+        center: Point<Pixels>,
+        scale_factor: f32,
+    },
+    /// Hull patch: see `Window::paint_sampled_svg`.
+    Sampled {
+        sample: Arc<dyn Fn(Duration) -> TransformationMatrix + Send + Sync>,
+        min_frame_interval: Duration,
+    },
 }
 
 impl SpriteAnimation {
@@ -1119,10 +1143,26 @@ impl SpriteAnimation {
         center: Point<Pixels>,
         scale_factor: f32,
     ) -> Self {
-        Self {
+        Self::of(SpriteMotion::Timed {
             transformation,
             center,
             scale_factor,
+        })
+    }
+
+    pub(crate) fn sampled(
+        sample: Arc<dyn Fn(Duration) -> TransformationMatrix + Send + Sync>,
+        min_frame_interval: Duration,
+    ) -> Self {
+        Self::of(SpriteMotion::Sampled {
+            sample,
+            min_frame_interval,
+        })
+    }
+
+    fn of(motion: SpriteMotion) -> Self {
+        Self {
+            motion,
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
         }
