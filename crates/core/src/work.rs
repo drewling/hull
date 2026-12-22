@@ -112,6 +112,8 @@ pub enum TaskState {
 /// One bounded active-work entry; a recorded run is not a live execution claim.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkListItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assigned_by_you_to: Option<SeatId>,
     pub task: TaskId,
     pub title: String,
     pub title_truncated: bool,

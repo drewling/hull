@@ -148,6 +148,7 @@ fn revision_chain(
     revises: TaskId,
     project: ProjectId,
     requester: SeatId,
+    recipient: SeatId,
 ) -> Result<
     (
         String,
@@ -159,11 +160,12 @@ fn revision_chain(
     let (root, mission, slice) = transaction
         .query_row(
             "SELECT COALESCE(revision_root,id), mission_id, slice_id FROM tasks
-              WHERE id=?1 AND project_id=?2 AND requester_seat=?3",
+              WHERE id=?1 AND project_id=?2 AND requester_seat=?3 AND owner=?4",
             params![
                 revises.to_string(),
                 project.to_string(),
-                requester.to_string()
+                requester.to_string(),
+                recipient.to_string()
             ],
             |row| {
                 Ok((
@@ -958,6 +960,7 @@ impl Store {
                             revises,
                             work.scope.project(),
                             message.from_seat,
+                            message.seat,
                         )
                     })
                     .transpose()?;

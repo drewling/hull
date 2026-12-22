@@ -2563,6 +2563,12 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         .unwrap()
         .unwrap();
     let original = original.unwrap().1;
+    let mut wrong_recipient = send(None, Settle::Revision(original));
+    wrong_recipient.target = Some((ids.project, ids.alpha));
+    assert_eq!(
+        runtime.send_seat_message(wrong_recipient).await,
+        Err(SendMessageFailure::Revision)
+    );
     for scope in [None, Some(mission)] {
         let (_, _, work) = runtime
             .send_seat_message(send(scope, Settle::Revision(original)))

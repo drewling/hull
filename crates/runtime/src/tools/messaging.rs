@@ -117,7 +117,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. On a new turn or after compaction, use project.list_active_work to find the outstanding assignment you sent. A seat working on it reads the change at the next model call. Inherits the original mission."},
+                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. A seat working on it reads the change at the next model call. Inherits the original mission."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
@@ -344,8 +344,10 @@ pub(crate) async fn send_message(
             } else {
                 String::new()
             };
-            let correction = if work.is_some() {
-                " For changes to this work, pass task as revises_task_id, even with no_reply."
+            let correction = if work.is_some() && arguments.revises_task_id.is_some() {
+                " Linked correction. If that assignment is running, the recipient reads it at the next model call."
+            } else if work.is_some() && !arguments.interrupt {
+                " Separate assignment. For changes, pass task as revises_task_id, even with no_reply."
             } else {
                 ""
             };
@@ -379,7 +381,7 @@ pub(crate) async fn send_message(
         }
         Err(SendMessageFailure::Revision) => tool_error(
             "invalid_message",
-            "`revises_task_id` must name an earlier assignment this seat sent within the recipient's project.",
+            "`revises_task_id` must name an earlier assignment you sent to this recipient in this project.",
         ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
