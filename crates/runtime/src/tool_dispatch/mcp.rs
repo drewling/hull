@@ -42,10 +42,40 @@ pub(super) async fn invoke_registered_mcp(
     let run = execution.run.run;
     let attempt = execution.attempt;
     let call_id = call.id();
-    let (mut outcome, images) = invoke_mcp_tool(&request, session, cancellation, move || {
-        activity.begin(run, attempt, call_id, None)
-    })
-    .await?;
+    #[cfg(target_os = "macos")]
+    let active;
+    #[cfg(target_os = "macos")]
+    let worker = if let Some(server) = session.run_server() {
+        active = runtime
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&run)
+            .cloned()
+            .ok_or(RuntimeError::McpCallRejected)?;
+        tokio::select! {
+            () = cancellation.cancelled() => return Ok(ToolOutcome::Cancelled),
+            result = runtime.cursor_worker(&active,session,server) => match result {
+                Ok(worker) => Some(worker),
+                Err(error) => {
+                    tracing::warn!(%error, "Computer-use worker failed to start");
+                    return Ok(crate::tools::tool_error("mcp_call_not_sent", "The computer-use worker could not start. Nothing ran."));
+                }
+            },
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    let target = worker.map_or(session.as_ref(), |worker| &worker.session);
+    #[cfg(not(target_os = "macos"))]
+    let target = session.as_ref();
+    let (mut outcome, images) =
+        invoke_mcp_tool(&request, session, target, cancellation, move || {
+            activity.begin(run, attempt, call_id, None)
+        })
+        .await?;
     if let ToolOutcome::Success { content } = &mut outcome {
         for (media_type, bytes) in images {
             content.push(
@@ -85,11 +115,12 @@ fn cause_summary(cause: Option<FailureCause>) -> String {
 pub(super) async fn invoke_mcp_tool(
     request: &McpCall,
     session: &McpSession,
+    target: &McpSession,
     cancellation: CancellationToken,
     dispatch_started: impl FnOnce() -> Option<super::super::tool_activity::ToolActivityGuard> + Send,
 ) -> Result<(ToolOutcome, Vec<(String, Vec<u8>)>), RuntimeError> {
     let mut error = match session
-        .invoke_with_dispatch_hook(request, &cancellation, dispatch_started)
+        .invoke_on(target, request, &cancellation, dispatch_started)
         .await
     {
         Ok((result, images)) => return Ok((result.outcome().clone(), images)),

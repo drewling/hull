@@ -5,6 +5,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
+    #[cfg(target_os = "macos")]
+    pub(super) cursor_worker: tokio::sync::OnceCell<crate::project_mcp_config::CursorWorker>,
     /// Serializes a selected user correction with the loop's final boundary.
     pub(super) steering_gate: tokio::sync::Mutex<bool>,
     pub(super) owner: SeatId,

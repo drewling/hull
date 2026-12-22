@@ -61,23 +61,39 @@ const CUA_MCP_ARGS: [&str; 4] = [
     "com.hull.desktop.app",
 ];
 
-/// The macOS cursor overlay needs the driver's AppKit main thread. Only Hull's
-/// built-in computer-use proxy connects to this private worker.
-#[cfg(target_os = "macos")]
-pub(crate) async fn start_cursor_worker(
+/// The direct endpoint only supplies the shared catalog. Desktop actions need
+/// an AppKit worker that Stop can terminate independently of every other run.
+pub(crate) fn cursor_worker_config(
     key: &hull_mcp::SessionKey,
     server: &mut StdioServer,
-    environment: &[(OsString, OsString)],
-) -> std::io::Result<Option<hull_mcp::StdioWorker>> {
-    use std::{io::ErrorKind, os::unix::fs::PermissionsExt, process::Stdio};
-
+) -> Option<StdioServer> {
     if key.project().is_some()
         || key.server() != "computer-use"
-        || cua_driver().as_ref() != Some(&server.program)
         || server.arguments != CUA_MCP_ARGS
+        || cua_driver().as_ref() != Some(&server.program)
     {
-        return Ok(None);
+        return None;
     }
+    let worker = server.clone();
+    server.arguments.push("--direct".into());
+    Some(worker)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) struct CursorWorker {
+    pub(crate) session: hull_mcp::McpSession,
+    _on_drop: tokio_util::sync::DropGuard,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn start_cursor_worker(
+    key: hull_mcp::SessionKey,
+    mut server: StdioServer,
+    environment: &[(OsString, OsString)],
+    stop: tokio_util::sync::CancellationToken,
+) -> std::io::Result<CursorWorker> {
+    use std::{io::ErrorKind, os::unix::fs::PermissionsExt, process::Stdio};
+
     // Keep the socket path below Darwin's sockaddr_un limit even with a deep TMPDIR.
     let directory = tempfile::Builder::new()
         .prefix("hull-cua-")
@@ -115,7 +131,26 @@ pub(crate) async fn start_cursor_worker(
     server
         .arguments
         .extend(["--socket".into(), socket.into_os_string()]);
-    Ok(Some(hull_mcp::StdioWorker { process, directory }))
+    let session = hull_mcp::McpSession::connect_stdio(key, server, environment, None, stop.clone())
+        .await
+        .map_err(std::io::Error::other)?;
+    session
+        .discover_tools()
+        .await
+        .map_err(std::io::Error::other)?;
+    let stopped = session.stopped();
+    tokio::spawn(async move {
+        stopped.await;
+        // Closing stdin alone lets an in-flight batch keep clicking.
+        if let Err(error) = process.kill().await {
+            tracing::warn!(%error, "Could not stop computer-use worker");
+        }
+        drop(directory);
+    });
+    Ok(CursorWorker {
+        session,
+        _on_drop: stop.drop_guard(),
+    })
 }
 
 /// The bundled driver when `computer_use` is the enabled built-in server rather than a custom one.

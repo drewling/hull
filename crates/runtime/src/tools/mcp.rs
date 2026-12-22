@@ -129,6 +129,37 @@ impl HostMcpTestFailure {
 /// answers cannot hold up every MCP change and listing.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+#[cfg(target_os = "macos")]
+impl crate::Runtime {
+    pub(crate) async fn cursor_worker<'a>(
+        &self,
+        active: &'a crate::ActiveRun,
+        session: &McpSession,
+        server: &StdioServer,
+    ) -> Result<&'a crate::project_mcp_config::CursorWorker, std::io::Error> {
+        active
+            .cursor_worker
+            .get_or_try_init(|| async {
+                let environment = self
+                    .inner
+                    .shell_environment
+                    .current()
+                    .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
+                tokio::time::timeout(
+                    CONNECT_TIMEOUT,
+                    crate::project_mcp_config::start_cursor_worker(
+                        session.key().clone(),
+                        server.clone(),
+                        &environment.values,
+                        active.cancellation.child_token(),
+                    ),
+                )
+                .await?
+            })
+            .await
+    }
+}
+
 /// A configured server that could not be used. Reasons never include credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServerFailure {
@@ -223,20 +254,9 @@ async fn connect_one(
             let environment = &shell_environment
                 .ok_or(HostMcpTestFailure::CouldNotConnect)?
                 .values;
-            #[cfg(target_os = "macos")]
-            let (server, worker) = {
-                let mut server = server;
-                let worker = tokio::select! {
-                    () = cancellation.cancelled() => return Err(HostMcpTestFailure::CouldNotConnect),
-                    worker = crate::project_mcp_config::start_cursor_worker(&registration.key, &mut server, environment) => worker.map_err(|error| {
-                        tracing::warn!(%error, "Computer-use worker failed to start");
-                        HostMcpTestFailure::CouldNotConnect
-                    })?,
-                };
-                (server, worker)
-            };
-            #[cfg(not(target_os = "macos"))]
-            let worker = None;
+            let mut server = server;
+            let worker =
+                crate::project_mcp_config::cursor_worker_config(&registration.key, &mut server);
             McpSession::connect_stdio(registration.key, server, environment, worker, cancellation)
                 .await
                 .map_err(|error| {

@@ -100,6 +100,71 @@ async fn start_http_fixture(
 }
 
 #[tokio::test]
+async fn stop_ends_only_the_dispatched_runs_worker() {
+    if !python_available() {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let server = StdioServer {
+        program: PathBuf::from("python3"),
+        arguments: vec![fixture().into_os_string(), "stdio".into()],
+        working_directory: root.path().to_owned(),
+        environment: vec![(
+            "MCP_CALL_LOG".into(),
+            root.path().join("calls.jsonl").into_os_string(),
+        )],
+    };
+    let environment = std::env::vars_os().collect::<Vec<_>>();
+    let connect = |worker, stop| {
+        McpSession::connect_stdio(
+            session_key(project),
+            server.clone(),
+            &environment,
+            worker,
+            stop,
+        )
+    };
+    let catalog = connect(Some(server.clone()), CancellationToken::new())
+        .await
+        .unwrap();
+    let tools = catalog.discover_tools().await.unwrap();
+    let call = make_call(
+        project,
+        tools.revision,
+        tool_schema(&tools.tools, "echo"),
+        "hello",
+    );
+    let stop = CancellationToken::new();
+    let other_stop = CancellationToken::new();
+    let first = connect(None, stop.clone()).await.unwrap();
+    let second = connect(None, other_stop.clone()).await.unwrap();
+    first.discover_tools().await.unwrap();
+    second.discover_tools().await.unwrap();
+
+    let cancel = CancellationToken::new();
+    catalog
+        .invoke_on(&first, &call, &cancel, || cancel.cancel())
+        .await
+        .unwrap_err();
+    tokio::time::timeout(Duration::from_secs(1), first.stopped())
+        .await
+        .unwrap();
+    catalog
+        .invoke_on(&second, &call, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    assert_eq!(log_lines(&root.path().join("calls.jsonl")), 1);
+    catalog.retire().unwrap();
+    catalog
+        .invoke_on(&second, &call, &CancellationToken::new(), || ())
+        .await
+        .unwrap_err();
+    assert_eq!(log_lines(&root.path().join("calls.jsonl")), 1);
+}
+
+#[tokio::test]
 async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does() {
     if !python_available() {
         eprintln!("skipped: python3 not found on PATH");
@@ -122,19 +187,11 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
             ("MCP_EXIT_NOTIFY".into(), exit_address.into()),
         ],
     };
-    let directory = tempfile::tempdir().unwrap();
-    let worker_path = directory.path().to_owned();
-    let process = tokio::process::Command::new("python3")
-        .args(["-c", "import sys; sys.stdin.read()"])
-        .stdin(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
     let session = McpSession::connect_stdio(
         session_key(project),
         server,
         &std::env::vars_os().collect::<Vec<_>>(),
-        Some(hull_mcp::StdioWorker { process, directory }),
+        None,
         CancellationToken::new(),
     )
     .await
@@ -231,9 +288,7 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         hull_mcp::McpCallOutcome::Failed
     );
 
-    assert!(worker_path.exists());
     session.close().await.unwrap();
-    assert!(!worker_path.exists());
     session.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), exit_notification.accept())
         .await
