@@ -283,29 +283,104 @@
   },
   {
     "name": "set_agent_cursor_motion",
-    "description": "Adjust glide, dwell and auto-hide timing in milliseconds. Zero idle_hide_ms keeps it visible.",
+    "description": "Tune the labelled overlay. Use arc_flow and handles for curves, spring for damping, turn_radius for classic. Effects respect Reduce Motion. Zero idle_hide_ms stays visible.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "arc_flow": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
         "arc_size": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
         "dwell_after_click_ms": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
+        },
+        "effects": {
+          "type": "object",
+          "properties": {
+            "glow": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off",
+                "default"
+              ]
+            },
+            "magnet": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off",
+                "default"
+              ]
+            },
+            "ripple": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off",
+                "default"
+              ]
+            },
+            "squish": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off",
+                "default"
+              ]
+            },
+            "trail": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off",
+                "default"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "end_handle": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
         "glide_duration_ms": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "idle_hide_ms": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "session": {
           "type": "string"
         },
+        "spring": {
+          "type": "number",
+          "minimum": 0.3,
+          "maximum": 1
+        },
+        "start_handle": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "style": {
           "enum": [
             "classic",
-            "signature_arc"
+            "signature_arc",
+            "spring_settle",
+            "magnetic",
+            "adaptive",
+            "comet_swoop"
           ],
           "type": "string"
         },
@@ -320,6 +395,11 @@
             "deliberate"
           ],
           "type": "string"
+        },
+        "turn_radius": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 1000
         }
       },
       "required": [
@@ -455,10 +535,54 @@
           ],
           "type": "string"
         },
+        "cursor.motion.effects.glow": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
+        "cursor.motion.effects.magnet": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
+        "cursor.motion.effects.ripple": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
+        "cursor.motion.effects.squish": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
+        "cursor.motion.effects.trail": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
         "cursor.motion.style": {
           "enum": [
             "classic",
-            "signature_arc"
+            "signature_arc",
+            "spring_settle",
+            "magnetic",
+            "adaptive",
+            "comet_swoop"
           ],
           "type": "string"
         },
@@ -485,6 +609,32 @@
         },
         "session": {
           "type": "string"
+        },
+        "cursor.float": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
+        "cursor.halo": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ]
+        },
+        "cursor.rotate": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "default",
+            "heading",
+            "lean"
+          ]
         }
       },
       "type": "object"

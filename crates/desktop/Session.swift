@@ -13,6 +13,7 @@ final class Sessions {
   private var desktops: [String: Desktop] = [:]
   private var ended = Set<String>()
   private var recordings: [String: Recording] = [:]
+  private var runRecorder: String?
   private let actions: Set<String> = [
     "click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey",
     "scroll", "drag", "move_cursor",
@@ -38,6 +39,7 @@ final class Sessions {
       defer {
         desktops.removeValue(forKey: session)
         recordings.removeValue(forKey: session)
+        if runRecorder == session { runRecorder = nil }
         ended.insert(session)
       }
       if let desktop = desktops[session], let recording = recordings[session] {
@@ -50,11 +52,28 @@ final class Sessions {
     }
     if ended.contains(session) { throw ToolError("Session ended; call start_session to revive it") }
     let desktop = getDesktop(session)
-    let recording = recordings[session] ?? Recording()
-    recordings[session] = recording
+    let recording = recordings[runRecorder ?? session] ?? Recording()
+    if name == "start_recording" {
+      let scope = args["scope"] as? String ?? "session"
+      guard ["run", "session"].contains(scope) else { throw ToolError("Use session or run scope") }
+      guard runRecorder == nil, scope != "run" || recordings.isEmpty else {
+        throw ToolError("Stop overlapping recordings before starting a run recording")
+      }
+      let result = try recording.call(name, args, desktop: desktop)
+      recordings[session] = recording
+      if scope == "run" { runRecorder = session }
+      return result
+    }
+    if name == "stop_recording" {
+      if let runRecorder, runRecorder != session {
+        throw ToolError("Stop the run recording from the session that started it")
+      }
+      runRecorder = nil
+      recordings.removeValue(forKey: session)
+    }
     if name == "run_steps" { return try runSteps(desktop, recording, args) }
     if name == "run_script" { return try runScript(desktop, recording, args) }
-    if ["start_recording", "stop_recording", "get_recording_state", "replay_trajectory"].contains(
+    if ["stop_recording", "get_recording_state", "replay_trajectory"].contains(
       name)
     {
       return try recording.call(name, args, desktop: desktop)
@@ -226,6 +245,9 @@ final class Sessions {
     guard timeout > 0 else { throw ToolError("timeout_ms must be positive") }
     setExecutionLimit(group, Double(timeout) / 1000, { _, _ in true }, nil)
     defer { clearExecutionLimit(group) }
+    var remaining = args["max_calls"] as? Int
+    if let remaining, remaining < 1 { throw ToolError("max_calls must be positive") }
+    let end = ProcessInfo.processInfo.systemUptime + Double(timeout) / 1000
     var failure: String?
     context.exceptionHandler = { _, exception in
       failure = exception?.toString() ?? "JavaScript error"
@@ -233,13 +255,46 @@ final class Sessions {
     let bridge: @convention(block) (String, JSValue) -> JSValue = { name, value in
       do {
         var input = value.toDictionary() as? [String: Any] ?? [:]
-        if (self.actions.contains(name) || name == "get_window_state")
+        let secondsLeft = end - ProcessInfo.processInfo.systemUptime
+        guard secondsLeft > 0 else { throw ToolError("Script timed out") }
+        if let count = remaining {
+          guard count > 0 else { throw ToolError("Script reached max_calls") }
+          remaining = count - 1
+        }
+        if name == "bind_window" {
+          guard input["pid"] is Int || !(input["app"] as? String ?? "").isEmpty else {
+            throw ToolError("Specify an app or pid")
+          }
+          try self.resolveTarget(desktop, &input)
+          return JSValue(object: input, in: context)
+        }
+        if name == "sleep" {
+          guard let ms = input["ms"] as? Double, ms >= 0, ms / 1000 < secondsLeft else {
+            throw ToolError("Invalid sleep or script timeout exceeded")
+          }
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: ms / 1000))
+          return JSValue(undefinedIn: context)
+        }
+        if name == "wait_for" {
+          guard var predicate = input.removeValue(forKey: "predicate") as? Fields else {
+            throw ToolError("Specify a predicate")
+          }
+          predicate["timeout_ms"] = min(
+            predicate["timeout_ms"] as? Int ?? 5000, Int(secondsLeft * 1000))
+          try self.check(desktop, predicate, defaults: input, timeout: 5000)
+          return JSValue(bool: true, in: context)
+        }
+        if (self.actions.contains(name)
+          || ["get_window_state", "verify_state", "zoom"].contains(name))
           && (input["app"] != nil || input["window"] != nil || input["role"] != nil
             || input["name"] != nil)
         {
           try self.resolveTarget(desktop, &input)
         }
-        let result = try recording.action(name, input, desktop: desktop)
+        var result = try recording.action(name, input, desktop: desktop)
+        if let image = result.removeValue(forKey: "image") as? Data {
+          result["image"] = image.base64EncodedString()
+        }
         guard JSONSerialization.isValidJSONObject(result) else {
           throw ToolError("Tool result cannot be returned to JavaScript")
         }
@@ -252,7 +307,47 @@ final class Sessions {
     defer { context.setObject(nil, forKeyedSubscript: "__call" as NSString) }
     context.setObject(bridge, forKeyedSubscript: "__call" as NSString)
     context.evaluateScript(
-      #"const desktop = Object.freeze({ call: (name, args = {}) => __call(name, args), listApps: () => __call("list_apps", {}), listWindows: (args = {}) => __call("list_windows", args), getApp: (target) => { const base = typeof target === "object" ? {pid: target.pid, window_id: target.windowId} : {app: target}; return {getState: (opts = {}) => __call("get_window_state", {include_screenshot: false, ...base, ...opts}), click: (args) => __call("click", {...base, ...args}), typeText: (text) => __call("type_text", {...base, text}), pressKey: (key) => __call("press_key", {...base, key})}; } });"#
+      """
+      const desktop = Object.freeze({
+        call: (name, args = {}) => __call(name, args),
+        listApps: () => __call("list_apps", {}),
+        listWindows: (args = {}) => __call("list_windows", args),
+        sleep: ms => __call("sleep", {ms}),
+        launch: name => desktop.getApp(__call("launch_app", {name})),
+        getApp(target) {
+          const base = __call("bind_window", typeof target === "string" ? {app: target}
+            : {pid: target.pid, ...((target.windowId ?? target.window_id) == null ? {}
+              : {window_id: target.windowId ?? target.window_id})});
+          const call = (name, args) => __call(name, {...args, ...base});
+          const point = t => Array.isArray(t) ? {x:t[0], y:t[1]}
+            : typeof t === "string" ? {element_token:t} : t;
+          const getState = opts => call("get_window_state", {include_screenshot:false, ...opts});
+          const waitFor = predicate => call("wait_for", {predicate});
+          return {
+            getState, waitFor,
+            query({role, name, text} = {}) {
+              const lower = v => String(v ?? "").toLowerCase();
+              const normalize = v => lower(v).replace(/^ax/, "");
+              return getState().tree.filter(row =>
+                (!role || normalize(row.role) === normalize(role)) &&
+                (!name || lower(row.title).includes(lower(name))) &&
+                (!text || [row.title, row.value].some(v => lower(v).includes(lower(text)))));
+            },
+            verify: tests => [].concat(tests).every(waitFor),
+            click: t => call("click", point(t)),
+            doubleClick: t => call("double_click", point(t)),
+            rightClick: t => call("right_click", point(t)),
+            typeText: (text, t) => call("type_text", {...point(t), text}),
+            pressKey: (key, t) => call("press_key", {...point(t), key}),
+            hotkey: keys => call("hotkey", {keys}),
+            setValue: (t, value) => call("set_value", {...point(t), value}),
+            scroll: (t, direction, amount = 1) => call("scroll", {...point(t), direction, amount}),
+            drag: ([from_x, from_y], [to_x, to_y]) => call("drag", {from_x, from_y, to_x, to_y}),
+            zoom: ([x1, y1, x2, y2]) => call("zoom", {x1, y1, x2, y2})
+          };
+        }
+      });
+      """
     )
     context.evaluateScript(
       "var __done = false, __result, __error; (async function(){\n" + script
@@ -314,7 +409,9 @@ final class Sessions {
         }
         guard let tool, actions.contains(tool) else { throw ToolError("Unknown batch action") }
         if step["args"] == nil && step[tool] == nil { input = step.filter { $0.key != "tool" } }
-        for key in ["pid", "window_id", "app", "window", "delivery_mode", "post_action_wait", "session"]
+        for key in [
+          "pid", "window_id", "app", "window", "delivery_mode", "post_action_wait", "session",
+        ]
         where input[key] == nil { input[key] = args[key] }
         try resolveTarget(desktop, &input)
         last = input

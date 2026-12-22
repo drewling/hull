@@ -12,6 +12,10 @@ One token set drives every animation. Tokens live in `vendor/gpui-component/src/
 - Dialog `on_close` runs after the exit finishes, so builders that read state `on_close` clears keep their content while the dialog leaves. Escape, Cancel and the backdrop still end the dialog at once, and a dialog opened during the exit (the same one reopened) drops the stale `on_close`.
 - GPUI has no element scale transform (images and SVGs only), so surfaces fade and travel a few points rather than scaling from 0.97 as AppKit and SwiftUI sheets do. The one exception is the sidebar Briefing row, which scales its visible content from 0.97 to 1 with its entrance (`NavItem::content_scale`); its hit target stays full size. Reduce Motion keeps it at 1.
 
+## Desktop demonstrations
+
+Keep the existing native session label, pointer and click mark outside the app window. Cursor paths and effects change only the overlay. A first action places it immediately. System Reduce Motion or an explicit reduced theme skips travel and effects while keeping the target and click visible. Ending a session removes its overlay.
+
 ## Tokens
 
 | Token | Value | Use |

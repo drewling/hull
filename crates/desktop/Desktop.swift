@@ -161,8 +161,8 @@ final class Desktop {
         "system": ProcessInfo.processInfo.operatingSystemVersionString,
       ]
     case "set_config":
+      try cursor.configure(args)
       config.merge(args.filter { $0.key != "session" }) { _, new in new }
-      cursor.configure(config)
       return config
     case "get_config": return config
     case "get_guide":
@@ -182,7 +182,8 @@ final class Desktop {
     guard let predicates = args["expect"] as? [Fields], !predicates.isEmpty else {
       throw ToolError("Supply expect predicates")
     }
-    let deadline = Date(timeIntervalSinceNow: max(0, args["timeout_ms"] as? Double ?? 1000) / 1000)
+    let deadline =
+      ProcessInfo.processInfo.systemUptime + max(0, args["timeout_ms"] as? Double ?? 1000) / 1000
     var consecutive = 0
     let required = max(1, args["stable_samples"] as? Int ?? 1)
     repeat {
@@ -221,8 +222,10 @@ final class Desktop {
         } ?? false
       }
       consecutive = matches ? consecutive + 1 : 0
-      if consecutive >= required || Date() >= deadline { break }
-      RunLoop.current.run(until: min(deadline, Date(timeIntervalSinceNow: 0.08)))
+      if consecutive >= required || ProcessInfo.processInfo.systemUptime >= deadline { break }
+      RunLoop.current.run(
+        until: Date(
+          timeIntervalSinceNow: min(0.08, deadline - ProcessInfo.processInfo.systemUptime)))
     } while true
     var result: Fields = ["satisfied": consecutive >= required, "stable_samples": consecutive]
     if args["include_screenshot"] as? Bool == true {

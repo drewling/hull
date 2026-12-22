@@ -10,6 +10,7 @@ final class Recording {
   private var directory: URL?
   private var secrets: [String] = []
   private var includeTree = true
+  private var timeout = 1000
   private var next = 1
   private var stream: SCStream?
   private var videoPath: String?
@@ -22,6 +23,9 @@ final class Recording {
       guard let path = args["output_dir"] as? String, !path.isEmpty else {
         throw ToolError("output_dir is required")
       }
+      let budget = args["state_timeout_ms"] as? Int ?? 1000
+      guard (100...120000).contains(budget) else { throw ToolError("Invalid state_timeout_ms") }
+      timeout = budget
       let expanded = (path as NSString).expandingTildeInPath
       guard expanded.hasPrefix("/") else { throw ToolError("output_dir must be absolute") }
       let url = URL(fileURLWithPath: expanded, isDirectory: true)
@@ -199,6 +203,7 @@ final class Recording {
     func snapshot(_ phase: String) throws {
       var input = args
       input["include_screenshot"] = true
+      input["timeout_ms"] = timeout
       input["include_accessibility_tree"] = includeTree
       let state = try evidenceDesktop.call("get_window_state", input)
       var json = state
