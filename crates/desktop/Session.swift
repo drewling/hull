@@ -101,7 +101,9 @@ final class Sessions {
             for key in ["pid", "window_id"] where observe[key] == nil { observe[key] = last[key] ?? args[key] }
             if observe["include_screenshot"] == nil { observe["include_screenshot"] = false }
             if observe["max_elements"] == nil { observe["max_elements"] = 250 }
-            output["observation"] = try desktop.call("get_window_state", observe)
+            var observation = try desktop.call("get_window_state", observe)
+            if let image = observation.removeValue(forKey: "image") { output["image"] = image }
+            output["observation"] = observation
         }
         return output
     }
