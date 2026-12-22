@@ -88,6 +88,7 @@ pub(super) struct RuntimeInner {
     pub(super) shutting_down: Mutex<bool>,
     pub(super) operations: tokio_util::task::TaskTracker,
     pub(super) shell_tasks: Arc<shell::ShellTasks>,
+    pub(super) resized_images: Arc<Mutex<crate::request_images::ResizedImages>>,
 }
 
 impl Runtime {
@@ -520,6 +521,7 @@ impl Runtime {
                 shutting_down: Mutex::new(false),
                 operations: tokio_util::task::TaskTracker::new(),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
+                resized_images: Arc::default(),
             }),
         })
     }
