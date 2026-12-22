@@ -575,7 +575,7 @@ async fn count_and_summary_use_the_same_visible_skill_projection() {
 
 #[test]
 fn preflight_checks_both_current_input_and_reported_usage() {
-    use super::{has_ample_room, new_input_upper_bound};
+    use super::{ReportedRequest, has_ample_room, new_input_upper_bound};
     assert!(has_ample_room(None, 100, 1, 0, 500));
     assert!(!has_ample_room(None, 200, 1, 0, 500));
     assert!(has_ample_room(Some(800), 200, 1, 199, 1_000));
@@ -596,10 +596,29 @@ fn preflight_checks_both_current_input_and_reported_usage() {
         ))],
     );
     assert_eq!(
-        new_input_upper_bound([&current, &result].into_iter()),
+        new_input_upper_bound(
+            &[current.clone(), result.clone()],
+            &[],
+            &ReportedRequest::default()
+        ),
         72,
         "current text and same-turn tool output both include framing"
     );
+    let tool = hull_core::ToolSchema {
+        name: "tool".into(),
+        version: 1,
+        schema: serde_json::json!({}),
+        schema_hash: hull_core::ContentHash::sha256(b"{}"),
+    };
+    let mut reported = ReportedRequest {
+        messages: [current.id()].into(),
+        ..Default::default()
+    };
+    let messages = [current, result];
+    let tools = [tool];
+    assert_eq!(new_input_upper_bound(&messages, &tools, &reported), 42);
+    reported.tools = tools.clone().into();
+    assert_eq!(new_input_upper_bound(&messages, &tools, &reported), 36);
     let artifact = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("attachments/screen").unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"screen"),
@@ -614,7 +633,9 @@ fn preflight_checks_both_current_input_and_reported_usage() {
     };
     let bound = |block| {
         new_input_upper_bound(
-            [&Message::new(MessageId::new(), Role::User, vec![block])].into_iter(),
+            &[Message::new(MessageId::new(), Role::User, vec![block])],
+            &[],
+            &ReportedRequest::default(),
         )
     };
     assert_eq!(bound(image), 30_032);

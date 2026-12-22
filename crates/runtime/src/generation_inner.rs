@@ -120,8 +120,14 @@ impl Runtime {
                     }
                     _ => None,
                 };
-                // The messages that report covers, once a response in this run has made one.
-                let mut reported_messages = std::collections::HashSet::<MessageId>::new();
+                let mut reported_request = self
+                    .inner
+                    .reported_requests
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                    .get(&owner)
+                    .cloned()
+                    .unwrap_or_default();
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
@@ -287,7 +293,7 @@ impl Runtime {
                     let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
                     let mut outbound_request;
                     let mut estimated_input = None;
-                    let projected_messages: std::collections::HashSet<MessageId>;
+                    let projected_request;
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
@@ -311,15 +317,12 @@ impl Runtime {
                     );
                     last_anchor = full_projection.last().map(hull_core::Message::id);
                     let new_input_upper_bound = context_compaction::new_input_upper_bound(
-                        full_projection.iter().filter(|message| {
-                            if reported_messages.is_empty() {
-                                current_message(message.id())
-                            } else {
-                                !reported_messages.contains(&message.id())
-                            }
-                        }),
+                        &full_projection, &call_tools, &reported_request,
                     );
-                    projected_messages = full_projection.iter().map(Message::id).collect();
+                    projected_request = context_compaction::ReportedRequest {
+                        messages: full_projection.iter().map(Message::id).collect(),
+                        tools: call_tools.clone(),
+                    };
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
                         self, full_projection, true,
                     ).await?;
@@ -355,8 +358,6 @@ impl Runtime {
                             count,
                             Some(owner.to_string()),
                         );
-                    // A report from an earlier turn may miss messages an interrupted turn left.
-                    let limit = if reported_messages.is_empty() { target / 2 } else { target };
                     if !context_window_retry_pending
                         && (last_context_tokens.is_some() || images.is_empty())
                         && context_compaction::has_ample_room(
@@ -364,7 +365,7 @@ impl Runtime {
                             estimate,
                             request.messages().len(),
                             new_input_upper_bound,
-                            limit,
+                            target,
                         )
                     {
                         outbound_request = request;
@@ -596,7 +597,12 @@ impl Runtime {
                             if let Some(usage) = &turn.tokens {
                                 let input = usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0);
                                 last_context_tokens = Some(input + usage.output);
-                                reported_messages = projected_messages;
+                                reported_request = projected_request;
+                                self.inner
+                                    .reported_requests
+                                    .lock()
+                                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                                    .insert(owner, reported_request.clone());
                                 previous_input = estimated_input.zip(u32::try_from(input).ok());
                             }
                             turn
