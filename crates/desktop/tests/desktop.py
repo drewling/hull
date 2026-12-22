@@ -39,6 +39,7 @@ def exercise(panel, first, second, directory):
     call("start_session")
     state = call("get_window_state", **window)
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
+    state = call("get_window_state", **window)
     text = next(e for e in state["tree"] if e.get("title") == "Paced text")
     scale = state["scale_factor"]
     x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
