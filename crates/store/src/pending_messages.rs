@@ -1069,8 +1069,11 @@ impl Store {
             }
             let seats = "SELECT id FROM seats WHERE project_id=?1 AND (?2 IS NULL OR id=?2)";
             let arguments = params![project.to_string(), seat.map(|seat| seat.to_string())];
+            // A composer follow-up can share the active task. The run must end before its task closes.
             transaction.execute(
-                &format!("UPDATE tasks SET state='cancelled', revision=revision+1 WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE seat_id IN ({seats}))"),
+                &format!("UPDATE tasks SET state='cancelled', revision=revision+1
+                    WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE seat_id IN ({seats}))
+                    AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')"),
                 arguments,
             )?;
             let messages = transaction.execute(
