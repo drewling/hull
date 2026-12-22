@@ -5,7 +5,9 @@ use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TokenUsage, ToolOutcome, ToolResult,
     ToolSchema,
 };
-use hull_providers::{Provider, ProviderEffort, ProviderError, ProviderRequest, Route, model_info};
+use hull_providers::{
+    Provider, ProviderEffort, ProviderError, ProviderModel, ProviderRequest, Route, model_info,
+};
 use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -35,8 +37,8 @@ pub(super) struct EffectiveBudget {
 /// What a route's model accepts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ModelLimits {
-    /// The smaller of Hull's built-in window and the one the signed-in account reports. The
-    /// provider refuses requests well past the account's window, summaries included.
+    /// The smaller of Hull's built-in limits and the ones the signed-in account reports. The
+    /// provider refuses requests past the account's window, summaries included.
     pub context_window: u32,
     pub max_output: Option<u32>,
 }
@@ -66,26 +68,51 @@ impl Runtime {
 
     /// The route model's limits from Hull's built-in entry and the saved provider catalogue.
     pub(super) async fn route_model_limits(&self, route: &Route) -> Option<ModelLimits> {
-        let built_in = model_info(&route.model);
         let listed = self.listed_model(&route.id, &route.model).await;
-        let windows = [
-            built_in.map(|model| model.context_window_tokens),
-            listed
-                .as_ref()
-                .and_then(|model| model.context_window_tokens),
-        ];
-        Some(ModelLimits {
-            context_window: windows.into_iter().flatten().min()?,
-            max_output: built_in
-                .map(|model| model.max_output_tokens)
-                .or_else(|| listed.and_then(|model| model.max_output_tokens)),
-        })
+        resolve_model_limits(&route.model, listed.as_ref())
     }
+}
+
+fn resolve_model_limits(model: &str, listed: Option<&ProviderModel>) -> Option<ModelLimits> {
+    let built_in = model_info(model);
+    let context_window = [
+        built_in.map(|model| model.context_window_tokens),
+        listed.and_then(|model| model.context_window_tokens),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|limit| *limit > 0)
+    .min()?;
+    let max_output = [
+        built_in.map(|model| model.max_output_tokens),
+        listed.and_then(|model| model.max_output_tokens),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|limit| *limit > 0)
+    .min();
+    Some(ModelLimits {
+        context_window,
+        max_output,
+    })
 }
 
 /// Room kept free beside the input, scaled down for models smaller than 32,000 tokens.
 fn headroom(window: u32) -> u32 {
     (window / 8 * 5).min(20_000)
+}
+
+impl crate::ContextUsageSnapshot {
+    /// The same trigger as generation, including output and safety reserves.
+    #[must_use]
+    pub fn compaction_target(&self, percent: u8) -> Option<u32> {
+        let window = self.context_window_tokens.filter(|window| *window > 0)?;
+        let limits = ModelLimits {
+            context_window: window,
+            max_output: None,
+        };
+        Some(CompactionLimits::new(Some(limits), self.request_output).compaction_target(percent))
+    }
 }
 
 impl CompactionLimits {

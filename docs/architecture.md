@@ -37,13 +37,25 @@ recorded provider value when available and otherwise keep the conservative 32,00
 The OpenAI subscription catalogue can report a 272,000-token default context alongside a larger
 `max_context_window`. For GPT-6.3 Astra, the public API documentation and Hull's bundled catalogue
 both specify a 1.05M-token context window and 128K maximum output. Hull records the positive
-`max_context_window`, so the 272,000 value remains a pricing-tier threshold rather than a capacity
-cap. A missing or zero maximum keeps the reported account limit. Anthropic's signed-in catalogue
-supplies `max_input_tokens` and `max_tokens`; the bundled Claude 5.5 entries are 1M and 128K.
+`max_context_window`. When it is missing, Hull uses the reported account value because it cannot
+establish whether the lower number is a default or an account cap. Zero provider limits parse as
+missing. Both context and output limits use the smaller positive built-in and account values.
+Anthropic's signed-in catalogue supplies `max_input_tokens` and `max_tokens`; the bundled Claude
+5.5 entries are 1M and 128K.
+
+The 2026-12-22 read-only audit found 18 OpenAI and 17 Anthropic configured route records sharing
+one saved catalogue per provider identity. The refreshed OpenAI subscription catalogue had nine
+models. Six reported 272K context, including Astra, and three reported 500K. It did not report a
+maximum output for any of them. Astra's 1.05M published window therefore remains unverified for
+that account, and Hull correctly preserves the observed 272K cap. The refreshed Anthropic
+catalogue had sixteen models: fourteen reported 1M context and 128K output, while two older
+models reported 200K and 64K. There were no missing limits in either saved catalogue. A model
+switch resolves only the exact selected-model record, so another model's larger window is never
+borrowed. Refreshing a model source replaces the recorded limits.
 
 Compaction's usable input is the resolved window less the requested output or reserve, whichever
-is larger. It reports the provider window separately from that usable capacity. Refreshing a model
-source replaces the recorded limits. Sources checked 2026-12-22 are the OpenAI
+is larger. It reports the provider window separately from that usable capacity. Sources checked
+2026-12-22 are the OpenAI
 [models documentation](https://developers.openai.com/api/docs/models) and Anthropic
 [models overview](https://platform.claude.com/docs/en/models/overview).
 

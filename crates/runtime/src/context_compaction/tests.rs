@@ -10,8 +10,8 @@ use hull_core::{
     ToolOutcome, ToolResult,
 };
 use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderModel,
+    ProviderRequest, ProviderStream, Route, RouteId,
 };
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
@@ -67,6 +67,52 @@ fn count_route() -> Route {
         "fake-model",
         None,
     )
+}
+
+fn listed_model(
+    id: &str,
+    context_window_tokens: Option<u32>,
+    max_output_tokens: Option<u32>,
+) -> ProviderModel {
+    ProviderModel {
+        id: id.into(),
+        display_name: None,
+        context_window_tokens,
+        max_output_tokens,
+        pricing: None,
+        supported_efforts: Vec::new(),
+        accepts_images: None,
+    }
+}
+
+#[test]
+fn account_limits_apply_only_to_the_selected_model() {
+    let selected = "gpt-6.3-astra";
+    let selected_model = listed_model(selected, Some(272_000), Some(64_000));
+    let limits = super::resolve_model_limits(selected, Some(&selected_model)).unwrap();
+    assert_eq!(limits.context_window, 272_000);
+    assert_eq!(limits.max_output, Some(64_000));
+
+    let changed_model = listed_model(selected, Some(500_000), Some(32_000));
+    let changed = super::resolve_model_limits(selected, Some(&changed_model)).unwrap();
+    assert_eq!(changed.context_window, 500_000);
+    assert_eq!(changed.max_output, Some(32_000));
+}
+
+#[test]
+fn missing_or_zero_catalog_limits_do_not_replace_the_bundled_limits() {
+    let selected = "gpt-6.3-astra";
+    let missing =
+        super::resolve_model_limits(selected, Some(&listed_model(selected, None, None))).unwrap();
+    assert_eq!(missing.context_window, 1_050_000);
+    assert_eq!(missing.max_output, Some(128_000));
+
+    // Model-list parsing turns zero provider limits into None, and this guard keeps a corrupt
+    // saved record from making the resolved capacity zero.
+    let zero =
+        super::resolve_model_limits(selected, Some(&listed_model(selected, Some(0), Some(0))))
+            .unwrap();
+    assert_eq!(zero, missing);
 }
 
 fn text_message(text: &str) -> Message {
