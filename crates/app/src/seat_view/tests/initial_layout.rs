@@ -103,24 +103,12 @@ fn opening_a_seat_shows_its_last_reading_until_the_model_changes(cx: &mut gpui::
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            // Runtime keeps the finished run's reading, so a seat opened later shows it as
-            // previous rather than unknown.
-            let crate::transcript::ContextUsage::Previous(reading) =
-                view.transcript.read(cx).context_usage()
-            else {
-                panic!("an idle seat shows its last reading as previous");
-            };
-            assert_eq!(
-                view.context_usage,
-                crate::transcript::ContextUsage::Previous(reading)
-            );
-            view.transcript.update(cx, |transcript, cx| {
-                transcript.settle_context_usage(run, cx)
-            });
-            assert_eq!(
-                view.transcript.read(cx).context_usage(),
-                crate::transcript::ContextUsage::Latest(reading)
-            );
+            let reading = view.transcript.read(cx).context_usage();
+            assert!(matches!(
+                reading,
+                crate::transcript::ContextUsage::Reported(_)
+            ));
+            assert_eq!(view.context_usage, reading);
             let composer = view.composer.clone();
             let target = crate::composer_pill::ModelChoiceTarget::Configured(
                 hull_core::SeatModelRoute::new("alternate-route").unwrap(),

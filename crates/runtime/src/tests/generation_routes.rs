@@ -329,13 +329,23 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
 #[tokio::test]
 async fn context_reading_survives_restart_for_selected_model() {
     let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![with_usage(
-        durable_answer(),
-        100,
-        3,
-    )]));
-    let runtime = test_runtime_with(root.path(), provider);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        with_usage(
+            tool_turn("read", "project.glob", serde_json::json!({"pattern": "*"})),
+            100,
+            3,
+        ),
+        vec![
+            Ok(ProviderEvent::TextDelta("done".into())),
+            Ok(ProviderEvent::Completed),
+        ],
+    ]));
     let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![ToolRegistration::project_glob(project)],
+    );
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
@@ -351,6 +361,10 @@ async fn context_reading_survives_restart_for_selected_model() {
     run_task(&runtime, run, project, task, seat, "hello", 16)
         .await
         .unwrap();
+    assert!(
+        matches!(runtime.restore_context_usage(Some(project), seat).await.unwrap(),
+        Some((id, ContextUsageState::Reported(snapshot))) if id == run && snapshot.tokens.context_total == Some(100))
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened = test_runtime(root.path());

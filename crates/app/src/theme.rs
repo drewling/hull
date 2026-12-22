@@ -413,7 +413,7 @@ pub const COMPOSER_RADIUS: f32 = 12.0;
 pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
 /// The composer's context usage popup, as FigCraft draws it.
-pub const CONTEXT_USAGE_POPUP_WIDTH: f32 = 248.0;
+pub const CONTEXT_USAGE_POPUP_WIDTH: f32 = 284.0;
 
 pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
 

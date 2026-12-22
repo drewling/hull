@@ -326,6 +326,24 @@ impl ModelPicker {
         )
     }
 
+    pub(crate) fn context_usage(
+        &self,
+        usage: &hull_runtime::ContextUsageState,
+    ) -> hull_runtime::ContextUsageState {
+        use hull_runtime::ContextUsageState;
+        if let ContextUsageState::Reported(snapshot) = usage
+            && !self.saving
+            && let Some(SeatModelRouteStatus::Configured {
+                route_id, model, ..
+            }) = self.selection.as_ref().map(|view| &view.current_route)
+            && *route_id == snapshot.route
+            && *model == snapshot.model
+        {
+            return usage.clone();
+        }
+        ContextUsageState::Unknown
+    }
+
     pub(crate) fn context_window_tokens(&self) -> Option<u32> {
         if self.loading || self.saving {
             return None;

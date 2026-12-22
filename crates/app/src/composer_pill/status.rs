@@ -36,106 +36,73 @@ pub(super) fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> boo
 
 pub(super) struct ContextUsagePresentation {
     pub(super) percent: Option<u8>,
-    pub(super) used: Option<String>,
-    pub(super) remaining: Option<String>,
-    pub(super) window: String,
-    /// The reading's source and cache facts, joined for one line.
-    pub(super) secondary: String,
-    pub(super) warning: Option<&'static str>,
+    pub(super) figures: Option<(String, String)>,
+    pub(super) details: Vec<(&'static str, String)>,
 }
 
 impl ContextUsagePresentation {
-    /// The meter's accessible name: every fact the popup shows.
-    pub(super) fn accessibility_label(&self) -> String {
-        [
-            self.used.as_deref(),
-            self.remaining.as_deref(),
-            Some(self.window.as_str()),
-            Some(self.secondary.as_str()),
-            self.warning,
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
+    pub(super) fn accessibility_label(&self, model: &str) -> String {
+        let mut label = format!("Context usage, {model}");
+        if let Some(percent) = self.percent {
+            label.push_str(&format!(", {percent}% used"));
+        }
+        if let Some((used, left)) = &self.figures {
+            label.push_str(&format!(", {used}, {left}"));
+        } else {
+            label.push_str(", no reading yet");
+        }
+        for (name, value) in &self.details {
+            label.push_str(&format!(", {name} {value}"));
+        }
+        label
     }
 }
 
-/// `catalog_window` is the selected model's limit, shown while no response has reported usage.
 pub(super) fn context_usage_presentation(
-    usage: crate::transcript::ContextUsage,
+    usage: &crate::transcript::ContextUsage,
     catalog_window: Option<u32>,
+    compact_percent: u8,
 ) -> ContextUsagePresentation {
     use crate::transcript::ContextUsage;
     let count = crate::format::grouped_count;
-    let window_label = |window: Option<u64>| {
-        window.map_or_else(
-            || "Context window unknown".to_owned(),
-            |window| format!("{} token window", count(window)),
+    let (used, window, compact, cached) = match usage {
+        ContextUsage::Unknown => (None, catalog_window, None, None),
+        ContextUsage::Reported(snapshot) => (
+            snapshot.tokens.context_total,
+            snapshot.context_window_tokens,
+            snapshot.compaction_target(compact_percent),
+            snapshot.tokens.cache_read,
+        ),
+    };
+    let window = window.filter(|value| *value > 0).map(u64::from);
+    let rounded = |part: u64, total: u64| {
+        let total = u128::from(total);
+        ((u128::from(part) * 100 + total / 2) / total).min(100) as u8
+    };
+    let percent = used.zip(window).map(|(used, window)| rounded(used, window));
+    let figures = used.map(|used| {
+        (
+            format!("{} used", count(used)),
+            window.map_or_else(
+                || "– left".into(),
+                |window| format!("{} left", count(window.saturating_sub(used))),
+            ),
         )
-    };
-    let (snapshot, previous) = match usage {
-        ContextUsage::Latest(snapshot) => (snapshot, false),
-        ContextUsage::Previous(snapshot) => (snapshot, true),
-        ContextUsage::Unknown => {
-            return ContextUsagePresentation {
-                percent: None,
-                used: None,
-                remaining: None,
-                window: window_label(catalog_window.filter(|window| *window > 0).map(u64::from)),
-                secondary: "Waiting for a reported response".to_owned(),
-                warning: None,
-            };
-        }
-    };
-    let tokens = snapshot.tokens;
-    let used = tokens.context_total;
-    let window = snapshot
-        .context_window_tokens
-        .filter(|window| *window > 0)
-        .map(u64::from);
-    let percent = used
-        .zip(window)
-        .map(|(used, window)| (u128::from(used) * 100 / u128::from(window)).min(100) as u8);
-    let mut secondary = vec![
-        if previous {
-            "Previous reading"
-        } else {
-            "Latest response"
-        }
-        .to_owned(),
-    ];
-    if used.is_none() {
-        secondary.push(format!(
-            "{} uncached input tokens; cached input unknown",
-            count(tokens.input)
-        ));
-    } else if tokens.cache_read.is_none() {
-        // Chat-completions providers never report cache writes, so only reads count here.
-        secondary.push("Cache breakdown unknown".to_owned());
+    });
+    let mut details = vec![(
+        "Context window",
+        window.map_or_else(|| "Unknown".into(), count),
+    )];
+    if let Some(target) = compact {
+        details.push(("Auto-compact at", count(u64::from(target))));
     }
-    if let (Some(used), Some(read)) = (
-        used.filter(|used| *used > 0),
-        tokens.cache_read.filter(|read| *read > 0),
-    ) {
-        secondary.push(format!(
-            "{}% cache hit",
-            u128::from(read) * 100 / u128::from(used)
-        ));
+    if let (Some(used), Some(read)) = (used.filter(|value| *value > 0), cached) {
+        details.push(("Cache hit rate", format!("{}%", rounded(read, used))));
     }
     ContextUsagePresentation {
         percent,
-        used: used
-            .map(|used| format!("{} used", count(used)))
-            .or_else(|| window.is_some().then(|| "Usage unknown".to_owned())),
-        remaining: used
-            .zip(window)
-            .map(|(used, window)| format!("{} remaining", count(window.saturating_sub(used)))),
-        window: window_label(window),
-        secondary: secondary.join(" · "),
-        warning: percent
-            .filter(|percent| *percent >= 80)
-            .map(|_| "Compact soon to keep room for replies"),
+        figures,
+        details,
     }
 }
 

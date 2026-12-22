@@ -227,6 +227,7 @@ pub(crate) struct ComposerStatus {
     pub progress: Option<String>,
     pub sending: bool,
     pub context_usage: Option<crate::transcript::ContextUsage>,
+    pub auto_compact_percent: u8,
     /// The selected model's catalog limit while response usage is unknown.
     pub context_window_tokens: Option<u32>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,

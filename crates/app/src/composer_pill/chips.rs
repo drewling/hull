@@ -109,8 +109,9 @@ impl Composer {
 
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let presentation = super::status::context_usage_presentation(
-            self.status.context_usage?,
+            self.status.context_usage.as_ref()?,
             self.status.context_window_tokens,
+            self.status.auto_compact_percent,
         );
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
@@ -123,7 +124,12 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.accessibility_label();
+        let model = if self.status.model.is_empty() {
+            "Context usage".to_owned()
+        } else {
+            self.status.model.clone()
+        };
+        let accessibility_label = presentation.accessibility_label(&model);
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
@@ -166,14 +172,10 @@ impl Composer {
                 crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
                 &listener,
             ));
-        let max_width = window.bounds().size.width.min(px(296.)) - px(16.);
-        let heading = match presentation.percent {
-            Some(percent) => format!("Context usage · {percent}%"),
-            None => "Context usage".to_owned(),
-        };
-        let has_usage = presentation.used.is_some();
-        let used = presentation.used;
-        let remaining = presentation.remaining;
+        let max_width = window.bounds().size.width - px(spacing::MD);
+        let heading = presentation
+            .percent
+            .map_or_else(|| "–".to_owned(), |percent| format!("{percent}% used"));
         let usage_bar = presentation.percent.map(|percent| {
             Progress::new(format!("{id}.usage"))
                 .value(f32::from(percent))
@@ -182,13 +184,6 @@ impl Composer {
                 .accessibility_label(accessibility_label.clone())
                 .w_full()
         });
-        let window_label = presentation.window;
-        let secondary = presentation.secondary;
-        let warning_active = presentation.warning.is_some();
-        let supporting = presentation.warning.map_or_else(
-            || format!("{window_label} · {secondary}"),
-            |warning| format!("{window_label} · {secondary} · {warning}"),
-        );
         let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
             .anchor(gpui::Anchor::BottomRight)
             .open_delay(std::time::Duration::ZERO)
@@ -197,48 +192,43 @@ impl Composer {
             .trigger(trigger)
             .content(move |_, _, cx| {
                 let theme = cx.hull_theme();
+                let row = |left: String, right: String| {
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_baseline()
+                        .gap(px(spacing::XS))
+                        .child(div().min_w_0().flex_1().truncate().child(left))
+                        .child(div().flex_none().child(right))
+                };
+                let primary = |left, right| {
+                    row(left, right)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                };
                 div()
                     .debug_selector(|| "context-usage-details".to_owned())
                     .id(format!("{id}.details"))
                     .menu_surface_style(cx)
-                    .p(px(spacing::SM))
+                    .p(px(spacing::MD))
                     .w(px(crate::theme::CONTEXT_USAGE_POPUP_WIDTH))
                     .max_w(max_width)
                     .gap(px(spacing::XS))
                     .text_size(px(META_SIZE))
-                    .text_color(theme.text)
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
+                    .text_color(theme.text_muted)
+                    .child(primary(model, heading))
                     .when_some(usage_bar, gpui::ParentElement::child)
-                    .when_some(used, |this, used| {
-                        this.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_baseline()
-                                .justify_between()
-                                .gap(px(spacing::SM))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(used)
-                                .children(remaining.map(|remaining| {
-                                    div().text_color(theme.text_muted).child(remaining)
-                                })),
-                        )
+                    .child(match presentation.figures {
+                        Some((used, left)) => primary(used, left).into_any_element(),
+                        None => div().child("No reading yet").into_any_element(),
                     })
-                    .when(has_usage, |this| {
-                        this.child(
-                            div()
-                                .text_color(if warning_active {
-                                    theme.status_waiting
-                                } else {
-                                    theme.text_muted
-                                })
-                                .child(supporting),
-                        )
-                    })
-                    .when(!has_usage, |this| {
-                        this.child(div().text_color(theme.text_muted).child(secondary))
-                            .child(div().text_color(theme.text_muted).child(window_label))
-                    })
+                    .children(
+                        presentation
+                            .details
+                            .into_iter()
+                            .map(|(name, value)| row(name.into(), value)),
+                    )
             });
         Some(card.into_any_element())
     }

@@ -563,7 +563,7 @@ impl SeatView {
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
                     if view.target == *target && view.context_usage != *usage =>
                 {
-                    view.context_usage = *usage;
+                    view.context_usage.clone_from(usage);
                     cx.notify();
                 }
                 crate::transcript::TranscriptEvent::OpenSeatRequested {
@@ -1139,7 +1139,7 @@ impl SeatView {
                             view.apply_run_transition(target, change.run, state, cx);
                             if state != RunState::Running {
                                 view.transcript.update(cx, |transcript, cx| {
-                                    transcript.settle_context_usage(change.run, cx);
+                                    transcript.refresh_context_usage(cx);
                                 });
                                 view.look_up_pull_request(cx);
                             }

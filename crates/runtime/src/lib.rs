@@ -331,21 +331,24 @@ impl DecisionReadContext {
     }
 }
 
-/// Latest completed provider-response usage shown by the Hull chat context ring.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Latest complete usage for one seat and provider model.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextUsageSnapshot {
-    /// Uncached prompt tokens reported by the provider.
+    pub route: RouteId,
+    pub model: String,
     pub tokens: TokenUsage,
+    /// The output cap actually sent on the request.
+    pub request_output: Option<u32>,
     /// Exact catalog capacity for the active provider/model, when known.
     pub context_window_tokens: Option<u32>,
 }
 
 /// Current response usage, distinct from an absent update on a provisional text event.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum ContextUsageState {
     #[default]
     Unknown,
-    Reported(ContextUsageSnapshot),
+    Reported(Arc<ContextUsageSnapshot>),
 }
 
 /// Replaceable, non-durable stream data;
