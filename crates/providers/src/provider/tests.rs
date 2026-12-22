@@ -94,7 +94,7 @@ fn caused_provider_error_preserves_source_and_safe_classification() {
     assert_eq!(error.failure_kind(), FailureKind::Other);
     assert_eq!(
         error.to_string(),
-        "The provider returned an unexpected response. Try again in a moment."
+        "The provider returned an unexpected response. Review the transcript, then send a message in this conversation to continue the same work."
     );
     assert!(!format!("{error:?}").contains("secret provider response marker"));
 

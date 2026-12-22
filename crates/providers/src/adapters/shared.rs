@@ -739,7 +739,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "The provider returned an unexpected response. Try again in a moment."
+            "The provider returned an unexpected response. Review the transcript, then send a message in this conversation to continue the same work."
         );
     }
 
@@ -770,7 +770,7 @@ mod tests {
         assert_eq!(error.failure_kind(), crate::FailureKind::Transient);
         assert_eq!(
             error.to_string(),
-            "The provider request timed out. Try again in a moment."
+            "The provider request timed out. Review the transcript, then send a message in this conversation to continue the same work."
         );
     }
 

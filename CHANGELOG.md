@@ -6,6 +6,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
+- Links open in your browser, including local HTML pages from chat, Delivered and the file tree.
+- Large conversations keep more recent work in context before Hull summarizes older messages.
+- When a response stream drops, Hull can retry the response without repeating completed tool calls.
 - Agents can update a step or add one to a work plan without rewriting the rest.
 - Response failures now distinguish a dropped connection, a malformed event and an unfinished or invalid tool call.
 
