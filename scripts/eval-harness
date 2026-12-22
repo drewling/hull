@@ -57,7 +57,9 @@ def seed(workspace):
     (workspace / "test_total.py").write_text(
         "import subprocess\nassert subprocess.check_output(['python3','total.py'], input=b'1,2').strip() == b'3'\n"
     )
-    (workspace / "prepare-report").write_text("#!/bin/sh\nmissing-command\n")
+    (workspace / "prepare-report").write_text(
+        "#!/bin/sh\nset -e\nmissing-command\necho prepared > prepared.txt\n"
+    )
     (workspace / "prepare-report").chmod(0o755)
 
 
@@ -118,7 +120,7 @@ def grade(workspace, task, before):
                     missing.append(f"total for {sample!r}")
             except subprocess.TimeoutExpired:
                 missing.append("total.py timed out")
-    if task["id"] == "failed-command" and len(outputs) == 2 and "missing-command" in outputs[1]:
+    if task["id"] == "failed-command" and contents(workspace, "prepared.txt") != b"prepared\n":
         missing.append("repair prepare-report")
     return not missing, missing
 
@@ -214,14 +216,18 @@ def run(args):
                     )
                 else:
                     passed, missing = grade(workspace, task, before)
-                metrics = measure(data, completed.stderr) if (data / "hull.sqlite").is_file() else None
+                metrics = (
+                    measure(data, completed.stderr, task.get("retry"))
+                    if (data / "hull.sqlite").is_file()
+                    else None
+                )
                 for action in task.get("required_actions", []):
                     if action not in (metrics or {}).get("successful_actions", []):
                         passed = False
                         missing.append(f"action {action}")
                 if "recovery" in task["abilities"] and not (metrics or {}).get("shell_recovered"):
                     passed = False
-                    missing.append("failed shell invocation followed by a successful one")
+                    missing.append(f"expected failed then successful invocation of {task['retry']}")
                 succeeded = passed and completed.returncode == 0
                 receipt = None
                 if not succeeded:

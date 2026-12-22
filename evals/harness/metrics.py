@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 
-def measure(data, stderr):
+def measure(data, stderr, retry):
     db = (Path(data) / "hull.sqlite").resolve()
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
         rows = conn.execute("""
@@ -27,15 +27,16 @@ def measure(data, stderr):
             for block in message["content"]:
                 if block["type"] == "tool_call":
                     call = block["value"]
-                    calls[call["id"]] = call["name"]
+                    calls[call["id"]] = call
                     actions.append(call["name"])
                 elif block["type"] == "tool_result":
                     result = block["value"]
-                    name = calls.get(result["call_id"], "unknown")
+                    call = calls.get(result["call_id"], {})
+                    name = call.get("name", "unknown")
                     status = result["outcome"]["status"]
                     errors += status != "success"
                     trace.append((name, status))
-                    if name == "shell":
+                    if name == "shell" and retry and retry in call["arguments"].get("command", ""):
                         shell_recovered |= shell_failed and status == "success"
                         shell_failed |= status == "error"
 
