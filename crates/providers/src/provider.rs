@@ -342,9 +342,13 @@ pub enum ProviderError {
     CredentialStateUnavailable,
     #[error("The provider is receiving too many requests. Wait a moment, then try again.")]
     RateLimited { retry_after: Option<Duration> },
-    #[error("The provider could not complete the request. Try again in a moment.")]
+    #[error(
+        "The provider could not complete the request. Review the transcript, then send a message in this conversation to continue the same work."
+    )]
     Transient,
-    #[error("The provider request timed out. Try again in a moment.")]
+    #[error(
+        "The provider request timed out. Review the transcript, then send a message in this conversation to continue the same work."
+    )]
     TimedOut {
         #[source]
         source: Option<Box<ProviderErrorSource>>,
@@ -352,21 +356,29 @@ pub enum ProviderError {
     #[error("The provider is temporarily unavailable. Try again in {} seconds.", .retry_after.as_secs().max(1))]
     ServiceUnavailable { retry_after: Duration },
     #[error(
-        "The provider connection ended {}. Try again in a moment.",
+        "The provider connection ended {}. Review the transcript, then send a message in this conversation to continue the same work.",
         if *after_activity { "before the response was complete" } else { "before it sent output" }
     )]
     StreamEnded { after_activity: bool },
     #[error(
-        "The provider sent a malformed event while streaming the response. Check the transcript before retrying."
+        "The provider connection ended during a tool call. Review the transcript, then send a message in this conversation to continue the same work."
+    )]
+    StreamEndedDuringToolCall,
+    #[error(
+        "The provider sent a malformed event while streaming the response. Review the transcript, then send a message in this conversation to continue the same work."
     )]
     MalformedResponse,
     #[error(
-        "The provider sent an invalid tool call while streaming the response. Check earlier tool results before retrying."
+        "The provider sent an invalid tool call while streaming the response. Review earlier tool results, then send a message in this conversation to continue the same work."
     )]
     MalformedToolCall,
-    #[error("The provider marked the response incomplete. Check the transcript before retrying.")]
+    #[error(
+        "The provider marked the response incomplete. Review the transcript, then send a message in this conversation to continue the same work."
+    )]
     IncompleteResponse,
-    #[error("The provider ended the response with an unfinished tool call. Try again in a moment.")]
+    #[error(
+        "The provider ended the response with an unfinished tool call. Review the transcript, then send a message in this conversation to continue the same work."
+    )]
     UnfinishedToolCall,
     #[error(
         "The provider could not accept this request. Check your provider settings, then try again."
@@ -391,7 +403,9 @@ pub enum ProviderError {
         limit = if *max_output_tokens == 0 { "output limit".to_owned() } else { format!("{max_output_tokens}-token limit") }
     )]
     MaxTokens { max_output_tokens: u32 },
-    #[error("The provider returned an unexpected response. Try again in a moment.")]
+    #[error(
+        "The provider returned an unexpected response. Review the transcript, then send a message in this conversation to continue the same work."
+    )]
     Protocol,
     #[error("Hull could not identify the ChatGPT account. Sign in again.")]
     CodexAccountUnavailable,
@@ -440,9 +454,11 @@ const fn caused_message(kind: FailureKind) -> &'static str {
             "The provider could not accept this request. Check your provider settings, then try again."
         }
         FailureKind::Transient => {
-            "The provider could not complete the request. Try again in a moment."
+            "The provider could not complete the request. Review the transcript, then send a message in this conversation to continue the same work."
         }
-        _ => "The provider returned an unexpected response. Try again in a moment.",
+        _ => {
+            "The provider returned an unexpected response. Review the transcript, then send a message in this conversation to continue the same work."
+        }
     }
 }
 
@@ -657,7 +673,8 @@ impl ProviderError {
             Self::Transient
             | Self::TimedOut { .. }
             | Self::ServiceUnavailable { .. }
-            | Self::StreamEnded { .. } => FailureKind::Transient,
+            | Self::StreamEnded { .. }
+            | Self::StreamEndedDuringToolCall => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {

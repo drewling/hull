@@ -13,6 +13,7 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
         ProviderError::StreamEnded {
             after_activity: true,
         } => "stream_ended_after_output",
+        ProviderError::StreamEndedDuringToolCall => "stream_ended_during_tool_call",
         ProviderError::MalformedToolCall => "malformed_tool_call",
         ProviderError::IncompleteResponse => "incomplete_response",
         ProviderError::MalformedResponse => "malformed_response",

@@ -537,7 +537,7 @@ impl Runtime {
                         after_activity: turn.activity_started,
                     }
                 } else {
-                    ProviderError::UnfinishedToolCall
+                    ProviderError::StreamEndedDuringToolCall
                 }),
                 Box::new(turn),
             ))

@@ -328,7 +328,7 @@ pub(super) fn is_answer_activity(event: &Result<ProviderEvent, ProviderError>) -
 /// The error for a stream that closed before its finish event.
 pub(super) fn unfinished_stream_error(tool_call_open: bool, after_activity: bool) -> ProviderError {
     if tool_call_open {
-        ProviderError::UnfinishedToolCall
+        ProviderError::StreamEndedDuringToolCall
     } else {
         ProviderError::StreamEnded { after_activity }
     }

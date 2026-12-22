@@ -97,10 +97,14 @@ impl AnthropicStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.stop_seen || !self.tools.is_empty() {
-                        self.pending.push_back(Err(shared::unfinished_stream_error(
-                            !self.tools.is_empty(),
-                            self.activity_seen,
-                        )));
+                        self.pending.push_back(Err(if self.stop_seen {
+                            ProviderError::UnfinishedToolCall
+                        } else {
+                            shared::unfinished_stream_error(
+                                !self.tools.is_empty(),
+                                self.activity_seen,
+                            )
+                        }));
                     }
                 }
                 Err(error) => {

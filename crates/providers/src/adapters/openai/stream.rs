@@ -151,10 +151,14 @@ impl OpenAiStreamState {
                     self.done = true;
                     if !self.completed || !self.tools.is_empty() {
                         self.log_protocol_error("stream_end");
-                        self.pending.push_back(Err(shared::unfinished_stream_error(
-                            !self.tools.is_empty(),
-                            self.activity_seen,
-                        )));
+                        self.pending.push_back(Err(if self.completed {
+                            ProviderError::UnfinishedToolCall
+                        } else {
+                            shared::unfinished_stream_error(
+                                !self.tools.is_empty(),
+                                self.activity_seen,
+                            )
+                        }));
                     }
                 }
                 Err(error) => {

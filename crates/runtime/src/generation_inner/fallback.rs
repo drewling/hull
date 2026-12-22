@@ -33,6 +33,7 @@ pub(super) struct RouteRecovery {
     retries: u8,
     started: Option<Instant>,
     failed_connections: Vec<Connection>,
+    output_started: bool,
 }
 
 impl RouteRecovery {
@@ -45,11 +46,27 @@ impl RouteRecovery {
     pub(super) fn next(
         &mut self,
         error: &ProviderError,
+        activity_started: bool,
         route: &Route,
         catalog_identity: Option<&CatalogIdentity>,
         attempt: AttemptId,
         fallbacks: &mut impl Iterator<Item = PreparedFallback>,
     ) -> Recovery {
+        self.output_started |= activity_started;
+        if self.output_started
+            && !matches!(
+                error.response_cause(),
+                ProviderError::StreamEnded { .. }
+                    | ProviderError::StreamEndedDuringToolCall
+                    | ProviderError::TimedOut { .. }
+                    | ProviderError::Caused {
+                        kind: FailureKind::Transient,
+                        ..
+                    }
+            )
+        {
+            return Recovery::Fail;
+        }
         if let Some(delay) = connection_retry_delay(error, self.retries) {
             let started = *self.started.get_or_insert_with(Instant::now);
             if started.elapsed().saturating_add(delay) <= MAX_RECOVERY_TIME {
@@ -59,6 +76,9 @@ impl RouteRecovery {
                     delay,
                 };
             }
+        }
+        if self.output_started {
+            return Recovery::Fail;
         }
         let out_of_tokens = matches!(error, ProviderError::MaxTokens { .. });
         if !(out_of_tokens
@@ -254,6 +274,38 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn interrupted_output_never_switches_routes_after_retries() {
+        let primary = route("primary");
+        let mut fallbacks = vec![fallback(route("independent"), identity("OTHER_KEY"))].into_iter();
+        let mut recovery = RouteRecovery::default();
+        let error = ProviderError::StreamEndedDuringToolCall;
+        for activity_started in [true, false, false, false] {
+            assert!(matches!(
+                recovery.next(
+                    &error,
+                    activity_started,
+                    &primary,
+                    None,
+                    AttemptId::FIRST,
+                    &mut fallbacks
+                ),
+                Recovery::Wait { .. }
+            ));
+        }
+        assert!(matches!(
+            recovery.next(
+                &error,
+                false,
+                &primary,
+                None,
+                AttemptId::FIRST,
+                &mut fallbacks
+            ),
+            Recovery::Fail
+        ));
+    }
+
     #[test]
     fn connection_failures_skip_aliases_with_the_same_catalog_identity() {
         let primary = route("primary");
@@ -271,6 +323,7 @@ mod tests {
 
         let Recovery::Switch(next) = recovery.next(
             &ProviderError::Transient,
+            false,
             &primary,
             Some(&shared),
             AttemptId::FIRST,

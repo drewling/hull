@@ -278,7 +278,10 @@ async fn anthropic_eof_distinguishes_output_and_unfinished_tools() {
                     after_activity: true
                 }))
             ),
-            _ => matches!(events.last(), Some(Err(ProviderError::UnfinishedToolCall))),
+            _ => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEndedDuringToolCall))
+            ),
         });
     }
 }

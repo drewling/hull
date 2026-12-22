@@ -555,11 +555,10 @@ impl Runtime {
                             continue 'generation_turns;
                         }
                         model_call::ProviderCallOutcome::Failed { error, activity_started } => {
-                            if !activity_started
-                                && !cancellation.is_cancelled()
+                            if !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                match recovery.next(provider_failure, &route, connection.as_ref(), attempt, &mut fallbacks) {
+                                match recovery.next(provider_failure, activity_started, &route, connection.as_ref(), attempt, &mut fallbacks) {
                                     fallback::Recovery::Wait { retry, delay } => {
                                         self.inner.tool_activity.set_retry(run, Some((retry, delay)));
                                         tokio::select! {
