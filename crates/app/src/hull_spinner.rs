@@ -1,13 +1,17 @@
-//! Shared animated box loader for labeled in-flight work states.
+//! Shared loader for labeled in-flight work states: the Hull symbol, hopping.
 
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use crate::theme::ActiveHullTheme as _;
-use gpui::{AnyElement, Hsla, IntoElement, Styled, canvas, px};
+use gpui::{
+    AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled, Window, canvas, point, px,
+};
 
-use crate::hull_spinner_motion::{MOVER_OPACITY, REDUCED_MOTION_OPACITY, mover_at, trail_at};
-use crate::interaction_motion::{LOADER_ORBIT, LOADER_TRAIL};
+use crate::hull_spinner_motion::{FRAME, Outline, outlines, pose_at};
+use crate::interaction_motion::LOADER_HOP;
+
+const REDUCED_MOTION_OPACITY: f32 = 0.6;
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -36,60 +40,39 @@ pub(crate) fn hull_spinner_inked(
     } else {
         size
     };
-    let theme = cx.hull_theme();
-    let high_contrast = theme.increase_contrast;
-    let ink: Hsla = ink.into();
-    let static_ink: Hsla = static_ink.into();
-    let cell_size = cell_size_for_footprint(size);
+    let high_contrast = cx.hull_theme().increase_contrast;
 
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
-            let static_opacity = if high_contrast {
-                Some(1.0)
+            let (hops, color) = if high_contrast {
+                (0.0, static_ink.into())
             } else if cx.reduce_motion() {
-                Some(REDUCED_MOTION_OPACITY)
+                (0.0, Hsla::from(static_ink).opacity(REDUCED_MOTION_OPACITY))
             } else {
-                None
+                window.request_animation_frame();
+                let elapsed = EPOCH.get_or_init(Instant::now).elapsed();
+                (elapsed.div_duration_f32(LOADER_HOP), ink.into())
             };
-            if let Some(opacity) = static_opacity {
-                crate::hull_spinner_grid::paint(
-                    bounds,
-                    crate::hull_spinner_grid::LoaderFrame {
-                        trail: [opacity; 4],
-                        mover: None,
-                    },
-                    crate::hull_spinner_grid::LoaderStyle {
-                        cell_size,
-                        mover_opacity: 1.0,
-                        color: static_ink,
-                    },
-                    window,
-                );
-                return;
+            for outline in outlines(pose_at(hops)) {
+                paint_outline(bounds, &outline, color, window);
             }
-
-            window.request_animation_frame();
-            let elapsed = EPOCH.get_or_init(Instant::now).elapsed().as_secs_f32();
-            crate::hull_spinner_grid::paint(
-                bounds,
-                crate::hull_spinner_grid::LoaderFrame {
-                    trail: trail_at((elapsed / LOADER_TRAIL.as_secs_f32()).fract()),
-                    mover: Some(mover_at((elapsed / LOADER_ORBIT.as_secs_f32()).fract())),
-                },
-                crate::hull_spinner_grid::LoaderStyle {
-                    cell_size,
-                    mover_opacity: MOVER_OPACITY,
-                    color: ink,
-                },
-                window,
-            );
         },
     )
     .size(px(size))
     .into_any_element()
 }
 
-fn cell_size_for_footprint(size: f32) -> f32 {
-    (size / (2.0 * std::f32::consts::SQRT_2) * 2.0).floor() / 2.0
+fn paint_outline(bounds: Bounds<Pixels>, outline: &Outline, color: Hsla, window: &mut Window) {
+    let scale = bounds.size.width / FRAME;
+    let place = |(x, y)| bounds.origin + point(scale * x, scale * y);
+    let mut path = PathBuilder::fill();
+    path.move_to(place(outline.start));
+    for (control_a, control_b, end) in outline.curves {
+        path.cubic_bezier_to(place(end), place(control_a), place(control_b));
+    }
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
 }

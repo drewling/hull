@@ -1,85 +1,147 @@
-//! Keyframe timing and projected geometry for the animated box loader.
+//! Shapes and choreography for the Hull loader: the symbol's bowl somersaults off its block,
+//! lands with a squash and rocks to a stop. Alternate hops turn the other way.
 
-use crate::interaction_motion::loader_ease;
+use std::f32::consts::{PI, TAU};
 
-pub(super) const CELL_SIZE: f32 = 24.0;
-pub(super) const MOVER_OPACITY: f32 = 0.85;
-pub(super) const REDUCED_MOTION_OPACITY: f32 = 0.6;
-const PI: f32 = std::f32::consts::PI;
+/// Frame in symbol units. The resting symbol is centred in it, so beside text it stands on the
+/// baseline at about cap height; the space above is just enough for the hop.
+pub(super) const FRAME: f32 = 93.0;
+const BOWL_WIDTH: f32 = 35.427;
+const BOWL_HEIGHT: f32 = 26.296;
+/// Depth below the rim where the bowl's round underside begins; it turns about this line.
+const BOWL_SHOULDER: f32 = 10.582;
+const BLOCK_TOP: f32 = 33.235;
+const BLOCK_HEIGHT: f32 = 26.296;
+const CORNER: f32 = 2.53;
+/// Cubic handle length for a quarter circle of radius 1.
+const KAPPA: f32 = 0.5523;
 
-const TRAIL_KEYFRAMES: [(f32, [f32; 4]); 9] = [
-    (0.00, [0.0, 0.0, 0.0, 0.0]),
-    (0.12, [1.0, 0.0, 0.0, 0.0]),
-    (0.25, [1.0, 1.0, 0.0, 0.0]),
-    (0.37, [1.0, 1.0, 1.0, 0.0]),
-    (0.50, [1.0, 1.0, 1.0, 1.0]),
-    (0.62, [0.0, 1.0, 1.0, 1.0]),
-    (0.75, [0.0, 0.0, 1.0, 1.0]),
-    (0.87, [0.0, 0.0, 0.0, 1.0]),
-    (1.00, [0.0, 0.0, 0.0, 0.0]),
-];
+// Fractions of one hop.
+const CROUCH_END: f32 = 0.12;
+const LAND: f32 = 0.42;
+const HOP_HEIGHT: f32 = 6.0;
+const HOP_SQUASH: f32 = 0.16;
+const LANDING_SQUASH: f32 = 0.2;
+const ROCK_ANGLE: f32 = 0.38;
+const ROCK_SWINGS: f32 = 2.0;
 
-const MOVER_KEYFRAMES: [(f32, f32, f32, f32, f32); 5] = [
-    (0.00, 0.0, 0.0, 0.0, 0.0),
-    (0.25, CELL_SIZE, 0.0, 0.0, PI),
-    (0.50, CELL_SIZE, CELL_SIZE, -PI, PI),
-    (0.75, 0.0, CELL_SIZE, -PI, 2.0 * PI),
-    (1.00, 0.0, 0.0, 0.0, 2.0 * PI),
-];
+pub(super) type Point = (f32, f32);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Mover {
-    pub x: f32,
-    pub y: f32,
-    pub flip_scale_x: f32,
-    pub flip_scale_y: f32,
+/// A closed outline: a start point, then cubic segments as (control, control, end).
+pub(super) struct Outline {
+    pub start: Point,
+    pub curves: [(Point, Point, Point); 8],
 }
 
-pub(super) fn trail_at(phase: f32) -> [f32; 4] {
-    let phase = phase.clamp(0.0, 1.0);
-    for pair in TRAIL_KEYFRAMES.windows(2) {
-        if let &[(start, start_alpha), (end, end_alpha)] = pair
-            && phase <= end
-        {
-            let local = loader_ease((phase - start) / (end - start));
-            let mut alpha = [0.0; 4];
-            for ((result, from), to) in alpha.iter_mut().zip(start_alpha).zip(end_alpha) {
-                *result = from + (to - from) * local;
-            }
-            return alpha;
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Pose {
+    lift: f32,
+    angle: f32,
+    /// Sideways travel as the round underside rolls on the block.
+    roll: f32,
+    squash: f32,
+}
+
+/// The pose at `hops` cycles since the loader started; every whole number is the resting symbol.
+pub(super) fn pose_at(hops: f32) -> Pose {
+    let phase = hops.fract();
+    let direction = if hops as u64 % 2 == 0 { 1.0 } else { -1.0 };
+    if phase < CROUCH_END {
+        return Pose {
+            squash: HOP_SQUASH * (phase / CROUCH_END * PI * 0.5).sin(),
+            ..Pose::default()
+        };
+    }
+    if phase < LAND {
+        let air = (phase - CROUCH_END) / (LAND - CROUCH_END);
+        return Pose {
+            lift: HOP_HEIGHT * 4.0 * air * (1.0 - air),
+            angle: direction * TAU * air * air * (3.0 - 2.0 * air),
+            // Springs out of the crouch into a brief stretch, then flattens for landing.
+            squash: HOP_SQUASH * (1.0 - 5.0 * air).max(-0.25) * (1.0 - air),
+            ..Pose::default()
+        };
+    }
+    let rest = (phase - LAND) / (1.0 - LAND);
+    let fade = (1.0 - rest).powi(2);
+    let rock = direction * ROCK_ANGLE * fade * (rest * ROCK_SWINGS * TAU).sin();
+    Pose {
+        angle: rock,
+        roll: rock * (BOWL_HEIGHT - BOWL_SHOULDER),
+        squash: LANDING_SQUASH * fade.powi(2) * (rest * 5.0 * PI).sin(),
+        ..Pose::default()
+    }
+}
+
+/// The bowl and block outlines, inside a `FRAME` square with its origin at the top left.
+pub(super) fn outlines(pose: Pose) -> [Outline; 2] {
+    let left = (FRAME - BOWL_WIDTH) * 0.5;
+    let floor = BLOCK_TOP + BLOCK_HEIGHT;
+    let headroom = (FRAME - floor) * 0.5;
+    let center = BOWL_WIDTH * 0.5;
+    let (sin, cos) = pose.angle.sin_cos();
+    // Squashing keeps each shape's area, and everything above the floor sinks with it.
+    let height = 1.0 - pose.squash;
+    let place = move |(x, y): Point| {
+        (
+            left + center + (x - center) / height,
+            headroom + floor + (y - floor) * height,
+        )
+    };
+    let bowl = rounded(0.0, BOWL_HEIGHT, center, BOWL_HEIGHT - BOWL_SHOULDER).map(|(x, y)| {
+        let (x, y) = (x - center, y - BOWL_SHOULDER);
+        place((
+            center + pose.roll + x * cos - y * sin,
+            BOWL_SHOULDER - pose.lift + x * sin + y * cos,
+        ))
+    });
+    let block = rounded(BLOCK_TOP, BLOCK_HEIGHT, CORNER, CORNER).map(place);
+    [bowl, block]
+}
+
+impl Outline {
+    fn map(self, place: impl Fn(Point) -> Point) -> Self {
+        Self {
+            start: place(self.start),
+            curves: self
+                .curves
+                .map(|(a, b, end)| (place(a), place(b), place(end))),
         }
     }
-    [0.0; 4]
 }
 
-pub(super) fn mover_at(phase: f32) -> Mover {
-    let phase = phase.clamp(0.0, 1.0);
-    for pair in MOVER_KEYFRAMES.windows(2) {
-        if let &[
-            (start, from_x, from_y, from_rotate_x, from_rotate_y),
-            (end, to_x, to_y, to_rotate_x, to_rotate_y),
-        ] = pair
-            && phase <= end
-        {
-            let edge = loader_ease((phase - start) / (end - start));
-            let rotate_x = lerp(from_rotate_x, to_rotate_x, edge);
-            let rotate_y = lerp(from_rotate_y, to_rotate_y, edge);
-            return Mover {
-                x: lerp(from_x, to_x, edge),
-                y: lerp(from_y, to_y, edge),
-                flip_scale_x: rotate_y.cos(),
-                flip_scale_y: rotate_x.cos(),
-            };
-        }
-    }
-    Mover {
-        x: 0.0,
-        y: 0.0,
-        flip_scale_x: 1.0,
-        flip_scale_y: 1.0,
+/// A symbol-wide shape with small top corners and elliptical bottom corners.
+fn rounded(top: f32, height: f32, radius_x: f32, radius_y: f32) -> Outline {
+    let (right, bottom) = (BOWL_WIDTH, top + height);
+    let handle = CORNER * (1.0 - KAPPA);
+    let (handle_x, handle_y) = (radius_x * (1.0 - KAPPA), radius_y * (1.0 - KAPPA));
+    let line = |from: Point, to: Point| (from, to, to);
+    Outline {
+        start: (CORNER, top),
+        curves: [
+            line((CORNER, top), (right - CORNER, top)),
+            (
+                (right - handle, top),
+                (right, top + handle),
+                (right, top + CORNER),
+            ),
+            line((right, top + CORNER), (right, bottom - radius_y)),
+            (
+                (right, bottom - handle_y),
+                (right - handle_x, bottom),
+                (right - radius_x, bottom),
+            ),
+            line((right - radius_x, bottom), (radius_x, bottom)),
+            (
+                (handle_x, bottom),
+                (0.0, bottom - handle_y),
+                (0.0, bottom - radius_y),
+            ),
+            line((0.0, bottom - radius_y), (0.0, top + CORNER)),
+            ((0.0, top + handle), (handle, top), (CORNER, top)),
+        ],
     }
 }
 
-fn lerp(from: f32, to: f32, amount: f32) -> f32 {
-    from + (to - from) * amount
-}
+#[cfg(test)]
+mod tests;

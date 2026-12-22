@@ -14,7 +14,6 @@ mod focus_trap;
 mod format;
 mod hull_row;
 mod hull_spinner;
-mod hull_spinner_grid;
 mod hull_spinner_motion;
 mod interaction_motion;
 #[cfg(target_os = "macos")]
