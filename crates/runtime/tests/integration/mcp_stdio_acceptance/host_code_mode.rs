@@ -178,12 +178,27 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
     .unwrap();
     let (endpoint, server) = provider(vec![
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
+        sse_tool_call("code_mode", &serde_json::json!({"code":r#"
+            const result = await tools.mcp__fixture__echo({text: '🌱'.repeat(300000) + 'last-window'});
+            if (!result.detail.content[0].value.text.endsWith('last-window')) throw new Error('missing preview');
+            let page = codeOutput(result.output_id, 0), bytes = 0, found = false;
+            do {
+                if (page.status !== 'success') throw new Error('page failed');
+                found ||= page.text[0].includes('last-window');
+                if (page.next_offset == null) break;
+                if (page.next_offset <= bytes) throw new Error('no progress');
+                bytes = page.next_offset;
+                page = codeOutput(result.output_id, bytes);
+            } while (true);
+            return found && bytes > 1000000 ? 'paged all windows' : 'missing data';
+        "#})),
         "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
     ]);
     write_route(root.path(), &endpoint);
     let results = echo_results(&run_hull_chat(root.path()).await);
     server.join().unwrap();
     assert!(results.contains("via host"), "{results}");
+    assert!(results.contains("paged all windows"), "{results}");
 }
 
 #[tokio::test]
