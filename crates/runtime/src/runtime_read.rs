@@ -378,6 +378,14 @@ impl Runtime {
             .await
     }
 
+    /// The owning project, or None for Hull chat or a removed seat.
+    ///
+    /// # Errors
+    /// Returns an error if the seat lookup fails.
+    pub async fn seat_project(&self, seat: SeatId) -> Result<Option<ProjectId>, RuntimeError> {
+        self.store_call(move |store| store.seat_project(seat)).await
+    }
+
     /// The folder a project seat works in: its saved working directory, else the project root.
     ///
     /// # Errors

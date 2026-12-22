@@ -526,6 +526,41 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
     window.simulate_input("queued alpha");
+    // A historical notice has no project or task. Only the latest click should navigate.
+    let original = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let original = shell.active_seat_view(cx).unwrap().clone();
+            for recipient in [third, second] {
+                shell.open_seat_link(
+                    None,
+                    recipient,
+                    seat_selection::SeatLink::Handoff(None),
+                    window,
+                    cx,
+                );
+            }
+            original
+        })
+    });
+    window
+        .real_condition(&shell, "second recipient opens", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == second)
+        })
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.return_from_handoff(window, cx);
+        })
+    });
+    window
+        .real_condition(
+            &shell,
+            "Back restores the original conversation",
+            |shell, cx| shell.active_seat_view(cx) == Some(&original),
+        )
+        .await;
     for _ in 0..3 {
         select(second, window);
         select(third, window);

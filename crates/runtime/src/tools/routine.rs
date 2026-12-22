@@ -372,10 +372,7 @@ pub(crate) async fn resolve_routine_target(
         return Ok(None);
     }
     if let Ok(seat) = serde_json::from_value::<SeatId>(serde_json::Value::String(target.clone())) {
-        let belongs_to_project = runtime
-            .store_call(move |store| store.seat_project(seat))
-            .await?
-            == Some(project);
+        let belongs_to_project = runtime.seat_project(seat).await? == Some(project);
         return Ok(belongs_to_project.then_some(seat));
     }
     runtime
