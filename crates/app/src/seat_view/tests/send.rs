@@ -1094,85 +1094,29 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
         .unwrap(),
         bytes
     );
-    // The sent image shows in its message, scaled to fit, and opens over the window.
-    let mut thumbnail = None;
-    for _ in 0..120 {
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        thumbnail = window.debug_bounds("transcript-image-0");
-        if thumbnail.is_some() {
-            break;
+    // Both the sent image and the Markdown reply fit inside the same 1 pt border.
+    let markdown: &'static str = format!("transcript-markdown-image-{shown}").leak();
+    for (selector, height) in [("transcript-image-0", 198.), (markdown, 158.)] {
+        let mut thumbnail = None;
+        for _ in 0..120 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            thumbnail = window.debug_bounds(selector);
+            if thumbnail.is_some() {
+                break;
+            }
+            window.run_until_parked();
+            window
+                .executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
         }
-        window.run_until_parked();
-        window
-            .executor()
-            .timer(std::time::Duration::from_millis(16))
-            .await;
+        let thumbnail = thumbnail.expect("image shows in its message");
+        assert_eq!(
+            (thumbnail.size.width, thumbnail.size.height),
+            (gpui::px(318.), gpui::px(height))
+        );
+        crate::test_wait::open_and_close_image(window, thumbnail).await;
     }
-    let thumbnail = thumbnail.expect("the sent image shows in its message");
-    // 800 × 500 fits 320 × 240 at 320 × 200, inside a 1 pt border.
-    assert_eq!(
-        (thumbnail.size.width, thumbnail.size.height),
-        (gpui::px(318.), gpui::px(198.))
-    );
-    window.simulate_click(thumbnail.center(), Modifiers::default());
-    let mut opened = false;
-    for _ in 0..120 {
-        window.run_until_parked();
-        opened = window.update(gpui_component::WindowExt::has_active_dialog);
-        if opened {
-            break;
-        }
-        window
-            .executor()
-            .timer(std::time::Duration::from_millis(16))
-            .await;
-    }
-    assert!(opened, "clicking the image opens it");
-    window.simulate_keystrokes("escape");
-    window.run_until_parked();
-    assert!(!window.update(gpui_component::WindowExt::has_active_dialog));
-    // The closing lightbox still covers the window until its exit finishes.
-    window
-        .executor()
-        .timer(std::time::Duration::from_millis(500))
-        .await;
-
-    // The reply's Markdown image is the same bordered thumbnail.
-    let selector: &'static str = format!("transcript-markdown-image-{shown}").leak();
-    let mut markdown = None;
-    for _ in 0..120 {
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        markdown = window.debug_bounds(selector);
-        if markdown.is_some() {
-            break;
-        }
-        window.run_until_parked();
-        window
-            .executor()
-            .timer(std::time::Duration::from_millis(16))
-            .await;
-    }
-    let markdown = markdown.expect("the reply's image shows as a thumbnail");
-    // 600 × 300 fits 320 × 240 at 320 × 160, inside a 1 pt border.
-    assert_eq!(
-        (markdown.size.width, markdown.size.height),
-        (gpui::px(318.), gpui::px(158.))
-    );
-    // Like a sent image, it opens over the window.
-    window.simulate_click(markdown.center(), Modifiers::default());
-    let mut opened = false;
-    for _ in 0..120 {
-        window.run_until_parked();
-        opened = window.update(gpui_component::WindowExt::has_active_dialog);
-        if opened {
-            break;
-        }
-        window
-            .executor()
-            .timer(std::time::Duration::from_millis(16))
-            .await;
-    }
-    assert!(opened, "clicking the reply's image opens it");
     assert_eq!(
         fixture
             .executor

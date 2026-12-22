@@ -14,7 +14,7 @@ use gpui::{
     Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
-use hull_core::{ArtifactRef, Message, MessageId, Role};
+use hull_core::{ArtifactRef, Message, MessageId};
 
 use super::TranscriptView;
 use crate::{
@@ -340,6 +340,7 @@ fn open_lightbox(image: Entity<Arc<Image>>, size: (u32, u32), window: &mut Windo
                     .gap(px(crate::theme::spacing::SM))
                     .child(
                         img(image.read(cx).clone())
+                            .debug_selector(|| "transcript-lightbox".to_owned())
                             .w(px(width))
                             .h(px(height))
                             .object_fit(ObjectFit::Contain)
@@ -365,7 +366,11 @@ fn thumbnail_button(
 ) -> Button {
     let (width, height) = fit(size, (THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT));
     let weak = weak.clone();
-    Button::new(id.clone())
+    let button_id: SharedString = match &origin {
+        ImageOrigin::Sent(message, _) => format!("{message}/{id}").into(),
+        ImageOrigin::Shown(key, _) => key.clone(),
+    };
+    Button::new(button_id)
         .ghost()
         .p_0()
         .w(px(width))
@@ -420,14 +425,6 @@ pub(super) fn render_message_images(
                 .bg(theme.surface)
                 .into_any_element(),
         });
-    }
-    if any && message.role() == Role::Tool {
-        row = row.child(
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Saved image"),
-        );
     }
     any.then_some(row)
 }
