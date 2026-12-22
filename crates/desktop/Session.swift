@@ -164,70 +164,59 @@ final class Sessions {
     }
     guard !predicate.isEmpty else { throw ToolError("Empty condition") }
     var base = defaults
-    for (key, value) in predicate { base[key] = value }
-    let end = Date().addingTimeInterval(Double(predicate["timeout_ms"] as? Int ?? timeout) / 1000)
+    for key in ["pid", "window_id", "app", "window"] {
+      if let value = predicate[key] { base[key] = value }
+    }
+    // A condition matches any row satisfying all its fields. Only actions require unique targets.
+    base.removeValue(forKey: "role")
+    base.removeValue(forKey: "name")
+    let end =
+      ProcessInfo.processInfo.systemUptime + Double(predicate["timeout_ms"] as? Int ?? timeout)
+      / 1000
+    let gone = predicate["gone"] as? Bool == true
     while true {
       var target = base
       do {
         try resolveTarget(desktop, &target)
-        if predicate["gone"] as? Bool == true { throw ToolError("Element is still present") }
-        if predicate["text"] != nil || predicate["value"] != nil
-          || predicate["value_contains"] != nil || predicate["enabled"] != nil
-          || predicate["selected"] != nil
-        {
-          let state = try desktop.call(
-            "get_window_state",
-            ["pid": target["pid"]!, "window_id": target["window_id"]!, "include_screenshot": false])
-          guard let tree = state["tree"] as? [[String: Any]],
-            let element = tree.first(where: { element in
-              if let role = predicate["role"] as? String,
-                (element["role"] as? String ?? "").lowercased().replacingOccurrences(
-                  of: "ax", with: "") != role.lowercased().replacingOccurrences(of: "ax", with: "")
-              {
-                return false
-              }
-              if let name = predicate["name"] as? String,
-                !(element["title"] as? String ?? "").localizedCaseInsensitiveContains(name)
-              {
-                return false
-              }
-              if let text = predicate["text"] as? String,
-                !String(describing: element["value"] ?? "").contains(text)
-                  && !(element["title"] as? String ?? "").contains(text)
-              {
-                return false
-              }
-              return true
-            })
-          else { throw ToolError("Element target not found") }
+        let state = try desktop.call(
+          "get_window_state",
+          ["pid": target["pid"]!, "window_id": target["window_id"]!, "include_screenshot": false])
+        guard let tree = state["tree"] as? [Fields] else { throw ToolError("Tree unavailable") }
+        let found = tree.contains { element in
+          if let role = predicate["role"] as? String,
+            (element["role"] as? String ?? "").lowercased().replacingOccurrences(of: "ax", with: "")
+              != role.lowercased().replacingOccurrences(of: "ax", with: "")
+          {
+            return false
+          }
+          let title = element["title"] as? String ?? ""
           let value = String(describing: element["value"] ?? "")
-          if let expected = predicate["value"] as? String, value != expected {
-            throw ToolError("Value does not match")
-          }
-          if let expected = predicate["value_contains"] as? String, !value.contains(expected) {
-            throw ToolError("Value does not contain expected text")
-          }
-          if let expected = predicate["text"] as? String,
-            !value.contains(expected) && !(element["title"] as? String ?? "").contains(expected)
+          if let name = predicate["name"] as? String, !title.localizedCaseInsensitiveContains(name)
           {
-            throw ToolError("Text does not match")
+            return false
           }
-          if let expected = predicate["enabled"] as? Bool, element["enabled"] as? Bool != expected {
-            throw ToolError("Enabled state does not match")
-          }
-          if let expected = predicate["selected"] as? Bool, element["selected"] as? Bool != expected
+          if let text = predicate["text"] as? String, !value.contains(text) && !title.contains(text)
           {
-            throw ToolError("Selected state does not match")
+            return false
           }
+          if let exact = predicate["value"] as? String, value != exact { return false }
+          if let part = predicate["value_contains"] as? String, !value.contains(part) {
+            return false
+          }
+          for key in ["enabled", "selected"] {
+            if let expected = predicate[key] as? Bool, element[key] as? Bool != expected {
+              return false
+            }
+          }
+          return true
         }
-        return
+        if gone && !found && state["truncated"] as? Bool == true {
+          throw ToolError("Incomplete tree")
+        }
+        if found != gone { return }
+        throw ToolError(gone ? "Element is still present" : "Element target not found")
       } catch {
-        if predicate["gone"] as? Bool == true
-          && error.localizedDescription == "Element target not found"
-        {
-          return
-        }
-        if Date().timeIntervalSince1970 >= end.timeIntervalSince1970 { throw error }
+        if ProcessInfo.processInfo.systemUptime >= end { throw error }
       }
       Thread.sleep(forTimeInterval: 0.1)
     }
