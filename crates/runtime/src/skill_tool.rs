@@ -12,7 +12,7 @@ pub(super) async fn configured(
         Option<std::path::PathBuf>,
         Option<std::path::PathBuf>,
     ),
-    (name, offset): (Option<String>, usize),
+    (name, query, offset): (Option<String>, Option<String>, usize),
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     let (project, project_root, user_root) = roots;
@@ -34,6 +34,7 @@ pub(super) async fn configured(
                 &registry,
                 user_root.is_none(),
                 name.as_deref(),
+                query.as_deref(),
                 offset,
             ))
         }),
@@ -95,10 +96,14 @@ pub(super) fn invoke_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,
     name: Option<&str>,
+    query: Option<&str>,
     offset: usize,
 ) -> ToolOutcome {
     if let Some(name) = name {
         return load_from_registry(registry, user_root_missing, name);
+    }
+    if let Some(query) = query {
+        return search_registry(registry, user_root_missing, query);
     }
     let page = registry.list(offset);
     let mut text = String::from(
@@ -127,6 +132,28 @@ pub(super) fn invoke_registry(
         text.push_str(
             "Discovery is incomplete. Some skill sources could not be fully inspected, so additional skills may be missing; treat this listing as partial.\n",
         );
+    }
+    if user_root_missing {
+        text.push_str("Fixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n");
+    }
+    crate::tools::tool_success(text)
+}
+
+fn search_registry(registry: &SkillRegistry, user_root_missing: bool, query: &str) -> ToolOutcome {
+    let entries = registry.search(query);
+    let mut text = String::from(
+        "Matching skills (metadata only). Call skill with an exact name to load one.\n",
+    );
+    if entries.is_empty() {
+        text.push_str("No matching skills found.\n");
+    }
+    for entry in entries {
+        let scope = match entry.scope {
+            SkillScope::BuiltIn => "Hull",
+            SkillScope::Project => "project",
+            SkillScope::User => "user",
+        };
+        let _format_result = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
     if user_root_missing {
         text.push_str("Fixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n");

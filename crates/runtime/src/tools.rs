@@ -1483,6 +1483,11 @@ impl RuntimeTool for SkillTool {
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            let query = call
+                .arguments()
+                .get("query")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             let offset = call
                 .arguments()
                 .get("offset")
@@ -1492,7 +1497,7 @@ impl RuntimeTool for SkillTool {
             Ok(crate::skill_tool::configured(
                 &context.runtime,
                 (context.run.project(), context.project_root, user_root),
-                (name, offset),
+                (name, query, offset),
                 cancellation,
             )
             .await)
@@ -1642,11 +1647,15 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "description": "Load an installed skill's instructions by name and follow them. Reuse an available result; read referenced material as needed for the task. Omit name to list skills.",
+                "description": "Load an installed skill by exact name and follow it. Use query to find a skill for a task, or omit name and query to browse metadata pages.",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Load this skill by its registered name. Omit to list available skills."
+                        "description": "Load this skill by its registered name."
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Search skill names and descriptions for this task, then load an exact matching name."
                     },
                     "offset": {
                         "type": "integer",
