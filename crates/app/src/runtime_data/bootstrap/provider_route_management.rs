@@ -55,6 +55,30 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
+    pub(crate) fn auto_compact_percent(&self) -> u8 {
+        self.runtime.auto_compact_percent()
+    }
+
+    pub(crate) async fn set_auto_compact_percent(
+        &self,
+        percent: u8,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn_blocking(move || {
+                let _guard = guard;
+                runtime.set_auto_compact_percent(&data_dir, percent)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
     pub(crate) async fn save_provider_route_effort(
         &self,
         route: hull_runtime::RouteId,
