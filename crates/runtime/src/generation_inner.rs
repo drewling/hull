@@ -116,7 +116,7 @@ impl Runtime {
                     Some((_, crate::ContextUsageState::Reported(reading)))
                         if reading.route == route.id && reading.model == route.model =>
                     {
-                        reading.tokens.context_total.map(u64::from)
+                        reading.tokens.context_total
                     }
                     _ => None,
                 };

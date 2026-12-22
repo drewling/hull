@@ -523,13 +523,19 @@ fn steerable_one_way_task(
              JOIN pending_messages AS pending ON pending.task_id=queued.id
              WHERE queued.project_id=?2 AND queued.owner=?3
                AND pending.id=?4 AND pending.seat_id=?3 AND pending.claimed_run IS NULL
-               AND pending.message_json IS NULL
+               AND pending.message_json IS NULL AND pending.from_seat=queued.requester_seat
+               AND active.project_id=?2 AND active.owner=?3
                AND queued.id<>active.id AND queued.state='pending' AND active.state='pending'
                AND queued.revision_root IS NULL AND queued.needs_no_answer=1
                AND queued.reply_message_id IS NULL AND queued.requester_seat IS NOT NULL
                AND queued.requester_seat IS active.requester_seat
                AND queued.mission_id IS active.mission_id AND queued.slice_id IS active.slice_id",
-            params![active_task.to_string(), project.to_string(), owner.to_string(), message.to_string()],
+            params![
+                active_task.to_string(),
+                project.to_string(),
+                owner.to_string(),
+                message.to_string()
+            ],
             |row| row.get::<_, String>(0),
         )
         .optional()?
@@ -740,6 +746,9 @@ impl Store {
 
     /// Links an unread, one-way assignment to the recipient's active work so its normal next-call
     /// claim can deliver it. The caller selected the message explicitly; unrelated work remains queued.
+    ///
+    /// # Errors
+    /// Returns an error if the active run cannot be read or the link cannot be saved.
     pub fn steer_queued_one_way_message(
         &self,
         run: RunId,
@@ -790,21 +799,38 @@ impl Store {
                 .optional()?;
             let Some(run) = run else { return Ok(None) };
             let context = crate::runs::load_run(connection, parse_id(&run)?)?.context;
-            let pending = Self::read_pending(connection, context.project(), Some(context.owner), None, false)?;
-            let waiting = pending.iter().filter_map(|row| {
-                joins_running_turn(connection, row, &context).map(|joins| joins.then_some(row.id)).transpose()
-            }).collect::<Result<_, StoreError>>()?;
-            let steerable = match (context.project(), context.task()) {
-                (Some(project), Some(task)) => pending.iter().filter_map(|row| {
-                    steerable_one_way_task(connection, project, task, context.owner, row.id)
-                        .map(|eligible| eligible.map(|_| row.id))
+            let pending = Self::read_pending(
+                connection,
+                context.project(),
+                Some(context.owner),
+                None,
+                false,
+            )?;
+            let waiting = pending
+                .iter()
+                .filter_map(|row| {
+                    joins_running_turn(connection, row, &context)
+                        .map(|joins| joins.then_some(row.id))
                         .transpose()
-                }).collect::<Result<_, StoreError>>()?,
+                })
+                .collect::<Result<_, StoreError>>()?;
+            let steerable = match (context.project(), context.task()) {
+                (Some(project), Some(task)) => pending
+                    .iter()
+                    .filter_map(|row| {
+                        steerable_one_way_task(connection, project, task, context.owner, row.id)
+                            .map(|eligible| eligible.map(|_| row.id))
+                            .transpose()
+                    })
+                    .collect::<Result<_, StoreError>>()?,
                 _ => Default::default(),
             };
             Ok(Some((
                 context.run,
-                NextCallMessages { ready: waiting, steerable },
+                NextCallMessages {
+                    ready: waiting,
+                    steerable,
+                },
             )))
         })
     }

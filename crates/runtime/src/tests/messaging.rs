@@ -2659,7 +2659,10 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let active = runtime
             .store_call(move |store| {
                 store.project_tool_active_work_page_for_run_owner(
-                    (alpha_run, ids.alpha), ids.project, None, 25,
+                    (alpha_run, ids.alpha),
+                    ids.project,
+                    None,
+                    25,
                 )
             })
             .await
@@ -2765,6 +2768,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         for message in &queued {
             queued_run_changed(message.run).await;
         }
+        let mut manual_id = None;
         if !fail_reader {
             let manual = serde_json::json!({
                 "to": "Bravo", "text": "check the release notes", "no_reply": true, "requires_work": true
@@ -2778,8 +2782,14 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .queued_seat_messages(Some(ids.project), ids.bravo)
                 .unwrap();
             assert!(!rows[2].steering);
+            manual_id = Some(rows[2].message.id());
             assert!(rows[2].steerable);
-            assert!(runtime.steer_queued_seat_message(rows[2].run).await.unwrap());
+            assert!(
+                runtime
+                    .steer_queued_seat_message(rows[2].run)
+                    .await
+                    .unwrap()
+            );
             let independent = serde_json::json!({
                 "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
             });
@@ -2792,7 +2802,17 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .queued_seat_messages(Some(ids.project), ids.bravo)
                 .unwrap();
             assert!(!rows[3].steering);
-            assert!(!rows[3].steerable, "unrelated queued work has no Steer action");
+            assert!(
+                rows[3].steerable,
+                "only the owner decides which one-way update to steer"
+            );
+            assert!(rows[2].steering);
+            assert!(
+                !runtime
+                    .steer_queued_seat_message(rows[2].run)
+                    .await
+                    .unwrap()
+            );
         }
         release.notify_one();
         for message in &queued {
@@ -2809,7 +2829,14 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 assignment_text_blocks(&requests[2], "include migration notes");
             } else {
                 let joined = format!("{:?}", requests[1].messages);
-                assert!(joined.contains("check the release notes"));
+                assert_eq!(
+                    requests[1]
+                        .messages
+                        .iter()
+                        .filter(|message| message.id() == manual_id.unwrap())
+                        .count(),
+                    1
+                );
                 assert!(!joined.contains("audit storage"));
                 assignment_text_blocks(&requests[2], "audit storage");
             }
