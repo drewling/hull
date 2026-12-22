@@ -895,15 +895,16 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
-        let run = seat.filter(|_| selection_matches).and_then(current_run);
-        if selection_matches && self.target == target && self.run == run {
+        let target_changed = self.target != target;
+        // A turn starting or ending leaves the chat as it is read; run changes refresh it.
+        if selection_matches && self.history_lookup_allowed && !target_changed {
             self.data = data;
             self.seat_name = seat_name;
             cx.notify();
             return;
         }
 
-        let target_changed = self.target != target;
+        let run = seat.filter(|_| selection_matches).and_then(current_run);
         if target_changed {
             self.initial_history = InitialHistory::Pending;
         }

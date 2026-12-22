@@ -900,7 +900,7 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.set_target(host, hull, "Hull".into(), None, cx);
+            view.set_target(host.clone(), hull, "Hull".into(), None, cx);
         });
     });
     drop(blocked_reads);
@@ -916,6 +916,24 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
             "Hull's conversation"
         );
     });
+    // A finished turn hands the same chat back with no current run: it stays where it was read.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.list.scroll_to(gpui::ListOffset::default());
+            view.expanded_message_details.insert(view.rows[0].key());
+            view.set_target(host.clone(), hull, "Hull".into(), None, cx);
+            assert!(!view.list.is_following_tail());
+            assert!(view.expanded_message_details.contains(&view.rows[0].key()));
+        });
+    });
+    // A clear from outside this view, such as `hull seat send /clear`, still empties it.
+    executor
+        .block_on(host.runtime.clear_transcript_context(None, hull.seat))
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    window
+        .condition(&view, |view, _| view.rows.is_empty())
+        .await;
 }
 
 #[gpui::test]
