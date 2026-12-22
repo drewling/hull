@@ -3256,7 +3256,17 @@ impl Paragraph {
         let fades = node_cx.stream_fades(fade_key);
         let backgrounds = node_cx.range_backgrounds(fade_key);
 
-        if self.should_render_inline_flow() {
+        // Keep custom thumbnails for image-only paragraphs, even when files repeat.
+        let gallery = node_cx.image_element.is_some()
+            && self.leaf_key().is_none()
+            && children.len() > 1
+            && children.iter().all(|child| {
+                child.text.trim().is_empty()
+                    && child.custom.is_none()
+                    && child.image.as_ref().is_none_or(|image| image.link.is_none())
+            })
+            && children.iter().any(|child| child.image.is_some());
+        if !gallery && self.should_render_inline_flow() {
             return InlineFlow::new(
                 self.element_id(fade_key),
                 self.inline_flow_items(fade_key, fades, backgrounds, node_cx, cx),
@@ -3304,6 +3314,9 @@ impl Paragraph {
         let mut consumed = 0;
 
         for (ix, inline_node) in children.iter().enumerate() {
+            if gallery && inline_node.image.is_none() {
+                continue;
+            }
             let text_len = inline_node.text.len();
             text.push_str(&inline_node.text);
 
@@ -3339,7 +3352,8 @@ impl Paragraph {
                     .image_element
                     .as_ref()
                     .filter(|_| image_link.is_none())
-                    .and_then(|render| render(&image.url, &alt, cx));
+                    .and_then(|render| render(&image.url, &alt, cx))
+                    .map(|element| if gallery { div().id(ix).child(element).into_any_element() } else { element });
                 let element = custom.unwrap_or_else(|| {
                     img(node_cx.image_source(image))
                     .id(ix)
@@ -3418,6 +3432,7 @@ impl Paragraph {
 
         div()
             .id(self.element_id(fade_key))
+            .when(gallery, |row| row.flex().flex_wrap())
             .children(child_nodes)
             .into_any_element()
     }

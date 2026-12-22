@@ -1024,15 +1024,15 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
-    // The reply shows a local image with Markdown.
+    // Repeating a local file must produce two independently clickable thumbnails.
     let pictures = TempDir::new().unwrap();
     let shown = pictures.path().join("after.png");
-    image::RgbaImage::new(600, 300).save(&shown).unwrap();
+    image::RgbaImage::new(600, 150).save(&shown).unwrap();
     let shown = shown.display().to_string();
     let fixture = HullChatResponseFixture::with_turns(
         Some(65_536),
         vec![text_turn(&format!(
-            "Here is the grid after the fix:\n\n![grid]({shown})"
+            "Compare these grids:\n\n![grid]({shown})![copy]({shown})"
         ))],
     );
     let (target, view, window) = fixture.mount(test_cx);
@@ -1096,7 +1096,7 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     );
     // Both the sent image and the Markdown reply fit inside the same 1 pt border.
     let markdown: &'static str = format!("transcript-markdown-image-{shown}").leak();
-    for (selector, height) in [("transcript-image-0", 198.), (markdown, 158.)] {
+    for (selector, height) in [("transcript-image-0", 198.), (markdown, 78.)] {
         let mut thumbnail = None;
         for _ in 0..120 {
             window.update(|window, cx| window.draw(cx).clear(cx));
@@ -1115,7 +1115,20 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
             (thumbnail.size.width, thumbnail.size.height),
             (gpui::px(318.), gpui::px(height))
         );
-        crate::test_wait::open_and_close_image(window, thumbnail).await;
+        if selector == "transcript-image-0" {
+            crate::test_wait::open_and_close_image(window, thumbnail).await;
+        }
+    }
+    for label in ["Open image: grid", "Open image: copy"] {
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some(label))
+                .expect("Markdown thumbnail")
+                .bounds()
+        });
+        crate::test_wait::open_and_close_image(window, bounds).await;
     }
     assert_eq!(
         fixture
