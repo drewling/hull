@@ -137,71 +137,61 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
-    // Retries that fit the recovery budget come first; a Retry-After beyond it switches at once.
+async fn project_task_long_rate_limit_fails_on_its_selected_route() {
+    // A wait beyond the recovery budget remains an honest failure on the selected route.
     let long_wait = ProviderError::RateLimited {
         retry_after: Some(Duration::from_secs(300)),
     };
-    for (failures, primary_requests) in
-        [(vec![ProviderError::Transient; 5], 5), (vec![long_wait], 1)]
-    {
-        let root = tempfile::tempdir().unwrap();
-        let (runtime, primary, fallback) = runtime(
-            root.path(),
-            40,
-            failures.into_iter().map(|error| vec![Err(error)]).collect(),
-            vec![text_turn("Recovered")],
-        )
-        .await;
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let task = TaskId::new();
-        runtime
-            .create_project(project, "Project".into(), root.path().to_path_buf())
-            .await
-            .unwrap();
-        runtime
-            .create_seat(project, seat, "Worker".into(), "worker".into())
-            .await
-            .unwrap();
-        runtime
-            .create_task(project, task, "Work".into(), seat)
-            .await
-            .unwrap();
-        let run = RunId::new();
-        let mut input = message(run, runtime.hull_seat_id());
-        input.seat = seat;
-        input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, primary, fallback) = runtime(
+        root.path(),
+        40,
+        vec![vec![Err(long_wait)]],
+        vec![text_turn("must not run")],
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .create_project(project, "Project".into(), root.path().to_path_buf())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let mut input = message(run, runtime.hull_seat_id());
+    input.seat = seat;
+    input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
+    assert!(
         runtime
             .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap()
             .wait_for_completion()
             .await
-            .unwrap();
-        let record = runtime
-            .run_record(Some(project), run)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(record.attempt.get(), 2);
-        assert_eq!(record.route_id, "fallback");
-        assert_eq!(record.state, RunState::Completed);
-        assert_eq!(
-            (primary.request_count(), fallback.request_count()),
-            (primary_requests, 1)
-        );
-        let transcript = runtime
-            .transcript_page(Some(project), run, None, 100, 65536)
-            .await
-            .unwrap();
-        assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
+            .is_err()
+    );
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.attempt.get(), 1);
+    assert_eq!(record.route_id, "primary");
+    assert_eq!(record.state, RunState::Failed);
+    assert_eq!((primary.request_count(), fallback.request_count()), (1, 0));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn fallback_continues_after_earlier_tool_work_without_replaying_it() {
+async fn max_tokens_after_earlier_tool_work_stays_on_selected_route() {
     let root = tempfile::tempdir().unwrap();
     let (runtime, primary, fallback) = runtime(
         root.path(),
@@ -212,44 +202,35 @@ async fn fallback_continues_after_earlier_tool_work_without_replaying_it() {
                 max_output_tokens: 32,
             })],
         ],
-        vec![text_turn("Recovered")],
+        vec![text_turn("must not run")],
     )
     .await;
     let run = RunId::new();
-    runtime
-        .send_to_seat_with_cancellation(
-            message(run, runtime.hull_seat_id()),
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
-    assert_eq!((primary.request_count(), fallback.request_count()), (2, 1));
+    assert!(
+        runtime
+            .send_to_seat_with_cancellation(
+                message(run, runtime.hull_seat_id()),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .is_err()
+    );
+    assert_eq!((primary.request_count(), fallback.request_count()), (3, 0));
     let record = runtime.run_record(None, run).await.unwrap().unwrap();
-    assert_eq!(record.state, RunState::Completed);
-    assert_eq!(record.attempt.get(), 2);
+    assert_eq!(record.state, RunState::Failed);
+    assert_eq!(record.attempt.get(), 1);
     primary.requests(|requests| {
         assert_eq!(requests[1].max_output_tokens, Some(250));
         assert_eq!(requests[1].effort.as_deref(), Some("low"));
-    });
-    fallback.requests(|requests| {
-        assert_eq!(requests[0].max_output_tokens, Some(900));
-        assert_eq!(requests[0].effort.as_deref(), Some("high"));
-        let results = requests[0]
-            .messages
-            .iter()
-            .flat_map(|message| message.content())
-            .filter(|block| matches!(block, ContentBlock::ToolResult(_)))
-            .count();
-        assert_eq!(results, 1, "the completed tool result is kept, not rerun");
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
+async fn retry_never_replays_an_attempt_after_output_or_tool_activity() {
     let error = || Err(ProviderError::Transient);
     let mut partial_tool = tool_turn("pending", "list_projects", serde_json::json!({}));
     partial_tool.truncate(1);
@@ -286,7 +267,7 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
 }
 
 #[tokio::test]
-async fn authentication_and_cancellation_do_not_fall_back() {
+async fn authentication_and_cancellation_do_not_change_routes() {
     for error in [ProviderError::Authentication, ProviderError::Cancelled] {
         let root = tempfile::tempdir().unwrap();
         let (runtime, primary, fallback) = runtime(
@@ -317,7 +298,7 @@ async fn authentication_and_cancellation_do_not_fall_back() {
 }
 
 #[tokio::test]
-async fn cancelling_a_held_provider_never_dispatches_fallback() {
+async fn cancelling_a_held_provider_never_changes_routes() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
@@ -379,56 +360,8 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
     assert_eq!(record.attempt.get(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-#[tokio::test]
-async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
-    let root = tempfile::tempdir().unwrap();
-    let (runtime, primary, fallback) = runtime(
-        root.path(),
-        0,
-        vec![vec![Err(ProviderError::MaxTokens {
-            max_output_tokens: 32,
-        })]],
-        vec![text_turn("Recovered")],
-    )
-    .await;
-    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TRIGGER reject_fallback_notice BEFORE INSERT ON transcripts
-         WHEN NEW.attempt = 2 BEGIN SELECT RAISE(ABORT, 'injected notice failure'); END;",
-        )
-        .unwrap();
-    let run = RunId::new();
-    let delivery = runtime
-        .send_to_seat_with_cancellation(
-            message(run, runtime.hull_seat_id()),
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert!(delivery.wait_for_completion().await.is_err());
-    let record = runtime.run_record(None, run).await.unwrap().unwrap();
-    assert_eq!(record.attempt.get(), 1);
-    assert_eq!(record.route_id, "primary");
-    assert_eq!(record.state, RunState::Failed);
-    assert_eq!(primary.request_count(), 1);
-    assert_eq!(fallback.request_count(), 0);
-    let transcript = runtime
-        .transcript_page(None, run, None, 100, 65536)
-        .await
-        .unwrap();
-    assert!(!transcript.blocks.iter().any(|block| {
-        block.message.content().iter().any(|content| {
-            matches!(
-                content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model")
-            )
-        })
-    }));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[tokio::test(start_paused = true)]
-async fn server_waits_are_cancellable_and_long_waits_stop_once_routes_run_out() {
+async fn server_waits_are_cancellable_and_long_waits_fail_on_the_selected_route() {
     for (rate_limited, seconds) in [(true, 60), (false, 60), (true, 300), (false, 300)] {
         let error = || {
             let retry_after = Duration::from_secs(seconds);
@@ -446,11 +379,7 @@ async fn server_waits_are_cancellable_and_long_waits_stop_once_routes_run_out() 
             root.path(),
             0,
             vec![vec![Err(error())]],
-            if long {
-                vec![vec![Err(error())]]
-            } else {
-                vec![text_turn("should not run")]
-            },
+            vec![text_turn("must not run")],
         )
         .await;
         let run = RunId::new();
@@ -463,7 +392,7 @@ async fn server_waits_are_cancellable_and_long_waits_stop_once_routes_run_out() 
             .await
             .unwrap();
         if long {
-            // The wait is too long, so the fallback runs; when it must wait as long, the run stops.
+            // The wait is too long, so this selected route stops.
             assert!(delivery.wait_for_completion().await.is_err());
             let record = runtime.run_record(None, run).await.unwrap().unwrap();
             assert!(
@@ -483,10 +412,7 @@ async fn server_waits_are_cancellable_and_long_waits_stop_once_routes_run_out() 
             runtime.cancel(run).await.unwrap();
             assert!(delivery.wait_for_completion().await.is_err());
         }
-        assert_eq!(
-            (primary.request_count(), fallback.request_count()),
-            (1, usize::from(long))
-        );
+        assert_eq!((primary.request_count(), fallback.request_count()), (1, 0));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
