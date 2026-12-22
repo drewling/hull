@@ -22,11 +22,8 @@ impl TranscriptView {
                 .inspect_err(|error| tracing::warn!(%error, "could not restore context usage"));
             // The view may already be closed.
             this.update(cx, |this, cx| {
-                if let Ok(Some((_, ContextUsageState::Reported(snapshot)))) = restored
-                    && this.target == target
-                    && this.context_usage == ContextUsage::Unknown
-                {
-                    this.publish_context_usage(ContextUsage::Previous(snapshot), cx);
+                if restored.is_ok() && this.target == target {
+                    this.refresh_context_usage(cx);
                 }
             })
             .ok();

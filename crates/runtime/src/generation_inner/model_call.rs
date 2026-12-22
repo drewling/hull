@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderCallInput<'a> {
     pub(super) context: &'a RunContext,
+    pub(super) layers: &'a [crate::prompt_context::PromptContextLayer],
     pub(super) attempt: AttemptId,
     pub(super) adapter: &'a Arc<dyn Provider>,
     pub(super) request: hull_providers::ProviderRequest,
@@ -41,11 +42,36 @@ pub(super) async fn run(
     state: ProviderCallState<'_>,
 ) -> ProviderCallOutcome {
     if tracing::enabled!(tracing::Level::DEBUG) {
+        use crate::prompt_context::PromptLayerKind;
+        let (mut seat, mut files, mut index) = (0, 0, 0);
+        for layer in input.layers {
+            match layer.kind {
+                PromptLayerKind::Seat | PromptLayerKind::SeatRole => seat += layer.content.len(),
+                PromptLayerKind::GlobalInstructions | PromptLayerKind::ProjectInstructions => {
+                    files += layer.content.len()
+                }
+                PromptLayerKind::Skills => index += layer.content.len(),
+                PromptLayerKind::Base | PromptLayerKind::Environment => {}
+            }
+        }
+        // Only the appended signatures travel to the model, not the full MCP schemas.
+        let mcp = input
+            .request
+            .tools()
+            .iter()
+            .find(|tool| tool.name == "code_mode")
+            .and_then(|tool| tool.schema["description"].as_str())
+            .and_then(|text| text.strip_prefix(crate::tools::code_mode::DESCRIPTION))
+            .map_or(0, str::len);
         match context_sizes(input.request.messages())
             .and_then(|sizes| Ok((sizes, serialized_size(input.request.tools())?)))
         {
             Ok((sizes, schema_bytes)) => tracing::debug!(
                 system_bytes = sizes.system,
+                seat_bytes = seat,
+                file_bytes = files,
+                index_bytes = index,
+                mcp_bytes = mcp,
                 history_bytes = sizes.history,
                 argument_bytes = sizes.arguments,
                 replay_bytes = sizes.replay,

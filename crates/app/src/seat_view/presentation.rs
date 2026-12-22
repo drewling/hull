@@ -309,7 +309,12 @@ impl SeatView {
                 || self.data.runtime.compaction(self.target.seat)
                     == Some(hull_runtime::CompactionKind::Manual),
             stop_disabled: self.stop_requested_for.is_some(),
-            context_usage: Some(self.context_usage),
+            context_usage: Some(
+                picker
+                    .map(|picker| picker.context_usage(&self.context_usage))
+                    .unwrap_or_default(),
+            ),
+            auto_compact_percent: self.data.runtime.auto_compact_percent(),
             context_window_tokens: picker.and_then(|picker| picker.context_window_tokens()),
             effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
             effort_levels,

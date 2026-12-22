@@ -105,6 +105,14 @@ impl Sidebar {
                         project,
                         decision: None,
                     }) => project,
+                    Ok(hull_runtime::RuntimeChange::Run(change))
+                        if change.project.is_some() && change.state.is_some() =>
+                    {
+                        if matches!(refresh_list(&data, &this, cx).await, Refresh::Stale) {
+                            break;
+                        }
+                        continue;
+                    }
                     Ok(_) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {

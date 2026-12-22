@@ -33,6 +33,15 @@ pub(super) struct StreamPublication {
     sequence: Arc<std::sync::atomic::AtomicU64>,
 }
 
+impl StreamPublication {
+    fn context_usage(&self, runtime: &Runtime) -> ContextUsageState {
+        self.active
+            .as_ref()
+            .and_then(|active| runtime.context_usage(active.owner))
+            .map_or(ContextUsageState::Unknown, |(_, usage)| usage)
+    }
+}
+
 struct StartedToolCall {
     provider_call_id: hull_core::ProviderCallId,
     name: String,
@@ -103,7 +112,7 @@ impl Runtime {
             if let Some(snapshot) = snapshot.as_mut() {
                 snapshot.sequence = output.sequence;
                 if output.context_usage.is_some() {
-                    snapshot.context_usage = output.context_usage;
+                    snapshot.context_usage.clone_from(&output.context_usage);
                 }
             }
         }
@@ -197,6 +206,7 @@ impl Runtime {
         reject_tools: bool,
         snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        let request_output = request.max_output_tokens();
         let route_id = request.route().id.clone();
         let route = request.route().clone();
         let mut sequence = 0_u64;
@@ -216,7 +226,7 @@ impl Runtime {
                     sequence,
                     text: String::new(),
                     reasoning: String::new(),
-                    context_usage: Some(ContextUsageState::Unknown),
+                    context_usage: Some(publication.context_usage(self)),
                 },
             )
             .await;
@@ -477,15 +487,10 @@ impl Runtime {
                     .sequence
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                     + 1;
-                let usage = turn.tokens.filter(|usage| {
-                    usage.context_total.is_some()
-                        || usage.input > 0
-                        || usage.cache_read.is_some()
-                        || usage.cache_write.is_some()
-                        || usage.cache_write_details.is_some()
-                });
-                let selected = match &publication.active {
-                    Some(active) => self
+                // A missing or partial report says nothing about the last valid reading.
+                if let Some(tokens) = turn.tokens.filter(|usage| usage.context_total.is_some())
+                    && let Some(active) = &publication.active
+                    && self
                         .reads_selected_model(
                             active.project,
                             active.owner,
@@ -496,23 +501,22 @@ impl Runtime {
                         .unwrap_or_else(|error| {
                             tracing::warn!(%error, "could not check the seat's selected model");
                             false
-                        }),
-                    None => false,
-                };
-                let context_usage = match usage.filter(|_| selected) {
-                    None => ContextUsageState::Unknown,
-                    Some(tokens) => ContextUsageState::Reported(ContextUsageSnapshot {
-                        tokens,
-                        context_window_tokens: self
-                            .route_model_limits(&route)
-                            .await
-                            .map(|limits| limits.context_window),
-                    }),
-                };
-                if let Some(active) = &publication.active
-                    && let Ok(mut readings) = self.inner.context_usage.lock()
+                        })
                 {
-                    readings.insert(active.owner, (publication.run, context_usage));
+                    let context_window_tokens = self
+                        .route_model_limits(&route)
+                        .await
+                        .map(|limits| limits.context_window);
+                    let usage = ContextUsageState::Reported(Arc::new(ContextUsageSnapshot {
+                        tokens,
+                        context_window_tokens,
+                        request_output,
+                        route: route.id,
+                        model: route.model,
+                    }));
+                    if let Ok(mut readings) = self.inner.context_usage.lock() {
+                        readings.insert(active.owner, (publication.run, usage));
+                    }
                 }
                 self.publish_provisional(
                     publication,
@@ -524,7 +528,7 @@ impl Runtime {
                         sequence,
                         text: String::new(),
                         reasoning: String::new(),
-                        context_usage: Some(context_usage),
+                        context_usage: Some(publication.context_usage(self)),
                     },
                 )
                 .await;

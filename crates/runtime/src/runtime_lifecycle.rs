@@ -87,7 +87,7 @@ impl Runtime {
             .context_usage
             .lock()
             .ok()
-            .and_then(|readings| readings.get(&seat).copied())
+            .and_then(|readings| readings.get(&seat).cloned())
     }
 
     pub(crate) fn invalidate_context_usage(&self, seat: SeatId) {
@@ -137,31 +137,40 @@ impl Runtime {
         {
             return Ok(None);
         }
-        let route = self
-            .route_registry_snapshot()?
+        let registry = self.route_registry_snapshot()?;
+        let route = registry
             .routes
             .get(&hull_providers::RouteId::from(reading.route_id.as_str()))
-            .cloned();
-        let window = if let Some(route) = route {
-            self.route_model_limits(&route)
-                .await
-                .map(|limits| limits.context_window)
-        } else {
-            None
-        };
+            .ok_or(RuntimeError::UnknownRoute)?;
+        let provider = registry
+            .providers
+            .get(&route.provider)
+            .ok_or(RuntimeError::UnknownRoute)?;
+        let configured_output = crate::generation_setup::request_settings(
+            &registry,
+            &route.id,
+            &crate::ProviderRequestDefaults::default(),
+        )
+        .max_output_tokens;
+        let limits = self
+            .compaction_limits(route, &*provider.adapter, configured_output)
+            .await;
         let reading = (
             reading.run,
-            crate::ContextUsageState::Reported(crate::ContextUsageSnapshot {
+            crate::ContextUsageState::Reported(std::sync::Arc::new(crate::ContextUsageSnapshot {
+                route: route.id.clone(),
+                model: reading.model,
                 tokens: reading.tokens,
-                context_window_tokens: window,
-            }),
+                request_output: limits.request_output,
+                context_window_tokens: limits.known.then_some(limits.context_window),
+            })),
         );
         let mut readings = self
             .inner
             .context_usage
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        Ok(Some(*readings.entry(seat).or_insert(reading)))
+        Ok(Some(readings.entry(seat).or_insert(reading).clone()))
     }
 
     /// Subscribes one observer to changes in an active run's live response.

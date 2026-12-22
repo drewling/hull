@@ -4,7 +4,6 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-use super::rows::status_dot;
 use super::{Active, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
 // Seat symbols draw at the inline icon size inside their 20px (list) or 24px (rail) slot.
@@ -233,13 +232,7 @@ fn seat_avatar(
         .justify_center()
         .child(symbol)
         .when(status == AppSeatStatus::Running, |avatar| {
-            avatar.child(
-                div()
-                    .absolute()
-                    .right(px(0.))
-                    .bottom(px(0.))
-                    .child(status_dot(status, cx)),
-            )
+            avatar.child(super::rows::running_dot(cx))
         })
 }
 

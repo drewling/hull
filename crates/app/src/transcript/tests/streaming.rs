@@ -87,47 +87,6 @@ async fn streamed_response_stays_visible_until_durable_completion(
         .await;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            let snapshot = hull_runtime::ContextUsageSnapshot {
-                tokens: hull_core::TokenUsage {
-                    input: 10,
-                    cache_read: Some(0),
-                    cache_write: Some(0),
-                    context_total: Some(10),
-                    ..Default::default()
-                },
-                context_window_tokens: Some(100),
-            };
-            let reading = hull_runtime::ContextUsageState::Reported(snapshot);
-            view.update_context_usage(reading, cx);
-            assert_eq!(view.context_usage(), ContextUsage::Latest(snapshot));
-            let partial =
-                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
-                    tokens: hull_core::TokenUsage {
-                        input: 12,
-                        ..Default::default()
-                    },
-                    context_window_tokens: Some(100),
-                });
-            view.update_context_usage(partial, cx);
-            assert_eq!(view.context_usage(), ContextUsage::Previous(snapshot));
-            let total_only = hull_runtime::ContextUsageSnapshot {
-                tokens: hull_core::TokenUsage {
-                    input: 12,
-                    context_total: Some(12),
-                    ..Default::default()
-                },
-                context_window_tokens: Some(100),
-            };
-            view.update_context_usage(hull_runtime::ContextUsageState::Reported(total_only), cx);
-            assert_eq!(view.context_usage(), ContextUsage::Latest(total_only));
-            view.update_context_usage(reading, cx);
-            // Runtime holds no reading for the seat, as after a compaction.
-            view.update_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
-            assert_eq!(view.context_usage(), ContextUsage::Unknown);
-            view.update_context_usage(reading, cx);
-            assert_eq!(view.context_usage(), ContextUsage::Latest(snapshot));
-            view.settle_context_usage(run, cx);
-            assert_eq!(view.context_usage(), ContextUsage::Unknown);
             view.provisional_text.clear();
             view.recover_after_stream_lag(target, run, cx);
             assert_eq!(view.provisional_text, "streamed answer");
@@ -211,18 +170,6 @@ async fn streamed_response_stays_visible_until_durable_completion(
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            let reading =
-                hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
-                    tokens: hull_core::TokenUsage {
-                        input: 10,
-                        cache_read: Some(0),
-                        cache_write: Some(0),
-                        context_total: Some(10),
-                        ..Default::default()
-                    },
-                    context_window_tokens: Some(100),
-                });
-            view.update_context_usage(reading, cx);
             let other = crate::seat_view::SeatViewTarget {
                 project: Some(hull_core::ProjectId::new()),
                 seat: hull_core::SeatId::new(),

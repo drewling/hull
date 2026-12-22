@@ -27,6 +27,41 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
   `hull-runtime`. A crash loses at most the in-flight turn.
 
+## Model capacity
+
+`hull-providers` keeps the published limits for its bundled models. Each signed-in route also
+records its provider model list. Runtime uses the smaller positive value when both exist, because
+an account-specific limit is the value the provider will actually accept. Unknown models use the
+recorded provider value when available and otherwise keep the conservative 32,000-token fallback.
+
+The OpenAI subscription catalogue can report a 272,000-token default context alongside a larger
+`max_context_window`. For GPT-6.3 Astra, the public API documentation and Hull's bundled catalogue
+both specify a 1.05M-token context window and 128K maximum output. Hull records the positive
+`max_context_window`. When it is missing, Hull uses the reported account value because it cannot
+establish whether the lower number is a default or an account cap. Zero provider limits parse as
+missing. Both context and output limits use the smaller positive built-in and account values.
+Anthropic's signed-in catalogue supplies `max_input_tokens` and `max_tokens`; the bundled Claude
+5.5 entries are 1M and 128K.
+
+On 2026-12-22, 18 OpenAI and 17 Anthropic configured routes shared one saved catalogue per
+provider identity. The old OpenAI file listed six models at 272K, including Astra, and three at
+500K. Refreshing the same account in an isolated signed build returned **872K for all nine**,
+including Astra and Luna. The subscription route sends no explicit reply cap. This leaves
+852K after the 20K safety reserve and triggers default automatic compaction at 784,800.
+Anthropic returned fourteen models at 1M input and 128K output, and two older models at
+200K and 64K. These are account observations, not constants. Unconfigured API-key, OpenRouter
+and custom endpoint entitlements could not be verified. They follow the same resolution rule.
+
+Opening the model menu or explicitly refreshing a provider fetches its current list. A complete
+list replaces the saved limits. Only matching model and provider identities can update a
+reading. A model switch discards the reading until the new model reports usage.
+
+Compaction's usable input is the resolved window less the requested output or reserve, whichever
+is larger. It reports the provider window separately from that usable capacity. Sources checked
+2026-12-22 are the OpenAI
+[models documentation](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and Anthropic
+[models overview](https://platform.claude.com/docs/en/models/overview).
+
 ## Busy seats
 
 A busy seat reads user messages, teammate updates and answers for its current work before its

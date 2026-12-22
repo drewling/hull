@@ -23,7 +23,8 @@ use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
     ToolResult, TranscriptCursor, TranscriptMessageBlock, TranscriptPage, ViewError,
 };
-use hull_runtime::{ContextUsageSnapshot, ContextUsageState, RuntimeError, SeatTranscriptRun};
+pub(crate) use hull_runtime::ContextUsageState as ContextUsage;
+use hull_runtime::{RuntimeError, SeatTranscriptRun};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -161,43 +162,6 @@ impl TranscriptView {
             .ok();
         })
         .detach();
-    }
-}
-
-/// What the context meter shows.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ContextUsage {
-    /// Nothing has been reported for this seat since Hull started.
-    #[default]
-    Unknown,
-    /// The reading of the latest response.
-    Latest(ContextUsageSnapshot),
-    /// An earlier reading, kept while the current one is unknown or incomplete.
-    Previous(ContextUsageSnapshot),
-}
-
-impl ContextUsage {
-    fn snapshot(self) -> Option<ContextUsageSnapshot> {
-        match self {
-            Self::Unknown => None,
-            Self::Latest(snapshot) | Self::Previous(snapshot) => Some(snapshot),
-        }
-    }
-
-    /// The same reading, labelled as previous.
-    fn previous(self) -> Self {
-        self.snapshot().map_or(Self::Unknown, Self::Previous)
-    }
-
-    /// The seat's last reading in Runtime: latest for `run`, otherwise previous.
-    fn of_seat(data: &RuntimeHostData, seat: hull_core::SeatId, run: Option<RunId>) -> Self {
-        match data.runtime.context_usage(seat) {
-            Some((reported, ContextUsageState::Reported(snapshot))) if Some(reported) == run => {
-                Self::Latest(snapshot)
-            }
-            Some((_, ContextUsageState::Reported(snapshot))) => Self::Previous(snapshot),
-            Some((_, ContextUsageState::Unknown)) | None => Self::Unknown,
-        }
     }
 }
 
@@ -780,7 +744,11 @@ impl TranscriptView {
     ) -> Self {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
-        let context_usage = ContextUsage::of_seat(&data, target.seat, run);
+        let context_usage = data
+            .runtime
+            .context_usage(target.seat)
+            .map(|(_, usage)| usage)
+            .unwrap_or_default();
         let mut view = Self {
             window: window.window_handle(),
             question_answers: HashMap::new(),
@@ -909,7 +877,7 @@ impl TranscriptView {
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         if target_changed {
-            self.publish_context_usage(ContextUsage::of_seat(&self.data, target.seat, run), cx);
+            self.refresh_context_usage(cx);
         }
         self.reset_history(cx);
     }
@@ -1033,7 +1001,7 @@ impl TranscriptView {
             }
         }
         self.run = Some(started.run);
-        self.publish_context_usage(self.context_usage.previous(), cx);
+        self.refresh_context_usage(cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refreshes.retain(|run| *run != started.run);
         self.follow_tail_run = None;
@@ -1248,8 +1216,8 @@ impl TranscriptView {
             .push_str(&presentation::without_control_and_bidi_keeping_lines(
                 &event.reasoning,
             ));
-        if let Some(usage) = event.context_usage {
-            self.update_context_usage(usage, cx);
+        if event.context_usage.is_some() {
+            self.refresh_context_usage(cx);
         }
         if !event.text.is_empty() {
             self.active_run_waiting = false;
@@ -1271,7 +1239,7 @@ impl TranscriptView {
             self.refresh_run_content(run, cx);
             return;
         }
-        self.publish_context_usage(self.context_usage.previous(), cx);
+        self.refresh_context_usage(cx);
         self.provisional_text.clear();
         self.reset_live_image_tracking();
         self.provisional_reasoning.clear();
@@ -1333,8 +1301,8 @@ impl TranscriptView {
         self.reset_live_image_tracking();
         self.provisional_reasoning =
             presentation::without_control_and_bidi_keeping_lines(&snapshot.reasoning);
-        if let Some(usage) = snapshot.context_usage {
-            self.update_context_usage(usage, cx);
+        if snapshot.context_usage.is_some() {
+            self.refresh_context_usage(cx);
         }
         self.remeasure_provisional_row();
         cx.notify();
@@ -1350,48 +1318,22 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.live_shell = Rc::default();
         self.provisional_drop_requested = Some(self.provisional_sequence);
-        self.settle_context_usage(run, cx);
+        self.refresh_context_usage(cx);
         self.refresh_run_content(run, cx);
     }
 
     pub(crate) fn context_usage(&self) -> ContextUsage {
-        self.context_usage
+        self.context_usage.clone()
     }
 
-    /// Shows a finished run's last reading, including when the stream ended early.
-    pub(crate) fn settle_context_usage(&mut self, run: RunId, cx: &mut Context<Self>) {
+    /// Buffered stream events may predate a model change or compaction.
+    pub(crate) fn refresh_context_usage(&mut self, cx: &mut Context<Self>) {
         let usage = self
             .data
             .runtime
             .context_usage(self.target.seat)
-            .filter(|(reported, _)| *reported == run)
-            .map_or(ContextUsageState::Unknown, |(_, usage)| usage);
-        self.update_context_usage(usage, cx);
-    }
-
-    /// Shows a new reading, keeping a complete one as previous while the new one is unknown or
-    /// incomplete. Once Runtime holds no reading for the seat, as after a compaction, an unknown
-    /// reading clears the meter.
-    fn update_context_usage(&mut self, usage: ContextUsageState, cx: &mut Context<Self>) {
-        let usage = match usage {
-            ContextUsageState::Unknown
-                if self.data.runtime.context_usage(self.target.seat).is_none() =>
-            {
-                ContextUsage::Unknown
-            }
-            ContextUsageState::Reported(snapshot)
-                if snapshot.tokens.context_total.is_some()
-                    || !self
-                        .context_usage
-                        .snapshot()
-                        .is_some_and(|previous| previous.tokens.context_total.is_some()) =>
-            {
-                ContextUsage::Latest(snapshot)
-            }
-            ContextUsageState::Reported(_) | ContextUsageState::Unknown => {
-                self.context_usage.previous()
-            }
-        };
+            .map(|(_, usage)| usage)
+            .unwrap_or_default();
         self.publish_context_usage(usage, cx);
     }
 
@@ -1401,7 +1343,7 @@ impl TranscriptView {
 
     fn publish_context_usage(&mut self, usage: ContextUsage, cx: &mut Context<Self>) {
         if self.context_usage != usage {
-            self.context_usage = usage;
+            self.context_usage = usage.clone();
             cx.emit(TranscriptEvent::ContextUsageChanged {
                 target: self.target,
                 usage,

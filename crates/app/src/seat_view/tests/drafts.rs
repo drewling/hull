@@ -492,10 +492,13 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
     });
     window.simulate_input("draft for Hull");
     window
-        .condition(&view, |view, _| view.draft_write_running)
-        .await;
-    window
-        .condition(&view, |view, _| !view.draft_write_running)
+        .condition(&view, |_, _| {
+            executor
+                .block_on(runtime.composer_draft(target.seat))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == "draft for Hull")
+        })
         .await;
     assert_eq!(
         executor

@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.43 (2026-12-22) — Room Check
+
+### New
+
+- A green dot on a collapsed project folder tells you someone is working. It stays until the last teammate stops.
+
+### Improved
+
+- Hover over the context ring to see the model, tokens used and left, and when Hull will summarize the conversation. The cache hit rate has its own row.
+- The Hull symbol moves differently while an agent is thinking, working or compacting. Live reasoning no longer repeats the Thinking label.
+
+### Fixed
+
+- The context ring keeps the latest valid reading between tool calls and when you revisit a busy seat. Switching models or compacting clears the old count.
+- When a provider reports a smaller reply limit for your account, Hull now respects it when budgeting the response.
+
 ## v0.1.1-beta.42 (2026-12-22) — Staying Power
 
 ### New

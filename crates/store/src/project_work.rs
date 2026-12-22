@@ -230,7 +230,8 @@ impl Store {
     ) -> Result<ProjectListEntryPage, StoreError> {
         let mut statement = transaction.prepare(
             "SELECT p.id,p.name,p.root,p.created_at,p.sort_order,p.archived_at,
-                    p.lead_state,p.lead_seat_id,s.project_id,s.name
+                    p.lead_state,p.lead_seat_id,s.project_id,s.name,
+                    EXISTS(SELECT 1 FROM runs WHERE project_id=p.id AND state='running')
                FROM projects p
                LEFT JOIN seats s ON s.id=p.lead_seat_id
               ORDER BY (p.archived_at IS NOT NULL),p.sort_order,p.id
@@ -261,6 +262,7 @@ impl Store {
                 .transpose()?;
             let project = ProjectListItem {
                 id,
+                running: row.get(10)?,
                 name: row.get(1)?,
                 root,
                 created_at,
@@ -300,7 +302,8 @@ impl Store {
         limit: usize,
     ) -> Result<ProjectListPage, StoreError> {
         let mut statement = transaction.prepare(
-            "SELECT id,name,root,created_at,sort_order,archived_at
+            "SELECT id,name,root,created_at,sort_order,archived_at,
+                  EXISTS(SELECT 1 FROM runs WHERE project_id=projects.id AND state='running')
            FROM projects
           ORDER BY (archived_at IS NOT NULL),sort_order,id
           LIMIT ?1 OFFSET ?2",
@@ -329,6 +332,7 @@ impl Store {
                 .map(parse_timestamp)
                 .transpose()?;
             projects.push(ProjectListItem {
+                running: row.get(6)?,
                 id,
                 name: row.get(1)?,
                 root,

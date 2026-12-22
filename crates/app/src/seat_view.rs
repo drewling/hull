@@ -563,7 +563,7 @@ impl SeatView {
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
                     if view.target == *target && view.context_usage != *usage =>
                 {
-                    view.context_usage = *usage;
+                    view.context_usage.clone_from(usage);
                     cx.notify();
                 }
                 crate::transcript::TranscriptEvent::OpenSeatRequested {
@@ -1098,7 +1098,11 @@ impl SeatView {
                                 return;
                             }
                             Some(RuntimeChange::Data { project, .. }) => {
-                                if project.is_some() && project == target.project {
+                                if project.is_none() {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.refresh_context_usage(cx)
+                                    });
+                                } else if project == target.project {
                                     view.file_preview.update(cx, |preview, cx| {
                                         preview.refresh_project_folders(cx)
                                     });
@@ -1139,7 +1143,7 @@ impl SeatView {
                             view.apply_run_transition(target, change.run, state, cx);
                             if state != RunState::Running {
                                 view.transcript.update(cx, |transcript, cx| {
-                                    transcript.settle_context_usage(change.run, cx);
+                                    transcript.refresh_context_usage(cx);
                                 });
                                 view.look_up_pull_request(cx);
                             }

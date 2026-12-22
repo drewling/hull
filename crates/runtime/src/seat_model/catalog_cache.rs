@@ -270,7 +270,57 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
         })
         .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+
+        // Keep the measured count, but use the same refreshed capacity as the next request.
+        let registry = self.route_registry_snapshot()?;
+        let mut changed = false;
+        let mut readings = self
+            .inner
+            .context_usage
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        for (_, usage) in readings.values_mut() {
+            if let crate::ContextUsageState::Reported(reading) = usage
+                && catalog_key(&registry, &reading.route).as_ref() == Some(&key)
+            {
+                let listed = models.iter().find(|model| model.id == reading.model);
+                let limits =
+                    crate::context_compaction::resolve_model_limits(&reading.model, listed);
+                let request_output = registry
+                    .routes
+                    .get(&reading.route)
+                    .and_then(|route| registry.providers.get(&route.provider))
+                    .and_then(|provider| {
+                        provider.adapter.request_output_limit(
+                            crate::generation_setup::request_settings(
+                                &registry,
+                                &reading.route,
+                                &crate::ProviderRequestDefaults::default(),
+                            )
+                            .max_output_tokens,
+                            limits.and_then(|limits| limits.max_output),
+                        )
+                    });
+                let window = limits.map(|limits| limits.context_window);
+                if reading.context_window_tokens != window
+                    || reading.request_output != request_output
+                {
+                    let reading = std::sync::Arc::make_mut(reading);
+                    reading.context_window_tokens = window;
+                    reading.request_output = request_output;
+                    changed = true;
+                }
+            }
+        }
+        drop(readings);
+        if changed {
+            drop(self.inner.changes.send(crate::RuntimeChange::Data {
+                project: None,
+                decision: None,
+            }));
+        }
+        Ok(())
     }
 }
 
@@ -347,7 +397,53 @@ mod tests {
         )
         .await
         .unwrap();
+        let config_path = data_dir.join("provider-routes.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+        config["routes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["id"] == route.as_str())
+            .unwrap()["max_output_tokens"] = 16_384.into();
+        std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
         runtime.refresh_host_provider_routes(data_dir).unwrap();
+        let seat = hull_core::SeatId::new();
+        let reading = crate::ContextUsageSnapshot {
+            route: other.clone(),
+            model: "other-route-model".into(),
+            tokens: hull_core::TokenUsage {
+                context_total: Some(42_000),
+                ..Default::default()
+            },
+            request_output: None,
+            context_window_tokens: Some(272_000),
+        };
+        runtime.inner.context_usage.lock().unwrap().insert(
+            seat,
+            (
+                hull_core::RunId::new(),
+                crate::ContextUsageState::Reported(reading.into()),
+            ),
+        );
+        let anthropic_seat = hull_core::SeatId::new();
+        let anthropic_reading = crate::ContextUsageSnapshot {
+            route: route.clone(),
+            model: "old-account-model".into(),
+            tokens: hull_core::TokenUsage {
+                context_total: Some(42_000),
+                ..Default::default()
+            },
+            request_output: None,
+            context_window_tokens: Some(272_000),
+        };
+        runtime.inner.context_usage.lock().unwrap().insert(
+            anthropic_seat,
+            (
+                hull_core::RunId::new(),
+                crate::ContextUsageState::Reported(anthropic_reading.into()),
+            ),
+        );
         for (id, model) in [(&route, "old-account-model"), (&other, "other-route-model")] {
             let discovered = RouteModels {
                 outcome: RouteModelDiscovery::Complete {
@@ -355,8 +451,8 @@ mod tests {
                         accepts_images: None,
                         id: model.to_owned(),
                         display_name: None,
-                        context_window_tokens: None,
-                        max_output_tokens: None,
+                        context_window_tokens: Some(872_000),
+                        max_output_tokens: Some(128_000),
                         pricing: None,
                         supported_efforts: Vec::new(),
                     }],
@@ -366,6 +462,18 @@ mod tests {
                 refused: false,
             };
             runtime.store_route_models(id, &discovered).await.unwrap();
+            let expected = if id == &other { 872_000 } else { 272_000 };
+            assert!(matches!(runtime.context_usage(seat),
+                Some((_, crate::ContextUsageState::Reported(snapshot)))
+                    if snapshot.context_window_tokens == Some(expected)
+                        && snapshot.tokens.context_total == Some(42_000)));
+            let Some((_, crate::ContextUsageState::Reported(snapshot))) =
+                runtime.context_usage(anthropic_seat)
+            else {
+                panic!("missing Anthropic context reading");
+            };
+            assert_eq!(snapshot.context_window_tokens, Some(872_000));
+            assert_eq!(snapshot.request_output, Some(16_384));
         }
         assert!(
             runtime
