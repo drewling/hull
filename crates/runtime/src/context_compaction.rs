@@ -493,7 +493,7 @@ pub(super) fn complete_projection(
     history: &[Message],
     request_messages: &[Message],
     current_transcript_ids: &HashSet<MessageId>,
-    todo_nudge: Option<(&Message, MessageId)>,
+    reminders: &[(Message, MessageId)],
     stop_continuation: Option<&(MessageId, Vec<Message>)>,
 ) -> Vec<Message> {
     let request_ids = request_messages
@@ -533,8 +533,8 @@ pub(super) fn complete_projection(
             .map_or(messages.len(), |index| index + 1);
         messages.splice(position..position, extra.iter().cloned());
     };
-    if let Some((nudge, anchor)) = todo_nudge {
-        insert_after(anchor, std::slice::from_ref(nudge));
+    for (reminder, anchor) in reminders {
+        insert_after(*anchor, std::slice::from_ref(reminder));
     }
     if let Some((anchor, pair)) = stop_continuation {
         insert_after(*anchor, pair);

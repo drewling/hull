@@ -147,8 +147,7 @@ impl Runtime {
                 );
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 drop((transcript_history, prior_chat_history, prompt_messages));
-                let mut todo_nudge = None;
-                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
+                let mut plan_reminders = crate::todo::PlanReminders::new(self, project, owner);
                 let summary_seat = (project, owner);
                 // Cleared by each summary until the context is small again, so one that frees
                 // too little is not redone at every step.
@@ -267,25 +266,6 @@ impl Runtime {
                         model: &route.model,
                     };
                     let final_landing_turn = std::mem::take(&mut final_landing);
-                    // The reminder is optional context: read the plan once, then again only after a
-                    // save; a failed read drops the reminder rather than ending unrelated work.
-                    if !final_landing_turn
-                        && !cancellation.is_cancelled()
-                        && plan_watch.take_stale()
-                    {
-                        match self.unfinished_todo_nudge(run, attempt, owner).await {
-                            Ok(nudge) if !cancellation.is_cancelled() => {
-                                let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or(last_anchor);
-                                todo_nudge = nudge.zip(anchor);
-                            }
-                            Ok(_) => {}
-                            Err(error) => {
-                                tracing::warn!(%error, "saved work plan unreadable; continuing without its reminder");
-                                todo_nudge = None;
-                                plan_watch.mark_stale();
-                            }
-                        }
-                    }
                     if tool_catalog.take_changed() {
                         prepared =
                             setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
@@ -309,6 +289,7 @@ impl Runtime {
                         }
                         if swapped {
                             (last_context_tokens, previous_input) = (None, None);
+                            plan_reminders.chat_summarized();
                         }
                     }
                     let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
@@ -324,6 +305,9 @@ impl Runtime {
                     // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: loop {
                     estimated_input = None;
+                    if !final_landing_turn && !cancellation.is_cancelled() {
+                        plan_reminders.refresh(self, run, attempt, owner).await;
+                    }
                     let current_message = |id| {
                         current_transcript_ids.contains(&id)
                             || messages.iter().any(|message| message.id() == id)
@@ -335,11 +319,10 @@ impl Runtime {
                         &prompt_history,
                         &messages,
                         &current_transcript_ids,
-                        (!final_landing_turn)
-                            .then(|| todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)))
-                            .flatten(),
+                        plan_reminders.added(),
                         stop_continuation.as_ref(),
                     );
+                    plan_reminders.placed(&full_projection);
                     last_anchor = full_projection.last().map(hull_core::Message::id);
                     let new_input_upper_bound = context_compaction::new_input_upper_bound(
                         &full_projection, &call_tools, &reported_request,
@@ -447,7 +430,7 @@ impl Runtime {
                             summarize_early = false;
                             let fixed_context = context_compaction::complete_projection(
                                 &protected_context, &[], &messages, &current_transcript_ids,
-                                (!final_landing_turn).then(|| todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor))).flatten(),
+                                plan_reminders.added(),
                                 stop_continuation.as_ref(),
                             );
                             let pending = self.start_summary(&mut compaction_hooks, compaction::SummaryStart {
@@ -477,6 +460,7 @@ impl Runtime {
                     match pending.wait(&cancellation).await {
                         Ok(Some(summary)) => {
                             if self.save_summary(run, attempt, owner, summary, &mut compaction_history).await? {
+                                plan_reminders.chat_summarized();
                                 (swapped, summarized) = (true, fresh);
                                 (last_context_tokens, previous_input) = (None, None);
                             } else if fresh {
@@ -522,7 +506,7 @@ impl Runtime {
                     {
                         let fixed_context = context_compaction::complete_projection(
                             &protected_context, &[], &messages, &current_transcript_ids,
-                            todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                            plan_reminders.added(),
                             stop_continuation.as_ref(),
                         );
                         let pending = self.start_summary(&mut compaction_hooks, compaction::SummaryStart {
