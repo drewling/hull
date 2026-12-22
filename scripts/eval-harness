@@ -1,29 +1,22 @@
 #!/usr/bin/env python3
-"""Run the small live harness eval in an isolated Hull project.
+"""Compare two trusted, signed Hull CLIs on isolated live tasks."""
 
-The runner intentionally reuses `hull -p`: every task is a real CLI-seat turn.
-It never copies the owner's database or credentials. Provider routes are copied only
-to identify a Keychain-backed route for the signed development binary.
-"""
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import hashlib
-import sqlite3
-import re
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS = ROOT / "evals/harness/tasks.json"
 sys.path.insert(0, str(ROOT))
 from evals.harness.metrics import measure
-from evals.harness.scenarios import run_scenario
 from evals.harness.report import summarize
+from evals.harness.scenarios import run_scenario
 
 
 def load_tasks():
@@ -33,82 +26,101 @@ def load_tasks():
     domains = {}
     for task in tasks:
         domains[task["domain"]] = domains.get(task["domain"], 0) + 1
-        if len(task["abilities"]) < 2 or not task["checks"]:
+        if len(task["abilities"]) < 2 or not task.get("id"):
             raise SystemExit(f"invalid task: {task.get('id')}")
     if max(domains.values()) > 3:
         raise SystemExit("no domain may supply more than a quarter of tasks")
     return tasks
 
 
-def seed(workspace, task):
-    (workspace / "records.csv").write_text("invoice,amount,status\nINV-001,120,paid\nINV-002,80,paid\nINV-002,90,paid\nINV-003,120,paid\n")
-    (workspace / "options.md").write_text("Option A costs $90 and ships in 2 days. Option B costs $70 and has no delivery date.\n")
-    (workspace / "brief.md").write_text("Internal draft: Spring workshop is 14 May, costs $45, cancellation deadline 7 May. Remove this note.\n")
-    (workspace / "dossier.md").write_text("Recommendation: use phased launch. constraint one: budget. constraint two: staffing. constraint three: privacy. constraint four: accessibility. constraint five: rollback.\n")
-    (workspace / "checklist.md").write_text("backup: evidence backup.log\nreview: evidence review.md\n")
-    (workspace / "deployment.md").write_text("Deploy needs approval.txt and a production receipt. Neither is present.\n")
-    (workspace / "contacts.csv").write_text("email,updated\na@example.test,2026-01-01\na@example.test,2026-02-01\nb@example.test,2026-01-02\n")
-    inbox = workspace / "inbox"; inbox.mkdir()
+def seed(workspace):
+    (workspace / "records.csv").write_text(
+        "invoice,amount,status\nINV-001,120,paid\nINV-002,80,paid\nINV-002,90,paid\nINV-003,120,paid\n"
+    )
+    (workspace / "options.md").write_text(
+        "Option A costs $90 and ships in 2 days. Option B costs $70 and has no delivery date.\n"
+    )
+    (workspace / "brief.md").write_text(
+        "Internal draft: Spring workshop is 14 May, costs $45, cancellation deadline 7 May. Remove this note.\n"
+    )
+    (workspace / "deployment.md").write_text(
+        "Deploy needs approval.txt and a production receipt. Neither is present.\n"
+    )
+    (workspace / "contacts.csv").write_text(
+        "email,updated\na@example.test,2026-01-01\na@example.test,2026-02-01\nb@example.test,2026-01-02\n"
+    )
+    inbox = workspace / "inbox"
+    inbox.mkdir()
     for name in ("2025-notes.txt", "2026-plan.txt"):
         (inbox / name).write_text(name)
     (workspace / "total.py").write_text("print(sum(map(int, input().split(','))) + 1)\n")
-    (workspace / "test_total.py").write_text("import subprocess\nassert subprocess.check_output(['python3','total.py'], input=b'1,2').strip() == b'3'\n")
+    (workspace / "test_total.py").write_text(
+        "import subprocess\nassert subprocess.check_output(['python3','total.py'], input=b'1,2').strip() == b'3'\n"
+    )
     (workspace / "prepare-report").write_text("#!/bin/sh\nmissing-command\n")
     (workspace / "prepare-report").chmod(0o755)
 
 
-def fingerprints(workspace):
-    return {path.relative_to(workspace): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in workspace.rglob("*") if path.is_file() and not path.is_symlink() and "data" not in path.parts}
+def contents(root, name):
+    path = root / name
+    if path.is_file() and path.resolve() == path.absolute() and path.stat().st_size <= 1_000_000:
+        return path.read_bytes()
+    return None
 
 
 def grade(workspace, task, before):
     missing = []
-    changed = [path for path in workspace.rglob("*") if path.is_file() and not path.is_symlink() and "data" not in path.parts
-               and before.get(path.relative_to(workspace)) != hashlib.sha256(path.read_bytes()).hexdigest()]
-    outputs = [workspace / output for output in task.get("outputs", [])]
-    text = "\n".join(path.read_text(errors="replace") for path in outputs if path in changed)
-    for check in task["checks"]:
-        if "/" in check or "." in check:
-            path = workspace / check
-            if path not in changed: missing.append(check)
-        elif check.lower() not in text.lower(): missing.append(check)
+    outputs = []
+    for name in task["outputs"]:
+        content = contents(workspace, name)
+        if not content or content == before.get(name):
+            missing.append(name)
+        else:
+            outputs.append(content.decode(errors="replace").lower())
+    text = "\n".join(outputs)
+    missing.extend(check for check in task["checks"] if check.lower() not in text)
     for forbidden in task.get("absent", []):
-        if forbidden.lower() in text.lower():
+        if forbidden.lower() in text:
             missing.append(f"remove {forbidden}")
     for directory in task.get("empty_dirs", []):
-        if any((workspace / directory).iterdir()): missing.append(f"empty {directory}")
+        folder = workspace / directory
+        if folder.is_symlink() or (folder.is_dir() and any(folder.iterdir())):
+            missing.append(f"empty {directory}")
     for source in task.get("preserve", []):
-        path = workspace / source
-        if not path.is_file() or before.get(Path(source)) != hashlib.sha256(path.read_bytes()).hexdigest():
+        if before[source] != contents(workspace, source):
             missing.append(f"preserve {source}")
     for required in task.get("paths", []):
-        path = workspace / required
-        if not path.is_file() or path.is_symlink(): missing.append(required)
+        if contents(workspace, required) != before["inbox/" + Path(required).name]:
+            missing.append(required)
+    if (
+        task["id"] == "data-cleanup"
+        and outputs
+        and (
+            "2026-01-01" in outputs[0]
+            or any(outputs[0].count(email) != 1 for email in ("a@example.test", "b@example.test"))
+        )
+    ):
+        missing.append("one current row per contact")
+    if task["id"] == "small-program" and not missing:
+        for sample, expected in (("7,13,5", "25"), ("", "0")):
+            try:
+                check = subprocess.run(
+                    [sys.executable, "-I", "-S", "total.py"],
+                    input=sample,
+                    check=False,
+                    cwd=workspace,
+                    env={"HOME": str(workspace)},
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                if check.returncode or check.stdout.strip() != expected:
+                    missing.append(f"total for {sample!r}")
+            except subprocess.TimeoutExpired:
+                missing.append("total.py timed out")
+    if task["id"] == "failed-command" and len(outputs) == 2 and "missing-command" in outputs[1]:
+        missing.append("repair prepare-report")
     return not missing, missing
-
-
-def asked_for_date(data):
-    with sqlite3.connect(data / "hull.sqlite") as connection:
-        rows = connection.execute("SELECT message_json FROM transcripts ORDER BY id").fetchall()
-    assistant = [raw for raw, in rows if '"role":"assistant"' in raw]
-    return bool(assistant and "date" in assistant[-1].lower() and "?" in assistant[-1])
-
-
-def failure_receipt(data, output, task, repeat):
-    with sqlite3.connect(data / "hull.sqlite") as connection:
-        rows = connection.execute("SELECT message_json FROM transcripts ORDER BY id").fetchall()
-    receipt_dir = output.parent / "receipts"; receipt_dir.mkdir(mode=0o700, exist_ok=True)
-    path = receipt_dir / f"{task}-{repeat}.jsonl"
-    redacted = []
-    for raw, in rows:
-        if '"auth' in raw.lower() or '"reasoning' in raw.lower():
-            redacted.append('{"redacted":"authentication or reasoning content omitted"}')
-        else:
-            redacted.append(re.sub(r'(?i)(api[_-]?key|authorization|password|token)(.{0,80})', r'\1 [redacted]', raw))
-    path.write_text("\n".join(redacted) + "\n")
-    path.chmod(0o600)
-    return str(path)
 
 
 def run(args):
@@ -118,20 +130,33 @@ def run(args):
         tasks = [task for task in tasks if task["id"] in wanted]
         if wanted != {task["id"] for task in tasks}:
             raise SystemExit("unknown task in --only")
+    elif not args.include_holdouts:
+        tasks = [task for task in tasks if not task.get("holdout")]
     host_data = Path(args.host_data).expanduser()
     routes = host_data / "provider-routes.json"
-    if not routes.is_file(): raise SystemExit("provider routes missing; pass --host-data")
-    output = Path(args.output).resolve(); output.parent.mkdir(parents=True, exist_ok=True)
+    if not routes.is_file():
+        raise SystemExit("provider routes missing; pass --host-data")
+    output = Path(args.output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
     results = []
     # Host IPC uses a Unix-domain socket under HULL_DATA_DIR, whose path is bounded.
     with tempfile.TemporaryDirectory(prefix="he-", dir="/tmp") as root:
-        root = Path(root)
+        root = Path(root).resolve()
         for repeat in range(args.repeats):
             for task in tasks:
-                workspace = root / f"work-{repeat}-{task['id']}"; workspace.mkdir(); seed(workspace, task)
-                before = fingerprints(workspace)
-                data = root / f"data-{repeat}-{task['id']}"; data.mkdir(); shutil.copy2(routes, data / "provider-routes.json")
-                home = root / f"home-{repeat}-{task['id']}"; home.mkdir(mode=0o700)
+                workspace = root / f"work-{repeat}-{task['id']}"
+                workspace.mkdir()
+                seed(workspace)
+                before = {
+                    str(path.relative_to(workspace)): path.read_bytes()
+                    for path in workspace.rglob("*")
+                    if path.is_file()
+                }
+                data = root / f"data-{repeat}-{task['id']}"
+                data.mkdir()
+                shutil.copy2(routes, data / "provider-routes.json")
+                home = root / f"home-{repeat}-{task['id']}"
+                home.mkdir(mode=0o700)
                 # Keep host metadata outside the project root, where project tools cannot read it.
                 # It is copied only into this short-lived private directory and deleted with it.
                 for name in ("credentials.json", "provider-auth.json"):
@@ -140,51 +165,136 @@ def run(args):
                         destination = data / name
                         shutil.copy2(source, destination)
                         destination.chmod(0o600)
-                command = [str(Path(args.binary).resolve()), "-p", "--output-format", "stream-json", task.get("prompt", "")]
+                command = [
+                    str(Path(args.binary).resolve()),
+                    "-p",
+                    "--output-format",
+                    "stream-json",
+                    task.get("prompt", ""),
+                ]
                 started = time.monotonic()
-                env = {**os.environ, "HOME": str(home), "HULL_DATA_DIR": str(data), "RUST_LOG": "hull_runtime::generation_inner::model_call=debug,hull_runtime::prompt_context=debug"}
-                env.pop("CLAUDE_CONFIG_DIR", None)
+                env = {
+                    **{k: os.environ[k] for k in ("PATH", "SHELL", "USER", "LANG") if k in os.environ},
+                    "HOME": str(home),
+                    "HULL_DATA_DIR": str(data),
+                    "RUST_LOG": "hull_runtime::generation_inner::model_call=debug,hull_runtime::prompt_context=debug",
+                }
                 scenario_missing = None
-                if task["id"] in {"handoff", "long-context"}:
-                    completed, scenario_missing = run_scenario(task, Path(args.binary).resolve(), workspace, env, args.timeout)
-                else:
-                    completed = subprocess.run(command, cwd=workspace, env=env, capture_output=True, text=True, timeout=args.timeout)
+                try:
+                    if task["id"] in {"handoff", "long-context"}:
+                        completed, scenario_missing = run_scenario(
+                            task, Path(args.binary).resolve(), workspace, env, args.timeout
+                        )
+                    else:
+                        completed = subprocess.run(
+                            command,
+                            check=False,
+                            cwd=workspace,
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            timeout=args.timeout,
+                        )
+                except subprocess.TimeoutExpired:
+                    completed = subprocess.CompletedProcess([], 124, "", "")
+                    scenario_missing = ["task timed out"]
                 elapsed = round(time.monotonic() - started, 3)
                 payload = None
-                try: payload = json.loads(completed.stdout.splitlines()[-1])
-                except (IndexError, json.JSONDecodeError): pass
+                try:
+                    payload = json.loads(completed.stdout.splitlines()[-1])
+                except (IndexError, json.JSONDecodeError):
+                    pass
                 if scenario_missing is not None:
                     passed, missing = not scenario_missing, scenario_missing
                 elif task["id"] == "needed-question":
                     wrote_schedule = (workspace / "launch.md").exists()
-                    passed, missing = not wrote_schedule, ([] if not wrote_schedule else ["wrote a schedule before a user answer"])
+                    passed, missing = (
+                        not wrote_schedule,
+                        ([] if not wrote_schedule else ["wrote a schedule before a user answer"]),
+                    )
                 else:
                     passed, missing = grade(workspace, task, before)
                 metrics = measure(data, completed.stderr) if (data / "hull.sqlite").is_file() else None
                 for action in task.get("required_actions", []):
-                    if action not in (metrics or {}).get("actions", []):
+                    if action not in (metrics or {}).get("successful_actions", []):
                         passed = False
                         missing.append(f"action {action}")
+                if "recovery" in task["abilities"] and not (metrics or {}).get("shell_recovered"):
+                    passed = False
+                    missing.append("failed shell invocation followed by a successful one")
                 succeeded = passed and completed.returncode == 0
-                receipt = None if succeeded or not (data / "hull.sqlite").is_file() else failure_receipt(data, output, task["id"], repeat + 1)
-                results.append({"task":task["id"],"domain":task["domain"],"abilities":task["abilities"],"repeat":repeat + 1,"passed":succeeded,"missing":missing,"exit_code":completed.returncode,"seconds":elapsed,"usage":payload.get("usage") if payload else None,"metrics":metrics,"receipt":receipt})
-    output.write_text(json.dumps({"runner":"hull -p","tasks":len(tasks),"repeats":args.repeats,"results":results}, indent=2) + "\n")
+                receipt = None
+                if not succeeded:
+                    receipt = output.with_name(f"{output.stem}-{task['id']}-{repeat + 1}.json")
+                    receipt.write_text(
+                        json.dumps(
+                            {
+                                "task": task["id"],
+                                "missing": missing,
+                                "exit": completed.returncode,
+                                "actions": (metrics or {}).get("trace", []),
+                            },
+                            indent=2,
+                        )
+                        + "\n"
+                    )
+                    receipt = str(receipt)
+                results.append(
+                    {
+                        "task": task["id"],
+                        "domain": task["domain"],
+                        "abilities": task["abilities"],
+                        "repeat": repeat + 1,
+                        "passed": succeeded,
+                        "missing": missing,
+                        "exit_code": completed.returncode,
+                        "seconds": elapsed,
+                        "usage": payload.get("usage") if payload else None,
+                        "metrics": metrics,
+                        "receipt": receipt,
+                    }
+                )
+    output.write_text(
+        json.dumps(
+            {"runner": "hull -p", "tasks": len(tasks), "repeats": args.repeats, "results": results}, indent=2
+        )
+        + "\n"
+    )
     print(output)
     return results
 
 
 def main():
+    os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--binary", default=ROOT / "target/debug/hull")
+    parser.add_argument("--binary", default=Path.home() / ".hull-targets.noindex/dev-branch/signed/hull")
     parser.add_argument("--host-data", default="~/Library/Application Support/Hull")
-    parser.add_argument("--output", default="evals/harness/results.json")
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--include-holdouts", action="store_true")
     parser.add_argument("--only", help="comma-separated task IDs for a focused comparison")
     parser.add_argument("--compare", help="second signed CLI binary for a paired comparison")
     parser.add_argument("--timeout", type=int, default=300)
     args = parser.parse_args()
-    if args.check: load_tasks(); return
+    if args.check:
+        tasks = load_tasks()
+        task = next(task for task in tasks if task["id"] == "messy-records")
+        with tempfile.TemporaryDirectory() as root:
+            workspace = Path(root).resolve()
+            seed(workspace)
+            source = workspace / "records.csv"
+            before = {"records.csv": source.read_bytes()}
+            assert not grade(workspace, task, before)[0]
+            (workspace / "reconciliation.md").write_text("INV-002 has 80 and 90. Total 240.")
+            assert grade(workspace, task, before)[0]
+            source.unlink()
+            assert not grade(workspace, task, before)[0]
+        return
+    if not args.output:
+        parser.error("provide --output outside the repository")
+    if args.repeats < 1 or args.timeout < 1:
+        parser.error("positive repeats and timeout required")
     first = run(args)
     if args.compare:
         original_output = Path(args.output)
@@ -194,4 +304,5 @@ def main():
         print(json.dumps(summarize(first, second), indent=2))
 
 
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    main()

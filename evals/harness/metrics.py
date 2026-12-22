@@ -1,10 +1,11 @@
 """Read aggregate measurements from a completed eval's isolated store and debug trace."""
+
 import json
-from pathlib import Path
 import re
 import sqlite3
-from contextlib import closing
 from collections import Counter
+from contextlib import closing
+from pathlib import Path
 
 
 def measure(data, stderr):
@@ -16,15 +17,27 @@ def measure(data, stderr):
               FROM usage ORDER BY id
         """).fetchall()
         actions = []
+        calls = {}
+        trace = []
+        shell_failed = shell_recovered = False
         errors = compactions = 0
         for (raw,) in conn.execute("SELECT message_json FROM transcripts ORDER BY id"):
             message = json.loads(raw)
             compactions += bool(message.get("covered_up_to"))
             for block in message["content"]:
                 if block["type"] == "tool_call":
-                    actions.append(block["value"]["name"])
+                    call = block["value"]
+                    calls[call["id"]] = call["name"]
+                    actions.append(call["name"])
                 elif block["type"] == "tool_result":
-                    errors += block["value"]["outcome"]["status"] != "success"
+                    result = block["value"]
+                    name = calls.get(result["call_id"], "unknown")
+                    status = result["outcome"]["status"]
+                    errors += status != "success"
+                    trace.append((name, status))
+                    if name == "shell":
+                        shell_recovered |= shell_failed and status == "success"
+                        shell_failed |= status == "error"
 
     sizes = Counter()
     requests = 0
@@ -43,10 +56,14 @@ def measure(data, stderr):
         "input": sum(row[2] + row[3] + row[4] for row in rows),
         "cached": sum(row[3] for row in rows),
         "output": sum(row[5] for row in rows),
-        "cost_microusd": sum(row[6] for row in rows) if rows and all(row[6] is not None for row in rows) else None,
+        "cost_microusd": sum(row[6] for row in rows)
+        if rows and all(row[6] is not None for row in rows)
+        else None,
         "calls": max(requests, len(rows)),
         "tool_calls": len(actions),
-        "actions": actions,
+        "trace": trace,
+        "successful_actions": sorted({name for name, status in trace if status == "success"}),
+        "shell_recovered": shell_recovered,
         "errors": errors,
         "compactions": compactions,
         "sources": dict(sizes),
