@@ -1098,7 +1098,11 @@ impl SeatView {
                                 return;
                             }
                             Some(RuntimeChange::Data { project, .. }) => {
-                                if project.is_some() && project == target.project {
+                                if project.is_none() {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.refresh_context_usage(cx)
+                                    });
+                                } else if project == target.project {
                                     view.file_preview.update(cx, |preview, cx| {
                                         preview.refresh_project_folders(cx)
                                     });

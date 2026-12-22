@@ -73,7 +73,10 @@ impl Runtime {
     }
 }
 
-fn resolve_model_limits(model: &str, listed: Option<&ProviderModel>) -> Option<ModelLimits> {
+pub(super) fn resolve_model_limits(
+    model: &str,
+    listed: Option<&ProviderModel>,
+) -> Option<ModelLimits> {
     let built_in = model_info(model);
     let context_window = [
         built_in.map(|model| model.context_window_tokens),

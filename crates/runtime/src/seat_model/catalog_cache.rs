@@ -270,7 +270,38 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
         })
         .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+
+        // Keep the measured count, but use the same refreshed capacity as the next request.
+        let registry = self.route_registry_snapshot()?;
+        let mut changed = false;
+        let mut readings = self
+            .inner
+            .context_usage
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        for (_, usage) in readings.values_mut() {
+            if let crate::ContextUsageState::Reported(reading) = usage
+                && catalog_key(&registry, &reading.route).as_ref() == Some(&key)
+            {
+                let listed = models.iter().find(|model| model.id == reading.model);
+                let window =
+                    crate::context_compaction::resolve_model_limits(&reading.model, listed)
+                        .map(|limits| limits.context_window);
+                if reading.context_window_tokens != window {
+                    std::sync::Arc::make_mut(reading).context_window_tokens = window;
+                    changed = true;
+                }
+            }
+        }
+        drop(readings);
+        if changed {
+            drop(self.inner.changes.send(crate::RuntimeChange::Data {
+                project: None,
+                decision: None,
+            }));
+        }
+        Ok(())
     }
 }
 
@@ -348,6 +379,24 @@ mod tests {
         .await
         .unwrap();
         runtime.refresh_host_provider_routes(data_dir).unwrap();
+        let seat = hull_core::SeatId::new();
+        let reading = crate::ContextUsageSnapshot {
+            route: other.clone(),
+            model: "other-route-model".into(),
+            tokens: hull_core::TokenUsage {
+                context_total: Some(42_000),
+                ..Default::default()
+            },
+            request_output: None,
+            context_window_tokens: Some(272_000),
+        };
+        runtime.inner.context_usage.lock().unwrap().insert(
+            seat,
+            (
+                hull_core::RunId::new(),
+                crate::ContextUsageState::Reported(reading.into()),
+            ),
+        );
         for (id, model) in [(&route, "old-account-model"), (&other, "other-route-model")] {
             let discovered = RouteModels {
                 outcome: RouteModelDiscovery::Complete {
@@ -355,7 +404,7 @@ mod tests {
                         accepts_images: None,
                         id: model.to_owned(),
                         display_name: None,
-                        context_window_tokens: None,
+                        context_window_tokens: Some(872_000),
                         max_output_tokens: None,
                         pricing: None,
                         supported_efforts: Vec::new(),
@@ -366,6 +415,11 @@ mod tests {
                 refused: false,
             };
             runtime.store_route_models(id, &discovered).await.unwrap();
+            let expected = if id == &other { 872_000 } else { 272_000 };
+            assert!(matches!(runtime.context_usage(seat),
+                Some((_, crate::ContextUsageState::Reported(snapshot)))
+                    if snapshot.context_window_tokens == Some(expected)
+                        && snapshot.tokens.context_total == Some(42_000)));
         }
         assert!(
             runtime
