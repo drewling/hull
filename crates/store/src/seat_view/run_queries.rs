@@ -106,13 +106,11 @@ impl Store {
                 let state = parse_run_state(&row.get::<_, String>(3)?)?;
                 if state == RunState::Running {
                     active.push(run);
-                } else if own && delegated && question {
+                } else if question {
                     return Ok(TaskReplies::Question);
                 } else if own {
                     runs.push(run);
-                    ended |= question || state != RunState::Completed;
-                } else if question {
-                    return Ok(TaskReplies::Question);
+                    ended |= state != RunState::Completed;
                 }
             }
             Ok(if ended || (!waiting && active.is_empty()) {

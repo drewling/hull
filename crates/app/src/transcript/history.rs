@@ -933,7 +933,7 @@ impl TranscriptView {
             let result = async {
                 let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
                     let (first, _) = data
-                        .load_transcript_page(target, run, None, shell_completion_wakes.clone())
+                        .load_transcript_page(target, run, None, Vec::new())
                         .await?;
                     let high_water = first
                         .high_water_sequence
