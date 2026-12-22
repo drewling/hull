@@ -65,7 +65,7 @@ pub(crate) fn capture_final_reply(
 }
 
 fn result_text(message: &Message) -> Option<String> {
-    if message.role() != Role::Assistant {
+    if message.role() != Role::Assistant || message.is_side_reply() {
         return None;
     }
     let text: String = message

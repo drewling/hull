@@ -47,6 +47,7 @@ mod project_file_tools;
 mod relative_paths;
 mod routine_cancellation;
 mod sender_frame_replay;
+mod side_reply;
 mod skill_mentions;
 mod tool_effects;
 mod transcript_paging;

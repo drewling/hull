@@ -80,6 +80,13 @@ has two seconds to finish, then moves to the background and wakes the seat when 
 Stopping the run that was waiting for it still stops it. A request that run was serving stays open
 until the turn the exit wakes answers it.
 
+A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
+the seat's model gets the plan, the last few messages and what is running, with no tools and one
+minute. The message and the answer are then saved in the chat, and the turn reads both at its
+next step, waiting there for a reply still being written, so a requested change is still the
+turn's to make. If the reply fails or takes too long, the message is read as usual. Stop
+discards an unread one.
+
 Any other tool gets 330 seconds to return a result, so a tool that hangs holds messages back for
 at most that long. The model is then told the outcome is unknown, the call is never replayed and a
 late result is dropped. In `code_mode` each call has its own 330 seconds (an MCP call five minutes),

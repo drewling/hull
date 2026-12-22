@@ -209,6 +209,7 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
+                    self.side_reply_settled(summary_seat, &cancellation).await;
                     // Saving an urgent interruption and claiming ordinary delivery share this
                     // boundary. Once held, no late interruption can be claimed behind a call.
                     let mut steering = active_run.steering_gate.lock().await;
@@ -227,7 +228,7 @@ impl Runtime {
                     };
                     // A finished answer goes out as it is unless something for this work supersedes
                     // it. Anything else waiting gets the next turn at once.
-                    if answers_requests && incoming.is_empty() {
+                    if answers_requests && incoming.is_empty() && !self.has_side_reply(summary_seat) {
                         *steering = false;
                         break;
                     }
@@ -239,7 +240,8 @@ impl Runtime {
                             break;
                         }
                     };
-                    if finishing && incoming.is_empty() && steered.is_empty()
+                    let answered_beside = self.take_side_replies(summary_seat, &compaction_history, finishing);
+                    if finishing && incoming.is_empty() && steered.is_empty() && answered_beside.is_empty()
                     {
                         *steering = false;
                         break;
@@ -253,7 +255,7 @@ impl Runtime {
                         final_reasoning.clear();
                         finishing = false;
                     }
-                    for message in steered.into_iter().chain(incoming) {
+                    for message in answered_beside.into_iter().chain(steered).chain(incoming) {
                         current_transcript_ids.insert(message.id());
                         compaction_history.push(message);
                     }
@@ -723,6 +725,9 @@ impl Runtime {
             if let Err(error) = generation_result {
                 provider_error = Some(error);
             }
+            // However the loop ended, nothing more joins this turn: a late steer or quick
+            // reply leaves its message to get its own.
+            *active_run.steering_gate.lock().await = false;
             if provider_error
                 .as_ref()
                 .is_some_and(RuntimeError::is_context_limit)
@@ -852,6 +857,7 @@ impl Runtime {
             }
             if matches!(outcome, generation_finalization::Outcome::Cancelled) {
                 self.discard_pending_summary((project, owner));
+                self.discard_side_replies(|seat| seat == (project, owner));
             }
             let mut terminal_state = Some(outcome.state());
             let completes_work =

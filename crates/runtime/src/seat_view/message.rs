@@ -357,6 +357,7 @@ impl Runtime {
                 queued.input.steer_busy = true;
                 drop(queues);
                 self.seat_queue_changed(key, run);
+                self.start_side_reply(run);
                 return Ok(true);
             }
             (key, queued.input.message.id())
@@ -431,6 +432,8 @@ impl Runtime {
             .into_iter()
             .flat_map(|queue| &queue.messages)
             .filter(|queued| queued.input.steer_busy)
+            // Later messages wait behind one being answered.
+            .take_while(|queued| !queued.replying)
             .map(|queued| (queued.input.execution.run, queued.input.message.clone()))
             .collect::<Vec<_>>();
         let mut claimed = Vec::with_capacity(selected.len());
@@ -438,14 +441,20 @@ impl Runtime {
             let message = self
                 .store_call(move |store| store.claim_queued_user_message(run, &message))
                 .await?;
-            let queued = self
-                .remove_queued_seat_message(queued_run, true)?
-                .ok_or(RuntimeError::StoreWorkerFailed)?;
-            drop(queued.started.send(Err(RuntimeError::RunSteered)));
-            drop(queued.completion.send(Err(RuntimeError::RunSteered)));
+            self.settle_steered_message(queued_run)?;
             claimed.push(message);
         }
         Ok(claimed)
+    }
+
+    /// Takes a user message the running turn has read off the queue.
+    pub(crate) fn settle_steered_message(&self, run: RunId) -> Result<(), RuntimeError> {
+        let queued = self
+            .remove_queued_seat_message(run, true)?
+            .ok_or(RuntimeError::StoreWorkerFailed)?;
+        drop(queued.started.send(Err(RuntimeError::RunSteered)));
+        drop(queued.completion.send(Err(RuntimeError::RunSteered)));
+        Ok(())
     }
 
     /// Resolves once something a busy seat would read at its next model call is waiting.
@@ -454,10 +463,13 @@ impl Runtime {
         loop {
             let steered = self.inner.queued_seat_messages.lock().is_ok_and(|queues| {
                 queues.get(&(project, owner)).is_some_and(|queue| {
-                    queue.messages.iter().any(|queued| queued.input.steer_busy)
+                    queue
+                        .messages
+                        .iter()
+                        .any(|queued| queued.input.steer_busy && !queued.replying)
                 })
             });
-            if steered {
+            if steered || self.has_side_reply((project, owner)) {
                 return;
             }
             match self
@@ -583,6 +595,7 @@ impl Runtime {
         // so repeat until a pass finds nothing left to stop. Each pass also cancels the tasks of
         // the runs the previous pass cancelled, so stopped work does not read as waiting to start.
         let mut stopped_tasks = Vec::new();
+        self.discard_side_replies(|(run_project, owner)| matches(run_project, owner));
         loop {
             self.inner.shell_tasks.stop_wakes(matches).await;
             let tasks = std::mem::take(&mut stopped_tasks);
@@ -721,6 +734,7 @@ impl Runtime {
             &mut cancellation,
             &operation,
         )? {
+            self.start_side_reply(run);
             return Ok(queued);
         }
         let cancellation_finished = cancellation
@@ -844,6 +858,7 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
+            replying: false,
         });
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);
@@ -980,6 +995,7 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
+            replying: _,
         } = queued;
         let (submission, mut receipt) = oneshot::channel();
         let mut run = Box::pin(self.run_seat_message(SeatMessageRun {

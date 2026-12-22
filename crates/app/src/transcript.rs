@@ -470,7 +470,7 @@ fn transcript_tool_pairs(
         let Some(message) = row.message() else {
             continue;
         };
-        if message.role() == Role::Assistant {
+        if message.role() == Role::Assistant && !message.is_side_reply() {
             for key in std::mem::take(&mut waiting) {
                 if key.0 == row.run {
                     give_up(&mut pairs, key);

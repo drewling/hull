@@ -232,6 +232,7 @@ struct MessageNotes {
     covered_up_to: Option<MessageId>,
     path_context: Option<MessagePathContext>,
     diagnostic: Option<MessageDiagnostic>,
+    side_reply: bool,
 }
 
 /// The stored shape of a [`Message`].
@@ -252,6 +253,8 @@ struct MessageRepr {
     path_context: Option<MessagePathContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     diagnostic: Option<MessageDiagnostic>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    side_reply: bool,
 }
 
 impl From<MessageRepr> for Message {
@@ -263,6 +266,7 @@ impl From<MessageRepr> for Message {
             covered_up_to: repr.covered_up_to,
             path_context: repr.path_context,
             diagnostic: repr.diagnostic,
+            side_reply: repr.side_reply,
         };
         Self {
             id: repr.id,
@@ -286,6 +290,7 @@ impl From<Message> for MessageRepr {
             covered_up_to: notes.covered_up_to,
             path_context: notes.path_context,
             diagnostic: notes.diagnostic,
+            side_reply: notes.side_reply,
         }
     }
 }
@@ -374,6 +379,18 @@ impl Message {
     #[must_use]
     pub fn diagnostic(&self) -> Option<MessageDiagnostic> {
         self.notes.as_ref().and_then(|notes| notes.diagnostic)
+    }
+
+    /// Marks an answer given beside a running turn, which leaves the turn's tool calls running.
+    #[must_use]
+    pub fn as_side_reply(mut self) -> Self {
+        self.notes_mut().side_reply = true;
+        self
+    }
+
+    #[must_use]
+    pub fn is_side_reply(&self) -> bool {
+        self.notes.as_ref().is_some_and(|notes| notes.side_reply)
     }
 
     #[must_use]
