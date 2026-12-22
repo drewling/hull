@@ -342,9 +342,13 @@ pub enum ProviderError {
     CredentialStateUnavailable,
     #[error("The provider is receiving too many requests. Wait a moment, then try again.")]
     RateLimited { retry_after: Option<Duration> },
-    #[error("The provider could not complete the request. Try again in a moment.")]
+    #[error(
+        "The provider could not complete the request. Check the transcript, then send a message here to continue."
+    )]
     Transient,
-    #[error("The provider request timed out. Try again in a moment.")]
+    #[error(
+        "The provider request timed out. Check the transcript, then send a message here to continue."
+    )]
     TimedOut {
         #[source]
         source: Option<Box<ProviderErrorSource>>,
@@ -352,13 +356,29 @@ pub enum ProviderError {
     #[error("The provider is temporarily unavailable. Try again in {} seconds.", .retry_after.as_secs().max(1))]
     ServiceUnavailable { retry_after: Duration },
     #[error(
-        "The provider connection ended {}. Try again in a moment.",
+        "The provider connection ended {}. Check the transcript, then send a message here to continue.",
         if *after_activity { "before the response was complete" } else { "before it sent output" }
     )]
     StreamEnded { after_activity: bool },
-    #[error("The provider returned malformed response data. Try again in a moment.")]
+    #[error(
+        "The provider connection ended during a tool call. Check the transcript, then send a message here to continue."
+    )]
+    StreamEndedDuringToolCall,
+    #[error(
+        "The provider sent a malformed event while streaming the response. Check the transcript, then send a message here to continue."
+    )]
     MalformedResponse,
-    #[error("The provider ended the response with an unfinished tool call. Try again in a moment.")]
+    #[error(
+        "The provider sent an invalid tool call while streaming the response. Check earlier tool results, then send a message here to continue."
+    )]
+    MalformedToolCall,
+    #[error(
+        "The provider marked the response incomplete. Check the transcript, then send a message here to continue."
+    )]
+    IncompleteResponse,
+    #[error(
+        "The provider ended the response with an unfinished tool call. Check the transcript, then send a message here to continue."
+    )]
     UnfinishedToolCall,
     #[error(
         "The provider could not accept this request. Check your provider settings, then try again."
@@ -383,7 +403,9 @@ pub enum ProviderError {
         limit = if *max_output_tokens == 0 { "output limit".to_owned() } else { format!("{max_output_tokens}-token limit") }
     )]
     MaxTokens { max_output_tokens: u32 },
-    #[error("The provider returned an unexpected response. Try again in a moment.")]
+    #[error(
+        "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
+    )]
     Protocol,
     #[error("Hull could not identify the ChatGPT account. Sign in again.")]
     CodexAccountUnavailable,
@@ -432,9 +454,11 @@ const fn caused_message(kind: FailureKind) -> &'static str {
             "The provider could not accept this request. Check your provider settings, then try again."
         }
         FailureKind::Transient => {
-            "The provider could not complete the request. Try again in a moment."
+            "The provider could not complete the request. Check the transcript, then send a message here to continue."
         }
-        _ => "The provider returned an unexpected response. Try again in a moment.",
+        _ => {
+            "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
+        }
     }
 }
 
@@ -649,7 +673,8 @@ impl ProviderError {
             Self::Transient
             | Self::TimedOut { .. }
             | Self::ServiceUnavailable { .. }
-            | Self::StreamEnded { .. } => FailureKind::Transient,
+            | Self::StreamEnded { .. }
+            | Self::StreamEndedDuringToolCall => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {
@@ -659,6 +684,8 @@ impl ProviderError {
             Self::MaxTokens { .. }
             | Self::Protocol
             | Self::MalformedResponse
+            | Self::MalformedToolCall
+            | Self::IncompleteResponse
             | Self::UnfinishedToolCall
             | Self::CodexAccountUnavailable
             | Self::ModelCatalogLimit

@@ -417,11 +417,18 @@ fn render_result(
             Some(crate::transcript::links::OpenLink::File(path, _)) => {
                 results
                     .update(cx, |results, cx| {
-                        results.open_result_file(path_context.as_ref(), path, window, cx);
+                        results.open_result_file(path_context.as_ref(), path, None, window, cx);
                     })
                     .ok();
             }
-            None => {}
+            Some(crate::transcript::links::OpenLink::Html(path, fragment)) => {
+                results
+                    .update(cx, |results, cx| {
+                        results.open_result_file(path_context.as_ref(), path, fragment, window, cx);
+                    })
+                    .ok();
+            }
+            None => crate::transcript::links::notify_file_unavailable(window, cx),
         }
     })
     .selectable(true)

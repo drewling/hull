@@ -10,7 +10,7 @@ use super::{
     },
 };
 use crate::{
-    FailureKind, ImageLimits, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ImageLimits, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream,
 };
 use base64::Engine as _;
@@ -419,7 +419,8 @@ impl StreamState {
     }
 
     fn consume(&mut self, data: &str) -> Result<(), ProviderError> {
-        let chunk: Value = serde_json::from_str(data).map_err(|_| ProviderError::Protocol)?;
+        let chunk: Value =
+            serde_json::from_str(data).map_err(|_| ProviderError::MalformedResponse)?;
         if let Some(error) = chunk.get("error") {
             return Err(map_api_error(error));
         }
@@ -476,7 +477,7 @@ impl StreamState {
     fn tool_call_delta(&mut self, call: &Value) -> Result<(), ProviderError> {
         // Gemini omits `index`; a new id then marks a new call.
         let index = match call.get("index").and_then(Value::as_u64) {
-            Some(index) => u32::try_from(index).map_err(|_| ProviderError::Protocol)?,
+            Some(index) => u32::try_from(index).map_err(|_| ProviderError::MalformedToolCall)?,
             None => {
                 let last = self.tools.keys().next_back().copied();
                 match (last, call.get("id").is_some()) {
@@ -496,19 +497,18 @@ impl StreamState {
             let wire_name = call
                 .pointer("/function/name")
                 .and_then(Value::as_str)
-                .ok_or(ProviderError::Protocol)?;
+                .ok_or(ProviderError::MalformedToolCall)?;
             let name = self
                 .tool_names
                 .get(wire_name)
-                .ok_or(ProviderError::Protocol)?
+                .ok_or(ProviderError::MalformedToolCall)?
                 .clone();
             let id = call
                 .get("id")
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .map_or_else(|| format!("call_{index}"), str::to_owned);
-            let call_id = ProviderCallId::new(id)
-                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+            let call_id = ProviderCallId::new(id).map_err(|_| ProviderError::MalformedToolCall)?;
             self.pending.push_back(Ok(ProviderEvent::ToolCallStarted {
                 index,
                 provider_call_id: call_id.clone(),
@@ -540,7 +540,7 @@ impl StreamState {
                 json!({})
             } else {
                 serde_json::from_str(&tool.arguments)
-                    .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?
+                    .map_err(|_| ProviderError::MalformedToolCall)?
             };
             self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
                 index,

@@ -43,10 +43,10 @@ enum LinkTarget {
 /// Bare extensions that make a slash-free word a file mention, like `README.md`.
 const FILE_EXTENSIONS: &[&str] = &[
     "c", "cc", "cfg", "conf", "cpp", "cs", "css", "csv", "dart", "env", "gif", "go", "gradle", "h",
-    "hpp", "html", "ini", "java", "jpeg", "jpg", "js", "json", "jsonl", "jsx", "kt", "lock", "log",
-    "lua", "md", "mdx", "mjs", "pdf", "php", "plist", "png", "py", "rb", "rs", "scss", "sh", "sql",
-    "svelte", "svg", "swift", "toml", "ts", "tsx", "txt", "vue", "xml", "yaml", "yml", "zig",
-    "zsh",
+    "hpp", "htm", "html", "ini", "java", "jpeg", "jpg", "js", "json", "jsonl", "jsx", "kt", "lock",
+    "log", "lua", "md", "mdx", "mjs", "pdf", "php", "plist", "png", "py", "rb", "rs", "scss", "sh",
+    "sql", "svelte", "svg", "swift", "toml", "ts", "tsx", "txt", "vue", "xml", "yaml", "yml",
+    "zig", "zsh",
 ];
 
 /// Lines a link cites, 1-based and inclusive.
@@ -100,6 +100,17 @@ fn without_location(value: &str) -> &str {
 /// `~/notes.md`, `/tmp/out.log` or `Cargo.toml`.
 fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     let path = without_location(word);
+    if !path.contains("://")
+        && is_html_path(Path::new(
+            path.split_once('#').map_or(path, |(file, _)| file),
+        ))
+        && path
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-~@+ %#".contains(c))
+        && valid_escapes(path)
+    {
+        return true;
+    }
     if path.is_empty()
         || !path
             .chars()
@@ -147,8 +158,8 @@ fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     }
 }
 
-/// Turns file paths mentioned in assistant Markdown into links, so every mention opens in the
-/// file viewer. Existing links, URLs and fenced code are left alone; an inline code span that
+/// Turns local paths in assistant Markdown into links. Existing links, URLs and
+/// fenced code are left alone. An inline code span that
 /// holds exactly one path becomes a link around the code.
 pub(crate) fn linkify_paths<'a>(text: &'a str, known_file_names: &[&str]) -> Cow<'a, str> {
     let mut output = String::with_capacity(text.len());
@@ -417,12 +428,29 @@ fn valid_escapes(value: &str) -> bool {
 pub(crate) enum OpenLink {
     File(PathBuf, Option<CitedLines>),
     Web(String),
+    Html(PathBuf, Option<String>),
 }
 
 /// Resolves a clicked link, joining a relative path to `base`. Unsafe destinations resolve to
 /// nothing.
 pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Option<OpenLink> {
-    match link_target(value)? {
+    let decoded = percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .ok()?;
+    if without_control_and_bidi(&decoded) != decoded {
+        return None;
+    }
+    let (destination, fragment) = match value.split_once('#') {
+        Some((path, fragment))
+            if (!path.contains("://") || path.starts_with("file://"))
+                && is_html_path(Path::new(path))
+                && valid_escapes(fragment) =>
+        {
+            (path, Some(fragment.to_owned()))
+        }
+        _ => (value, None),
+    };
+    match link_target(destination)? {
         LinkTarget::File(path) => {
             let path = if path.is_relative() {
                 base.map_or(path.clone(), |base| base.join(path))
@@ -438,7 +466,11 @@ pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Optio
             } else {
                 split_location(value.trim()).1
             };
-            Some(OpenLink::File(path, lines))
+            if is_html_path(&path) {
+                Some(OpenLink::Html(path, fragment))
+            } else {
+                Some(OpenLink::File(path, lines))
+            }
         }
         LinkTarget::Web(url) => Some(OpenLink::Web(url)),
     }
@@ -454,17 +486,23 @@ pub(crate) fn open_link(
     cx: &mut App,
 ) {
     match resolve_message_link(value, context) {
-        Some(OpenLink::File(path, lines)) => {
+        Some(link @ (OpenLink::File(..) | OpenLink::Html(..))) => {
             let Some(transcript) = weak.upgrade() else {
                 return;
             };
             let target = transcript.read(cx).target;
+            let (path, lines, fragment) = match link {
+                OpenLink::File(path, lines) => (path, lines, None),
+                OpenLink::Html(path, fragment) => (path, None, fragment),
+                OpenLink::Web(_) => return,
+            };
             transcript.update(cx, |_, cx| {
                 cx.emit(TranscriptEvent::OpenFileRequested {
                     target,
                     path,
                     lines,
-                });
+                    fragment,
+                })
             });
         }
         Some(OpenLink::Web(url)) => open_browser(url, cx),
@@ -478,6 +516,9 @@ fn resolve_message_link(
 ) -> Option<OpenLink> {
     match resolve_link(value, None)? {
         OpenLink::File(path, lines) => Some(OpenLink::File(message_path(path, context)?, lines)),
+        OpenLink::Html(path, fragment) => {
+            Some(OpenLink::Html(message_path(path, context)?, fragment))
+        }
         web => Some(web),
     }
 }
@@ -506,6 +547,67 @@ pub(crate) fn open_browser(url: String, cx: &mut App) {
     if let Some(LinkTarget::Web(url)) = link_target(&url) {
         cx.open_url(&url);
     }
+}
+
+pub(crate) fn is_html_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+        })
+}
+
+pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window, cx: &mut App) {
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceOpenConfiguration};
+    use objc2_foundation::{NSAppleEventDescriptor, NSString, NSURL};
+
+    let url = safe_external_file(path).and_then(|path| url::Url::from_file_path(path).ok());
+    let Some(mut url) = url else {
+        notify_file_unavailable(window, cx);
+        return;
+    };
+    url.set_fragment(fragment);
+    let workspace = NSWorkspace::sharedWorkspace();
+    let browser = NSURL::URLWithString(&NSString::from_str("https://example.com"))
+        .and_then(|url| workspace.URLForApplicationToOpenURL(&url));
+    let Some(browser) = browser else {
+        notify_file_unavailable(window, cx);
+        return;
+    };
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let window_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        if receiver.recv().await == Some(true) {
+            cx.update(|cx| {
+                // A closed window no longer needs the notice.
+                window_handle
+                    .update(cx, |_, window, cx| notify_file_unavailable(window, cx))
+                    .ok();
+            });
+        }
+    })
+    .detach();
+    let completion = block2::RcBlock::new(move |_, error: *mut objc2_foundation::NSError| {
+        if sender.send(!error.is_null()).is_err() && !error.is_null() {
+            tracing::warn!("Couldn’t open HTML in the default browser");
+        }
+    });
+    // Launch Services treats file URLs as documents and drops fragments. Send Get URL instead.
+    let get_url = u32::from_be_bytes(*b"GURL");
+    let event = NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
+        get_url, get_url, None, -1, 0,
+    );
+    event.setParamDescriptor_forKeyword(
+        &NSAppleEventDescriptor::descriptorWithString(&NSString::from_str(url.as_str())),
+        u32::from_be_bytes(*b"----"),
+    );
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setAppleEvent(Some(&event));
+    workspace.openApplicationAtURL_configuration_completionHandler(
+        &browser,
+        &config,
+        Some(&completion),
+    );
 }
 
 pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
@@ -606,6 +708,47 @@ mod tests {
             Some(OpenLink::File(_, _))
         ));
     }
+    #[test]
+    fn html_links_resolve_paths_and_preserve_fragments() {
+        use super::{OpenLink, resolve_link};
+        let base = std::path::Path::new("/project");
+        for (value, expected, fragment) in [
+            (
+                "docs/my%20page.html#intro",
+                "/project/docs/my page.html",
+                Some("intro"),
+            ),
+            ("/tmp/page.HTM#L12", "/tmp/page.HTM", Some("L12")),
+            (
+                "file:///tmp/my%20page.html#part",
+                "/tmp/my page.html",
+                Some("part"),
+            ),
+            ("index.html", "/project/index.html", None),
+        ] {
+            assert!(
+                matches!(resolve_link(value, Some(base)), Some(OpenLink::Html(path, actual))
+                if path == std::path::Path::new(expected) && actual.as_deref() == fragment),
+                "{value}"
+            );
+        }
+        assert!(resolve_link("index.html#%0A", Some(base)).is_none());
+        assert!(super::linkify_paths("See page.htm#intro", &[]).contains("](<page.htm#intro>)"));
+        assert_eq!(super::linkify_paths("`bad>.html`", &[]), "`bad>.html`");
+        assert!(
+            super::linkify_paths("Open `docs/my page.html#intro`", &[])
+                .contains("](<docs/my page.html#intro>)")
+        );
+        assert!(
+            matches!(resolve_link("https://example.com/a.html#section", Some(base)),
+            Some(OpenLink::Web(url)) if url.ends_with("#section"))
+        );
+        assert!(matches!(
+            resolve_link("notes.md", Some(base)),
+            Some(OpenLink::File(_, _))
+        ));
+    }
+
     #[test]
     fn locations_name_the_cited_lines() {
         for (value, path, lines) in [

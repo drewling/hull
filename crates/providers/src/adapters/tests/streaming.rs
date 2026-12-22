@@ -191,6 +191,12 @@ async fn stream_error_events_keep_the_provider_message_and_category() {
         ),
         (
             "invalid_request_error",
+            "prompt is too long: 200005 tokens > 200000 maximum",
+            crate::FailureKind::ContextWindowExceeded,
+            Some("prompt is too long"),
+        ),
+        (
+            "invalid_request_error",
             "bad credential test-key",
             crate::FailureKind::InvalidRequest,
             None,
@@ -272,7 +278,10 @@ async fn anthropic_eof_distinguishes_output_and_unfinished_tools() {
                     after_activity: true
                 }))
             ),
-            _ => matches!(events.last(), Some(Err(ProviderError::UnfinishedToolCall))),
+            _ => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEndedDuringToolCall))
+            ),
         });
     }
 }

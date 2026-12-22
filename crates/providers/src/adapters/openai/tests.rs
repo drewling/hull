@@ -84,6 +84,50 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
 }
 
 #[tokio::test]
+async fn http_context_limit_code_is_distinguished_from_other_bad_requests() {
+    for (status, body, expected) in [
+        (
+            "400 Bad Request",
+            r#"{"error":{"code":"context_length_exceeded","message":"too long"}}"#,
+            crate::FailureKind::ContextWindowExceeded,
+        ),
+        (
+            "422 Unprocessable Entity",
+            r#"{"error":{"code":"context_length_exceeded"}}"#,
+            crate::FailureKind::ContextWindowExceeded,
+        ),
+        (
+            "400 Bad Request",
+            r#"{"error":{"code":"invalid_request_error","message":"context length exceeded"}}"#,
+            crate::FailureKind::InvalidRequest,
+        ),
+        (
+            "400 Bad Request",
+            "not json",
+            crate::FailureKind::InvalidRequest,
+        ),
+    ] {
+        let (endpoint, _received, server) = fixture(status, "", body);
+        let adapter = OpenAiAdapter::new(
+            ProviderId::from("openai"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let result = adapter
+            .stream(
+                request(endpoint, "openai", vec![text(Role::User, "hi")]),
+                CancellationToken::new(),
+            )
+            .await;
+        let Err(error) = result else {
+            panic!("expected HTTP error")
+        };
+        assert_eq!(error.failure_kind(), expected);
+        server.join().expect("fixture joins");
+    }
+}
+
+#[tokio::test]
 async fn codex_failure_never_falls_back_to_another_endpoint() {
     use base64::Engine as _;
     for status in [401, 402, 403, 429, 500] {
@@ -347,6 +391,16 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
             sse(&json!({"type":"response.output_text.delta","delta":"partial"})),
             "after_output",
         ),
+        (
+            sse(&json!({"type":"response.output_text.delta","delta":42})),
+            "malformed",
+        ),
+        (
+            sse(
+                &json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":"private marker"}),
+            ),
+            "invalid_tool",
+        ),
         ("data: {not json}\n\n".to_owned(), "malformed"),
     ] {
         let (endpoint, _received, server) = fixture("200 OK", "", &body);
@@ -381,6 +435,10 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
                     after_activity: true
                 }
             )),
+            "invalid_tool" => {
+                assert!(matches!(error, ProviderError::MalformedToolCall));
+                assert!(!error.response_reason().contains("private marker"));
+            }
             "malformed" => assert!(matches!(error, ProviderError::MalformedResponse)),
             _ => unreachable!(),
         }

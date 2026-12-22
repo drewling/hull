@@ -495,7 +495,12 @@ impl TranscriptView {
                         false,
                     ),
                     Some(hull_core::RunState::Interrupted) => {
-                        ("Response interrupted.".to_owned(), true)
+                        let notice = if loaded.descriptor_index == 0 && self.run.is_none() {
+                            "Interrupted. Send a message to continue."
+                        } else {
+                            "Response interrupted."
+                        };
+                        (notice.to_owned(), true)
                     }
                     Some(hull_core::RunState::Cancelled) => ("Stopped".to_owned(), true),
                     _ => return None,

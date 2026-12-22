@@ -2,6 +2,43 @@ use super::*;
 use crate::FailureKind;
 
 #[tokio::test]
+async fn claude_prompt_limit_is_recognized_at_request_and_response_time() {
+    let rejection = json!({"type":"error", "error":{"type":"invalid_request_error",
+        "message":"prompt is too long: 200005 tokens > 200000 maximum"}});
+    let truncated = event(
+        &json!({"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"}}),
+    ) + &event(&json!({"type":"message_stop"}));
+    for (status, body) in [
+        ("400 Bad Request", rejection.to_string()),
+        ("200 OK", truncated),
+    ] {
+        let (endpoint, _captured, server) = fixture(status, body, None);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let error = match adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                CancellationToken::new(),
+            )
+            .await
+        {
+            Err(error) => error,
+            Ok(stream) => {
+                let Some(Err(error)) = stream.collect::<Vec<_>>().await.pop() else {
+                    panic!("expected truncated response");
+                };
+                error
+            }
+        };
+        assert_eq!(error.failure_kind(), FailureKind::ContextWindowExceeded);
+        server.join().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn authenticated_http_errors_preserve_status_without_provider_text() {
     for (status_line, status_code, wire_error_type, retry_after, expected) in [
         (

@@ -304,6 +304,7 @@ impl CompletedResults {
         &mut self,
         context: Option<&hull_core::MessagePathContext>,
         path: std::path::PathBuf,
+        fragment: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -316,6 +317,9 @@ impl CompletedResults {
         cx.spawn_in(window, async move |_, cx| {
             let resolved = data.resolve_user_file_path(Some(project), path).await;
             cx.update(|window, cx| match resolved {
+                Ok(path) if crate::transcript::links::is_html_path(&path) => {
+                    crate::transcript::links::open_html(&path, fragment.as_deref(), window, cx);
+                }
                 Ok(path) => crate::transcript::links::open_external_file(path, window, cx),
                 Err(_) => crate::transcript::links::notify_file_unavailable(window, cx),
             })

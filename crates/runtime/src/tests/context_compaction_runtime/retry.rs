@@ -5,11 +5,12 @@ async fn context_window_rejection_after_tool_dispatch_compacts_and_retries_witho
     const COUNTS: usize = 0;
     const CANNOT_COUNT: usize = 2;
     for count_mode in [COUNTS, CANNOT_COUNT] {
-        assert_rejection_compacts_and_retries(count_mode).await;
+        assert_rejection_compacts_and_retries(count_mode, false).await;
     }
+    assert_rejection_compacts_and_retries(COUNTS, true).await;
 }
 
-async fn assert_rejection_compacts_and_retries(count_mode: usize) {
+async fn assert_rejection_compacts_and_retries(count_mode: usize, still_too_long: bool) {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -29,7 +30,11 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
             observed_requests: observed_requests.clone(),
             counted_requests: counted_requests.clone(),
             options: CompactionProviderOptions {
-                context_window_calls: vec![1, 4],
+                context_window_calls: if still_too_long {
+                    vec![1, 3]
+                } else {
+                    vec![1, 4]
+                },
                 second_tool_call: Some(3),
                 transient_summary_call: None,
                 fail_after_summary: false,
@@ -79,6 +84,13 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize) {
         )
         .await;
 
+    if still_too_long {
+        assert!(result.unwrap_err().is_context_limit());
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "one summary and one retry");
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        return;
+    }
     result.unwrap();
     assert_eq!(
         calls.load(Ordering::SeqCst),

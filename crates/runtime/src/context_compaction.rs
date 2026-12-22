@@ -14,9 +14,6 @@ const UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS: u32 = 20_000;
 const TARGET_RECENT_TOKENS: u32 = 8_000;
 /// Most recent history a compaction keeps word for word, however large the window.
 const MAX_RECENT_TOKENS: u32 = 32_000;
-/// Compact once a prompt passes this, however large the window, so stale history is
-/// summarized early.
-const MAX_PROMPT_TOKENS: u32 = 128_000;
 /// Used only when the provider cannot count a request.
 const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
 const ESTIMATED_IMAGE_TOKENS: usize = 1_500;
@@ -110,9 +107,10 @@ impl CompactionLimits {
         last_context_tokens <= u64::from(self.compaction_target() / 2)
     }
 
-    /// The prompt size that starts a compaction: the input limit, at most `MAX_PROMPT_TOKENS`.
+    /// Keep up to eight recent-history batches before rolling older work into a summary.
+    /// Even on million-token routes the target stays at or below 256k tokens.
     pub(super) fn compaction_target(self) -> u32 {
-        self.input_limit().min(MAX_PROMPT_TOKENS)
+        self.input_limit().min(8 * self.recent_target)
     }
 
     pub(super) fn input_limit(self) -> u32 {
@@ -169,6 +167,20 @@ pub(super) struct InputSize {
     /// The provider counted it. Otherwise it is an estimate, which may start a compaction but
     /// never fails a request on its own.
     pub counted: bool,
+}
+
+impl InputSize {
+    /// Anchor growing estimates to the last reported input. New tool output still counts in full.
+    pub(super) fn prompt_tokens(self, previous: Option<(u32, u32)>) -> u32 {
+        if !self.counted
+            && let Some((estimated, reported)) = previous
+            && reported > 0
+            && self.tokens >= estimated
+        {
+            return reported.saturating_add(self.tokens - estimated);
+        }
+        self.tokens
+    }
 }
 
 /// Uses the adapter's provider-side counter for the exact submitted request shape, else an

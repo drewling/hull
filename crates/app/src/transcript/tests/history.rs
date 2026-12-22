@@ -1012,8 +1012,8 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             let runs = [
-                (ids[2], "partial reply", RunState::Cancelled),
-                (ids[1], "middle message", RunState::Interrupted),
+                (ids[2], "partial reply", RunState::Interrupted),
+                (ids[1], "middle message", RunState::Cancelled),
                 (ids[0], "older message", RunState::Failed),
             ];
             for (index, (run, text, state)) in runs.into_iter().enumerate() {
@@ -1163,7 +1163,15 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 .any(|item| item
                     .label()
                     .is_some_and(|label| label == "Response interrupted.")),
-            "interrupted runs remain visible"
+            "old interruptions keep their status"
+        );
+        assert_eq!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .filter(|item| item.label() == Some("Interrupted. Send a message to continue."))
+                .count(),
+            1,
+            "only the latest interruption invites a manual follow-up"
         );
     });
 }

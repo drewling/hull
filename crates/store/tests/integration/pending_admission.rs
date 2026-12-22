@@ -830,12 +830,14 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     ] {
         let request = send(Some(asker), worker, None);
         run(&request, ended);
-        if ended != RunState::Cancelled {
+        if ended == RunState::Failed {
             assert_eq!(
                 state(request.0),
                 TaskState::Pending,
-                "{ended:?} owes an answer"
+                "the failure can still be delivered"
             );
+        } else if ended == RunState::Completed {
+            assert_eq!(state(request.0), expected, "no answer or handoff exists");
         }
         if ended == RunState::Cancelled {
             assert_eq!(state(request.0), expected, "a stopped request is over");
@@ -847,15 +849,14 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
         run(&reply, ended);
         assert_eq!(state(reply.0), expected, "a read reply leaves nothing");
     }
-    // A seat owes itself no answer. Work with no requester stays open for whoever created it.
+    // Neither a self-request nor a direct user message owes another seat an answer.
     let mut routine_task = None;
     for from in [None, Some(worker)] {
         for ended in [RunState::Completed, RunState::Failed, RunState::Interrupted] {
             let own = send(from, worker, None);
             run(&own, ended);
-            let expected = match (from, ended) {
-                (None, _) => TaskState::Pending,
-                (_, RunState::Completed) => TaskState::Completed,
+            let expected = match ended {
+                RunState::Completed => TaskState::Completed,
                 _ => TaskState::Cancelled,
             };
             assert_eq!(state(own.0), expected, "{from:?} {ended:?}");
@@ -866,11 +867,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     }
     let interrupted = send(Some(asker), worker, None);
     run(&interrupted, RunState::Interrupted);
+    assert_eq!(state(interrupted.0), TaskState::Cancelled);
+    let queued = send(Some(asker), worker, None);
     let page = store.project_work_page(project, None, 100).unwrap();
-    assert_eq!(
-        page.pending_count, 4,
-        "work with no requester and the interrupted request are open"
-    );
+    assert_eq!(page.pending_count, 1, "only the unread request is pending");
+    assert_eq!(state(queued.0), TaskState::Pending);
 
     // Work that ended before tasks closed with their runs is corrected by the upgrade. A routine's
     // answered question whose wake was given up on starts over.

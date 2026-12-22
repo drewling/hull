@@ -548,9 +548,16 @@ impl SeatView {
                     target,
                     path,
                     lines,
+                    fragment,
                 } if view.active && view.target == *target => {
                     view.file_preview.update(cx, |preview, cx| {
-                        preview.request_file(path.clone(), lines.clone(), window, cx);
+                        preview.request_file(
+                            path.clone(),
+                            lines.clone(),
+                            fragment.clone(),
+                            window,
+                            cx,
+                        );
                     });
                 }
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }

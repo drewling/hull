@@ -152,28 +152,32 @@ pub(crate) fn begin_run_in_transaction(
     Ok(context)
 }
 
-/// Closes a task once nothing can continue it: its last run was stopped, or has ended and its
-/// request is answered or came from the seat itself. A task that only delivered a reply is
-/// answered from the start. One with a question, wake or message still waiting stays open, as does
-/// one that owes its requester an answer. Work with no requester is left to whoever created it,
-/// which completes it with evidence or blocks it.
+/// A stopped run never answers. A failure or a saved final reply can still reach the
+/// requester after a restart. A handoff stays open while its child or returned message is live.
 pub(crate) fn close_ended_task(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "UPDATE tasks SET revision=revision+1,
-         state=CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
-             WHEN 'completed' THEN 'completed' ELSE 'cancelled' END
-     WHERE id=?1 AND state='pending' AND blocked_reason IS NULL
-         AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
-             WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
-             ELSE reply_message_id IS NOT NULL OR needs_no_answer=1 OR requester_seat=owner END
-         AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
-         AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
-         AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
-         AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
-             WHERE runs.task_id=tasks.id AND decisions.state='open')",
+             state=CASE WHEN last.state='completed' AND tasks.cancellation_revision IS NULL
+                 THEN 'completed' ELSE 'cancelled' END
+         FROM runs last
+         WHERE tasks.id=?1 AND tasks.state='pending' AND tasks.blocked_reason IS NULL
+             AND last.rowid=(SELECT rowid FROM runs WHERE task_id=tasks.id
+                 ORDER BY started_at DESC,rowid DESC LIMIT 1)
+             AND last.state<>'running'
+             AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
+             AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+             AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+                 WHERE runs.task_id=tasks.id AND decisions.state='open')
+             AND NOT (last.state IN ('completed','failed') AND last.rewound=0
+                 AND tasks.requester_seat IS NOT NULL AND tasks.requester_seat<>tasks.owner
+                 AND tasks.reply_message_id IS NULL AND tasks.needs_no_answer=0 AND tasks.outcome IS NOT NULL
+                 AND (last.state='failed' OR tasks.outcome_result IS NOT NULL
+                     OR EXISTS(SELECT 1 FROM run_final_replies WHERE run_id=last.id)
+                     OR EXISTS(SELECT 1 FROM tasks child WHERE child.origin_task=tasks.id
+                         AND child.state='pending')))",
         [task.to_string()],
     )?;
     Ok(())
@@ -239,10 +243,21 @@ pub(crate) fn end_run(
         )?;
     }
     if let Some(task) = context.task() {
+        if state == RunState::Completed {
+            crate::seat_view::capture_final_reply(transaction, context.run)?;
+        }
         close_ended_task(transaction, task)?;
-    }
-    if state == RunState::Completed && context.task().is_some() {
-        crate::seat_view::capture_final_reply(transaction, context.run)?;
+        // A stopped child sends no reply that could settle its parent.
+        if matches!(state, RunState::Cancelled | RunState::Interrupted) {
+            let origin: Option<String> = transaction.query_row(
+                "SELECT origin_task FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
+            if let Some(origin) = origin {
+                close_ended_task(transaction, parse_id(&origin)?)?;
+            }
+        }
     }
     if let Some(project) = context.project() {
         routine::occurrence_run_transition(transaction, project, context.run, state, now)?;

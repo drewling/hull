@@ -68,6 +68,116 @@ async fn eof_retry_matches_the_visible_streamed_activity() {
     .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn lost_stream_retries_after_completed_tool_and_stops_after_exhaustion() {
+    let root = tempfile::tempdir().unwrap();
+    let lost = || {
+        vec![
+            Ok(ProviderEvent::TextDelta("partial".into())),
+            Ok(ProviderEvent::ToolCallStarted {
+                index: 0,
+                provider_call_id: ProviderCallId::new("unfinished").unwrap(),
+                name: "echo".into(),
+            }),
+            Err(ProviderError::Reported {
+                message: "connection lost".into(),
+                source: Box::new(ProviderError::StreamEndedDuringToolCall),
+            }),
+        ]
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        lost(),
+        tool_turn("once", "echo", serde_json::json!({"text": "effect"})),
+        lost(),
+        lost(),
+        lost(),
+        lost(),
+        lost(),
+        durable_answer(),
+    ]));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let schema = serde_json::json!({
+        "type": "object", "properties": {"text": {"type": "string"}},
+        "required": ["text"], "additionalProperties": false
+    });
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::new(Arc::new(EchoTool {
+            schema: ToolSchema {
+                name: "echo".into(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+                schema,
+            },
+            calls: calls.clone(),
+        }))],
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let error = run_task(&runtime, run, project, task, seat, "answer", 16)
+        .await
+        .unwrap_err();
+    let RuntimeError::Provider(error) = error else {
+        panic!("expected provider failure")
+    };
+    assert!(
+        error
+            .response_reason()
+            .contains("send a message here to continue")
+    );
+    assert_eq!(provider.request_count(), 7);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        provider.requests(|requests| requests[2..7].iter().all(|request| request
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| matches!(block, ContentBlock::ToolResult(_)))))
+    );
+    assert!(
+        runtime
+            .load_transcript_history(run)
+            .await
+            .unwrap()
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+    );
+    run_task(
+        &runtime,
+        RunId::new(),
+        project,
+        task,
+        seat,
+        "continue the same work",
+        16,
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(provider.requests(|requests| {
+        requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+    }));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
+    assert_eq!(
+        record.error.as_deref(),
+        Some(error.response_reason().as_str())
+    );
+}
+
 #[tokio::test]
 async fn incomplete_provider_event_preserves_reported_usage_without_transcript() {
     let root = tempfile::tempdir().unwrap();
@@ -99,7 +209,7 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         .await;
     assert!(matches!(
         result,
-        Err(RuntimeError::Provider(ProviderError::Protocol))
+        Err(RuntimeError::Provider(ProviderError::IncompleteResponse))
     ));
     let record = runtime
         .run_record(Some(project), run)

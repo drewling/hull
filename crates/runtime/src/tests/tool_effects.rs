@@ -74,7 +74,7 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     .await;
     assert!(matches!(
         result,
-        Err(RuntimeError::Provider(ProviderError::Protocol))
+        Err(RuntimeError::Provider(ProviderError::MalformedToolCall))
     ));
     assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
@@ -194,7 +194,7 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     .await;
     assert!(matches!(
         result,
-        Err(RuntimeError::Provider(ProviderError::Protocol))
+        Err(RuntimeError::Provider(ProviderError::MalformedToolCall))
     ));
     assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
@@ -211,7 +211,6 @@ async fn run_output_limit_after_tool_work(
     Runtime,
     RunId,
 ) {
-    let root = tempfile::tempdir().unwrap();
     let mut cut_off = tool_turn("echo-2", "echo", serde_json::json!({"text": "second"}));
     cut_off.truncate(1);
     cut_off.extend([
@@ -223,11 +222,27 @@ async fn run_output_limit_after_tool_work(
             max_output_tokens: 8_192,
         }),
     ]);
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn("echo-1", "echo", serde_json::json!({"text": "first"})),
-        cut_off,
-        recovery,
-    ]));
+    run_after_echo(vec![cut_off, recovery]).await
+}
+
+async fn run_after_echo(
+    following: Vec<Turn>,
+) -> (
+    tempfile::TempDir,
+    Result<(), RuntimeError>,
+    Arc<ScriptedProvider>,
+    Arc<AtomicUsize>,
+    Runtime,
+    RunId,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let mut turns = vec![tool_turn(
+        "echo-1",
+        "echo",
+        serde_json::json!({"text": "first"}),
+    )];
+    turns.extend(following);
+    let provider = Arc::new(ScriptedProvider::new(turns));
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let schema_value = serde_json::json!({
         "type": "object",
@@ -297,4 +312,30 @@ async fn output_limit_on_the_recovery_reply_surfaces_the_failure() {
     ));
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     assert_eq!(provider.request_count(), 3);
+}
+
+#[tokio::test]
+async fn stream_failures_after_tool_work_survive_reopen_without_replaying_the_call() {
+    for error in [
+        ProviderError::MalformedResponse,
+        ProviderError::MalformedToolCall,
+        ProviderError::UnfinishedToolCall,
+        ProviderError::Protocol,
+    ] {
+        let expected = error.response_reason();
+        let (root, result, provider, calls, runtime, run) = run_after_echo(vec![vec![
+            Ok(ProviderEvent::TextDelta("partial".into())),
+            Err(error),
+        ]])
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(provider.request_count(), 2);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+        drop(runtime);
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let context = store.transcript_run_context(run).unwrap();
+        let record = store.run_record(context.project(), run).unwrap().unwrap();
+        assert_eq!(record.error.as_deref(), Some(expected.as_str()));
+    }
 }
