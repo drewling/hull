@@ -259,9 +259,11 @@ impl super::RuntimeHostData {
     }
 
     pub(crate) async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
-        self.runtime
-            .steer_queued_seat_message(run)
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.steer_queued_seat_message(run).await })
             .await
+            .map_err(|_| "Hull stopped before the message could be steered.".to_owned())?
             .map_err(|error| error.to_string())
     }
 
