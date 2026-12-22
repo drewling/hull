@@ -25,6 +25,14 @@ final class AgentCursor {
     if let value = config["cursor.motion"] as? String { reduced = value == "off" ? "on" : "auto" }
   }
 
+  // AppKit's occlusion notification can arrive after the next MCP request.
+  private var visible: Bool {
+    guard let panel, panel.isVisible, !panel.frame.isEmpty,
+      let id = CGWindowID(exactly: panel.windowNumber)
+    else { return false }
+    return windowIsOnscreen(id)
+  }
+
   func call(_ name: String, _ args: Fields) throws -> Fields {
     switch name {
     case "set_agent_cursor_enabled":
@@ -52,7 +60,7 @@ final class AgentCursor {
     if name != "get_agent_cursor_state", let point, enabled { show(point, click: false) }
     var state: Fields = [
       "session": session, "enabled": enabled,
-      "visible": panel?.isVisible == true && panel?.occlusionState.contains(.visible) == true,
+      "visible": visible,
       "motion": motion, "theme_id": theme, "show_session_label": badge,
     ]
     if let point { state["position"] = ["x": point.x, "y": point.y] }
@@ -150,6 +158,7 @@ final class AgentCursor {
     place(destination)
     window.orderFrontRegardless()
     window.displayIfNeeded()
+    CATransaction.flush()
     if click, let dwell = motion["dwell_after_click_ms"] as? Double, dwell > 0 {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: dwell / 1000))
     }

@@ -96,6 +96,7 @@
         }
       },
       "required": [
+        "pid",
         "window_id",
         "x1",
         "y1",

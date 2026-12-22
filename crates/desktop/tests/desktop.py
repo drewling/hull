@@ -11,7 +11,8 @@ import tempfile
 
 def read(process):
     assert select.select([process.stdout], [], [], 90)[0], "worker timed out"
-    return process.stdout.readline().strip()
+    line = process.stdout.readline().strip()
+    return line.decode() if isinstance(line, bytes) else line
 
 
 def worker():
@@ -66,6 +67,8 @@ def exercise(panel, first, second, directory):
     assert call("replay_trajectory", dir=folder)["steps"][0]["status"] == "ok"
     assert read(panel) == "Clear"
     assert call("run_script", script="return desktop.call('get_agent_cursor_state').enabled")["result"]
+    call("invoke_menu", **window, path=["File", " Save As... "])
+    assert read(panel) == "Saved"
     call("end_session")
     assert not call("list_sessions")["sessions"]
 
@@ -74,7 +77,7 @@ with tempfile.TemporaryDirectory() as folder:
     directory = Path(folder)
     binary = directory / "Panel"
     subprocess.run(["xcrun", "swiftc", Path(__file__).with_name("Panel.swift"), "-o", binary], check=True)
-    panel = subprocess.Popen([binary], stdout=subprocess.PIPE, text=True)
+    panel = subprocess.Popen([binary], stdout=subprocess.PIPE, bufsize=0)
     first, second = worker(), worker()
     try:
         exercise(panel, first, second, directory)

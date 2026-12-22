@@ -196,7 +196,8 @@
         }
       },
       "required": [
-        "pid"
+        "pid",
+        "window_id"
       ],
       "type": "object"
     }

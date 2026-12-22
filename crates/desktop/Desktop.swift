@@ -2,6 +2,11 @@ import AppKit
 
 typealias Fields = [String: Any]
 
+func windowIsOnscreen(_ id: CGWindowID) -> Bool {
+  let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [Fields]
+  return windows?.first?[kCGWindowIsOnscreen as String] as? Bool == true
+}
+
 private func windows(_ args: Fields) throws -> [Fields] {
   var options: CGWindowListOption = [.excludeDesktopElements]
   if args["on_screen_only"] as? Bool == true { options.insert(.optionOnScreenOnly) }

@@ -60,8 +60,10 @@ final class Capture {
       if isWindow && (pid == nil || wid == nil) {
         throw ToolError("pid and window_id are required")
       }
+      // Enumerating offscreen windows can take tens of seconds on a long-lived desktop.
+      let onScreenOnly = isWindow ? windowIsOnscreen(try windowIDs(args).1) : true
       let content = try awaitCapture {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
       }
       let filter: SCContentFilter
       let size: CGSize

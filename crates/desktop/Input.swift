@@ -158,20 +158,20 @@ extension Desktop {
       guard var node = axGet(app, kAXMenuBarAttribute) else {
         throw ToolError("Menu bar unavailable")
       }
+      func menuTitle(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "...", with: "…")
+      }
       for title in path {
-        var queue: [AXUIElement] = [unsafeBitCast(node, to: AXUIElement.self)]
-        var found: AXUIElement?
-        while !queue.isEmpty {
-          let current = queue.removeFirst()
-          if axGet(current, kAXTitleAttribute) as? String == title {
-            found = current
-            break
-          }
-          if let children = axGet(current, kAXChildrenAttribute) as? [AXUIElement] {
-            queue.append(contentsOf: children)
-          }
+        let parent = unsafeBitCast(node, to: AXUIElement.self)
+        var items = axGet(parent, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        if items.count == 1, axGet(items[0], kAXRoleAttribute) as? String == kAXMenuRole {
+          items = axGet(items[0], kAXChildrenAttribute) as? [AXUIElement] ?? []
         }
-        guard let next = found else { throw ToolError("Menu item not found: \(title)") }
+        let expected = menuTitle(title)
+        let matches = items.filter { menuTitle(axGet($0, kAXTitleAttribute) as? String ?? "") == expected }
+        guard !expected.isEmpty, matches.count == 1, let next = matches.first else {
+          throw ToolError("Menu item missing or ambiguous: \(title)")
+        }
         node = next
       }
       let status = AXUIElementPerformAction(
