@@ -77,7 +77,11 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     assert_eq!(pending[0].seat, recipient);
     assert_eq!(pending[0].from_seat, seat);
     assert!(pending[0].work.is_some_and(|(scope, _)| scope == project));
-    assert_eq!(pending[0].text, "Continue the work");
+    assert_eq!(
+        pending[0].display_text.as_deref(),
+        Some("Continue the work")
+    );
+    assert!(pending[0].text.starts_with("Continue the work\n\n"));
 }
 
 /// Holds one model response that calls `calls`, starts Drain, then releases it: every tool call in
