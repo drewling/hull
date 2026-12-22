@@ -34,7 +34,7 @@ pub(super) fn prepare_generation_routes(
     })
 }
 
-fn request_settings(
+pub(super) fn request_settings(
     registry: &RouteRegistry,
     route: &RouteId,
     choices: &ProviderRequestDefaults,

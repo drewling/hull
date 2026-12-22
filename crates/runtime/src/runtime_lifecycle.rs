@@ -137,15 +137,28 @@ impl Runtime {
         {
             return Ok(None);
         }
-        let (route, provider) = self
-            .route_provider_snapshot(&hull_providers::RouteId::from(reading.route_id.as_str()))?;
+        let registry = self.route_registry_snapshot()?;
+        let route = registry
+            .routes
+            .get(&hull_providers::RouteId::from(reading.route_id.as_str()))
+            .ok_or(RuntimeError::UnknownRoute)?;
+        let provider = registry
+            .providers
+            .get(&route.provider)
+            .ok_or(RuntimeError::UnknownRoute)?;
+        let configured_output = crate::generation_setup::request_settings(
+            &registry,
+            &route.id,
+            &crate::ProviderRequestDefaults::default(),
+        )
+        .max_output_tokens;
         let limits = self
-            .compaction_limits(&route, &*provider.adapter, None)
+            .compaction_limits(route, &*provider.adapter, configured_output)
             .await;
         let reading = (
             reading.run,
             crate::ContextUsageState::Reported(std::sync::Arc::new(crate::ContextUsageSnapshot {
-                route: route.id,
+                route: route.id.clone(),
                 model: reading.model,
                 tokens: reading.tokens,
                 request_output: limits.request_output,
