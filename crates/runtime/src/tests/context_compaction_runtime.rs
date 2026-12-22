@@ -11,6 +11,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod background;
 mod generation;
 mod manual;
 mod precompact;

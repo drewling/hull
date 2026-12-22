@@ -62,6 +62,10 @@ is larger. It reports the provider window separately from that usable capacity. 
 [models documentation](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and Anthropic
 [models overview](https://platform.claude.com/docs/en/models/overview).
 
+Hull starts the summary at 85% of that trigger, on its own task, and the run swaps it in at the next
+step boundary after it is ready. The run waits only when the trigger is reached first. An unfinished
+summary stays in memory across the seat's runs; Stop, a manual compaction and quitting discard it.
+
 ## Busy seats
 
 A busy seat reads user messages, teammate updates and answers for its current work before its

@@ -63,6 +63,12 @@ pub(super) struct RuntimeInner {
     pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
     pub(super) store_workers: tokio_util::task::TaskTracker,
+    pub(super) pending_summaries: Mutex<
+        HashMap<
+            crate::generation_inner::compaction::SummarySeat,
+            crate::generation_inner::compaction::PendingSummary,
+        >,
+    >,
     pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
@@ -507,6 +513,7 @@ impl Runtime {
                 file_claims: Mutex::default(),
                 mcp_sessions,
                 store_workers,
+                pending_summaries: Mutex::default(),
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
                 seat_deliveries: Mutex::new(HashMap::new()),

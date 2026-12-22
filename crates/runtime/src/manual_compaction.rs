@@ -201,6 +201,7 @@ impl Runtime {
             record.context.run,
             CompactionEntry::Manual(input.cancellation.clone()),
         )?;
+        self.discard_pending_summary((project, seat));
 
         let prepared = self.prepare_manual_compaction(&input, &record).await?;
         let (summary, summary_usage) = self

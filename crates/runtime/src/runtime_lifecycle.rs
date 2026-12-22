@@ -288,6 +288,7 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
+        self.stop_pending_summaries().await;
         self.flush_shell_completion_persistence().await?;
         self.inner.shell_tasks.shutdown().await;
         self.flush_shell_completion_persistence().await?;
