@@ -975,6 +975,8 @@ impl Runtime {
                 Err(_) => return,
             };
             let Some(queued) = queued else {
+                drop(_submission);
+                self.follow_up_side_replies(key).await;
                 return;
             };
             // A reply consumed with an earlier one leaves the queue without starting a run.

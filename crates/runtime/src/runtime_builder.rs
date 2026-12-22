@@ -6,7 +6,6 @@ use super::{
     SeatId, SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
     project_edit, project_root, shell, todo, tool_activity,
 };
-use hull_core::Message;
 use hull_providers::ProviderRateLimitWindow;
 use std::{
     collections::{HashMap, HashSet},
@@ -72,7 +71,7 @@ pub(super) struct RuntimeInner {
     >,
     pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     /// Messages answered beside a turn, with their answers, that the seat has yet to read.
-    pub(super) side_replies: Mutex<HashMap<SeatKey, Vec<Message>>>,
+    pub(super) side_replies: Mutex<HashMap<SeatKey, crate::side_reply::UnreadReplies>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
     /// only while a worker is draining it.

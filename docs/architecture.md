@@ -84,8 +84,9 @@ A text message the user sends a working seat is also answered beside the turn (`
 the seat's model gets the plan, the last few messages and what is running, with no tools and one
 minute. The message and the answer are then saved in the chat, and the turn reads both at its
 next step, waiting there for a reply still being written, so a requested change is still the
-turn's to make. If the reply fails or takes too long, the message is read as usual. Stop
-discards an unread one.
+turn's to make. If that turn ends first, by waiting, failing or closing, the queue worker starts
+one more turn to act on it. If the reply fails or takes too long, the message is read as usual.
+Stop, clearing the chat and rewinding discard an unread one.
 
 Any other tool gets 330 seconds to return a result, so a tool that hangs holds messages back for
 at most that long. The model is then told the outcome is unknown, the call is never replayed and a

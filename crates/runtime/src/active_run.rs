@@ -11,6 +11,8 @@ pub(super) struct ActiveRun {
     pub(super) desktop_worker: crate::project_mcp_config::DesktopWorkerSlot,
     /// Serializes a selected user correction with the loop's final boundary.
     pub(super) steering_gate: tokio::sync::Mutex<bool>,
+    /// Cancels quick replies still being written when the turn closes that gate.
+    pub(super) replies: CancellationToken,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,

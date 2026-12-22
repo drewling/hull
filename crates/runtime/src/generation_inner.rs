@@ -720,6 +720,7 @@ impl Runtime {
             // However the loop ended, nothing more joins this turn: a late steer or quick
             // reply leaves its message to get its own.
             *active_run.steering_gate.lock().await = false;
+            active_run.replies.cancel();
             if provider_error
                 .as_ref()
                 .is_some_and(RuntimeError::is_context_limit)

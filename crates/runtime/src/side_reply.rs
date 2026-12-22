@@ -5,7 +5,8 @@
 //! its next model call, so a requested change is still the seat's to make.
 
 use crate::{
-    ActiveRun, Runtime, RuntimeChange, RuntimeError, SeatKey, provider_usage::ResponseSource,
+    ActiveRun, DeliverSeatMessageInput, Runtime, RuntimeChange, RuntimeError, SeatKey,
+    SeatMessageExecution, provider_usage::ResponseSource,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, RunRecord, Scope, TodoPlan, ToolOutcome,
@@ -13,6 +14,12 @@ use hull_core::{
 };
 use hull_providers::{ProviderRequest, RouteId};
 use std::{fmt::Write as _, sync::Arc};
+
+/// Answered messages a seat has not read, and how the newest one was to run.
+pub(crate) struct UnreadReplies {
+    pub(crate) execution: SeatMessageExecution,
+    pub(crate) messages: Vec<Message>,
+}
 
 /// A slower answer is dropped, so the message reaches the turn as usual.
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -33,7 +40,7 @@ impl Runtime {
         let operation = self.inner.operations.token();
         tokio::spawn(async move {
             let _operation = operation;
-            let cancellation = active.cancellation.child_token();
+            let cancellation = active.replies.child_token();
             let reply = tokio::time::timeout(
                 DEADLINE,
                 runtime.write_side_reply(key, active_run, &message, cancellation.clone()),
@@ -249,21 +256,22 @@ impl Runtime {
             return Ok(());
         }
         let _submission = self.inner.seat_submission_gate.lock().await;
-        let held = self
+        let Some(execution) = self
             .inner
             .queued_seat_messages
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .get(&key)
-            .is_some_and(|queue| {
+            .and_then(|queue| {
                 queue
                     .messages
                     .iter()
-                    .any(|queued| queued.input.execution.run == queued_run)
-            });
-        if !held {
+                    .find(|queued| queued.input.execution.run == queued_run)
+            })
+            .map(|queued| queued.input.execution.clone())
+        else {
             return Ok(());
-        }
+        };
         let mut reply = Message::from_text(Role::Assistant, reply).as_side_reply();
         if let Some(context) = self.message_path_context(key.0, key.1).await {
             reply = reply.with_path_context(context);
@@ -278,7 +286,15 @@ impl Runtime {
             .await;
         let mut unread = vec![message];
         unread.extend(saved.is_ok().then_some(reply));
-        self.side_replies().entry(key).or_default().extend(unread);
+        {
+            let mut replies = self.side_replies();
+            let entry = replies.entry(key).or_insert_with(|| UnreadReplies {
+                execution: execution.clone(),
+                messages: Vec::new(),
+            });
+            entry.execution = execution;
+            entry.messages.extend(unread);
+        }
         self.settle_steered_message(queued_run)?;
         drop(
             self.inner
@@ -293,9 +309,9 @@ impl Runtime {
         saved.map(drop)
     }
 
-    fn side_replies(
+    pub(crate) fn side_replies(
         &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<SeatKey, Vec<Message>>> {
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<SeatKey, UnreadReplies>> {
         self.inner
             .side_replies
             .lock()
@@ -315,7 +331,7 @@ impl Runtime {
         history: &[Message],
         draft_waiting: bool,
     ) -> Vec<Message> {
-        let Some(mut messages) = self.side_replies().remove(&key) else {
+        let Some(UnreadReplies { mut messages, .. }) = self.side_replies().remove(&key) else {
             return Vec::new();
         };
         messages.retain(|message| !history.iter().any(|prior| prior.id() == message.id()));
@@ -327,6 +343,28 @@ impl Runtime {
         // Not a system message: providers move those above the whole conversation.
         messages.push(Message::from_text(Role::User, note));
         messages
+    }
+
+    /// Starts a turn for answers the last one ended without reading: it waited for a reply or
+    /// the user, failed, or closed. The messages are in the chat already, so the turn is only
+    /// told to act on them. Taken before it starts, so a turn that fails is not started again.
+    pub(crate) async fn follow_up_side_replies(&self, key: SeatKey) {
+        let Some(UnreadReplies { mut execution, .. }) = self.side_replies().remove(&key) else {
+            return;
+        };
+        execution.run = RunId::new();
+        let input = DeliverSeatMessageInput {
+            seat: key.1,
+            message: Message::from_text(Role::User, ANSWERED)
+                .with_sender_label("Hull".to_owned())
+                .with_display_text("Carry on with the message above.".to_owned()),
+            execution,
+            steer_busy: false,
+        };
+        // The turn reports its own end; only a start that never happens is logged here.
+        if let Err(error) = self.send_to_seat(input, None, None).await {
+            tracing::warn!(%error, "an answered message was not handed back");
+        }
     }
 
     /// Stop means the seat does nothing further with these.

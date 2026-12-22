@@ -51,6 +51,12 @@ fn said(messages: &[Message]) -> String {
         .join("\n")
 }
 
+async fn idle(runtime: &Runtime) {
+    while !runtime.working_seats().is_empty() {
+        tokio::task::yield_now().await;
+    }
+}
+
 #[tokio::test]
 async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reaches_it() {
     let root = tempfile::tempdir().unwrap();
@@ -137,6 +143,43 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     assert!(turn.send(text_turn("report, dated")).is_ok());
     second.wait_for_completion().await.unwrap();
 
+    // A turn that ends without reading the answered message is followed by one that acts on it.
+    let (_, ending) = send("write one more").await;
+    let (_, turn) = requests.recv().await.unwrap();
+    let (_, question) = send("put the date on that").await;
+    reply_requests.recv().await.unwrap();
+    reply_gate.add_permits(1);
+    assert!(matches!(
+        question.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    assert!(turn.send(vec![Err(ProviderError::InvalidRequest)]).is_ok());
+    assert!(ending.wait_for_completion().await.is_err());
+    let (request, turn) = requests.recv().await.unwrap();
+    let request = said(&request);
+    assert!(
+        request.contains("put the date on that")
+            && request.contains("you already sent the reply above"),
+        "{request}"
+    );
+    assert!(turn.send(text_turn("dated")).is_ok());
+    idle(&runtime).await;
+    // Clearing the chat also drops what was not read.
+    runtime.side_replies().insert(
+        (None, seat),
+        crate::side_reply::UnreadReplies {
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: None,
+            },
+            messages: Vec::new(),
+        },
+    );
+    runtime.clear_transcript_context(None, seat).await.unwrap();
+    assert!(!runtime.has_side_reply((None, seat)));
+
     // Stop ends the reply too, and leaves nothing to read later.
     let (run, third) = send("write a third").await;
     let (_, _turn) = requests.recv().await.unwrap();
@@ -148,6 +191,24 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     let (request, turn) = requests.recv().await.unwrap();
     assert!(said(&request).contains("how far are you?"));
     assert!(turn.send(text_turn("stopped")).is_ok());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    // A turn that fails while a reply is still being written cancels it, so quitting does not
+    // wait for it.
+    idle(&runtime).await;
+    let (_, fourth) = send("write a fourth").await;
+    let (_, turn) = requests.recv().await.unwrap();
+    let (_, _question) = send("still there?").await;
+    reply_requests.recv().await.unwrap();
+    assert!(turn.send(vec![Err(ProviderError::InvalidRequest)]).is_ok());
+    assert!(fourth.wait_for_completion().await.is_err());
+    let (_, turn) = requests.recv().await.unwrap();
+    assert!(turn.send(text_turn("here")).is_ok());
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .expect("a quick reply stalled shutdown")
+    .unwrap();
     assert!(runtime.inner.side_replies.lock().unwrap().is_empty());
 }
