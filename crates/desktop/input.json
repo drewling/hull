@@ -380,8 +380,7 @@
           "description": "Background by default; foreground requires the target application already be frontmost."
         },
         "delay_ms": {
-          "description": "Milliseconds between characters when sending text to a focused window.",
-          "maximum": 200,
+          "description": "Milliseconds between characters for a focused window or x,y. Element tokens use one AX insertion.",
           "minimum": 0,
           "type": "integer"
         },

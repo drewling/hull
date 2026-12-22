@@ -78,7 +78,8 @@ struct Snapshot {
     let depthLimit = args["max_depth"] as? Int ?? 40
     let countLimit = args["max_elements"] as? Int ?? 1000
     let query = args["query"] as? String ?? ""
-    let deadline = ProcessInfo.processInfo.systemUptime
+    let deadline =
+      ProcessInfo.processInfo.systemUptime
       + max(100, args["timeout_ms"] as? Double ?? 1000) / 1000
     var pending = [(window, 0)]
     var seen = Set<AXUIElement>()
@@ -148,10 +149,10 @@ struct Snapshot {
   }
 }
 
-private func rowSignature(_ row: [String: Any]) -> String {
-  ["role", "title", "value", "enabled", "selected", "focused", "bounds"].map {
-    "\($0)=\(String(describing: row[$0]))"
-  }.joined(separator: "|")
+private func observedRow(_ row: Fields) -> NSDictionary {
+  var fields = row
+  fields.removeValue(forKey: "element_token")
+  return fields as NSDictionary
 }
 
 extension Desktop {
@@ -190,7 +191,8 @@ extension Desktop {
         since == "latest" || since == previous.id
       {
         result["tree"] = snapshot.rows.enumerated().compactMap { index, row in
-          previous.rows.indices.contains(index) && rowSignature(previous.rows[index]) == rowSignature(row)
+          previous.rows.indices.contains(index)
+            && observedRow(previous.rows[index]) == observedRow(row)
             ? nil : row
         }
         result["removed_element_count"] = max(0, previous.rows.count - snapshot.rows.count)

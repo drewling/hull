@@ -69,6 +69,7 @@ def exercise(panel, first, second, directory):
                    since=state["snapshot_id"], timeout_ms=100)
     assert changed["since_status"] == "changed" and changed["tree"]
     assert call("get_agent_cursor_state")["visible"]
+    assert not call("get_window_state", **window, since="latest", include_screenshot=False)["tree"]
     result = call("run_steps", **window, steps=batch, delay_ms=300, observe={})
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
