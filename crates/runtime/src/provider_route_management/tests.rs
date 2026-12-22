@@ -2,6 +2,45 @@ use super::*;
 use crate::{ShutdownMode, Store};
 
 #[tokio::test]
+async fn auto_compact_percent_defaults_persists_and_rejects_invalid_values() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    let runtime = new_runtime(data_dir);
+
+    assert_eq!(runtime.auto_compact_percent(), 90);
+    crate::initialize_host_provider_routes(data_dir).unwrap();
+    let path = crate::host_provider_routes_path(data_dir);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    document["unrelated_setting"] = true.into();
+    std::fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+
+    runtime.set_auto_compact_percent(data_dir, 85).unwrap();
+    assert_eq!(runtime.auto_compact_percent(), 85);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["auto_compact_percent"], 85);
+    assert_eq!(saved["unrelated_setting"], true);
+
+    let before_invalid_write = std::fs::read(&path).unwrap();
+    assert!(matches!(
+        runtime.set_auto_compact_percent(data_dir, 0),
+        Err(HostProviderConfigError::Invalid)
+    ));
+    assert!(matches!(
+        runtime.set_auto_compact_percent(data_dir, 101),
+        Err(HostProviderConfigError::Invalid)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before_invalid_write);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let reopened = new_runtime(data_dir);
+    assert_eq!(reopened.auto_compact_percent(), 90);
+    reopened.refresh_host_provider_routes(data_dir).unwrap();
+    assert_eq!(reopened.auto_compact_percent(), 85);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();

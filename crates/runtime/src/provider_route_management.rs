@@ -173,6 +173,42 @@ impl Runtime {
         Ok(())
     }
 
+    /// The percentage of a model's context window Hull may fill before automatic compaction.
+    #[must_use]
+    pub fn auto_compact_percent(&self) -> u8 {
+        self.route_registry_snapshot()
+            .map(|registry| registry.auto_compact_percent)
+            .unwrap_or(crate::DEFAULT_AUTO_COMPACT_PERCENT)
+    }
+
+    /// Saves the shared automatic-compaction threshold for future requests.
+    ///
+    /// # Errors
+    /// Returns an error when `percent` is outside 1 through 100, or the configuration cannot be
+    /// read or saved.
+    pub fn set_auto_compact_percent(
+        &self,
+        data_dir: &Path,
+        percent: u8,
+    ) -> Result<(), HostProviderConfigError> {
+        if !(1..=100).contains(&percent) {
+            return Err(HostProviderConfigError::Invalid);
+        }
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        let mut editor = RouteEditor::open(data_dir)?;
+        editor.document["auto_compact_percent"] = percent.into();
+        editor.save()?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
+    }
+
     /// Saves a single route's effort default and refreshes the active settings.
     ///
     /// # Errors

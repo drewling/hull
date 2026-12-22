@@ -17,6 +17,8 @@ pub struct RouteFile {
     pub default_route: String,
     #[serde(default)]
     pub seat_preference: Option<String>,
+    #[serde(default)]
+    pub auto_compact_percent: Option<u8>,
     pub routes: Vec<RouteEntry>,
 }
 
@@ -39,6 +41,12 @@ impl RouteFile {
 
     fn validate(&self, allow_loopback: bool) -> Result<(), crate::ProviderError> {
         if self.routes.is_empty() {
+            return Err(crate::ProviderError::InvalidRequest);
+        }
+        if self
+            .auto_compact_percent
+            .is_some_and(|percent| !(1..=100).contains(&percent))
+        {
             return Err(crate::ProviderError::InvalidRequest);
         }
 

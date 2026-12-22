@@ -427,7 +427,10 @@ pub(crate) struct RouteRegistry {
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,
     pub(crate) host_settings: Option<HostProviderRouteSettings>,
     pub(crate) seat_preference: SeatPreference,
+    pub(crate) auto_compact_percent: u8,
 }
+
+pub const DEFAULT_AUTO_COMPACT_PERCENT: u8 = 90;
 
 #[derive(Clone)]
 struct ProjectHostContext {
