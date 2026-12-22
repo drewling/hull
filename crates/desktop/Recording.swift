@@ -52,7 +52,13 @@ final class Recording {
             }
             directory = url; secrets = values; includeTree = args["include_accessibility_tree"] as? Bool ?? true; next = 1
             let time = Int(Date().timeIntervalSince1970 * 1000)
-            try write(["schema_version": 1, "started_at_unix_ms": time, "started_at_monotonic_ms": time, "video": videoPath != nil], to: url.appendingPathComponent("session.json"))
+            do {
+                try write(["schema_version": 1, "started_at_unix_ms": time, "started_at_monotonic_ms": time, "video": videoPath != nil], to: url.appendingPathComponent("session.json"))
+            } catch {
+                if let capture = stream { try? wait { try await capture.stopCapture() } }
+                stream = nil; directory = nil; secrets = []; videoPath = nil; videoDelegate = nil
+                throw error
+            }
             return ["enabled": true, "output_dir": url.path, "next_turn": next]
         case "stop_recording":
             let capture = stream; stream = nil
@@ -130,6 +136,7 @@ final class Recording {
         var entry: [String: Any] = ["tool": name, "arguments": args, "timestamp": ISO8601DateFormatter().string(from: Date()), "redacted": containsSecret(args)]
         switch result { case .success(let value): entry["result"] = value; entry["is_error"] = false
         case .failure(let error): entry["result"] = error.localizedDescription; entry["is_error"] = true }
+        if let resultValue = entry["result"], containsSecret(resultValue) { entry["redacted"] = true }
         do {
             try write(entry, to: turn.appendingPathComponent("action.json")); try write(evidence, to: turn.appendingPathComponent("evidence.json"))
         } catch { throw ToolError("Action was dispatched, but recording failed: \(error.localizedDescription)") }
