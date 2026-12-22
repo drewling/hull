@@ -27,6 +27,26 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
   `hull-runtime`. A crash loses at most the in-flight turn.
 
+## Model capacity
+
+`hull-providers` keeps the published limits for its bundled models. Each signed-in route also
+records its provider model list. Runtime uses the smaller positive value when both exist, because
+an account-specific limit is the value the provider will actually accept. Unknown models use the
+recorded provider value when available and otherwise keep the conservative 32,000-token fallback.
+
+The OpenAI subscription catalogue can report a 272,000-token default context alongside a larger
+`max_context_window`. For GPT-6.3 Astra, the public API documentation and Hull's bundled catalogue
+both specify a 1.05M-token context window and 128K maximum output. Hull records the positive
+`max_context_window`, so the 272,000 value remains a pricing-tier threshold rather than a capacity
+cap. A missing or zero maximum keeps the reported account limit. Anthropic's signed-in catalogue
+supplies `max_input_tokens` and `max_tokens`; the bundled Claude 5.5 entries are 1M and 128K.
+
+Compaction's usable input is the resolved window less the requested output or reserve, whichever
+is larger. It reports the provider window separately from that usable capacity. Refreshing a model
+source replaces the recorded limits. Sources checked 2026-12-22 are the OpenAI
+[models documentation](https://developers.openai.com/api/docs/models) and Anthropic
+[models overview](https://platform.claude.com/docs/en/models/overview).
+
 ## Busy seats
 
 A busy seat reads user messages, teammate updates and answers for its current work before its
