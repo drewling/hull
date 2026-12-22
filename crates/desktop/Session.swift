@@ -1,9 +1,15 @@
 import Foundation
 import JavaScriptCore
 
+@_silgen_name("JSContextGroupSetExecutionTimeLimit")
+private func setExecutionLimit(_ group: JSContextGroupRef, _ seconds: Double, _ callback: (@convention(c) (JSContextRef?, UnsafeMutableRawPointer?) -> Bool)?, _ context: UnsafeMutableRawPointer?)
+@_silgen_name("JSContextGroupClearExecutionTimeLimit")
+private func clearExecutionLimit(_ group: JSContextGroupRef)
+
 final class Sessions {
     private var desktops: [String: Desktop] = [:]
     private var ended = Set<String>()
+    private var recordings: [String: Recording] = [:]
     private let actions: Set<String> = ["click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey", "scroll", "drag", "move_cursor"]
 
     func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
@@ -18,17 +24,24 @@ final class Sessions {
         }
         if name == "list_sessions" { return ["sessions": desktops.keys.sorted().map { ["session": $0, "status": "active"] }] }
         if name == "end_session" {
-            if let desktop = desktops.removeValue(forKey: session) { _ = try desktop.call("set_agent_cursor_enabled", ["enabled": false]) }
+            if let desktop = desktops[session] {
+                if let recording = recordings[session] { _ = try recording.call("stop_recording", [:], desktop: desktop) }
+                _ = try desktop.call("set_agent_cursor_enabled", ["enabled": false])
+                desktops.removeValue(forKey: session)
+                recordings.removeValue(forKey: session)
+            }
             ended.insert(session)
             return ["session": session, "status": "ended"]
         }
         if name == "get_session" { return ["session": session, "status": desktops[session] == nil ? "ended" : "active"] }
         if ended.contains(session) { throw ToolError("Session ended; call start_session to revive it") }
         let desktop = getDesktop(session)
-        if name == "run_steps" { return try runSteps(desktop, args) }
-        if name == "run_script" { throw ToolError("Script execution is not available") }
-        if ["start_recording", "stop_recording", "get_recording_state", "replay_trajectory"].contains(name) { throw ToolError("Recording and replay are not available") }
-        return try desktop.call(name, args)
+        let recording = recordings[session] ?? Recording()
+        recordings[session] = recording
+        if name == "run_steps" { return try runSteps(desktop, recording, args) }
+        if name == "run_script" { return try runScript(desktop, recording, args) }
+        if ["start_recording", "stop_recording", "get_recording_state", "replay_trajectory"].contains(name) { return try recording.call(name, args, desktop: desktop) }
+        return try recording.action(name, args, desktop: desktop)
     }
 
     private func getDesktop(_ session: String) -> Desktop {
@@ -71,15 +84,73 @@ final class Sessions {
         for key in ["app", "window", "role", "name", "nth"] { input.removeValue(forKey: key) }
     }
 
-    private func runSteps(_ desktop: Desktop, _ args: [String: Any]) throws -> [String: Any] {
-        guard let steps = args["steps"] as? [[String: Any]], !steps.isEmpty, steps.count <= 64 else { throw ToolError("steps must contain 1 to 64 actions") }
+    private func check(_ desktop: Desktop, _ predicate: [String: Any], defaults: [String: Any], timeout: Int) throws {
+        let supported: Set<String> = ["role", "name", "gone", "app", "window", "timeout_ms", "pid", "window_id"]
+        if let unsupported = predicate.keys.first(where: { !supported.contains($0) }) { throw ToolError("Unsupported predicate: \(unsupported)") }
+        var target = defaults
+        for (key, value) in predicate { target[key] = value }
+        let end = Date().addingTimeInterval(Double(predicate["timeout_ms"] as? Int ?? timeout) / 1000)
+        while true {
+            do {
+                try resolveTarget(desktop, &target)
+                if predicate["gone"] as? Bool == true { throw ToolError("Element is still present") }
+                return
+            } catch {
+                if predicate["gone"] as? Bool == true && error.localizedDescription == "Element target not found" { return }
+                if Date().timeIntervalSince1970 >= end.timeIntervalSince1970 { throw error }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
+    private func runScript(_ desktop: Desktop, _ recording: Recording, _ args: [String: Any]) throws -> [String: Any] {
+        guard let script = args["script"] as? String, !script.isEmpty else { throw ToolError("script is required") }
+        guard let context = JSContext(), let group = JSContextGetGroup(context.jsGlobalContextRef) else { throw ToolError("JavaScript context unavailable") }
+        let timeout = args["timeout_ms"] as? Int ?? 30000
+        guard timeout > 0 else { throw ToolError("timeout_ms must be positive") }
+        setExecutionLimit(group, Double(timeout) / 1000, { _, _ in true }, nil)
+        defer { clearExecutionLimit(group) }
+        var failure: String?
+        context.exceptionHandler = { _, exception in failure = exception?.toString() ?? "JavaScript error" }
+        let bridge: @convention(block) (String, JSValue) -> JSValue = { name, value in
+            do {
+                var input = value.toDictionary() as? [String: Any] ?? [:]
+                if input["app"] != nil || input["window"] != nil || input["role"] != nil || input["name"] != nil { try self.resolveTarget(desktop, &input) }
+                let result = try recording.action(name, input, desktop: desktop)
+                guard JSONSerialization.isValidJSONObject(result) else { throw ToolError("Tool result cannot be returned to JavaScript") }
+                return JSValue(object: result, in: context)
+            } catch {
+                context.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: context)
+                return JSValue(undefinedIn: context)
+            }
+        }
+        context.setObject(bridge, forKeyedSubscript: "__call" as NSString)
+        context.evaluateScript(#"const desktop = Object.freeze({ call: (name, args = {}) => __call(name, args), listApps: () => __call("list_apps", {}), listWindows: (args = {}) => __call("list_windows", args), getApp: (target) => { const base = typeof target === "object" ? {pid: target.pid, window_id: target.windowId} : {app: target}; return {getState: (opts = {}) => __call("get_window_state", {...base, ...opts}), click: (args) => __call("click", {...base, ...args}), typeText: (text) => __call("type_text", {...base, text}), pressKey: (key) => __call("press_key", {...base, key})}; } });"#)
+        context.evaluateScript("var __done = false, __result, __error; (async function(){\n" + script + "\n})().then(v => { __result = v; __done = true }, e => { __error = String(e); __done = true });")
+        if let failure { throw ToolError(failure) }
+        guard context.objectForKeyedSubscript("__done").toBool() else { throw ToolError("Script did not complete") }
+        if let error = context.objectForKeyedSubscript("__error"), !error.isUndefined { throw ToolError(error.toString()) }
+        let result = context.objectForKeyedSubscript("__result")
+        guard let result, !result.isUndefined else { return ["result": NSNull()] }
+        let object = result.toObject() ?? NSNull()
+        guard JSONSerialization.isValidJSONObject([object]) else { throw ToolError("Script result must be JSON") }
+        return ["result": object]
+    }
+
+    private func runSteps(_ desktop: Desktop, _ recording: Recording, _ args: [String: Any]) throws -> [String: Any] {
+        guard let steps = args["steps"] as? [[String: Any]], !steps.isEmpty else { throw ToolError("steps must contain actions") }
         let delay = args["delay_ms"] as? Int ?? 0
-        guard (0...2000).contains(delay) else { throw ToolError("delay_ms must be between 0 and 2000") }
+        guard delay >= 0 else { throw ToolError("delay_ms must be nonnegative") }
         var results: [[String: Any]] = []
         var last: [String: Any] = [:]
         for (index, step) in steps.enumerated() {
             do {
-                guard step["wait_for"] == nil, step["expect"] == nil else { throw ToolError("wait_for and expect are not available") }
+                if let predicate = step["wait_for"] as? [String: Any] { try check(desktop, predicate, defaults: args, timeout: 5000) }
+                if step["tool"] == nil && !step.keys.contains(where: { actions.contains($0) }) {
+                    if let expectations = step["expect"] as? [[String: Any]] { for predicate in expectations { try check(desktop, predicate, defaults: args, timeout: 2000) } }
+                    results.append(["status": "ok"])
+                    continue
+                }
                 var tool = step["tool"] as? String
                 var input = step["args"] as? [String: Any] ?? [:]
                 if tool == nil, let key = step.keys.first(where: { actions.contains($0) }) { tool = key; input = step[key] as? [String: Any] ?? [:] }
@@ -88,7 +159,8 @@ final class Sessions {
                 for key in ["pid", "window_id", "app", "window", "delivery_mode", "session"] where input[key] == nil { input[key] = args[key] }
                 try resolveTarget(desktop, &input)
                 last = input
-                let result = try desktop.call(tool, input)
+                let result = try recording.action(tool, input, desktop: desktop)
+                if let expectations = step["expect"] as? [[String: Any]] { for predicate in expectations { try check(desktop, predicate, defaults: input, timeout: 2000) } }
                 results.append(["tool": tool, "status": "ok", "result": result])
             } catch {
                 results.append(["status": "error", "error": error.localizedDescription])
