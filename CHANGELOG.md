@@ -2,6 +2,19 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.40 (2026-12-22) — Second Wind
+
+### Improved
+
+- Agents can update a step or add one to a work plan without rewriting the rest.
+- Response failures now distinguish a dropped connection, a malformed event and an unfinished or invalid tool call.
+
+### Fixed
+
+- Code Mode can read large window lists and other tool results in pages without loading everything into JavaScript.
+- Hull now tries compacting the conversation once when a provider rejects a request because it exceeds the context limit.
+- Ended tasks no longer count as pending when nothing can continue them. After an interruption, send a new message to continue.
+
 ## v0.1.1-beta.39 (2026-12-21) — Full Story
 
 ### Fixed
