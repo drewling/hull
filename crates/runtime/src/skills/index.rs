@@ -1,6 +1,6 @@
 use super::{
-    MAX_MODEL_SKILL_INDEX_BYTES, MAX_SKILL_LIST_ENTRIES, MAX_SKILL_SEARCH_ENTRIES,
-    SkillDiagnosticKind, SkillListEntry, SkillListPage, SkillRegistry, SkillScope,
+    MAX_MODEL_SKILL_INDEX_BYTES, MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry,
+    SkillListPage, SkillMetadata, SkillRegistry, SkillScope,
 };
 
 impl SkillRegistry {
@@ -8,9 +8,7 @@ impl SkillRegistry {
     /// `offset` skills in.
     #[must_use]
     pub fn list(&self, offset: usize) -> SkillListPage {
-        let mut entries = Vec::new();
-        let mut omitted = 0;
-        for entry in self
+        let entries = self
             .entries
             .iter()
             .filter(|entry| entry.scope == SkillScope::BuiltIn)
@@ -20,29 +18,35 @@ impl SkillRegistry {
                     .filter(|entry| entry.scope != SkillScope::BuiltIn),
             )
             .filter(|entry| !entry.disable_model_invocation)
+            .collect::<Vec<_>>();
+        self.page(&entries, offset)
+    }
+
+    fn page(&self, source: &[&SkillMetadata], offset: usize) -> SkillListPage {
+        let entries = source
+            .iter()
             .skip(offset)
-        {
-            if entries.len() == MAX_SKILL_LIST_ENTRIES {
-                omitted += 1;
-                continue;
-            }
-            let description = entry
-                .description
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            entries.push(SkillListEntry {
-                name: entry.name.clone(),
-                description,
-                scope: entry.scope,
-            });
-        }
+            .take(MAX_SKILL_LIST_ENTRIES)
+            .map(|entry| {
+                let description = entry
+                    .description
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                SkillListEntry {
+                    name: entry.name.clone(),
+                    description,
+                    scope: entry.scope,
+                }
+            })
+            .collect::<Vec<_>>();
 
         let discovery_incomplete = self
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery);
 
+        let omitted = source.len().saturating_sub(offset + entries.len());
         SkillListPage {
             entries,
             omitted,
@@ -57,7 +61,7 @@ impl SkillRegistry {
         const ON_DEMAND_NOTICE: &str =
             "Installed skill metadata is available on demand through skill query.\n";
         let base = String::from(
-            "Skills are available through the skill tool. Load and follow a skill the user names (including `/name`). For a task that may need an installed skill, call skill with query before guessing, then load the exact matching name. Omit name and query to browse pages. Skip weak matches and avoid guessing between ambiguous choices.\n",
+            "Skills are available with skill. Load a user-named skill. Before searching files for unfamiliar procedures or references, use skill with query, then load the exact match. Reuse loaded material. Browse with neither name nor query.\n",
         );
         let mut builtins = String::new();
         for entry in self
@@ -92,7 +96,7 @@ impl SkillRegistry {
 
     /// Returns the best metadata matches for an on-demand natural-language search.
     #[must_use]
-    pub fn search(&self, query: &str) -> Vec<SkillListEntry> {
+    pub fn search(&self, query: &str, offset: usize) -> SkillListPage {
         let words = query
             .split(|character: char| {
                 !character.is_alphanumeric() && character != '_' && character != '-'
@@ -101,7 +105,7 @@ impl SkillRegistry {
             .map(str::to_lowercase)
             .collect::<Vec<_>>();
         if words.is_empty() {
-            return Vec::new();
+            return self.page(&[], offset);
         }
         let query = query.trim().to_lowercase();
         let mut matches = self
@@ -125,18 +129,10 @@ impl SkillRegistry {
                 .cmp(left_score)
                 .then_with(|| left.name.cmp(&right.name))
         });
-        matches
+        let entries = matches
             .into_iter()
-            .take(MAX_SKILL_SEARCH_ENTRIES)
-            .map(|(_, entry)| SkillListEntry {
-                name: entry.name.clone(),
-                description: entry
-                    .description
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                scope: entry.scope,
-            })
-            .collect()
+            .map(|(_, entry)| entry)
+            .collect::<Vec<_>>();
+        self.page(&entries, offset)
     }
 }

@@ -103,12 +103,31 @@ pub(super) fn invoke_registry(
         return load_from_registry(registry, user_root_missing, name);
     }
     if let Some(query) = query {
-        return search_registry(registry, user_root_missing, query);
+        return render_page(
+            registry.search(query, offset),
+            user_root_missing,
+            offset,
+            "Matching skills (metadata only). Call skill with an exact name to load one.\n",
+            "matching skills; call skill with the same query and offset",
+        );
     }
-    let page = registry.list(offset);
-    let mut text = String::from(
+    render_page(
+        registry.list(offset),
+        user_root_missing,
+        offset,
         "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
-    );
+        "skills; call skill with offset",
+    )
+}
+
+fn render_page(
+    page: crate::skills::SkillListPage,
+    user_root_missing: bool,
+    offset: usize,
+    heading: &str,
+    more: &str,
+) -> ToolOutcome {
+    let mut text = String::from(heading);
     if page.entries.is_empty() {
         text.push_str("No skills found.\n");
     }
@@ -123,7 +142,7 @@ pub(super) fn invoke_registry(
     if page.omitted > 0 {
         let _format_result = writeln!(
             text,
-            "[{} more skills; call skill with offset {} to continue]",
+            "[{} more {more} {} to continue]",
             page.omitted,
             offset + page.entries.len()
         );
@@ -132,28 +151,6 @@ pub(super) fn invoke_registry(
         text.push_str(
             "Discovery is incomplete. Some skill sources could not be fully inspected, so additional skills may be missing; treat this listing as partial.\n",
         );
-    }
-    if user_root_missing {
-        text.push_str("Fixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n");
-    }
-    crate::tools::tool_success(text)
-}
-
-fn search_registry(registry: &SkillRegistry, user_root_missing: bool, query: &str) -> ToolOutcome {
-    let entries = registry.search(query);
-    let mut text = String::from(
-        "Matching skills (metadata only). Call skill with an exact name to load one.\n",
-    );
-    if entries.is_empty() {
-        text.push_str("No matching skills found.\n");
-    }
-    for entry in entries {
-        let scope = match entry.scope {
-            SkillScope::BuiltIn => "Hull",
-            SkillScope::Project => "project",
-            SkillScope::User => "user",
-        };
-        let _format_result = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
     if user_root_missing {
         text.push_str("Fixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n");

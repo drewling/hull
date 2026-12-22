@@ -1647,7 +1647,7 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "description": "Load an installed skill by exact name and follow it. Use query to find a skill for a task, or omit name and query to browse metadata pages.",
+                "description": "Load an installed skill by exact name. Query unfamiliar procedures or references first, then reuse loaded material.",
                 "properties": {
                     "name": {
                         "type": "string",
@@ -1655,7 +1655,7 @@ impl ToolRegistration {
                     },
                     "query": {
                         "type": "string",
-                        "description": "Search skill names and descriptions for this task, then load an exact matching name."
+                        "description": "Search skill names and descriptions before loading an exact match."
                     },
                     "offset": {
                         "type": "integer",

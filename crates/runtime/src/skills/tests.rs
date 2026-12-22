@@ -142,7 +142,7 @@ fn model_skill_index_is_bounded_without_losing_on_demand_discovery() {
         );
     }
     assert_eq!(
-        registry.search("review pull request")[0].name,
+        registry.search("review pull request", 0).entries[0].name,
         "release-review"
     );
     assert!(index.contains("- hull-app:"));
@@ -172,8 +172,11 @@ fn small_catalog_and_fuzzy_search_stay_discoverable() {
             .model_index()
             .contains("- review: Review a pull request for correctness.")
     );
-    assert_eq!(registry.search("check my pull request")[0].name, "review");
-    assert_eq!(registry.search("review")[0].name, "review");
+    assert_eq!(
+        registry.search("check my pull request", 0).entries[0].name,
+        "review"
+    );
+    assert_eq!(registry.search("review", 0).entries[0].name, "review");
 }
 
 #[test]
