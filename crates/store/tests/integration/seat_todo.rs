@@ -370,85 +370,55 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
             content,
         })
         .unwrap();
-    let mut ninth = saved.items[8].clone();
-    ninth.status = TodoStatus::Completed;
+    let (new_item_ids, content) = new_items(vec![in_progress_todo("Added".into())]);
     let update = ReplaceSeatTodoPlanInput {
         seat,
         run,
         attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: saved.revision,
-        new_item_ids: Vec::new(),
-        content: TodoPlanContent { items: vec![ninth] },
+        new_item_ids,
+        content,
     };
-    let updated = store.update_seat_todo_plan(update.clone()).unwrap();
-    assert_eq!(updated.items.len(), 9);
-    assert_eq!(updated.items[8].status, TodoStatus::Completed);
-    assert_eq!(updated.items[0], saved.items[0]);
-    assert!(matches!(
-        store.update_seat_todo_plan(update),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-    ));
-    let mut unknown = updated.items[0].clone();
-    unknown.id = TodoItemId::new();
-    let unknown = store.update_seat_todo_plan(ReplaceSeatTodoPlanInput {
-        seat,
-        run,
-        attempt: hull_core::AttemptId::FIRST,
-        owner: seat,
-        expected_revision: updated.revision,
-        new_item_ids: Vec::new(),
-        content: TodoPlanContent {
-            items: vec![unknown],
-        },
-    });
-    assert!(
-        matches!(
-            unknown.as_ref(),
-            Err(StoreError::Caused { context, .. })
-                if matches!(context.as_ref(), StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan))
-        ),
-        "unexpected unknown-item result: {unknown:?}"
-    );
-    let new_id = TodoItemId::new();
-    let input = ReplaceSeatTodoPlanInput {
-        seat,
-        run,
-        attempt: hull_core::AttemptId::FIRST,
-        owner: seat,
-        expected_revision: updated.revision,
-        new_item_ids: vec![new_id],
-        content: TodoPlanContent { items: vec![] },
+    let mut patch = hull_core::TodoItemPatch {
+        id: saved.items[8].id,
+        title: None,
+        status: Some(TodoStatus::Completed),
+        blocked_reason: None,
     };
-    let patches = vec![
-        hull_core::TodoItemPatch {
-            id: updated.items[0].id,
-            title: None,
-            status: Some(TodoStatus::Completed),
-            blocked_reason: None,
-        },
-        hull_core::TodoItemPatch {
-            id: new_id,
-            title: Some("Added".into()),
-            status: Some(TodoStatus::Pending),
-            blocked_reason: None,
-        },
-    ];
-    let patched = store
-        .patch_seat_todo_plan(input.clone(), patches.clone())
+    let updated = store
+        .update_seat_todo_plan(update.clone(), vec![patch.clone()])
         .unwrap();
-    assert_eq!(patched.items[0].title, updated.items[0].title);
-    assert_eq!(patched.items[0].status, TodoStatus::Completed);
-    assert_eq!(patched.items[1], updated.items[1]);
-    assert_eq!(patched.items.last().unwrap().title, "Added");
+    assert_eq!(updated.items.len(), 10);
+    assert_eq!(updated.items[8].status, TodoStatus::Completed);
+    assert_eq!(updated.items[8].title, saved.items[8].title);
+    assert_eq!(updated.items[..8], saved.items[..8]);
+    assert_eq!(updated.items[9].title, "Added");
     assert!(matches!(
-        store.patch_seat_todo_plan(input, patches),
+        store.update_seat_todo_plan(update.clone(), vec![patch.clone()]),
         Err(StoreError::Command(
             hull_store::CommandErrorKind::RevisionConflict
         ))
     ));
+    patch.id = TodoItemId::new();
+    let unknown = store.update_seat_todo_plan(
+        ReplaceSeatTodoPlanInput {
+            expected_revision: updated.revision,
+            ..update
+        },
+        vec![patch],
+    );
+    assert!(matches!(
+        unknown.as_ref(),
+        Err(StoreError::Caused { context, .. })
+            if matches!(context.as_ref(), StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan))
+    ));
+    assert_eq!(
+        store
+            .get_seat_todo_plan(Actor::Seat(seat), &[], None, seat)
+            .unwrap(),
+        updated
+    );
     drop(directory);
 }
 

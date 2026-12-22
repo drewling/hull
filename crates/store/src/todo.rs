@@ -189,35 +189,16 @@ impl Store {
         })
     }
 
-    /// Atomically changes existing items without making the caller resend the rest of the plan.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when an item is not in the saved plan, or as for a replacement.
+    /// Applies changes by ID and appends the new items in the same revision.
     pub fn update_seat_todo_plan(
         &self,
-        input: ReplaceSeatTodoPlanInput,
-    ) -> Result<TodoPlan, StoreError> {
-        self.save_seat_todo_plan(input, |mut items, requested, _| {
-            for update in requested {
-                let item = items
-                    .iter_mut()
-                    .find(|item| item.id == update.id)
-                    .ok_or_else(unknown_item)?;
-                *item = update;
-            }
-            Ok(items)
-        })
-    }
-
-    /// Merges partial changes and new items against the expected revision.
-    pub fn patch_seat_todo_plan(
-        &self,
-        mut input: ReplaceSeatTodoPlanInput,
+        additions: ReplaceSeatTodoPlanInput,
         patches: Vec<hull_core::TodoItemPatch>,
     ) -> Result<TodoPlan, StoreError> {
-        input.content.items.clear();
-        self.save_seat_todo_plan(input, |mut items, _, new_ids| {
+        self.save_seat_todo_plan(additions, |mut items, added, new_ids| {
+            if added.iter().any(|item| !new_ids.contains(&item.id)) {
+                return Err(unknown_item());
+            }
             let mut seen = std::collections::HashSet::new();
             for patch in patches {
                 if !seen.insert(patch.id) {
@@ -226,36 +207,27 @@ impl Store {
                         hull_core::TodoPlanError::DuplicateItemId,
                     ));
                 }
-                if new_ids.contains(&patch.id) {
-                    let title = patch.title.ok_or_else(|| {
-                        StoreError::caused(
-                            StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
-                            hull_core::TodoPlanError::InvalidTitle,
-                        )
-                    })?;
-                    let status = patch.status.ok_or_else(unknown_item)?;
-                    items.push(TodoItem {
-                        id: patch.id,
-                        title,
+                let item = items
+                    .iter_mut()
+                    .find(|item| item.id == patch.id)
+                    .ok_or_else(unknown_item)?;
+                if let Some(title) = patch.title {
+                    item.title = title;
+                }
+                if let Some(status) = patch.status {
+                    item.status = status;
+                    if matches!(
                         status,
-                        blocked_reason: patch.blocked_reason.flatten(),
-                    });
-                } else {
-                    let item = items
-                        .iter_mut()
-                        .find(|item| item.id == patch.id)
-                        .ok_or_else(unknown_item)?;
-                    if let Some(title) = patch.title {
-                        item.title = title;
-                    }
-                    if let Some(status) = patch.status {
-                        item.status = status;
-                    }
-                    if let Some(reason) = patch.blocked_reason {
-                        item.blocked_reason = reason;
+                        hull_core::TodoStatus::Completed | hull_core::TodoStatus::Cancelled
+                    ) {
+                        item.blocked_reason = None;
                     }
                 }
+                if let Some(reason) = patch.blocked_reason {
+                    item.blocked_reason = reason;
+                }
             }
+            items.extend(added);
             Ok(items)
         })
     }
@@ -272,9 +244,6 @@ impl Store {
         ) -> Result<Vec<TodoItem>, StoreError>
         + Send,
     ) -> Result<TodoPlan, StoreError> {
-        input.content.validate().map_err(|source| {
-            StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
-        })?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -289,8 +258,10 @@ impl Store {
                     crate::CommandErrorKind::RevisionConflict,
                 ));
             }
-            let items = next_items(current.items, input.content.items, &input.new_item_ids)?;
-            TodoPlanContent { items: items.clone() }.validate().map_err(|source| {
+            let content = TodoPlanContent {
+                items: next_items(current.items, input.content.items, &input.new_item_ids)?,
+            };
+            content.validate().map_err(|source| {
                 StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
             })?;
             let revision = current
@@ -303,7 +274,7 @@ impl Store {
                 project: current.project,
                 seat: input.seat,
                 revision,
-                items,
+                items: content.items,
             };
             let (source_task, source_run) = todo_plan_origin(&transaction, input.run)?;
             transaction.execute(

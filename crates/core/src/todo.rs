@@ -68,12 +68,13 @@ pub struct ReplaceSeatTodoPlanInput {
     pub content: TodoPlanContent,
 }
 
-/// A partial change to an existing plan item, or a complete new item.
+/// A partial change to an existing plan item.
 #[derive(Clone, Debug)]
 pub struct TodoItemPatch {
     pub id: TodoItemId,
     pub title: Option<String>,
     pub status: Option<TodoStatus>,
+    /// An omitted field preserves the blocker. An explicit null removes it.
     pub blocked_reason: Option<Option<String>>,
 }
 

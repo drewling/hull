@@ -136,7 +136,10 @@ fn new_todo_item_arguments(items: &[TodoItem]) -> Vec<serde_json::Value> {
 async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor_errors() {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    let items = todo_items(12);
+    let mut items = todo_items(12);
+    for item in items.iter_mut().take(3) {
+        item.blocked_reason = Some("Waiting".into());
+    }
     let save_provider = Arc::new(
         ScriptedProvider::new(vec![
             tool_turn(
@@ -193,6 +196,16 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
                 "todo",
                 serde_json::json!({"action":"read","cursor":invalid_cursor}),
             ),
+            tool_turn(
+                "update",
+                "todo",
+                serde_json::json!({"action":"update","items":[
+                    {"id":first_page.items[0].id,"status":"completed"},
+                    {"id":first_page.items[1].id,"blocked_reason":null},
+                    {"id":first_page.items[2].id,"title":"Renamed"},
+                    {"title":"Last step","status":"pending"}
+                ]}),
+            ),
             text_turn("read complete"),
         ])
         .with_input_tokens(1),
@@ -201,7 +214,19 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
     read_runtime.pin_project_roots().await.unwrap();
     send(&read_runtime, project, seat, task, "Read the rest").await;
     let read_outcomes = latest_tool_outcomes(&read_provider);
-    assert_eq!(read_outcomes.len(), 4);
+    assert_eq!(read_outcomes.len(), 5);
+    let receipt: serde_json::Value = serde_json::from_str(success_text(&read_outcomes[4])).unwrap();
+    assert_eq!(receipt["total_items"], 13);
+    let changed = read_runtime
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
+        .await
+        .unwrap();
+    assert_eq!(changed.items[0].status, TodoStatus::Completed);
+    assert_eq!(changed.items[0].title, first_page.items[0].title);
+    assert_eq!(changed.items[0].blocked_reason, None);
+    assert_eq!(changed.items[1].blocked_reason, None);
+    assert_eq!(changed.items[2].blocked_reason.as_deref(), Some("Waiting"));
+    assert_eq!(changed.items[2].title, "Renamed");
     let prior_receipt = read_outcomes
         .first()
         .expect("saved receipt remains in transcript");
