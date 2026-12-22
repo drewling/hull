@@ -53,6 +53,71 @@ fn cua_driver() -> Option<PathBuf> {
 fn cua_driver() -> Option<std::path::PathBuf> {
     None
 }
+
+const CUA_MCP_ARGS: [&str; 4] = [
+    "mcp",
+    "--embedded",
+    "--host-bundle-id",
+    "com.hull.desktop.app",
+];
+
+/// The macOS cursor overlay needs the driver's AppKit main thread. Only Hull's
+/// built-in computer-use proxy connects to this private worker.
+#[cfg(target_os = "macos")]
+pub(crate) async fn start_cursor_worker(
+    key: &hull_mcp::SessionKey,
+    server: &mut StdioServer,
+    environment: &[(OsString, OsString)],
+) -> std::io::Result<Option<hull_mcp::StdioWorker>> {
+    use std::{io::ErrorKind, os::unix::fs::PermissionsExt, process::Stdio};
+
+    if key.project().is_some()
+        || key.server() != "computer-use"
+        || cua_driver().as_ref() != Some(&server.program)
+        || server.arguments != CUA_MCP_ARGS
+    {
+        return Ok(None);
+    }
+    // Keep the socket path below Darwin's sockaddr_un limit even with a deep TMPDIR.
+    let directory = tempfile::Builder::new()
+        .prefix("hull-cua-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let socket = directory.path().join("driver.sock");
+    let mut process = server
+        .command(environment)
+        .arg("serve")
+        .args(server.arguments.iter().skip(1))
+        .arg("--socket")
+        .arg(&socket)
+        .env("CUA_DRIVER_PARENT_LIVENESS_STDIN", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    // The MCP connection timeout bounds startup. The worker binds before
+    // accepting proxy connections and also exits on EOF if Hull crashes.
+    loop {
+        if let Some(status) = process.try_wait()? {
+            return Err(std::io::Error::other(format!(
+                "Cua worker exited during startup: {status}"
+            )));
+        }
+        match tokio::net::UnixStream::connect(&socket).await {
+            Ok(_) => break,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    server
+        .arguments
+        .extend(["--socket".into(), socket.into_os_string()]);
+    Ok(Some(hull_mcp::StdioWorker { process, directory }))
+}
+
 /// The bundled driver when `computer_use` is the enabled built-in server rather than a custom one.
 #[cfg(target_os = "macos")]
 fn bundled_cua_driver(computer_use: &serde_json::Value) -> Option<PathBuf> {
@@ -230,11 +295,15 @@ pub(crate) fn with_builtin_mcp_servers(
             && let Some(home) = std::env::home_dir()
         {
             let enabled = saved.and_then(|server| server.get("enabled").cloned());
+            let mut args = CUA_MCP_ARGS.to_vec();
+            if name == "browser-use" {
+                args.push("--direct");
+            }
             servers.insert(
                 name.to_owned(),
                 serde_json::json!({
                     "command": driver,
-                    "args": ["mcp", "--embedded", "--direct", "--host-bundle-id", "com.hull.desktop.app"],
+                    "args": args,
                     "cwd": home,
                     "env": {"CUA_DRIVER_EMBEDDED": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"},
                     "tools": tools,

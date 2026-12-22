@@ -122,10 +122,19 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
             ("MCP_EXIT_NOTIFY".into(), exit_address.into()),
         ],
     };
+    let directory = tempfile::tempdir().unwrap();
+    let worker_path = directory.path().to_owned();
+    let process = tokio::process::Command::new("python3")
+        .args(["-c", "import sys; sys.stdin.read()"])
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
     let session = McpSession::connect_stdio(
         session_key(project),
         server,
-        std::env::vars_os().collect(),
+        &std::env::vars_os().collect::<Vec<_>>(),
+        Some(hull_mcp::StdioWorker { process, directory }),
         CancellationToken::new(),
     )
     .await
@@ -222,7 +231,9 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         hull_mcp::McpCallOutcome::Failed
     );
 
+    assert!(worker_path.exists());
     session.close().await.unwrap();
+    assert!(!worker_path.exists());
     session.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), exit_notification.accept())
         .await
@@ -260,7 +271,8 @@ async fn close_reports_timeout_when_server_cleanup_is_still_blocked() {
     let session = McpSession::connect_stdio(
         session_key(ProjectId::new()),
         server,
-        std::env::vars_os().collect(),
+        &std::env::vars_os().collect::<Vec<_>>(),
+        None,
         CancellationToken::new(),
     )
     .await
@@ -316,7 +328,8 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
     let session = McpSession::connect_stdio(
         session_key(project),
         server,
-        vec![("PATH".into(), bin.into_os_string())],
+        &[("PATH".into(), bin.into_os_string())],
+        None,
         CancellationToken::new(),
     )
     .await

@@ -220,23 +220,32 @@ async fn connect_one(
     let session = match registration.transport {
         McpTransportConfig::Stdio(server) => {
             let command = server.program.to_string_lossy().into_owned();
-            McpSession::connect_stdio(
-                registration.key,
-                server,
-                shell_environment
-                    .ok_or(HostMcpTestFailure::CouldNotConnect)?
-                    .values
-                    .clone(),
-                cancellation,
-            )
-            .await
-            .map_err(|error| {
-                if error.missing_executable() {
-                    HostMcpTestFailure::CommandNotFound(command)
-                } else {
-                    HostMcpTestFailure::CouldNotConnect
-                }
-            })?
+            let environment = &shell_environment
+                .ok_or(HostMcpTestFailure::CouldNotConnect)?
+                .values;
+            #[cfg(target_os = "macos")]
+            let (server, worker) = {
+                let mut server = server;
+                let worker = tokio::select! {
+                    () = cancellation.cancelled() => return Err(HostMcpTestFailure::CouldNotConnect),
+                    worker = crate::project_mcp_config::start_cursor_worker(&registration.key, &mut server, environment) => worker.map_err(|error| {
+                        tracing::warn!(%error, "Computer-use worker failed to start");
+                        HostMcpTestFailure::CouldNotConnect
+                    })?,
+                };
+                (server, worker)
+            };
+            #[cfg(not(target_os = "macos"))]
+            let worker = None;
+            McpSession::connect_stdio(registration.key, server, environment, worker, cancellation)
+                .await
+                .map_err(|error| {
+                    if error.missing_executable() {
+                        HostMcpTestFailure::CommandNotFound(command)
+                    } else {
+                        HostMcpTestFailure::CouldNotConnect
+                    }
+                })?
         }
         McpTransportConfig::StreamableHttp { endpoint, headers } => McpSession::connect_http(
             registration.key,

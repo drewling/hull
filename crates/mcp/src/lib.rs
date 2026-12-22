@@ -134,6 +134,35 @@ pub struct StdioServer {
     pub environment: Vec<(OsString, OsString)>,
 }
 
+impl StdioServer {
+    /// Build the command in the same environment for a proxy and its private worker.
+    pub fn command(&self, inherited: &[(OsString, OsString)]) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .env_clear()
+            .current_dir(&self.working_directory)
+            .envs(
+                inherited
+                    .iter()
+                    .chain(&self.environment)
+                    .map(|(k, v)| (k, v)),
+            );
+        command
+    }
+}
+
+/// A worker is owned by its proxy connection, including during initialization.
+pub struct StdioWorker {
+    pub process: tokio::process::Child,
+    pub directory: tempfile::TempDir,
+}
+
+struct Connection {
+    service: Service,
+    closed: Option<bool>,
+    worker: Option<StdioWorker>,
+}
+
 /// The tools returned by one discovery and the exact revision used to guard dispatch.
 pub struct McpToolCatalog {
     pub revision: ContentHash,
@@ -146,7 +175,7 @@ pub struct McpSession {
     peer: Peer<RoleClient>,
     /// Held only to close the connection; calls go through `peer`.
     // why: RMCP loses its cleanup handle on timeout or cancellation, so a later close must not report success.
-    service: Mutex<(Service, Option<bool>)>,
+    connection: Mutex<Connection>,
     catalog_dirty: Arc<AtomicBool>,
     catalog: RwLock<Catalog>,
     cancellation: CancellationToken,
@@ -382,23 +411,21 @@ impl McpSession {
     pub async fn connect_stdio(
         key: SessionKey,
         server: StdioServer,
-        inherited_environment: Vec<(OsString, OsString)>,
+        inherited_environment: &[(OsString, OsString)],
+        worker: Option<StdioWorker>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
-        let mut command = Command::new(server.program);
-        command
-            .env_clear()
-            .args(server.arguments)
-            .current_dir(server.working_directory)
-            .envs(inherited_environment)
-            .envs(server.environment);
+        let mut command = server.command(inherited_environment);
+        command.args(server.arguments);
         let transport = TokioChildProcess::new(command).map_err(|source| {
             McpError::caused(
                 McpError::Connection("MCP stdio server failed to start".into()),
                 source,
             )
         })?;
-        Self::from_transport(key, transport, cancellation).await
+        let mut session = Self::from_transport(key, transport, cancellation).await?;
+        session.connection.get_mut().worker = worker;
+        Ok(session)
     }
 
     /// Connect to a Streamable HTTP MCP endpoint. `headers` are kept out
@@ -543,7 +570,11 @@ impl McpSession {
         Ok(Self {
             key,
             peer: service.peer().clone(),
-            service: Mutex::new((service, None)),
+            connection: Mutex::new(Connection {
+                service,
+                closed: None,
+                worker: None,
+            }),
             catalog_dirty,
             catalog: RwLock::new(Catalog::default()),
             cancellation,
@@ -835,23 +866,41 @@ impl McpSession {
     /// Returns an error if RMCP cannot close the transport within its timeout.
     pub async fn close(&self) -> Result<(), McpError> {
         self.cancellation.cancel();
-        let mut state = self.service.lock().await;
-        if let Some(completed) = state.1 {
+        let mut state = self.connection.lock().await;
+        if let Some(completed) = state.closed {
             return completed
                 .then_some(())
                 .ok_or_else(|| McpError::Connection("MCP close did not complete".into()));
         }
         // RMCP detaches its cleanup on timeout, so later calls cannot establish completion.
-        state.1 = Some(false);
+        state.closed = Some(false);
+        let worker = state.worker.take();
         state
-            .0
+            .service
             .close_with_timeout(Duration::from_secs(2))
             .await
             .map_err(|source| {
                 McpError::caused(McpError::Connection("MCP close failed".into()), source)
             })?
             .ok_or_else(|| McpError::Connection("MCP close timed out".into()))?;
-        state.1 = Some(true);
+        if let Some(mut worker) = worker {
+            // wait closes the liveness pipe. Dropping the child kills it if shutdown stalls.
+            let status = tokio::time::timeout(Duration::from_secs(2), worker.process.wait())
+                .await
+                .map_err(|_| McpError::Connection("MCP worker shutdown timed out".into()))?
+                .map_err(|source| {
+                    McpError::caused(
+                        McpError::Connection("MCP worker shutdown failed".into()),
+                        source,
+                    )
+                })?;
+            if !status.success() {
+                return Err(McpError::Connection(format!(
+                    "MCP worker exited with {status}"
+                )));
+            }
+        }
+        state.closed = Some(true);
         Ok(())
     }
 }

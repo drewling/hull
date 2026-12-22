@@ -19,7 +19,8 @@ async fn stdio_start_failure_keeps_its_source_without_exposing_process_details()
     let Err(error) = McpSession::connect_stdio(
         key,
         server,
-        Vec::new(),
+        &[],
+        None,
         tokio_util::sync::CancellationToken::new(),
     )
     .await
