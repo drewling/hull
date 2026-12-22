@@ -47,7 +47,8 @@ private func existingEndpoint(_ app: NSRunningApplication) throws -> URL {
     let file = root.appendingPathComponent("DevToolsActivePort")
     let lines = (try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n") ?? []
     guard lines.count == 2, let port = UInt16(lines[0]), port > 0,
-          lines[1].hasPrefix("/devtools/browser/"), UUID(uuidString: String(lines[1].dropFirst("/devtools/browser/".count))) != nil,
+          lines[1] == "/devtools/browser" || (lines[1].hasPrefix("/devtools/browser/") &&
+              lines[1].dropFirst("/devtools/browser/".count).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
           let url = URL(string: "ws://127.0.0.1:\(port)\(lines[1])") else {
         throw ToolError("No approved DevTools endpoint for this profile. Enable remote debugging in the browser and retry, use page for visible text, or explicitly request an isolated browser.")
     }
@@ -98,14 +99,27 @@ private final class BrowserTarget {
             let mode = profile["mode"] as? String ?? "isolated_new"
             let transient = mode == "isolated_new"
             let fm = FileManager.default
-            let root: URL
+            var root: URL
             if transient {
                 root = fm.temporaryDirectory.appendingPathComponent("hull-browser-" + UUID().uuidString)
             } else {
                 guard mode == "isolated_named", let name = profile["name"] as? String,
                       !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
                 else { throw ToolError("A named profile needs a name made of letters, numbers, dashes or underscores.") }
-                root = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Hull/Browser Profiles").appendingPathComponent(name)
+                guard let home = ProcessInfo.processInfo.environment["HOME"], home.hasPrefix("/") else {
+                    throw ToolError("Named browser profiles require a home directory.")
+                }
+                root = URL(fileURLWithPath: home).resolvingSymlinksInPath()
+                for part in ["Library", "Application Support", "Hull", "Browser Profiles"] {
+                    root.appendPathComponent(part)
+                    if !fm.fileExists(atPath: root.path) {
+                        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                    }
+                    guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+                        throw ToolError("Cannot use a linked browser profile directory.")
+                    }
+                }
+                root.appendPathComponent(name)
             }
             try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {

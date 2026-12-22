@@ -52,7 +52,8 @@ def exercise(worker, origin, folder):
     opened = call("browser_prepare", allow_launch=True)
     target.update(target_id=opened["target_id"], tab_id=opened["tabs"][0]["tab_id"])
     call("get_browser_state", reject=True, session="other")
-    call("browser_navigate", url=origin)
+    landing = call("browser_navigate", url=origin, observe=True)
+    assert landing["observation"]["title"] == "Browser fixture"
     call("browser_motion_policy", mode="reduce")
     state = call("get_browser_state", include_screenshot=True)
     refs = {row["label"]: row["ref"] for row in state["elements"]}
@@ -66,7 +67,11 @@ def exercise(worker, origin, folder):
     call("browser_set_input_files", ref=refs["Attachment"], files=[str(source)])
     call("browser_pointer", ref=refs["Submit"], action="hover")
     call("browser_download", ref=refs["Download"], destination_root=str(folder), timeout_ms=5000)
-    assert (folder / "example.txt").read_text() == "test download"
+    downloaded = folder / "example.txt"
+    assert downloaded.read_text() == "test download"
+    downloaded.write_text("existing work")
+    call("browser_download", ref=refs["Download"], destination_root=str(folder), timeout_ms=5000, reject=True)
+    assert downloaded.read_text() == "existing work"
     dialog = call("browser_click", ref=refs["Alert"])["dialog"]
     call("browser_dialog", action="dismiss", dialog_id="stale", reject=True)
     call("browser_dialog", action="dismiss", dialog_id=dialog["dialog_id"])
