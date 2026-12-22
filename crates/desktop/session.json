@@ -1,7 +1,7 @@
 [
   {
     "name": "start_recording",
-    "description": "Start recording this session.",
+    "description": "Record window actions and screenshots in a new directory. redact_values affects JSON only. Optional video captures the entire main display.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -20,18 +20,11 @@
             "minLength": 1,
             "type": "string"
           },
-          "maxItems": 64,
           "minItems": 1,
           "type": "array"
         },
         "session": {
           "type": "string"
-        },
-        "state_timeout_ms": {
-          "default": 1000,
-          "maximum": 120000,
-          "minimum": 100,
-          "type": "integer"
         }
       },
       "required": [
@@ -73,7 +66,6 @@
       "additionalProperties": false,
       "properties": {
         "delay_ms": {
-          "maximum": 10000,
           "minimum": 0,
           "type": "integer"
         },
@@ -99,84 +91,21 @@
     "inputSchema": {
       "additionalProperties": true,
       "properties": {
-        "capture_scope": {
-          "enum": [
-            "auto",
-            "window",
-            "desktop"
-          ],
-          "type": "string"
-        },
         "cursor_badge": {
-          "additionalProperties": false,
+          "type": "object",
           "properties": {
             "show_session_label": {
               "type": "boolean"
             }
-          },
-          "required": [],
-          "type": "object"
+          }
         },
         "cursor_motion": {
-          "additionalProperties": false,
+          "type": "object",
           "properties": {
-            "arc_flow": {
-              "type": "number"
-            },
             "arc_size": {
               "type": "number"
             },
             "dwell_after_click_ms": {
-              "type": "number"
-            },
-            "effects": {
-              "additionalProperties": false,
-              "properties": {
-                "glow": {
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ],
-                  "type": "string"
-                },
-                "magnet": {
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ],
-                  "type": "string"
-                },
-                "ripple": {
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ],
-                  "type": "string"
-                },
-                "squish": {
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ],
-                  "type": "string"
-                },
-                "trail": {
-                  "enum": [
-                    "on",
-                    "off",
-                    "default"
-                  ],
-                  "type": "string"
-                }
-              },
-              "required": [],
-              "type": "object"
-            },
-            "end_handle": {
               "type": "number"
             },
             "glide_duration_ms": {
@@ -185,20 +114,10 @@
             "idle_hide_ms": {
               "type": "number"
             },
-            "spring": {
-              "type": "number"
-            },
-            "start_handle": {
-              "type": "number"
-            },
             "style": {
               "enum": [
-                "signature_arc",
-                "spring_settle",
-                "magnetic",
-                "comet_swoop",
-                "adaptive",
-                "classic"
+                "classic",
+                "signature_arc"
               ],
               "type": "string"
             },
@@ -213,19 +132,13 @@
                 "deliberate"
               ],
               "type": "string"
-            },
-            "turn_radius": {
-              "type": "number"
             }
-          },
-          "required": [],
-          "type": "object"
+          }
         },
         "cursor_theme": {
-          "additionalProperties": true,
+          "type": "object",
           "properties": {
             "reduced_motion": {
-              "default": "auto",
               "enum": [
                 "auto",
                 "on",
@@ -234,13 +147,10 @@
               "type": "string"
             },
             "theme_id": {
+              "minLength": 1,
               "type": "string"
             }
-          },
-          "required": [
-            "theme_id"
-          ],
-          "type": "object"
+          }
         },
         "session": {
           "type": "string"
@@ -269,15 +179,7 @@
     "description": "List active sessions for this run.",
     "inputSchema": {
       "additionalProperties": true,
-      "properties": {
-        "cursor": {
-          "type": "string"
-        },
-        "limit": {
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
+      "properties": {},
       "required": [],
       "type": "object"
     }
@@ -298,7 +200,7 @@
   },
   {
     "name": "run_steps",
-    "description": "Execute ordered desktop actions, stopping on the first failure. Optionally observe the final window.",
+    "description": "Run ordered {tool,args} steps for pid and window_id. Use observe:{} to return fresh controls. Stops on failure.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -306,7 +208,6 @@
           "type": "string"
         },
         "delay_ms": {
-          "maximum": 2000,
           "minimum": 0,
           "type": "integer"
         },
@@ -337,11 +238,9 @@
                 "items": {
                   "type": "object"
                 },
-                "maxItems": 4,
                 "type": "array"
               },
               "timeout_ms": {
-                "maximum": 10000,
                 "minimum": 0,
                 "type": "integer"
               },
@@ -366,7 +265,8 @@
             },
             "type": "object"
           },
-          "type": "array"
+          "type": "array",
+          "description": "Each args can use a fresh element_token or role and name. wait_for before or expect:[...] after can check role, name, text, enabled, selected or value."
         },
         "window": {
           "type": "string"
@@ -388,7 +288,6 @@
       "additionalProperties": false,
       "properties": {
         "script": {
-          "maxLength": 65536,
           "minLength": 1,
           "type": "string"
         },
@@ -396,7 +295,6 @@
           "type": "string"
         },
         "timeout_ms": {
-          "maximum": 120000,
           "minimum": 100,
           "type": "integer"
         }
