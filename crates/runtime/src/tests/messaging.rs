@@ -1112,6 +1112,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             .collect::<Vec<_>>(),
         [true, false]
     );
+    assert!(waiting.iter().all(|row| !row.steering));
     assert_eq!(waiting[1].message.sender_label(), Some("Queue / Alpha"));
     let request_run = waiting[1].run;
     assert!(
@@ -2722,6 +2723,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let queued = runtime
             .queued_seat_messages(Some(ids.project), ids.bravo)
             .unwrap();
+        assert!(queued.iter().all(|row| row.steering));
         for message in &queued {
             queued_run_changed(message.run).await;
         }

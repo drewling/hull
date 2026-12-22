@@ -225,13 +225,23 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Vec<QueuedSeatMessageInfo>, RuntimeError> {
-        let seat_is_running = self
+        let active = self
             .inner
             .active
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .values()
-            .any(|active| active.project == project && active.owner == seat);
+            .find(|active| {
+                active.project == project
+                    && active.owner == seat
+                    && !active.cancellation.is_cancelled()
+            })
+            .cloned();
+        let next_call = active
+            .as_ref()
+            .map(|active| active.next_call.lock())
+            .transpose()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         let queues = self
             .inner
             .queued_seat_messages
@@ -246,10 +256,9 @@ impl Runtime {
                 message: queued.input.message.clone(),
                 from_user: from_user(queued),
                 steering: queued.input.steer_busy
-                    || (seat_is_running
-                        && queued.pending_message.as_ref().is_some_and(|pending| {
-                            pending.user_message.is_none() && pending.from_seat != seat
-                        })),
+                    || next_call
+                        .as_ref()
+                        .is_some_and(|ids| ids.contains(&queued.input.message.id())),
             })
             .collect())
     }
@@ -418,7 +427,11 @@ impl Runtime {
                 return;
             }
             match self
-                .store_call(move |store| store.has_waiting_messages(run))
+                .store_call(move |store| {
+                    Ok(store
+                        .next_call_messages(project, owner)?
+                        .is_some_and(|(id, ids)| id == run && !ids.is_empty()))
+                })
                 .await
             {
                 Ok(true) => return,
@@ -491,7 +504,7 @@ impl Runtime {
     }
 
     /// Asks views to reread a seat's waiting messages after one joins, changes or leaves them.
-    fn seat_queue_changed(&self, (project, owner): crate::SeatKey, run: RunId) {
+    pub(crate) fn seat_queue_changed(&self, (project, owner): crate::SeatKey, run: RunId) {
         drop(
             self.inner
                 .changes
@@ -592,6 +605,31 @@ impl Runtime {
         }
     }
 
+    // Keep synchronous queue reads off SQLite. Only admission and a new delivery can
+    // make a waiting teammate message eligible for the running turn.
+    pub(crate) async fn refresh_next_call(
+        &self,
+        project: Option<ProjectId>,
+        owner: SeatId,
+    ) -> Result<(), RuntimeError> {
+        if let Some((run, ids)) = self
+            .store_call(move |store| store.next_call_messages(project, owner))
+            .await?
+            && let Some(active) = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .get(&run)
+        {
+            *active
+                .next_call
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)? = ids;
+        }
+        Ok(())
+    }
+
     async fn deliver_seat_message_inner(
         &self,
         mut input: DeliverSeatMessageInput,
@@ -635,6 +673,12 @@ impl Runtime {
             }
             saved => saved,
         };
+        if pending_message
+            .as_ref()
+            .is_some_and(|pending| pending.from_seat != input.seat)
+        {
+            self.refresh_next_call(input.project(), input.seat).await?;
+        }
         let mut input = Some(input);
         let mut cancellation = cancellation;
         if let Some(queued) = self.queue_seat_message_if_busy(

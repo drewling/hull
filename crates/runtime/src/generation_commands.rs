@@ -241,6 +241,7 @@ impl Runtime {
         let active = std::sync::Arc::new(crate::ActiveRun {
             cancellation: tokio_util::sync::CancellationToken::new(),
             steering_gate: tokio::sync::Mutex::new(true),
+            next_call: Default::default(),
             owner: input.owner,
             project: input.project(),
             task: input.work.map(|(_, task)| task),
