@@ -93,9 +93,9 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
 
 #[test]
 fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
-    let call = ToolCall::new(ToolCallId::new(), "shell", json!({"command": "pwd"}))
+    let call = ToolCall::new(hull_core::ToolCallId::new(), "shell", json!({"command": "pwd"}))
         .unwrap()
-        .with_provider_reasoning(vec![json!({"opaque_reasoning": "do not replay"})]);
+        .with_provider_reasoning(vec![json!({"opaque_reasoning": "z".repeat(800_000)})]);
     let message = Message::new(
         MessageId::new(),
         Role::Assistant,
@@ -109,6 +109,8 @@ fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
         working_directory: PathBuf::from("/summary-private-path"),
     });
 
+    let live = ProviderRequest::new(count_route(), vec![message.clone()], Arc::default(), None);
+    assert!(super::estimated_tokens(&live, 0) < 100);
     let request = super::build_summary_request(&[message], &[], None).unwrap();
     let ContentBlock::Text { text } = &request[1].content()[0] else {
         panic!("summary source text");

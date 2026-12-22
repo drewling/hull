@@ -221,7 +221,7 @@ pub(super) async fn count_outbound_request(
     let adapter = count.adapter.clone();
     let images = count.images.len();
     let request = count.into_request(cache_key);
-    let estimate = estimated_tokens(&request, images)?;
+    let estimate = estimated_tokens(&request, images);
     let result = tokio::select! {
         () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
         result = adapter.count_input_tokens(request.clone(), cancellation.clone()) => result,
@@ -250,18 +250,35 @@ pub(super) async fn count_outbound_request(
     }
 }
 
-fn estimated_tokens(request: &ProviderRequest, images: usize) -> Result<u32, RuntimeError> {
-    let mut bytes = 0;
-    for message in request.messages() {
-        bytes += serde_json::to_string(message.content())
-            .map_err(|_| RuntimeError::CommandPayloadEncoding)?
-            .len();
+/// Count model-facing content, not the transcript JSON or opaque reasoning ciphertext.
+pub(super) fn estimated_tokens(request: &ProviderRequest, images: usize) -> u32 {
+    fn bytes(block: &ContentBlock) -> usize {
+        match block {
+            ContentBlock::Text { text } => text.len(),
+            ContentBlock::ToolCall(call) => call.name().len() + call.arguments().to_string().len(),
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => content.iter().map(bytes).sum(),
+                ToolOutcome::Error { message, .. } => message.len(),
+                ToolOutcome::Denied { reason } => reason.len(),
+                ToolOutcome::Cancelled => 0,
+            },
+            ContentBlock::File { name, .. } => name.len(),
+            ContentBlock::Image { .. } => 0,
+        }
     }
-    for tool in request.tools() {
-        bytes += tool.schema.to_string().len();
-    }
-    let tokens = bytes / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
-    Ok(u32::try_from(tokens).unwrap_or(u32::MAX))
+    let content = request
+        .messages()
+        .iter()
+        .flat_map(Message::content)
+        .map(bytes)
+        .sum::<usize>();
+    let tools = request
+        .tools()
+        .iter()
+        .map(|tool| tool.name.len() + tool.schema.to_string().len())
+        .sum::<usize>();
+    let tokens = (content + tools) / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
+    u32::try_from(tokens).unwrap_or(u32::MAX)
 }
 
 pub(super) struct SplitRequest {
