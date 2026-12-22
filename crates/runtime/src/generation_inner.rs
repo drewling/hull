@@ -6,7 +6,7 @@ use super::{
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
 mod context;
-mod fallback;
+mod retry;
 mod model_call;
 mod response;
 mod setup;
@@ -61,15 +61,13 @@ impl Runtime {
         }
         .await;
         let generation_activation::GenerationActivation {
-            mut attempt,
+            attempt,
             scope,
             messages,
-            mut max_output_tokens,
-            mut effort,
-            mut route,
-            mut provider,
-            mut connection,
-            mut fallbacks,
+            max_output_tokens,
+            effort,
+            route,
+            provider,
             context,
             transcript_history,
             mut prior_chat_history,
@@ -88,7 +86,7 @@ impl Runtime {
             let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
-            let mut recovery = fallback::RouteRecovery::default();
+            let mut recovery = retry::RouteRecovery::default();
             let mut final_landing = false;
             let mut last_context_tokens: Option<u64> = None;
             let mut previous_input = None;
@@ -558,8 +556,8 @@ impl Runtime {
                             if !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                match recovery.next(provider_failure, activity_started, &route, connection.as_ref(), attempt, &mut fallbacks) {
-                                    fallback::Recovery::Wait { retry, delay } => {
+                                match recovery.next(provider_failure, activity_started) {
+                                    retry::Recovery::Wait { retry, delay } => {
                                         self.inner.tool_activity.set_retry(run, Some((retry, delay)));
                                         tokio::select! {
                                             () = cancellation.cancelled() => {
@@ -573,40 +571,7 @@ impl Runtime {
                                             }
                                         }
                                     }
-                                    fallback::Recovery::Switch(next) => {
-                                        let crate::generation_setup::PreparedFallback { route: next_route, provider: next_provider, defaults, connection: next_connection } = *next;
-                                        if cancellation.is_cancelled() {
-                                            provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
-                                            break;
-                                        }
-                                        attempt = fallback::advance(
-                                            self, run, &route, &next_route,
-                                            crate::provider_error_class::provider_error_class(provider_failure),
-                                        ).await?;
-                                        route = next_route;
-                                        provider = next_provider;
-                                        connection = next_connection;
-                                        effort = defaults.effort;
-                                        max_output_tokens = defaults.max_output_tokens;
-                                        // Opaque reasoning can continue only on its original
-                                        // provider's active tool exchange. Keep the calls and
-                                        // results, but never replay that provider's payload to a
-                                        // fallback route.
-                                        protected_context
-                                            .iter_mut()
-                                            .for_each(Message::clear_provider_reasoning);
-                                        compaction_history
-                                            .iter_mut()
-                                            .for_each(Message::clear_provider_reasoning);
-                                        // The next provider gets the originals, not copies made for this one.
-                                        images.clear();
-                                        context_recovery = None;
-                                        previous_input = None;
-                                        last_context_tokens = None;
-                                        final_landing = final_landing_turn;
-                                        continue 'generation_turns;
-                                    }
-                                    fallback::Recovery::Fail => {}
+                                    retry::Recovery::Fail => {}
                                 }
                             }
                             // Out of output tokens after tool work: one text-only turn over the
