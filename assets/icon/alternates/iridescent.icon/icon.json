@@ -1,20 +1,20 @@
 {
-  "fill": {
-    "linear-gradient": [
-      "srgb:1.00000,1.00000,1.00000,1.00000",
-      "srgb:1.00000,1.00000,1.00000,1.00000"
-    ],
-    "orientation": {
-      "start": {
-        "x": 0.5,
-        "y": 0
-      },
-      "stop": {
-        "x": 0.5,
-        "y": 1
+  "features": [
+    "refractivity"
+  ],
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.075,0.075,0.08,1"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.075,0.075,0.08,1"
       }
     }
-  },
+  ],
   "groups": [
     {
       "layers": [
@@ -22,44 +22,122 @@
           "name": "icon",
           "image-name": "icon.svg",
           "glass": true,
-          "opacity": 0.9,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1,1,1,1"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1,1,1,1"
+              }
+            }
+          ],
+          "opacity": 0.92,
           "position": {
             "scale": 1.38,
             "translation-in-points": [
               0,
               0
             ]
-          },
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            }
-          ]
+          }
         }
       ],
       "lighting": "individual",
       "specular": true,
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.45
+        "opacity": 0.5
       },
       "translucency": {
         "enabled": true,
-        "value": 0.55
+        "value": 0.35
       },
-      "blur-material": null,
+      "blur-material": 0.05,
       "refractivity": {
         "enabled": true,
-        "depth": 0.3,
-        "strength": 0.35
+        "depth": 0.18,
+        "strength": 0.14
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "band0",
+          "image-name": "band0.svg",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "band1",
+          "image-name": "band1.svg",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "band2",
+          "image-name": "band2.svg",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
       }
     },
     {
@@ -69,7 +147,7 @@
           "image-name": "bg.png",
           "glass": false,
           "position": {
-            "scale": 1,
+            "scale": 1.4,
             "translation-in-points": [
               0,
               0
@@ -81,10 +159,6 @@
         "kind": "none",
         "opacity": 0
       },
-      "translucency": {
-        "enabled": false,
-        "value": 0
-      },
       "specular": false
     }
   ],
@@ -93,8 +167,5 @@
     "circles": [
       "watchOS"
     ]
-  },
-  "features": [
-    "refractivity"
-  ]
+  }
 }
