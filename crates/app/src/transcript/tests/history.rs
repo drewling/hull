@@ -1551,3 +1551,84 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
         assert!(view.fragment_progress().is_none());
     });
 }
+
+#[gpui::test]
+async fn consecutive_tool_images_open_independently(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let root = tempfile::tempdir().unwrap();
+    let (executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.hull_seat_id(),
+    };
+    let run = RunId::new();
+    let mut rows = Vec::new();
+    for width in [100, 180] {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, 90)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let artifact = executor
+            .block_on(
+                host.runtime
+                    .write_image_attachment(png.into_inner(), "image/png".into()),
+            )
+            .unwrap();
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Image { artifact }],
+            },
+        );
+        rows.push(TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                sequence: rows.len() as u64 + 1,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::Tool,
+                    vec![ContentBlock::ToolResult(result)],
+                ),
+                committed_at: None,
+            }),
+        });
+    }
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.edit_rows(|loaded| *loaded = rows);
+            view.list.reset(view.rows.len());
+            view.sync_message_images(cx);
+            cx.notify();
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.message_images
+                .values()
+                .filter(|image| matches!(image, super::super::images::Thumbnail::Ready(..)))
+                .count()
+                == 2
+        })
+        .await;
+    for width in [100., 180.] {
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.label() == Some("Open image")
+                        && item.bounds().size.width == gpui::px(width)
+                })
+                .expect("image button")
+                .bounds()
+        });
+        let opened = crate::test_wait::open_and_close_image(window, bounds).await;
+        assert_eq!(opened.size.width, gpui::px(width));
+    }
+}

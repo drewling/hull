@@ -164,6 +164,82 @@ async fn send_message_identifies_invalid_project_and_seat_ids_before_delivery() 
 }
 
 #[tokio::test]
+async fn no_reply_receipt_keeps_the_resolved_recipient_project() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let recipient = SeatId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        vec![ToolRegistration::project_send_message(project)],
+    );
+    runtime
+        .create_project(project, "Garden".into(), root.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, recipient, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    let run = hull_core::RunContext {
+        run: RunId::new(),
+        owner: runtime.hull_seat_id(),
+        target: hull_core::RunTarget::Host,
+    };
+    runtime
+        .store_call({
+            let run = run.clone();
+            move |store| {
+                store.begin_run(&hull_store::NewRun {
+                    id: run.run,
+                    target: run.target,
+                    seat: run.owner,
+                    route_id: "scripted-route".into(),
+                    model: "scripted".into(),
+                })
+            }
+        })
+        .await
+        .unwrap();
+    let context = crate::ToolExecutionContext {
+        runtime: runtime.clone(),
+        run,
+        attempt: hull_core::AttemptId::from_number(1).unwrap(),
+        assistant_message: hull_core::MessageId::new(),
+        project_root: None,
+        tool_round: 0,
+        effect: Default::default(),
+        code_mode: None,
+        code_mode_scope: None,
+    };
+    let call = hull_core::ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "send_message",
+        serde_json::json!({
+            "project_id": project,
+            "seat_id": recipient,
+            "text": "A one-way update",
+            "no_reply": true,
+            "requires_work": false,
+        }),
+    )
+    .unwrap();
+
+    let ToolOutcome::Success { content } =
+        crate::tools::messaging::send_message(&runtime, context, &call).await
+    else {
+        panic!("one-way message should be accepted");
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("expected a receipt");
+    };
+    let receipt: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(receipt["project"], project.to_string());
+    assert!(receipt["task"].is_null());
+    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+}
+
+#[tokio::test]
 async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model_call() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -2389,7 +2465,7 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
         0,
         "a rejected scope saves no message"
     );
-    let (_, work) = runtime
+    let (_, _, work) = runtime
         .send_seat_message(delegation(ids, "scoped", Some(mission)))
         .await
         .unwrap()
@@ -2480,14 +2556,14 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         input.settles = settles;
         input
     };
-    let (_, original) = runtime
+    let (_, _, original) = runtime
         .send_seat_message(send(Some(mission), Settle::No))
         .await
         .unwrap()
         .unwrap();
     let original = original.unwrap().1;
     for scope in [None, Some(mission)] {
-        let (_, work) = runtime
+        let (_, _, work) = runtime
             .send_seat_message(send(scope, Settle::Revision(original)))
             .await
             .unwrap()
@@ -2528,7 +2604,7 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         runtime.send_seat_message(cross_project).await,
         Err(SendMessageFailure::Revision)
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
 }
 
 #[tokio::test]

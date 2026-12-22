@@ -13,6 +13,8 @@ Commands are Markdown files in a project's or your user `.agents/commands/` or `
 
 Skills live at `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter.
 
+Hull chat, leads and seats can search installed skill names and descriptions on demand. For large collections, Hull keeps the full list out of each prompt. Use `/name` to request a particular skill directly.
+
 ## Precedence
 
 Project skills beat user skills, which beat Hull's built-ins. Built-in commands (`/clear`, `/compact`, `/help`, `/init`, `/model`) beat commands, then skills. Hull shows collisions.

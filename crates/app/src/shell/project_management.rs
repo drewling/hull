@@ -302,8 +302,7 @@ impl AppShell {
         preserve_hull: bool,
         cx: &mut Context<Self>,
     ) {
-        self.pending_inbox_seat = None;
-        self.abandon_lead_navigation(cx);
+        self.abandon_seat_navigation(cx);
         let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
         if self
             .runtime_data
@@ -787,7 +786,7 @@ impl AppShell {
             let outcome = data.load_project(selection).await;
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    shell.finish_project_load(outcome, window, cx);
+                    shell.finish_project_load(outcome, cx);
                     shell.sync_seat_view(window, cx);
                 })
             })
@@ -800,7 +799,6 @@ impl AppShell {
     pub(super) fn finish_project_load(
         &mut self,
         outcome: ProjectLoadOutcome,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.load_in_flight = false;
@@ -830,25 +828,6 @@ impl AppShell {
                 &mut self.started_seat_to_select,
                 previously_selected,
             );
-            if let Some((project, seat)) = self.pending_inbox_seat.take()
-                && self
-                    .runtime_data
-                    .as_ref()
-                    .is_some_and(|data| data.project() == project)
-                && self.destination == AppDestination::ProjectHome
-            {
-                if let Some(index) = self
-                    .snapshot
-                    .seats
-                    .iter()
-                    .position(|item| item.project == project && item.seat == seat)
-                {
-                    self.selected_index = Some(index);
-                    self.set_destination(AppDestination::Seats, cx);
-                } else {
-                    Self::show_seat_notice("Requesting seat unavailable.", window, cx);
-                }
-            }
             self.rail_index = self
                 .selected_index
                 .unwrap_or(0)

@@ -161,7 +161,7 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     let mut shown = Vec::new();
     let mut offset = 0;
     loop {
-        let (names, text) = listed_names(&invoke_registry(&registry, false, None, offset));
+        let (names, text) = listed_names(&invoke_registry(&registry, false, None, None, offset));
         assert!(!names.is_empty());
         offset += names.len();
         shown.extend(names);
@@ -180,6 +180,53 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     shown.sort();
     expected.sort();
     assert_eq!(shown, expected);
+}
+
+#[test]
+fn skill_search_finds_a_fuzzy_match_without_listing_the_catalog() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    let skill = project.path().join(".agents/skills/review/SKILL.md");
+    fs::create_dir_all(skill.parent().expect("skill directory")).expect("create skill folder");
+    fs::write(
+        skill,
+        "---\nname: review\ndescription: Review a pull request for correctness.\n---\nbody",
+    )
+    .expect("write skill");
+    let registry = SkillRegistry::discover(Some(project.path()), None);
+
+    let (_, text) = listed_names(&invoke_registry(
+        &registry,
+        false,
+        None,
+        Some("pull request"),
+        0,
+    ));
+
+    assert!(text.contains("review [project]"));
+    assert!(!text.contains("hull-app [Hull]"));
+}
+
+#[test]
+fn skill_search_continues_with_the_same_query() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    write_skills(project.path(), 120);
+    let registry = SkillRegistry::discover(Some(project.path()), None);
+
+    let (first, first_text) =
+        listed_names(&invoke_registry(&registry, false, None, Some("skill"), 0));
+    let (second, second_text) = listed_names(&invoke_registry(
+        &registry,
+        false,
+        None,
+        Some("skill"),
+        first.len(),
+    ));
+
+    assert_eq!(first.len(), 50);
+    assert_eq!(second.len(), 50);
+    assert!(first.iter().all(|name| !second.contains(name)));
+    assert!(first_text.contains("same query and offset 50"));
+    assert!(second_text.contains("same query and offset 100"));
 }
 
 #[tokio::test]

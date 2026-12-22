@@ -2,6 +2,8 @@
 
 Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft) in FigCraft. The files on `main` are the approved designs. Each contains editable layers, components, image assets and the original comment threads. The [app map](ia.md) describes the product flows.
 
+The [logo design](../../assets/icon/logo.figcraft) and [Icon Composer project](../../assets/icon/Hull.icon) live together. The sidebar and welcome screen use the icon’s SVG. Export the logo lettering and mark from frame 02 for the website and guide, using the guide’s text colour for the lettering. Keep the About image, site icon, favicons and social preview in sync with these sources.
+
 Start at the top left of each screen page. Follow a task down its column. Related tasks and exceptional states sit to the right. On **05 · Chat & transcript**, start with the [conversation](previews/transcript-bottom-edge-light.png), then inspect incoming and queued messages, tool groups and Thinking, or rewind and error cases in the next three columns.
 
 When a state changes only timing, focus or a transition, describe it in [the interaction notes](ia.md) or [motion](motion.md). Reuse the existing frame for each distinct layout. Keep examples of a control beside the task that uses it, with matching light and dark examples together.

@@ -301,7 +301,7 @@ pub(crate) async fn send_message(
         })
         .await
     {
-        Ok(Some((seat, work))) => {
+        Ok(Some((recipient_project, seat, work))) => {
             // Waiting ends the turn without an answer, so a turn that other requests joined goes on
             // until it has answered them.
             let (run, owner) = (context.run.run, context.run.owner);
@@ -347,7 +347,7 @@ pub(crate) async fn send_message(
                 serde_json::json!({
                     "recipient": recipient,
                     "seat": seat,
-                    "project": reported_work.map(|(project, _)| project),
+                    "project": recipient_project,
                     "task": reported_work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
                     "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
@@ -449,7 +449,8 @@ impl Runtime {
     pub(crate) async fn send_seat_message(
         &self,
         input: SendSeatMessageInput<'_>,
-    ) -> Result<Option<(SeatId, Option<(ProjectId, TaskId)>)>, SendMessageFailure> {
+    ) -> Result<Option<(Option<ProjectId>, SeatId, Option<(ProjectId, TaskId)>)>, SendMessageFailure>
+    {
         let SendSeatMessageInput {
             project,
             from_seat,
@@ -519,7 +520,7 @@ impl Runtime {
                 settles,
             )
             .await?;
-        Ok(Some((seat, work)))
+        Ok(Some((project, seat, work)))
     }
 
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A

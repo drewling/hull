@@ -1483,6 +1483,11 @@ impl RuntimeTool for SkillTool {
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            let query = call
+                .arguments()
+                .get("query")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             let offset = call
                 .arguments()
                 .get("offset")
@@ -1492,7 +1497,7 @@ impl RuntimeTool for SkillTool {
             Ok(crate::skill_tool::configured(
                 &context.runtime,
                 (context.run.project(), context.project_root, user_root),
-                (name, offset),
+                (name, query, offset),
                 cancellation,
             )
             .await)
@@ -1642,15 +1647,19 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "description": "Load an installed skill's instructions by name and follow them. Reuse an available result; read referenced material as needed for the task. Omit name to list skills.",
+                "description": "Load a skill by name, search by query, or omit both to browse installed skills.",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Load this skill by its registered name. Omit to list available skills."
+                        "description": "Load this skill by its registered name."
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Search skill names and descriptions before loading an exact match."
                     },
                     "offset": {
                         "type": "integer",
-                        "description": "When listing, skip this many skills. The listing says which offset continues it."
+                        "description": "Continue a search or listing at the returned offset. Keep the same query."
                     }
                 },
                 "additionalProperties": false

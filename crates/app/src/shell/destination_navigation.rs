@@ -90,12 +90,11 @@ impl AppShell {
                 cx.notify();
             });
         }
-        if self.lead_navigation_task.is_some() || self.destination != destination {
-            self.abandon_lead_navigation(cx);
+        if self.seat_navigation_task.is_some() || self.destination != destination {
+            self.abandon_seat_navigation(cx);
         }
         if self.destination != destination {
             self.destination_restore_error = None;
-            self.pending_inbox_seat = None;
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
@@ -197,7 +196,13 @@ impl AppShell {
                 project,
                 seat,
                 task,
-            } => shell.open_handoff(*project, *seat, *task, window, cx),
+            } => shell.open_seat_link(
+                *project,
+                *seat,
+                super::seat_selection::SeatLink::Handoff(*task),
+                window,
+                cx,
+            ),
             crate::seat_view::SeatViewEvent::Back => shell.return_from_handoff(window, cx),
             // Hull chat has no project folder or team, so it never opens a Terminal or tiles.
             crate::seat_view::SeatViewEvent::TerminalOpened(_)
@@ -261,10 +266,10 @@ impl AppShell {
         };
         let Some(host) = self.host_runtime_data() else {
             self.show_lead_unavailable("Couldn’t load project lead.", window, cx);
-            self.abandon_lead_navigation(cx);
+            self.abandon_seat_navigation(cx);
             return;
         };
-        self.lead_navigation_task = Some(cx.spawn_in(window, async move |shell, cx| {
+        self.seat_navigation_task = Some(cx.spawn_in(window, async move |shell, cx| {
             let result = host
                 .submit_project_command(move |runtime| async move {
                     runtime.project_lead_designation(project).await
@@ -274,15 +279,15 @@ impl AppShell {
                 Ok(designation) => shell.open_designated_lead(project, designation, window, cx),
                 Err(_) => {
                     shell.show_lead_unavailable("Couldn’t load project lead.", window, cx);
-                    shell.abandon_lead_navigation(cx);
+                    shell.abandon_seat_navigation(cx);
                 }
             }));
         }));
     }
 
-    /// Stops opening a project lead: the palette keeps its draft and the waiting command is dropped.
-    pub(super) fn abandon_lead_navigation(&mut self, cx: &mut Context<Self>) {
-        self.lead_navigation_task = None;
+    /// Stops pending seat navigation: the palette keeps its draft and the waiting command is dropped.
+    pub(super) fn abandon_seat_navigation(&mut self, cx: &mut Context<Self>) {
+        self.seat_navigation_task = None;
         self.retain_pending_palette_draft(cx);
         self.pending_lead_command = None;
     }
@@ -295,7 +300,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(index) = self.project_lead_index(project, designation, window, cx) else {
-            self.abandon_lead_navigation(cx);
+            self.abandon_seat_navigation(cx);
             return;
         };
         let command = self.pending_lead_command.take();
@@ -636,33 +641,17 @@ impl AppShell {
                 &inbox,
                 window,
                 |shell, _, event: &crate::decisions_view::OpenRequestingSeat, window, cx| {
-                    shell.open_requesting_seat(event.project, event.seat, window, cx);
+                    shell.open_seat_link(
+                        event.project,
+                        event.seat,
+                        super::seat_selection::SeatLink::Inbox,
+                        window,
+                        cx,
+                    );
                 },
             ));
             self.inbox = Some(inbox);
             self.refresh_inbox_count(cx);
-        }
-    }
-
-    pub(super) fn open_requesting_seat(
-        &mut self,
-        project: Option<ProjectId>,
-        seat: hull_core::SeatId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(project) = project {
-            let name = self.project_name(project, cx);
-            self.switch_project(project, name, false, cx);
-            self.pending_inbox_seat = Some((project, seat));
-            self.request_project_load(cx);
-        } else if self
-            .host_runtime_data()
-            .is_some_and(|host| host.hull_seat_id() == seat)
-        {
-            self.open_hull_conversation(window, cx);
-        } else {
-            Self::show_seat_notice("Requesting seat unavailable.", window, cx);
         }
     }
 

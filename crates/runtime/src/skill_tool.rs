@@ -12,7 +12,7 @@ pub(super) async fn configured(
         Option<std::path::PathBuf>,
         Option<std::path::PathBuf>,
     ),
-    (name, offset): (Option<String>, usize),
+    (name, query, offset): (Option<String>, Option<String>, usize),
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     let (project, project_root, user_root) = roots;
@@ -34,6 +34,7 @@ pub(super) async fn configured(
                 &registry,
                 user_root.is_none(),
                 name.as_deref(),
+                query.as_deref(),
                 offset,
             ))
         }),
@@ -95,15 +96,38 @@ pub(super) fn invoke_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,
     name: Option<&str>,
+    query: Option<&str>,
     offset: usize,
 ) -> ToolOutcome {
     if let Some(name) = name {
         return load_from_registry(registry, user_root_missing, name);
     }
-    let page = registry.list(offset);
-    let mut text = String::from(
+    if let Some(query) = query {
+        return render_page(
+            registry.search(query, offset),
+            user_root_missing,
+            offset,
+            "Matching skills (metadata only). Call skill with an exact name to load one.\n",
+            "matching skills; call skill with the same query and offset",
+        );
+    }
+    render_page(
+        registry.list(offset),
+        user_root_missing,
+        offset,
         "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
-    );
+        "skills; call skill with offset",
+    )
+}
+
+fn render_page(
+    page: crate::skills::SkillListPage,
+    user_root_missing: bool,
+    offset: usize,
+    heading: &str,
+    more: &str,
+) -> ToolOutcome {
+    let mut text = String::from(heading);
     if page.entries.is_empty() {
         text.push_str("No skills found.\n");
     }
@@ -118,7 +142,7 @@ pub(super) fn invoke_registry(
     if page.omitted > 0 {
         let _format_result = writeln!(
             text,
-            "[{} more skills; call skill with offset {} to continue]",
+            "[{} more {more} {} to continue]",
             page.omitted,
             offset + page.entries.len()
         );

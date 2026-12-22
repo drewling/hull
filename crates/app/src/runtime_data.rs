@@ -5,6 +5,10 @@ pub(crate) use bootstrap::{
     AnswerSubmissionError, AttachmentContent, HostStartupError, HostStartupIssue, InboxQuery,
     PendingAttachment,
 };
+pub use bootstrap::{
+    PROJECT_SEAT_LIMIT, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeHostData, RuntimeProjectData,
+};
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, QueuedMessage, QueuedSeatMessage,
     RunProvisionalEvent, RunProvisionalReceiver, SeatMessageResult, StartedRun, TakenBackMessage,
@@ -12,9 +16,5 @@ pub(crate) use bootstrap::{
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
-};
-pub use bootstrap::{
-    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
-    RuntimeHostData, RuntimeProjectData,
 };
 pub(crate) use bootstrap::{RuntimeModelData, TranscriptFragmentAssembly};
