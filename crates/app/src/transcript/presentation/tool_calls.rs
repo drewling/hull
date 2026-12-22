@@ -8,6 +8,7 @@ use super::{
     redact_embedded_urls, render_plain_message_row, research_result_from_content,
     transcript_message_for_display, transcript_message_without_paired_results, visible_tool_error,
 };
+use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
@@ -309,30 +310,26 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
     let running = calls.iter().rev().find(|(_, result)| result.is_none());
     let unloaded = running.is_some() && render_context.unloaded_runs.contains(&start_key.run());
     let now = if unloaded {
-        Some("More results on next page".to_owned())
+        Some(("More results on next page".to_owned(), None))
     } else if let Some((call, _)) = running {
-        Some(tool_call_title(
-            call,
-            None,
-            render_context.live_shell.get(&call.id()),
-        ))
+        let title = tool_call_title(call, None, render_context.live_shell.get(&call.id()));
+        Some((title, Some(LoaderMode::Working)))
     } else {
         render_context
             .live_step
-            .filter(|(live, _)| *live == start)
-            .map(|(_, step)| step.to_owned())
+            .filter(|(live, ..)| *live == start)
+            .map(|(_, step, mode)| (step.to_owned(), Some(mode)))
     };
     let outcomes = tool_group_outcomes(&calls, now.is_some());
     let summary = || tool_group_summary(thoughts, &calls);
-    let (label, row) = if let Some(now) = now {
+    let (label, row) = if let Some((now, pending)) = now {
         let label = join_present(&[&now, &outcomes]);
-        let row = row::render_tool_call_row(&id, &label, None, None, None, unloaded, open, cx);
+        let row = row::render_tool_call_row(&id, &label, None, None, None, pending, open, cx);
         (label, row)
     } else if let Some(result) = leading_problem(&calls) {
         let label = join_present(&[&outcomes, &summary()]);
         let quiet = Some(outcomes.len());
-        let row =
-            row::render_tool_call_row(&id, &label, quiet, None, Some(result), false, open, cx);
+        let row = row::render_tool_call_row(&id, &label, quiet, None, Some(result), None, open, cx);
         (label, row)
     } else {
         let label = summary();
@@ -783,7 +780,7 @@ fn render_tool_call_card(
                 .as_ref()
                 .filter(|_| !expanded || !failed_or_denied),
             result,
-            unloaded,
+            (!unloaded).then_some(LoaderMode::Working),
             expanded,
             cx,
         )

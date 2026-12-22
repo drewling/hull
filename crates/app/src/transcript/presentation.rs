@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::focus_reveal_region;
+use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
@@ -153,6 +154,7 @@ impl TranscriptView {
     ) -> gpui::Div {
         if self.rows.is_empty() && self.data.runtime.compaction(self.target.seat).is_some() {
             return Self::render_waiting(
+                LoaderMode::Compacting,
                 "transcript-compaction-status",
                 "Compacting context".into(),
                 COMPACTING_CONTEXT.into(),
@@ -187,6 +189,7 @@ impl TranscriptView {
                     ("transcript-tool-activity-status", "Using a tool…")
                 };
                 return Self::render_waiting(
+                    LoaderMode::Working,
                     id,
                     label.into(),
                     description.unwrap_or_else(|| fallback.into()).into(),
@@ -254,6 +257,7 @@ impl TranscriptView {
     }
 
     fn render_waiting(
+        mode: LoaderMode,
         id: &'static str,
         label: gpui::SharedString,
         text: gpui::SharedString,
@@ -268,7 +272,8 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(crate::hull_spinner::hull_spinner(
+            .child(crate::hull_spinner::hull_spinner_for(
+                mode,
                 crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
                 false,
                 cx,
@@ -381,6 +386,11 @@ impl TranscriptView {
         } else {
             activity.and_then(|activity| activity.description.clone())
         };
+        let activity_mode = if compacting {
+            LoaderMode::Compacting
+        } else {
+            LoaderMode::Working
+        };
         let retrying = activity_description.is_some()
             && activity
                 .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Pending);
@@ -416,7 +426,9 @@ impl TranscriptView {
                         .flex_col()
                         .children(has_reasoning.then(|| {
                             render_thinking_row(
-                                ThinkingRow::Live,
+                                ThinkingRow::Live {
+                                    active: provisional_text.is_none(),
+                                },
                                 None,
                                 reasoning.as_ref().map(TextView::new),
                                 live_thinking,
@@ -430,7 +442,11 @@ impl TranscriptView {
                                 .map(|text| render_provisional(text, &assistant_name, weak, cx)),
                         )
                         .when(activity_visible, |column| {
-                            column.child(render_inline_activity(activity_description.clone(), cx))
+                            column.child(render_inline_activity(
+                                activity_mode,
+                                activity_description.clone(),
+                                cx,
+                            ))
                         }),
                 );
         }
@@ -458,11 +474,11 @@ impl TranscriptView {
         let growing = live_stretch.filter(|_| provisional_text.is_none());
         let live_step = growing.and_then(|start| {
             if compacting {
-                Some((start, COMPACTING_CONTEXT))
-            } else if has_reasoning {
-                Some((start, "Thinking"))
+                Some((start, COMPACTING_CONTEXT, LoaderMode::Compacting))
+            } else if has_reasoning && !retrying {
+                Some((start, "Thinking", LoaderMode::Thinking))
             } else {
-                activity_visible.then_some((start, "Working"))
+                activity_visible.then_some((start, "Working", LoaderMode::Working))
             }
         });
         // A running tool row already shows a spinner; the status line repeats it only to say
@@ -564,13 +580,13 @@ impl TranscriptView {
                                 unloaded_runs: &unloaded_runs,
                                 rows: &rows,
                                 row_index: index,
-                                live_step: live_step.map(|(start, label)| {
+                                live_step: live_step.map(|(start, label, mode)| {
                                     let step = if retrying {
                                         activity_description.as_deref().unwrap_or(label)
                                     } else {
                                         label
                                     };
-                                    (start, step)
+                                    (start, step, mode)
                                 }),
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
@@ -703,7 +719,10 @@ impl TranscriptView {
                                         .child(rendered)
                                         .when(has_reasoning, |row| {
                                             let header = render_thinking_row(
-                                                ThinkingRow::Live,
+                                                ThinkingRow::Live {
+                                                    active: provisional_text.is_none()
+                                                        && live_stretch.is_none(),
+                                                },
                                                 None,
                                                 reasoning.as_ref().map(TextView::new),
                                                 live_thinking,
@@ -726,6 +745,7 @@ impl TranscriptView {
                                         })
                                         .when(activity_visible, |row| {
                                             row.child(render_inline_activity(
+                                                activity_mode,
                                                 activity_description.clone(),
                                                 render_context.cx,
                                             ))
@@ -919,7 +939,11 @@ fn bottom_fade(background: gpui::Hsla) -> gpui::Div {
         ))
 }
 
-fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl IntoElement + use<> {
+fn render_inline_activity(
+    mode: LoaderMode,
+    description: Option<String>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let label = description.as_deref().map_or_else(
         || "Hull is working".to_owned(),
         |text| format!("Hull: {text}"),
@@ -936,7 +960,8 @@ fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl I
         .py(px(crate::theme::spacing::XS))
         .text_size(px(crate::theme::META_SIZE))
         .text_color(cx.hull_theme().text_muted)
-        .child(crate::hull_spinner::hull_spinner(
+        .child(crate::hull_spinner::hull_spinner_for(
+            mode,
             crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             true,
             cx,

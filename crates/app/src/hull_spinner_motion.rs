@@ -1,7 +1,10 @@
-//! Shapes and choreography for the Hull loader: the symbol's bowl somersaults off its block,
-//! lands with a squash and rocks to a stop. Alternate hops turn the other way.
+//! Shapes and choreography for the Hull loader: the symbol's bowl moves on its block, and how it
+//! moves says what Hull is doing.
 
 use std::f32::consts::{PI, TAU};
+use std::time::Duration;
+
+use crate::interaction_motion::{LOADER_HOP, LOADER_PRESS, LOADER_ROCK};
 
 /// Frame in symbol units. The resting symbol is centred in it, so beside text it stands on the
 /// baseline at about cap height; the space above is just enough for the hop.
@@ -25,6 +28,14 @@ const LANDING_SQUASH: f32 = 0.2;
 const ROCK_ANGLE: f32 = 0.38;
 const ROCK_SWINGS: f32 = 2.0;
 
+const THINKING_ANGLE: f32 = 0.34;
+
+/// Fraction of a press by which the bowl has let go of the block.
+const RELEASED: f32 = 0.78;
+const PRESS_WINDUP: f32 = 5.0;
+const PRESS_SQUASH: f32 = 0.28;
+const RELEASE_STRETCH: f32 = 0.07;
+
 pub(super) type Point = (f32, f32);
 
 /// A closed outline: a start point, then cubic segments as (control, control, end).
@@ -42,10 +53,44 @@ pub(super) struct Pose {
     squash: f32,
 }
 
-/// The pose at `hops` cycles since the loader started; every whole number is the resting symbol.
-pub(super) fn pose_at(hops: f32) -> Pose {
-    let phase = hops.fract();
-    let direction = if hops as u64 % 2 == 0 { 1.0 } else { -1.0 };
+/// What Hull is doing while it waits, shown by how the loader moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoaderMode {
+    /// The model is reasoning: the bowl rocks slowly from side to side.
+    Thinking,
+    /// Tools are running or something is loading: the bowl somersaults off its block.
+    Working,
+    /// Context is compacting: the bowl presses the block flat.
+    Compacting,
+}
+
+impl LoaderMode {
+    pub(super) fn cycle(self) -> Duration {
+        match self {
+            Self::Thinking => LOADER_ROCK,
+            Self::Working => LOADER_HOP,
+            Self::Compacting => LOADER_PRESS,
+        }
+    }
+
+    /// The pose `cycles` since the loader started; every whole number is the resting symbol.
+    pub(super) fn pose_at(self, cycles: f32) -> Pose {
+        let phase = cycles.fract();
+        match self {
+            Self::Thinking => rock(phase),
+            Self::Working => hop(phase, if cycles as u64 % 2 == 0 { 1.0 } else { -1.0 }),
+            Self::Compacting => press(phase),
+        }
+    }
+}
+
+fn rock(phase: f32) -> Pose {
+    // The third harmonic flattens the peaks, so the bowl lingers on each side.
+    let turn = phase * TAU;
+    Pose::rocked(THINKING_ANGLE * (turn.sin() + 0.18 * (3.0 * turn).sin()))
+}
+
+fn hop(phase: f32, direction: f32) -> Pose {
     if phase < CROUCH_END {
         return Pose {
             squash: HOP_SQUASH * (phase / CROUCH_END * PI * 0.5).sin(),
@@ -66,10 +111,35 @@ pub(super) fn pose_at(hops: f32) -> Pose {
     let fade = (1.0 - rest).powi(2);
     let rock = direction * ROCK_ANGLE * fade * (rest * ROCK_SWINGS * TAU).sin();
     Pose {
-        angle: rock,
-        roll: rock * (BOWL_HEIGHT - BOWL_SHOULDER),
         squash: LANDING_SQUASH * fade.powi(2) * (rest * 5.0 * PI).sin(),
+        ..Pose::rocked(rock)
+    }
+}
+
+fn press(phase: f32) -> Pose {
+    let raised = smoothstep(phase, 0.0, 0.22) - smoothstep(phase, 0.22, 0.38);
+    let pressed = smoothstep(phase, 0.24, 0.42) - smoothstep(phase, 0.6, RELEASED);
+    let rest = ((phase - RELEASED) / (1.0 - RELEASED)).max(0.0);
+    Pose {
+        lift: PRESS_WINDUP * raised - (BLOCK_TOP - BOWL_HEIGHT) * pressed,
+        squash: PRESS_SQUASH * pressed - RELEASE_STRETCH * (rest * TAU).sin() * (1.0 - rest),
         ..Pose::default()
+    }
+}
+
+fn smoothstep(phase: f32, from: f32, to: f32) -> f32 {
+    let t = ((phase - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+impl Pose {
+    /// The bowl tilted by `angle`, rolled along the block on its round underside.
+    fn rocked(angle: f32) -> Self {
+        Self {
+            angle,
+            roll: angle * (BOWL_HEIGHT - BOWL_SHOULDER),
+            ..Self::default()
+        }
     }
 }
 

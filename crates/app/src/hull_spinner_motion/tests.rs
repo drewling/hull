@@ -1,9 +1,9 @@
-use super::{FRAME, Point, outlines, pose_at};
+use super::{FRAME, LoaderMode, Point, outlines};
 
 /// Points along every curve, so a bulge between endpoints counts.
-fn points(hops: f32) -> Vec<Point> {
+fn points(mode: LoaderMode, cycles: f32) -> Vec<Point> {
     let mut points = Vec::new();
-    for outline in outlines(pose_at(hops)) {
+    for outline in outlines(mode.pose_at(cycles)) {
         let mut from = outline.start;
         for (a, b, end) in outline.curves {
             points.extend((1..=8).map(|step| {
@@ -21,21 +21,27 @@ fn points(hops: f32) -> Vec<Point> {
 }
 
 #[test]
-fn hop_stays_in_its_frame_and_never_jumps_between_frames() {
+fn every_mode_stays_in_its_frame_and_never_jumps() {
     const STEPS: usize = 400;
-    let mut previous = points(0.0);
-    for step in 1..=2 * STEPS {
-        let current = points(step as f32 / STEPS as f32);
-        for (&(x, y), &(from_x, from_y)) in current.iter().zip(&previous) {
-            assert!(
-                (0.0..=FRAME).contains(&x) && (0.0..=FRAME + 0.01).contains(&y),
-                "step {step} leaves the frame at {x}, {y}"
-            );
-            assert!(
-                (x - from_x).hypot(y - from_y) < 2.0,
-                "step {step} jumps from {from_x}, {from_y} to {x}, {y}"
-            );
+    for mode in [
+        LoaderMode::Thinking,
+        LoaderMode::Working,
+        LoaderMode::Compacting,
+    ] {
+        let mut previous = points(mode, 0.0);
+        for step in 1..=2 * STEPS {
+            let current = points(mode, step as f32 / STEPS as f32);
+            for (&(x, y), &(from_x, from_y)) in current.iter().zip(&previous) {
+                assert!(
+                    (0.0..=FRAME).contains(&x) && (0.0..=FRAME).contains(&y),
+                    "{mode:?} step {step} leaves the frame at {x}, {y}"
+                );
+                assert!(
+                    (x - from_x).hypot(y - from_y) < 2.0,
+                    "{mode:?} step {step} jumps from {from_x}, {from_y} to {x}, {y}"
+                );
+            }
+            previous = current;
         }
-        previous = current;
     }
 }

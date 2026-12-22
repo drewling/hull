@@ -151,7 +151,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) rows: &'a [super::TranscriptRow],
     pub(super) row_index: usize,
     /// The stretch a live run is adding to, and what it is doing between calls.
-    pub(super) live_step: Option<(usize, &'a str)>,
+    pub(super) live_step: Option<(usize, &'a str, crate::hull_spinner::LoaderMode)>,
     pub(super) assistant_name: &'a str,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,

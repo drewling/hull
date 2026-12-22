@@ -1,4 +1,4 @@
-//! Shared loader for labeled in-flight work states: the Hull symbol, hopping.
+//! Shared loader for labeled in-flight work states: the Hull symbol in motion.
 
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -8,8 +8,8 @@ use gpui::{
     AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled, Window, canvas, point, px,
 };
 
-use crate::hull_spinner_motion::{FRAME, Outline, outlines, pose_at};
-use crate::interaction_motion::LOADER_HOP;
+pub(crate) use crate::hull_spinner_motion::LoaderMode;
+use crate::hull_spinner_motion::{FRAME, Outline, Pose, outlines};
 
 const REDUCED_MOTION_OPACITY: f32 = 0.6;
 
@@ -20,16 +20,26 @@ pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
 pub(crate) const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 
 pub(crate) fn hull_spinner(size: f32, muted: bool, cx: &gpui::App) -> AnyElement {
+    hull_spinner_for(LoaderMode::Working, size, muted, cx)
+}
+
+pub(crate) fn hull_spinner_for(
+    mode: LoaderMode,
+    size: f32,
+    muted: bool,
+    cx: &gpui::App,
+) -> AnyElement {
     let theme = cx.hull_theme();
     let ink = if muted && !theme.increase_contrast {
         theme.text_muted
     } else {
         theme.text
     };
-    hull_spinner_inked(size, ink, theme.text, cx)
+    hull_spinner_inked(mode, size, ink, theme.text, cx)
 }
 
 pub(crate) fn hull_spinner_inked(
+    mode: LoaderMode,
     size: f32,
     ink: gpui::Rgba,
     static_ink: gpui::Rgba,
@@ -45,16 +55,22 @@ pub(crate) fn hull_spinner_inked(
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
-            let (hops, color) = if high_contrast {
-                (0.0, static_ink.into())
+            let (pose, color) = if high_contrast {
+                (Pose::default(), static_ink.into())
             } else if cx.reduce_motion() {
-                (0.0, Hsla::from(static_ink).opacity(REDUCED_MOTION_OPACITY))
+                (
+                    Pose::default(),
+                    Hsla::from(static_ink).opacity(REDUCED_MOTION_OPACITY),
+                )
             } else {
                 window.request_animation_frame();
                 let elapsed = EPOCH.get_or_init(Instant::now).elapsed();
-                (elapsed.div_duration_f32(LOADER_HOP), ink.into())
+                (
+                    mode.pose_at(elapsed.div_duration_f32(mode.cycle())),
+                    ink.into(),
+                )
             };
-            for outline in outlines(pose_at(hops)) {
+            for outline in outlines(pose) {
                 paint_outline(bounds, &outline, color, window);
             }
         },

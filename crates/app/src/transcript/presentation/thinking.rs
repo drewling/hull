@@ -8,14 +8,17 @@ use gpui::prelude::*;
 #[derive(Clone, Copy)]
 pub(in crate::transcript) enum ThinkingRow {
     Saved(TranscriptMessageKey),
-    Live,
+    /// `active` while the reasoning is still arriving and no row above already says so.
+    Live {
+        active: bool,
+    },
 }
 
 impl ThinkingRow {
     pub(super) fn id(self) -> String {
         match self {
             Self::Saved(key) => format!("transcript-thinking-{}", key.suffix()),
-            Self::Live => "transcript-thinking-live".to_owned(),
+            Self::Live { .. } => "transcript-thinking-live".to_owned(),
         }
     }
 }
@@ -31,18 +34,25 @@ pub(in crate::transcript) fn render_thinking_row(
     let open = state.is_some_and(crate::components::DisclosureState::is_open);
     let theme = cx.hull_theme();
     let id = which.id();
+    let icon = if matches!(which, ThinkingRow::Live { active: true }) {
+        crate::hull_spinner::hull_spinner_for(
+            crate::hull_spinner::LoaderMode::Thinking,
+            crate::theme::ICON_SIZE,
+            true,
+            cx,
+        )
+    } else {
+        gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
+            .size(px(crate::theme::ICON_SIZE))
+            .text_color(theme.text_muted)
+            .into_any_element()
+    };
     let header = div()
         .w_full()
         .flex()
         .items_center()
         .gap(px(crate::theme::spacing::ICON_GAP))
-        .child(
-            div().flex_none().child(
-                gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(theme.text_muted),
-            ),
-        )
+        .child(div().flex_none().child(icon))
         .child(
             div()
                 .min_w_0()
@@ -128,7 +138,7 @@ impl TranscriptView {
                 );
                 self.rows.iter().position(|row| row.key() == key)
             }
-            ThinkingRow::Live => {
+            ThinkingRow::Live { .. } => {
                 let generation = self.live_thinking.toggle(());
                 self.settle_disclosure(move |this| this.live_thinking.settle(&(), generation), cx);
                 self.rows.len().checked_sub(1)

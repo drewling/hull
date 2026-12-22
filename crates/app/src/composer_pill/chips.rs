@@ -3,7 +3,7 @@ use crate::components::{
     ActionSize, ActionVariant, MenuStyle as _, action_button, inset_focus_control,
 };
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
-use crate::hull_spinner::hull_spinner_inked;
+use crate::hull_spinner::{LoaderMode, hull_spinner_inked};
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
@@ -368,7 +368,13 @@ impl Composer {
         .child(if status.stop_active {
             Icon::new(IconName::Square).into_any_element()
         } else if status.sending {
-            hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, spinner_ink, spinner_ink, cx)
+            hull_spinner_inked(
+                LoaderMode::Working,
+                HULL_SPINNER_INLINE_SIZE,
+                spinner_ink,
+                spinner_ink,
+                cx,
+            )
         } else {
             Icon::new(IconName::ArrowUp).into_any_element()
         })
