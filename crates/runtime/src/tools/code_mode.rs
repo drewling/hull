@@ -69,7 +69,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nReserve computer use for UI tasks. Prefer direct APIs, files or data. Check availability here without probing. Group predictable actions with run_steps and observe the result. For dependent steps in one script, refresh window state after changes and use only fresh tokens. Check effects before retrying. For demos, verify cursor visibility before promising it and pace actions so people can follow.");
+            description.push_str("\nReserve computer use for UI tasks. Prefer direct APIs, files or data. Check this list without probing. Batch predictable actions with run_steps and observe, or use one short script. For dependent steps, refresh window state after changes and use only fresh tokens. Verify effects before retrying. For visible demos, move_cursor to each known target before clicking by element token (those clicks alone show no cursor). Check get_agent_cursor_state before promising visibility. Pace the demo and leave the physical mouse alone.");
         }
     }
     tool_schema(
