@@ -311,7 +311,7 @@ final class Sessions {
           const point = t => Array.isArray(t) ? {x:t[0], y:t[1]}
             : typeof t === "string" ? {element_token:t} : t;
           const getState = opts => call("get_window_state", {include_screenshot:false, ...opts});
-          const waitFor = predicate => call("wait_for", {predicate});
+          const waitFor = predicate => call("wait_for", {predicate: {...predicate, ...base}});
           return {
             getState, waitFor,
             query({role, name, text} = {}) {
@@ -366,13 +366,13 @@ final class Sessions {
     }
     let delay = args["delay_ms"] as? Int ?? 0
     guard delay >= 0 else { throw ToolError("delay_ms must be nonnegative") }
-    let postActionWait = args["post_action_wait"] as? String
-    guard postActionWait == nil || ["default", "none"].contains(postActionWait!) else {
-      throw ToolError("post_action_wait must be default or none")
-    }
+    try desktop.validateInputOptions(args)
     var results: [[String: Any]] = []
     var last: [String: Any] = [:]
     for (index, step) in steps.enumerated() {
+      if index > 0 && delay > 0 {
+        Thread.sleep(forTimeInterval: Double(delay) / 1000)
+      }
       do {
         if let predicate = step["wait_for"] as? [String: Any] {
           try check(desktop, predicate, defaults: args, timeout: step["timeout_ms"] as? Int ?? 5000)
@@ -415,9 +415,6 @@ final class Sessions {
       } catch {
         results.append(["status": "error", "error": error.localizedDescription])
         break
-      }
-      if index + 1 < steps.count && delay > 0 {
-        Thread.sleep(forTimeInterval: Double(delay) / 1000)
       }
     }
     var output: [String: Any] = [

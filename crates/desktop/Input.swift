@@ -4,6 +4,20 @@ import Carbon
 import CoreGraphics
 
 extension Desktop {
+  func validateInputOptions(_ args: Fields) throws {
+    if let mode = args["delivery_mode"] as? String, !["background", "foreground"].contains(mode) {
+      throw ToolError("Unsupported delivery mode")
+    }
+    if let wait = args["post_action_wait"] as? String, !["default", "none"].contains(wait) {
+      throw ToolError("Unsupported post_action_wait")
+    }
+    if args["locked_input"] as? Bool == true || args["scope"] as? String == "desktop"
+      || args["target"] != nil || args["foreground_fallback"] as? Bool == true
+    {
+      throw ToolError("Use an explicit window and a fresh element_token or screenshot coordinates")
+    }
+  }
+
   func input(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     let pasteboard = NSPasteboard.general
     if name == "clipboard_read" {
@@ -38,17 +52,7 @@ extension Desktop {
       guard let event = CGEvent(source: nil) else { throw ToolError("Cannot read cursor position") }
       return ["x": event.location.x, "y": event.location.y]
     }
-    if let mode = args["delivery_mode"] as? String, !["background", "foreground"].contains(mode) {
-      throw ToolError("Unsupported delivery mode")
-    }
-    if let wait = args["post_action_wait"] as? String, !["default", "none"].contains(wait) {
-      throw ToolError("Unsupported post_action_wait")
-    }
-    if args["locked_input"] as? Bool == true || args["scope"] as? String == "desktop"
-      || args["target"] != nil || args["foreground_fallback"] as? Bool == true
-    {
-      throw ToolError("Use an explicit window and a fresh element_token or screenshot coordinates")
-    }
+    try validateInputOptions(args)
     if name == "move_cursor", args["pid"] == nil && args["window_id"] == nil {
       guard let x = args["x"] as? Double, let y = args["y"] as? Double,
         NSScreen.screens.contains(where: {

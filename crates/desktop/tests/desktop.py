@@ -57,6 +57,7 @@ def exercise(panel, first, second, directory):
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]
+    call("run_steps", **window, steps=batch, foreground_fallback=True, reject=True)
     send(first, "run_steps", {**window, "steps": batch, "delay_ms": 1500})
     assert read(panel) == "Pear"
     first.stdin.close()
@@ -70,7 +71,7 @@ def exercise(panel, first, second, directory):
     assert changed["since_status"] == "changed" and changed["tree"]
     assert call("get_agent_cursor_state")["visible"]
     assert not call("get_window_state", **window, since="latest", include_screenshot=False)["tree"]
-    result = call("run_steps", **window, steps=batch, delay_ms=300, observe={})
+    result = call("run_steps", **window, steps=batch, delay_ms=300, post_action_wait="default", observe={})
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
     call("click", **window, element_token=token, reject=True)
