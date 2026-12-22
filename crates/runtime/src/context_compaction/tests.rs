@@ -576,11 +576,11 @@ async fn count_and_summary_use_the_same_visible_skill_projection() {
 #[test]
 fn preflight_checks_both_current_input_and_reported_usage() {
     use super::{has_ample_room, new_input_upper_bound};
-    assert!(has_ample_room(None, 100, 1, 0, 1_000));
-    assert!(!has_ample_room(None, 200, 1, 0, 1_000));
-    assert!(has_ample_room(Some(100), 200, 1, 200, 1_000));
-    assert!(!has_ample_room(Some(501), 100, 1, 100, 1_000));
-    assert!(!has_ample_room(Some(100), 501, 1, 100, 1_000));
+    assert!(has_ample_room(None, 100, 1, 0, 500));
+    assert!(!has_ample_room(None, 200, 1, 0, 500));
+    assert!(has_ample_room(Some(800), 200, 1, 199, 1_000));
+    assert!(!has_ample_room(Some(800), 200, 1, 200, 1_000));
+    assert!(!has_ample_room(Some(100), 1_000, 1, 100, 1_000));
 
     let current = Message::from_text(Role::User, "four");
     let result = Message::new(
@@ -595,10 +595,28 @@ fn preflight_checks_both_current_input_and_reported_usage() {
             },
         ))],
     );
-    let current_ids = std::collections::HashSet::from([result.id()]);
     assert_eq!(
-        new_input_upper_bound(&[current], &[result], &current_ids),
+        new_input_upper_bound([&current, &result].into_iter()),
         72,
         "current text and same-turn tool output both include framing"
     );
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/screen").unwrap(),
+        content_hash: hull_core::ContentHash::sha256(b"screen"),
+        media_type: Some("image/png".into()),
+    };
+    let image = ContentBlock::Image {
+        artifact: artifact.clone(),
+    };
+    let file = ContentBlock::File {
+        artifact,
+        name: "report.pdf".into(),
+    };
+    let bound = |block| {
+        new_input_upper_bound(
+            [&Message::new(MessageId::new(), Role::User, vec![block])].into_iter(),
+        )
+    };
+    assert_eq!(bound(image), 30_032);
+    assert_eq!(bound(file), u32::MAX);
 }

@@ -355,7 +355,7 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
         .await
         .unwrap();
     count_mode.store(3, Ordering::SeqCst);
-    let generate = |run, route: &'static str, input| {
+    let generate = |run, route: &'static str, input: ContentBlock| {
         runtime.generate(
             seat,
             crate::SeatMessageExecution {
@@ -364,18 +364,29 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
                 route: RouteId::from(route),
                 max_output_tokens: Some(1024),
             },
-            vec![Message::from_text(Role::User, input)],
+            vec![Message::new(MessageId::new(), Role::User, vec![input])],
             None,
         )
     };
     let deadline = std::time::Duration::from_secs(10);
     // The empty reading uses the full request bound; the matching 205k-token reading then skips
-    // a stalled count for another small turn in the 1M-token model.
-    for text in [
-        "fresh request".to_owned(),
-        "another fresh request".to_owned(),
+    // a stalled count for another small turn in the 1M-token model, with an image or without.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let artifact = runtime
+        .write_image_attachment(png.into_inner(), "image/png".into())
+        .await
+        .unwrap();
+    let text = |text: String| ContentBlock::Text { text };
+    for input in [
+        text("fresh request".to_owned()),
+        text("another fresh request".to_owned()),
+        ContentBlock::Image { artifact },
+        text("a request after the image".to_owned()),
     ] {
-        tokio::time::timeout(deadline, generate(RunId::new(), "scripted-route", text))
+        tokio::time::timeout(deadline, generate(RunId::new(), "scripted-route", input))
             .await
             .unwrap()
             .unwrap();
@@ -393,7 +404,7 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
             counted_requests.lock().unwrap().clear();
         };
         let (result, ()) = tokio::time::timeout(deadline, async {
-            tokio::join!(generate(run, route, "x".repeat(500_000)), stop)
+            tokio::join!(generate(run, route, text("x".repeat(900_000))), stop)
         })
         .await
         .unwrap();
