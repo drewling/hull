@@ -566,8 +566,21 @@ pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window
         notify_file_unavailable(window, cx);
         return;
     };
-    let completion = block2::RcBlock::new(|_, error: *mut objc2_foundation::NSError| {
-        if !error.is_null() {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let window_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        if receiver.recv().await == Some(true) {
+            cx.update(|cx| {
+                // A closed window no longer needs the notice.
+                window_handle
+                    .update(cx, |_, window, cx| notify_file_unavailable(window, cx))
+                    .ok();
+            });
+        }
+    })
+    .detach();
+    let completion = block2::RcBlock::new(move |_, error: *mut objc2_foundation::NSError| {
+        if sender.send(!error.is_null()).is_err() && !error.is_null() {
             tracing::warn!("Couldn’t open HTML in the default browser");
         }
     });
