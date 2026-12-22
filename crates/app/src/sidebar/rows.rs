@@ -325,14 +325,17 @@ pub(super) fn briefing_row(
     )
 }
 
-pub(crate) fn status_dot(
-    status: crate::view_model::AppSeatStatus,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
+pub(super) fn running_dot(cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
+        .absolute()
+        .right(px(0.))
+        .bottom(px(0.))
         .size(px(crate::theme::STATUS_DOT_SIZE))
         .flex_shrink_0()
         .rounded_full()
-        .bg(theme.status_mark_color(status, theme.increase_contrast))
+        .bg(theme.status_mark_color(
+            crate::view_model::AppSeatStatus::Running,
+            theme.increase_contrast,
+        ))
 }

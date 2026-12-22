@@ -396,6 +396,7 @@ mod tests {
         let host_b = data_b.host_data();
         let id = ProjectId::new();
         let project = hull_core::ProjectListItem {
+            running: false,
             id,
             name: "Current project".into(),
             root: "/tmp/sample".into(),

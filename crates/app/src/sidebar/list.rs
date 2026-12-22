@@ -274,7 +274,10 @@ impl Sidebar {
         let active = project.archived_at.is_none();
         let current = active && props.selected_project == Some(id);
         let selected = current && props.active == Active::Project;
-        let label = if active {
+        let working = active && !current && project.running;
+        let label = if working {
+            format!("Project {}. Working", project.name)
+        } else if active {
             accessibility_label(&project.name, props.root_issue.filter(|_| current))
         } else {
             format!("Project {}. Archived", project.name)
@@ -333,9 +336,16 @@ impl Sidebar {
                         .min_w_0()
                         .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
                         .child(
-                            Icon::new(IconName::Folder)
+                            div()
+                                .relative()
+                                .flex_none()
                                 .size(px(INLINE_ICON_SIZE))
-                                .text_color(theme.text_faint),
+                                .child(
+                                    Icon::new(IconName::Folder)
+                                        .size(px(INLINE_ICON_SIZE))
+                                        .text_color(theme.text_faint),
+                                )
+                                .when(working, |icon| icon.child(super::rows::running_dot(cx))),
                         )
                         .child(
                             div()

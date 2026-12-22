@@ -66,6 +66,7 @@ fn mount_seat_project(
 ) {
     let project = view.project;
     let project_item = hull_core::ProjectListItem {
+        running: false,
         id: project,
         name: "Project".into(),
         root: std::env::temp_dir(),

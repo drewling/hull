@@ -98,6 +98,7 @@ pub struct ProjectListItem {
     pub root: PathBuf,
     pub created_at: Timestamp,
     pub order: u64,
+    pub running: bool,
     /// Archived projects remain visible at the end of the list and can be restored.
     pub archived_at: Option<Timestamp>,
     /// Folders added beside the root, in order.

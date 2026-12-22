@@ -161,7 +161,14 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     assert_eq!(view(&store)?.last_activity, finished.last_activity);
 
     let run = begin_seat_run(&store, project, seat)?;
+    let teammate = SeatId::new();
+    store.create_seat(project, teammate, "Teammate", "builder")?;
+    let other = begin_seat_run(&store, project, teammate)?;
+    assert!(store.list_projects(0, 1)?.projects[0].running);
     store.finish_run(run, RunState::Interrupted, seat, None)?;
+    assert!(store.list_projects(0, 1)?.projects[0].running);
+    store.finish_run(other, RunState::Completed, teammate, None)?;
+    assert!(!store.list_projects(0, 1)?.projects[0].running);
     let interrupted = view(&store)?;
     assert_eq!(interrupted.execution, ExecutionState::Idle);
     assert!(matches!(
