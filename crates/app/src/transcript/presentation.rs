@@ -402,6 +402,12 @@ impl TranscriptView {
         let quiet_tool = activity_description.is_none()
             && activity
                 .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Active);
+        // While reasoning arrives the Thinking row carries the loader, so no Working line repeats it.
+        let thinking = has_reasoning
+            && provisional_text.is_none()
+            && activity_description.is_none()
+            && !quiet_tool;
+        let activity_visible = activity_visible && !thinking;
         let assistant_name =
             if self.target.project.is_none() && self.target.seat == self.data.hull_seat_id() {
                 "Hull".to_owned()
@@ -426,9 +432,7 @@ impl TranscriptView {
                         .flex_col()
                         .children(has_reasoning.then(|| {
                             render_thinking_row(
-                                ThinkingRow::Live {
-                                    active: provisional_text.is_none(),
-                                },
+                                ThinkingRow::Live { active: thinking },
                                 None,
                                 reasoning.as_ref().map(TextView::new),
                                 live_thinking,
@@ -720,8 +724,7 @@ impl TranscriptView {
                                         .when(has_reasoning, |row| {
                                             let header = render_thinking_row(
                                                 ThinkingRow::Live {
-                                                    active: provisional_text.is_none()
-                                                        && live_stretch.is_none(),
+                                                    active: thinking && live_stretch.is_none(),
                                                 },
                                                 None,
                                                 reasoning.as_ref().map(TextView::new),
