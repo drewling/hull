@@ -389,6 +389,8 @@ impl Theme {
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
 
+/// White at 85% behind the window controls where they sit on artwork, in both themes.
+pub(crate) const WINDOW_CONTROLS_PILL: u32 = 0xffff_ffd9;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub(crate) const BUTTON_HOVER_BASE_WEIGHT: f32 = 0.92;

@@ -38,11 +38,31 @@ pub async fn install_cli(bundle_cli: &Path) -> Result<CliInstall, CliError> {
     let path = tokio::task::spawn_blocking(move || link_cli(&source, &target_dir))
         .await
         .map_err(|_| CliError("install the hull command: blocking worker failed".into()))??;
-    // A probe that fails or times out says nothing about PATH, so it does not ask the user to fix it.
-    let on_path = login_path()
-        .await
-        .is_none_or(|login_path| env::split_paths(&login_path).any(|entry| entry == bin_dir));
+    let on_path = on_login_path(&bin_dir).await;
     Ok(CliInstall { path, on_path })
+}
+
+/// The install [`install_cli`] left, when `~/.local/bin/hull` still points at `bundle_cli`.
+pub async fn installed_cli(bundle_cli: &Path) -> Option<CliInstall> {
+    let bin_dir = PathBuf::from(env::var_os("HOME")?).join(".local/bin");
+    if !links_to(&bin_dir, bundle_cli) {
+        return None;
+    }
+    Some(CliInstall {
+        path: bin_dir.join("hull"),
+        on_path: on_login_path(&bin_dir).await,
+    })
+}
+
+fn links_to(bin_dir: &Path, source: &Path) -> bool {
+    std::fs::read_link(bin_dir.join("hull")).is_ok_and(|target| target == source)
+}
+
+// A probe that fails or times out says nothing about PATH, so it does not ask the user to fix it.
+async fn on_login_path(bin_dir: &Path) -> bool {
+    login_path()
+        .await
+        .is_none_or(|login_path| env::split_paths(&login_path).any(|entry| entry == bin_dir))
 }
 
 fn link_cli(source: &Path, bin_dir: &Path) -> Result<PathBuf, CliError> {
@@ -115,6 +135,9 @@ mod tests {
         assert_eq!(target, bin_dir.join("hull"));
         link_cli(&second, &bin_dir).unwrap();
         assert_eq!(fs::read_link(&target).unwrap(), second);
+        assert!(links_to(&bin_dir, &second));
+        // Another copy's link still needs installing from this one.
+        assert!(!links_to(&bin_dir, &first));
 
         fs::remove_file(&target).unwrap();
         fs::write(&target, "mine").unwrap();

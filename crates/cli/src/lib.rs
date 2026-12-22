@@ -139,7 +139,7 @@ mod inbox;
 mod runtime_setup;
 pub use runtime_setup::{default_data_dir, open_command_runtime, open_runtime};
 mod install;
-pub use install::{CliInstall, install_cli};
+pub use install::{CliInstall, install_cli, installed_cli};
 mod mcp_server;
 pub use mcp_server::serve_mcp;
 mod remote;
