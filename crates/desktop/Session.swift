@@ -141,7 +141,7 @@ final class Sessions {
             }
         }
         context.setObject(bridge, forKeyedSubscript: "__call" as NSString)
-        context.evaluateScript(#"const desktop = Object.freeze({ call: (name, args = {}) => __call(name, args), listApps: () => __call("list_apps", {}), listWindows: (args = {}) => __call("list_windows", args), getApp: (target) => { const base = typeof target === "object" ? {pid: target.pid, window_id: target.windowId} : {app: target}; return {getState: (opts = {}) => __call("get_window_state", {...base, ...opts}), click: (args) => __call("click", {...base, ...args}), typeText: (text) => __call("type_text", {...base, text}), pressKey: (key) => __call("press_key", {...base, key})}; } });"#)
+        context.evaluateScript(#"const desktop = Object.freeze({ call: (name, args = {}) => __call(name, args), listApps: () => __call("list_apps", {}), listWindows: (args = {}) => __call("list_windows", args), getApp: (target) => { const base = typeof target === "object" ? {pid: target.pid, window_id: target.windowId} : {app: target}; return {getState: (opts = {}) => __call("get_window_state", {include_screenshot: false, ...base, ...opts}), click: (args) => __call("click", {...base, ...args}), typeText: (text) => __call("type_text", {...base, text}), pressKey: (key) => __call("press_key", {...base, key})}; } });"#)
         context.evaluateScript("var __done = false, __result, __error; (async function(){\n" + script + "\n})().then(v => { __result = v; __done = true }, e => { __error = String(e); __done = true });")
         if let failure { throw ToolError(failure) }
         guard context.objectForKeyedSubscript("__done").toBool() else { throw ToolError("Script did not complete") }
