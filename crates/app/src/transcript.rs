@@ -598,7 +598,9 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
     if message.covered_up_to().is_some() {
         return Some(Cow::Borrowed(message));
     }
-    if hull_runtime::is_default_seat_system_message(message) {
+    if hull_runtime::is_default_seat_system_message(message)
+        || hull_runtime::is_side_reply_follow_up(message)
+    {
         return None;
     }
     if message.role() == Role::HookNote

@@ -156,6 +156,8 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     assert!(turn.send(vec![Err(ProviderError::InvalidRequest)]).is_ok());
     assert!(ending.wait_for_completion().await.is_err());
     let (request, turn) = requests.recv().await.unwrap();
+    // Hull's own nudge starts that turn and stays out of the chat.
+    assert!(request.iter().any(crate::is_side_reply_follow_up));
     let request = said(&request);
     assert!(
         request.contains("put the date on that")
