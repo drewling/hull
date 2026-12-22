@@ -21,6 +21,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         else:
             self.send_header("Content-Type", "text/html")
             body = b"""<!doctype html><title>Browser fixture</title>
+                <body onpointerdown="document.title='Pointer down'">
                 <input aria-label="Message" value="Old">
                 <select aria-label="Fruit"><option>Oak<option>Pear</select>
                 <input aria-label="Attachment" type=file>
@@ -62,6 +63,10 @@ def exercise(worker, origin, folder):
     assert landing["observation"]["title"] == "Browser fixture"
     call("browser_motion_policy", mode="reduce")
     state = call("get_browser_state", include_screenshot=True)
+    refs = {row["label"]: row["ref"] for row in state["elements"]}
+    call("browser_pointer", action="drag", ref=refs["Message"], destination_ref=refs["Submit"], reject=True)
+    state = call("get_browser_state")
+    assert state["title"] == "Browser fixture"
     refs = {row["label"]: row["ref"] for row in state["elements"]}
     call("browser_type", ref=refs["Message"], text="New", replace=True)
     call("browser_select", ref=refs["Fruit"], label="Pear")
