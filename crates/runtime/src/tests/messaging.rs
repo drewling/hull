@@ -2687,11 +2687,16 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .unwrap();
             crate::tools::messaging::send_message(&runtime, context, &call).await
         };
-        let mut correction = serde_json::json!({"to":"Bravo", "text":"keep the changelog concise", "no_reply":true, "requires_work":true});
+        let mut correction = serde_json::json!({
+            "to": "Bravo", "text": "keep the changelog concise", "no_reply": true, "requires_work": true
+        });
         assert!(
             matches!(send(correction.clone()).await, ToolOutcome::Error { message, .. } if message.contains(&ids.task.to_string()))
         );
-        assert!(matches!(send(serde_json::json!({"to":"Bravo", "text":"include migration notes", "revises_task_id":ids.task})).await, ToolOutcome::Success { .. }));
+        let revision = serde_json::json!({
+            "to": "Bravo", "text": "include migration notes", "revises_task_id": ids.task
+        });
+        assert!(matches!(send(revision).await, ToolOutcome::Success { .. }));
         correction["revises_task_id"] = serde_json::json!(ids.task);
         let ToolOutcome::Success { content } = send(correction).await else {
             panic!("one-way revision was rejected")
@@ -2727,24 +2732,37 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         for message in &queued {
             queued_run_changed(message.run).await;
         }
+        if !fail_reader {
+            let independent = serde_json::json!({
+                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true,
+                "separate_turn": true
+            });
+            assert!(matches!(
+                send(independent).await,
+                ToolOutcome::Success { .. }
+            ));
+            until_queued(&runtime, Some(ids.project), ids.bravo, 3).await;
+            let rows = runtime
+                .queued_seat_messages(Some(ids.project), ids.bravo)
+                .unwrap();
+            assert!(!rows[2].steering);
+        }
         release.notify_one();
         for message in &queued {
             queued_run_changed(message.run).await;
         }
         assert_eq!(running.wait_for_completion().await.is_err(), fail_reader);
-        if fail_reader {
-            // An unsuccessful reader releases its claims without needing an app restart.
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                while provider.request_count() < 3 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
-        }
+        eventually("the independent or released assignment starts", || async {
+            provider.request_count() >= 3
+        })
+        .await;
         provider.requests(|requests| {
             if fail_reader {
+                // An unsuccessful reader releases its claims without needing a restart.
                 assignment_text_blocks(&requests[2], "include migration notes");
+            } else {
+                assert!(!format!("{:?}", requests[1].messages).contains("audit storage"));
+                assignment_text_blocks(&requests[2], "audit storage");
             }
             let updates = assignment_text_blocks(&requests[1], "include migration notes");
             assert!(updates.iter().any(|text| text.contains("Alpha")));
