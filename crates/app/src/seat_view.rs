@@ -1128,6 +1128,12 @@ impl SeatView {
                             Some(
                                 RuntimeChange::Run(change) | RuntimeChange::Transcript(change),
                             ) => {
+                                // Any teammate's tool call may have written or committed files.
+                                if target.project.is_some() && change.project == target.project {
+                                    view.file_preview.update(cx, |preview, cx| {
+                                        preview.project_files_changed(cx)
+                                    });
+                                }
                                 if change.project != target.project || change.owner != target.seat {
                                     return;
                                 }
