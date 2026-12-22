@@ -131,7 +131,7 @@ async fn detached_work_without_a_route_reports_why_it_cannot_start() {
 }
 
 #[tokio::test]
-async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
+async fn cli_work_and_seat_messages_stay_on_the_selected_route() {
     use hull_runtime::{
         HostProviderRouteSettings, ProviderError, ProviderId, ProviderRegistration,
         ProviderRequestDefaults, Route, RouteId,
@@ -140,22 +140,15 @@ async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
     use std::sync::Arc;
 
     let directory = tempfile::tempdir().unwrap();
-    let too_long = || {
+    let primary = Arc::new(ScriptedProvider::new(vec![
         vec![Err(ProviderError::MaxTokens {
             max_output_tokens: 250,
-        })]
-    };
-    let primary = Arc::new(ScriptedProvider::new(vec![
-        too_long(),
-        too_long(),
-        too_long(),
-    ]));
-    let fallback = Arc::new(ScriptedProvider::new(vec![
-        text_turn("Done"),
+        })],
         text_turn("Done"),
         text_turn("Done"),
     ]));
-    let providers = [("primary", primary), ("fallback", fallback.clone())];
+    let fallback = Arc::new(ScriptedProvider::new(vec![text_turn("Unexpected switch")]));
+    let providers = [("primary", primary.clone()), ("fallback", fallback.clone())];
     let routes = providers
         .iter()
         .map(|(name, _)| {
@@ -215,7 +208,7 @@ async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
         .await
         .unwrap();
 
-    super::work_create(
+    let error = super::work_create(
         &runtime,
         project,
         None,
@@ -224,7 +217,8 @@ async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
         &directory.path().join("artifacts"),
     )
     .await
-    .unwrap();
+    .unwrap_err();
+    assert!(error.to_string().contains("250-token limit"));
     for (effort, max_output_tokens) in [(None, None), (Some("medium".into()), Some(300))] {
         let request = crate::seat_send::SeatTurnRequest {
             seat,
@@ -243,8 +237,8 @@ async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
         .unwrap();
     }
 
-    // Work and a plain send take the fallback's own defaults; explicit values still win.
-    fallback.requests(|requests| {
+    assert_eq!(fallback.request_count(), 0);
+    primary.requests(|requests| {
         let sent = requests
             .iter()
             .map(|request| (request.effort.as_deref(), request.max_output_tokens))
@@ -252,8 +246,8 @@ async fn cli_work_and_seat_messages_use_each_fallback_routes_defaults() {
         assert_eq!(
             sent,
             [
-                (Some("high"), Some(900)),
-                (Some("high"), Some(900)),
+                (Some("low"), Some(250)),
+                (Some("low"), Some(250)),
                 (Some("medium"), Some(300)),
             ]
         );
