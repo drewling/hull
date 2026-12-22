@@ -1032,7 +1032,9 @@ pub(in crate::transcript) fn shell_result_text(
     lines.push(output.to_owned());
     let mut text = clean_tool_output(&lines.join("\n"));
     // After bounding, so long output cannot cut the note off.
-    if flag("has_more") || flag("gap") || text.ends_with('…') {
+    if flag("output_unavailable") {
+        text.push_str("\nOutput unavailable.");
+    } else if flag("has_more") || flag("gap") || flag("truncated") || text.ends_with('…') {
         text.push_str("\nMore output not shown.");
     }
     Some(text)

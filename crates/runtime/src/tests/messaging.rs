@@ -421,8 +421,17 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
         let first = assignment_text_blocks(delegated[0], "first assignment");
         assert!(first[0].contains("BRIEF_TOKEN"));
         assert!(first[1].contains("first assignment"));
+        assert!(
+            first[1].contains("do not delegate it to yourself"),
+            "the recipient receives its role with its first assignment"
+        );
         let second = assignment_text_blocks(delegated[1], "second assignment");
         assert!(second.iter().any(|text| text.contains("second assignment")));
+        assert!(
+            second
+                .iter()
+                .any(|text| text.contains("do not delegate it to yourself"))
+        );
         assert!(!second.iter().any(|text| text.contains("BRIEF_TOKEN")));
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

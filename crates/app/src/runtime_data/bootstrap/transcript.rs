@@ -70,7 +70,8 @@ impl RuntimeHostData {
         target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
-    ) -> Result<TranscriptPage, ProjectLoadError> {
+        shell_completion_wakes: Vec<RunId>,
+    ) -> Result<(TranscriptPage, Vec<(RunId, Vec<hull_core::ToolResult>)>), ProjectLoadError> {
         let project = target.project;
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
@@ -85,7 +86,7 @@ impl RuntimeHostData {
                         .await
                         .map_err(|_| ProjectLoadError::Busy)?
                         .ok_or(ProjectLoadError::ExecutorStopped)?;
-                runtime
+                let page = runtime
                     .transcript_page(
                         project,
                         run,
@@ -94,7 +95,18 @@ impl RuntimeHostData {
                         TRANSCRIPT_PAGE_MAX_BYTES,
                     )
                     .await
-                    .map_err(ProjectLoadError::from)
+                    .map_err(ProjectLoadError::from)?;
+                let mut completions = Vec::new();
+                for wake in shell_completion_wakes {
+                    if let Some(completion) = runtime
+                        .shell_completion_activity(project, wake)
+                        .await
+                        .map_err(ProjectLoadError::from)?
+                    {
+                        completions.push(completion);
+                    }
+                }
+                Ok((page, completions))
             })
             .await
             .map_err(super::map_join_error)?

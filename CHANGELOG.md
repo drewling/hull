@@ -2,6 +2,14 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.47 (2026-12-22) — Relay Race
+
+### Fixed
+
+- When the project lead waits for a teammate, `hull -p` now waits for the lead’s final answer in both text and streaming output.
+- Teammates get clearer instructions about which work to do themselves when you ask the lead to delegate.
+- Background command results now appear in the original command’s details. They no longer show up as messages from you that you can rewind to.
+
 ## v0.1.1-beta.46 (2026-12-22) — Course Correction
 
 ### New

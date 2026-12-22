@@ -245,8 +245,35 @@ where
 pub(super) async fn pipe_assistant_transcript(
     runtime: &Runtime,
     project: ProjectId,
-    run: RunId,
+    runs: &[RunId],
 ) -> Result<(String, Vec<Value>, hull_core::Message), CliError> {
+    let mut events = Vec::new();
+    let mut answer = None;
+    for &run in runs {
+        let record = runtime
+            .run_record(Some(project), run)
+            .await?
+            .ok_or_else(|| CliError("request run is missing".into()))?;
+        if record.state != hull_core::RunState::Completed {
+            return Err(CliError(
+                record
+                    .error
+                    .unwrap_or_else(|| format!("request {}", record.state.as_str())),
+            ));
+        }
+        answer = append_assistant_events(runtime, project, run, &mut events).await?;
+    }
+    let (text, message) = answer
+        .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?;
+    Ok((text, events, message))
+}
+
+async fn append_assistant_events(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+    assistant_messages: &mut Vec<Value>,
+) -> Result<Option<(String, hull_core::Message)>, CliError> {
     let scan = collect_transcript_pages(
         |cursor| async move {
             runtime
@@ -270,8 +297,7 @@ pub(super) async fn pipe_assistant_transcript(
             "assistant transcript read was incomplete: {reason}"
         )));
     }
-    let mut assistant_messages = Vec::new();
-    let mut answer_message = None;
+    let mut answer = None;
     for block in scan.blocks {
         if block.message.role() != hull_core::Role::Assistant {
             continue;
@@ -292,19 +318,10 @@ pub(super) async fn pipe_assistant_transcript(
         }
         if !message_text.is_empty() {
             assistant_messages.push(json!({"type": "message", "text": message_text}));
-            answer_message = Some(block.message);
+            answer = Some((message_text, block.message));
         }
     }
-    let answer = assistant_messages
-        .iter()
-        .rev()
-        .find(|event| event["type"] == "message")
-        .and_then(|event| event["text"].as_str())
-        .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?
-        .to_owned();
-    let answer_message = answer_message
-        .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?;
-    Ok((answer, assistant_messages, answer_message))
+    Ok(answer)
 }
 
 #[cfg(test)]

@@ -95,8 +95,8 @@ pub(crate) enum Settle {
     OneWay(Option<TaskId>),
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
-    /// The automatic answer to these requests, whose task takes the first one's title.
-    Request { tasks: Vec<TaskId>, title: String },
+    /// The automatic answer to these requests, continuing the sender's existing work.
+    Request(Vec<TaskId>),
 }
 
 /// Whether the recipient of an interrupt owes its sender an answer.
@@ -118,7 +118,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. A seat working on it reads the change at the next model call. Inherits the original mission."},
-                "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
+                "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
@@ -554,7 +554,7 @@ impl Runtime {
         }
         let text = text + &self.worktree_note(from_seat).await?;
         let continuation = match &settles {
-            Settle::Request { tasks, .. } if project.is_some() => {
+            Settle::Request(tasks) if project.is_some() => {
                 let request = tasks.first().copied();
                 match request {
                     Some(request) => {
@@ -577,9 +577,9 @@ impl Runtime {
         let is_notice = matches!(settles, Settle::Inform)
             || matches!(settles, Settle::Interrupt(Answer::NotOwed))
             || (project.is_some()
-                && matches!(settles, Settle::Request { .. })
+                && matches!(settles, Settle::Request(_))
                 && continuation.is_none());
-        let message = PendingMessage {
+        let mut message = PendingMessage {
             id: MessageId::new(),
             seat,
             work: if creates_work {
@@ -593,7 +593,9 @@ impl Runtime {
             created_at: Timestamp::now(),
             user_message: None,
         };
-        let work = if let Some((project, _)) = message.work.filter(|_| creates_work) {
+        let work = if let Some((project, task)) = message.work.filter(|_| creates_work) {
+            let outcome = message.text.clone();
+            message.text.push_str("\n\nYou are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.");
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let mut framed = Message::new(
                 message.id,
@@ -609,11 +611,16 @@ impl Runtime {
             if let Some(context) = self.message_path_context(Some(project), seat).await {
                 framed = framed.with_path_context(context);
             }
-            let title = match &settles {
-                Settle::Request { title, .. } => title.clone(),
-                _ => hull_core::work::work_title(&message.text),
-            };
-            message_work(&message, framed, scope, title)?
+            Some(CreateWorkInput {
+                task,
+                scope: Scope::new(project, scope, None)
+                    .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+                title: hull_core::work::work_title(&outcome),
+                outcome,
+                done_condition: None,
+                owner: seat,
+                input: vec![framed],
+            })
         } else {
             None
         };
@@ -701,7 +708,7 @@ impl Runtime {
             let changes = self.inner.changes.clone();
             self.store_change(project, None, move |store| {
                 let settles = match &settles {
-                    Settle::Request { tasks, .. } => tasks.as_slice(),
+                    Settle::Request(tasks) => tasks.as_slice(),
                     _ => &[],
                 };
                 let shown = store.insert_notice(
@@ -738,7 +745,7 @@ impl Runtime {
                     | Settle::Revision(_)
                     | Settle::Inform
                     | Settle::Interrupt(_) => Vec::new(),
-                    Settle::Request { tasks, .. } => tasks.clone(),
+                    Settle::Request(tasks) => tasks.clone(),
                 };
                 // An automatic answer continues the request its recipient was asked. A routine can
                 // deliver to Hull directly without a requesting seat.
@@ -1168,9 +1175,9 @@ impl Runtime {
             answer,
             ..
         } = reply;
-        let Some((_, request)) = requests.first() else {
+        if requests.is_empty() {
             return;
-        };
+        }
         let Some(answer) = answer else {
             return;
         };
@@ -1199,10 +1206,7 @@ impl Runtime {
                 content: (reply_text(&requests, &answer), Some(answer)),
                 run: None,
                 mission: None,
-                settles: Settle::Request {
-                    tasks: requests.iter().map(|(task, _)| *task).collect(),
-                    title: hull_core::work::work_title(request),
-                },
+                settles: Settle::Request(requests.iter().map(|(task, _)| *task).collect()),
             })
             .await;
         if !matches!(sent, Ok(Some(_))) {
@@ -1245,28 +1249,6 @@ impl Runtime {
             worktree.display()
         ))
     }
-}
-
-/// The task that receives a message, created together with the saved message and starting from
-/// its framed text. The Hull lead has no tasks.
-fn message_work(
-    message: &PendingMessage,
-    framed: Message,
-    mission: Option<MissionId>,
-    title: String,
-) -> Result<Option<CreateWorkInput>, RuntimeError> {
-    let Some((project, task)) = message.work else {
-        return Ok(None);
-    };
-    Ok(Some(CreateWorkInput {
-        task,
-        scope: Scope::new(project, mission, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
-        title,
-        outcome: message.text.clone(),
-        done_condition: None,
-        owner: message.seat,
-        input: vec![framed],
-    }))
 }
 
 impl Runtime {

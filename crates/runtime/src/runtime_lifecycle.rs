@@ -342,6 +342,59 @@ impl Runtime {
         }
     }
 
+    /// Follows a request through delegated replies, returning its own turns in order.
+    ///
+    /// # Errors
+    /// Returns an error if a teammate stops or needs user input, observation fails, or
+    /// the caller cancels. Cancellation never stops another task on the same seat.
+    pub async fn wait_for_task_reply(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        cancellation: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<RunId>, RuntimeError> {
+        use hull_store::TaskReplies;
+        use tokio::sync::broadcast::error::RecvError;
+        let mut changes = self.subscribe_changes();
+        loop {
+            let replies = self
+                .store_call(move |store| store.task_replies(project, run))
+                .await?;
+            let (active, pending) = match replies {
+                TaskReplies::Finished(runs) => return Ok(runs),
+                TaskReplies::Stopped => return Err(RuntimeError::DelegationStopped),
+                TaskReplies::Question => return Err(RuntimeError::DelegationQuestion),
+                TaskReplies::Waiting { active, pending } => (active, pending),
+            };
+            if cancellation.is_cancelled() {
+                for run in active {
+                    self.cancel_seat_message(run).await?;
+                }
+                return Err(crate::ProviderError::Cancelled.into());
+            }
+            for (scope, seat) in pending {
+                if matches!(
+                    self.seat_model_selection(scope, seat).await?.current_route,
+                    crate::SeatModelRouteStatus::Unavailable { .. }
+                ) {
+                    return Err(RuntimeError::SeatModelRouteUnavailable);
+                }
+            }
+            loop {
+                tokio::select! {
+                    () = cancellation.cancelled() => break,
+                    () = self.inner.shutdown.cancelled() => return Err(RuntimeError::ShuttingDown),
+                    change = changes.recv() => match change {
+                        Ok(crate::RuntimeChange::Run(_) | crate::RuntimeChange::Data { .. })
+                        | Err(RecvError::Lagged(_)) => break,
+                        Err(RecvError::Closed) => return Err(RuntimeError::ShuttingDown),
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+    }
+
     /// Waits for the durable outcome of an externally admitted run using its activity watch.
     ///
     /// # Errors

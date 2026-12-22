@@ -96,6 +96,7 @@ async fn instruction_warnings_display_but_internal_system_messages_stay_hidden(
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
                     fresh_start: None,
+                    shell_completion_source: None,
                 },
                 0,
             );
@@ -194,6 +195,7 @@ async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestApp
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
                     fresh_start: None,
+                    shell_completion_source: None,
                 },
                 0,
             );
@@ -252,6 +254,7 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
                     fresh_start: None,
+                    shell_completion_source: Some(RunId::new()),
                 },
                 0,
                 cx,
@@ -277,7 +280,8 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                 next_cursor,
             };
             // The chat follows its newest message, far from the hidden page at the start.
-            let hidden = Message::from_text(Role::System, "Internal system prompt");
+            // The same words pasted by the user later must remain visible.
+            let hidden = Message::from_text(Role::User, "Background command finished.");
             view.accept_content_page(run, None, page(vec![(1, hidden)], Some(second)), cx)
                 .unwrap();
             view.loaded_runs[0].page_load_state = TranscriptPageLoadState::LoadingNextPage;
@@ -288,7 +292,10 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                     } else {
                         Role::User
                     };
-                    (sequence, Message::from_text(role, "shown"))
+                    (
+                        sequence,
+                        Message::from_text(role, "Background command finished."),
+                    )
                 })
                 .collect();
             view.accept_content_page(run, Some(second), page(shown, None), cx)
@@ -1028,6 +1035,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                         user_messages: Vec::new(),
                         started_at: hull_core::Timestamp::now(),
                         fresh_start: None,
+                        shell_completion_source: None,
                     },
                     index,
                     cx,
@@ -1062,6 +1070,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                     user_messages: Vec::new(),
                     started_at: hull_core::Timestamp::now(),
                     fresh_start: None,
+                    shell_completion_source: None,
                 },
                 3,
                 cx,
@@ -1082,6 +1091,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                         user_messages: Vec::new(),
                         started_at: hull_core::Timestamp::now(),
                         fresh_start: None,
+                        shell_completion_source: None,
                     },
                     index,
                     cx,
@@ -1317,6 +1327,7 @@ fn mount_fragment_history(
                 user_messages: vec![],
                 started_at: hull_core::Timestamp::now(),
                 fresh_start: None,
+                shell_completion_source: None,
             },
             0,
             cx,
