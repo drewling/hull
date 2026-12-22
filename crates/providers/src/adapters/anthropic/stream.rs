@@ -23,7 +23,7 @@ pub(super) struct AnthropicStreamState {
     /// A thinking block has started, so the next one needs a paragraph break.
     thinking_started: bool,
     tool_names: WireToolNames,
-    stop_reason: Option<&'static str>,
+    stop_error: Option<ProviderError>,
     stop_seen: bool,
     activity_seen: bool,
     http_status: u16,
@@ -57,7 +57,7 @@ impl AnthropicStreamState {
             thinking_started: false,
             tool_names,
             max_output_tokens,
-            stop_reason: None,
+            stop_error: None,
             stop_seen: false,
             activity_seen: false,
             http_status,
@@ -127,11 +127,13 @@ impl AnthropicStreamState {
         if let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
             && event_type == "message_delta"
         {
-            self.stop_reason = Some(if stop_reason == "max_tokens" {
-                "max_tokens"
-            } else {
-                "other"
-            });
+            self.stop_error = match stop_reason {
+                "max_tokens" => Some(ProviderError::MaxTokens {
+                    max_output_tokens: self.max_output_tokens,
+                }),
+                "model_context_window_exceeded" => Some(ProviderError::ContextWindowExceeded),
+                _ => None,
+            };
         }
         let result = self.consume_typed_event(event_type, &event);
         if matches!(
@@ -210,11 +212,9 @@ impl AnthropicStreamState {
                         self.usage.input.checked_add(read)?.checked_add(write)
                     });
                 self.stop_seen = true;
-                if self.stop_reason == Some("max_tokens") {
+                if let Some(error) = self.stop_error.take() {
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                    return Err(ProviderError::MaxTokens {
-                        max_output_tokens: self.max_output_tokens,
-                    });
+                    return Err(error);
                 }
                 let completed_tools = self
                     .tools
@@ -257,6 +257,9 @@ impl AnthropicStreamState {
                     "authentication_error" | "permission_error" => ProviderError::Authentication,
                     "rate_limit_error" => ProviderError::RateLimited { retry_after: None },
                     "overloaded_error" | "api_error" => ProviderError::Transient,
+                    "invalid_request_error" if shared::is_context_limit(event) => {
+                        ProviderError::ContextWindowExceeded
+                    }
                     "invalid_request_error" => ProviderError::InvalidRequest,
                     _ => ProviderError::Protocol,
                 };

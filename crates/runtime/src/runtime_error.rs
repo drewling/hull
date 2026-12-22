@@ -352,6 +352,16 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
+    pub(crate) fn is_context_limit(&self) -> bool {
+        match self {
+            Self::ContextWindowExceeded | Self::PromptExceedsBudget { .. } => true,
+            Self::Provider(error) => {
+                error.failure_kind() == hull_providers::FailureKind::ContextWindowExceeded
+            }
+            _ => false,
+        }
+    }
+
     /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
     /// Control-flow kinds stay direct-only; cursor and diagnostics inspect causes.
     #[must_use]

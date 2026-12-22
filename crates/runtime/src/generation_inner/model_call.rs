@@ -69,12 +69,6 @@ pub(super) async fn run(
         Ok(turn) => turn,
         Err((error, partial)) => {
             let partial = *partial;
-            let retryable_context_error = matches!(
-                &error,
-                RuntimeError::Provider(provider_error)
-                    if provider_error.failure_kind()
-                        == hull_providers::FailureKind::ContextWindowExceeded
-            );
             *state.final_text = partial.text;
             *state.final_reasoning = partial.reasoning;
             if partial.tokens.is_some() {
@@ -89,7 +83,7 @@ pub(super) async fn run(
                     )
                     .await;
             }
-            if retryable_context_error && !partial.activity_started {
+            if error.is_context_limit() && !partial.activity_started {
                 if let Some(recovery) = state.context_recovery.take() {
                     return ProviderCallOutcome::Failed {
                         error: recovery.error,

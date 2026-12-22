@@ -84,6 +84,50 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
 }
 
 #[tokio::test]
+async fn http_context_limit_code_is_distinguished_from_other_bad_requests() {
+    for (status, body, expected) in [
+        (
+            "400 Bad Request",
+            r#"{"error":{"code":"context_length_exceeded","message":"too long"}}"#,
+            crate::FailureKind::ContextWindowExceeded,
+        ),
+        (
+            "422 Unprocessable Entity",
+            r#"{"error":{"code":"context_length_exceeded"}}"#,
+            crate::FailureKind::ContextWindowExceeded,
+        ),
+        (
+            "400 Bad Request",
+            r#"{"error":{"code":"invalid_request_error","message":"context length exceeded"}}"#,
+            crate::FailureKind::InvalidRequest,
+        ),
+        (
+            "400 Bad Request",
+            "not json",
+            crate::FailureKind::InvalidRequest,
+        ),
+    ] {
+        let (endpoint, _received, server) = fixture(status, "", body);
+        let adapter = OpenAiAdapter::new(
+            ProviderId::from("openai"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let result = adapter
+            .stream(
+                request(endpoint, "openai", vec![text(Role::User, "hi")]),
+                CancellationToken::new(),
+            )
+            .await;
+        let Err(error) = result else {
+            panic!("expected HTTP error")
+        };
+        assert_eq!(error.failure_kind(), expected);
+        server.join().expect("fixture joins");
+    }
+}
+
+#[tokio::test]
 async fn codex_failure_never_falls_back_to_another_endpoint() {
     use base64::Engine as _;
     for status in [401, 402, 403, 429, 500] {

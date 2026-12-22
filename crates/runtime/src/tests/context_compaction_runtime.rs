@@ -79,7 +79,11 @@ impl CountingCompactionProvider {
             return Err(ProviderError::Protocol);
         }
         if self.options.context_window_calls.contains(&invocation) {
-            return Err(ProviderError::ContextWindowExceeded);
+            return Err(ProviderError::HttpResponse {
+                status: 400,
+                message: None,
+                source: Box::new(ProviderError::ContextWindowExceeded),
+            });
         }
         if self.options.second_tool_call == Some(invocation) {
             return Ok(Self::tool_call_stream(

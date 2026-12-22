@@ -709,16 +709,12 @@ impl Runtime {
             if let Err(error) = generation_result {
                 provider_error = Some(error);
             }
-            if matches!(
-                provider_error,
-                Some(
-                    RuntimeError::ContextWindowExceeded
-                        | RuntimeError::PromptExceedsBudget { .. }
-                        | RuntimeError::Provider(ProviderError::ContextWindowExceeded)
-                )
-            ) && prompt_layers
-                .iter()
-                .any(|layer| layer.source.is_some() && !layer.content.is_empty())
+            if provider_error
+                .as_ref()
+                .is_some_and(RuntimeError::is_context_limit)
+                && prompt_layers
+                    .iter()
+                    .any(|layer| layer.source.is_some() && !layer.content.is_empty())
             {
                 let limits = context_compaction::CompactionLimits::new(
                     self.route_model_limits(&route).await,

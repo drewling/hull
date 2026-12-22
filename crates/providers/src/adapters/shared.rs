@@ -210,7 +210,10 @@ pub(crate) async fn checked_response(
         .or_else(|| subscription_limit_reset(response.headers(), SystemTime::now()));
     let mut response = response;
     let body = consume_error_body_prefix(&mut response, cancellation).await?;
-    let mut message = provider_message(&body, secret);
+    let error = serde_json::from_slice::<Value>(&body).ok();
+    let mut message = error
+        .as_ref()
+        .and_then(|event| provider_message(event, secret));
     let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => {
@@ -223,6 +226,11 @@ pub(crate) async fn checked_response(
                 None => format!("Rate limited. {wait}"),
             });
             ProviderError::RateLimited { retry_after }
+        }
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+            if error.as_ref().is_some_and(is_context_limit) =>
+        {
+            ProviderError::ContextWindowExceeded
         }
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
             ProviderError::InvalidRequest
@@ -294,9 +302,21 @@ pub(super) fn unsafe_character(character: char) -> bool {
         || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+pub(super) fn is_context_limit(event: &Value) -> bool {
+    event.pointer("/error/code").and_then(Value::as_str) == Some("context_length_exceeded")
+        || (event.get("type").and_then(Value::as_str) == Some("error")
+            && event.pointer("/error/type").and_then(Value::as_str)
+                == Some("invalid_request_error")
+            && event
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .is_some_and(|message| {
+                    message == "prompt is too long" || message.starts_with("prompt is too long:")
+                }))
+}
+
 /// Scrub the provider's message before applying the display limit.
-fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
-    let value: Value = serde_json::from_slice(body).ok()?;
+fn provider_message(value: &Value, secret: Option<&str>) -> Option<String> {
     scrub_message(value.pointer("/error/message")?.as_str()?, secret)
 }
 
@@ -785,10 +805,9 @@ mod tests {
     fn provider_message_scrubs_credential_headers_and_assignments() {
         let body = serde_json::json!({"error": {"message":
             "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret API key: exposed-secret api_key = spaced-secret password = spaced-password-secret x-api-key : spaced-header-secret More at https://user:password@provider.example/path"
-        }})
-        .to_string();
+        }});
 
-        let message = provider_message(body.as_bytes(), None).expect("message");
+        let message = provider_message(&body, None).expect("message");
 
         assert!(!message.contains("secret-value"));
         assert!(!message.contains("another-secret"));
@@ -805,8 +824,8 @@ mod tests {
 
     #[test]
     fn provider_message_strips_controls_before_detecting_credentials() {
-        let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}}).to_string();
-        let message = provider_message(body.as_bytes(), None).unwrap();
+        let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}});
+        let message = provider_message(&body, None).unwrap();
         assert!(message.contains("Credit low"));
         assert!(!message.contains("synthetic-secret"));
         assert!(!message.contains("private"));
@@ -817,24 +836,18 @@ mod tests {
     fn provider_message_scrubs_keys_and_query_strings() {
         let body = serde_json::json!({"error": {"message":
             "Credit balance too low (key=abc). Bearer eyJtoken sk-ant-secret see https://console.example.com/plans?token=private#top for plans"
-        }})
-        .to_string();
+        }});
 
-        let message = provider_message(body.as_bytes(), None).expect("message");
+        let message = provider_message(&body, None).expect("message");
 
         assert_eq!(
             message,
             "Credit balance too low [redacted] Bearer [redacted] [redacted] see https://console.example.com/plans for plans"
         );
-        let long = serde_json::json!({"error": {"message": "x".repeat(900)}}).to_string();
-        assert_eq!(
-            provider_message(long.as_bytes(), None).map(|m| m.len()),
-            Some(300)
-        );
+        let long = serde_json::json!({"error": {"message": "x".repeat(900)}});
+        assert_eq!(provider_message(&long, None).map(|m| m.len()), Some(300));
         let boundary =
-            serde_json::json!({"error": {"message": format!("{} sample", "x".repeat(297))}})
-                .to_string();
-        assert_eq!(provider_message(boundary.as_bytes(), Some("sample")), None);
-        assert_eq!(provider_message(b"not json", None), None);
+            serde_json::json!({"error": {"message": format!("{} sample", "x".repeat(297))}});
+        assert_eq!(provider_message(&boundary, Some("sample")), None);
     }
 }

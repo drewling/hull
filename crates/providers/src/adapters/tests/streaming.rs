@@ -191,6 +191,12 @@ async fn stream_error_events_keep_the_provider_message_and_category() {
         ),
         (
             "invalid_request_error",
+            "prompt is too long: 200005 tokens > 200000 maximum",
+            crate::FailureKind::ContextWindowExceeded,
+            Some("prompt is too long"),
+        ),
+        (
+            "invalid_request_error",
             "bad credential test-key",
             crate::FailureKind::InvalidRequest,
             None,
