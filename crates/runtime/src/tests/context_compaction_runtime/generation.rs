@@ -393,8 +393,35 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
     }
     assert!(counted_requests.lock().unwrap().is_empty());
     // Dense text can use one token per byte: count it even when the usual four-byte estimate and
-    // matching prior reading are both below half the compaction target.
-    for route in ["scripted-route", "other"] {
+    // matching prior reading are both below half the compaction target. A short follow-up needs a count
+    // too when an interrupted turn saved such text after that reading.
+    let dense = "x".repeat(950_000);
+    for (route, input, interrupted) in [
+        ("scripted-route", dense.clone(), None),
+        ("other", dense.clone(), None),
+        (
+            "scripted-route",
+            "continue".to_owned(),
+            Some(Message::from_text(Role::User, dense)),
+        ),
+    ] {
+        if let Some(message) = interrupted {
+            let run = RunId::new();
+            runtime
+                .store_call(move |store| {
+                    store.begin_run(&hull_store::NewRun {
+                        id: run,
+                        target: hull_core::RunTarget::Project { project, task },
+                        seat,
+                        route_id: "scripted-route".into(),
+                        model: "gpt-6-luna".into(),
+                    })?;
+                    store.append_transcript(run, AttemptId::FIRST, &message)?;
+                    store.finish_run(run, RunState::Interrupted, seat, None)
+                })
+                .await
+                .unwrap();
+        }
         let run = RunId::new();
         let stop = async {
             while counted_requests.lock().unwrap().is_empty() {
@@ -404,7 +431,7 @@ async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
             counted_requests.lock().unwrap().clear();
         };
         let (result, ()) = tokio::time::timeout(deadline, async {
-            tokio::join!(generate(run, route, text("x".repeat(900_000))), stop)
+            tokio::join!(generate(run, route, text(input)), stop)
         })
         .await
         .unwrap();

@@ -78,7 +78,7 @@ extension Desktop {
     let stateBefore = waitsAfterAction ? activityState() : nil
     defer {
       if let (focusedBefore, windowCountBefore, frontmostBefore) = stateBefore {
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.3
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.1
         while ProcessInfo.processInfo.systemUptime < deadline {
           let (focusedNow, windowCountNow, frontmostNow) = activityState()
           let focusChanged =

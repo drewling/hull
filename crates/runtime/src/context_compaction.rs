@@ -343,11 +343,31 @@ pub(super) fn has_ample_room(
         }
 }
 
-/// The most tokens messages the last usage report did not cover can take: one per byte, plus
-/// framing and each image at its largest. An attached document's size in tokens is unknown.
-pub(super) fn new_input_upper_bound<'a>(messages: impl Iterator<Item = &'a Message>) -> u32 {
-    let mut tokens = 0usize;
-    for message in messages {
+/// The messages and tools a usage report covers. Empty after a restart, so everything is new.
+#[derive(Clone, Default)]
+pub(super) struct ReportedRequest {
+    pub(super) messages: HashSet<MessageId>,
+    pub(super) tools: Arc<[ToolSchema]>,
+    /// The reading it belongs to: a response can lack one, or leave an older one in place.
+    pub(super) context_total: Option<u64>,
+}
+
+/// The most tokens the input `reported` did not cover can take: one per byte, plus framing and
+/// each image at its largest. An attached document's size in tokens is unknown.
+pub(super) fn new_input_upper_bound(
+    messages: &[Message],
+    tools: &[ToolSchema],
+    reported: &ReportedRequest,
+) -> u32 {
+    let mut tokens = if tools == &*reported.tools {
+        0
+    } else {
+        tool_bytes(tools)
+    };
+    for message in messages
+        .iter()
+        .filter(|message| !reported.messages.contains(&message.id()))
+    {
         if message
             .content()
             .iter()
@@ -370,13 +390,16 @@ pub(super) fn estimated_tokens(request: &ProviderRequest, images: usize) -> u32 
         .iter()
         .map(message_content_bytes)
         .sum::<usize>();
-    let tools = request
-        .tools()
-        .iter()
-        .map(|tool| tool.name.len() + tool.schema.to_string().len())
-        .sum::<usize>();
+    let tools = tool_bytes(request.tools());
     let tokens = (content + tools) / ESTIMATED_BYTES_PER_TOKEN + images * ESTIMATED_IMAGE_TOKENS;
     u32::try_from(tokens).unwrap_or(u32::MAX)
+}
+
+fn tool_bytes(tools: &[ToolSchema]) -> usize {
+    tools
+        .iter()
+        .map(|tool| tool.name.len() + tool.schema.to_string().len())
+        .sum()
 }
 
 fn message_content_bytes(message: &Message) -> usize {

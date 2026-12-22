@@ -29,7 +29,7 @@ An `mcp.json` server can limit the tools it offers with `"tools": ["name", "pref
 Hull includes two servers. Agents reach both through Code Mode. Each turn starts its own worker when it first needs one. Stop ends that turn’s actions and removes its cursor. Other seats keep working.
 
 - **computer-use** works with native Mac windows. Enable or test it in **Settings > MCP** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
-- **browser-use** can open an isolated Chromium profile or connect to a running Chrome, Brave, Edge or Chromium window with a DevTools endpoint enabled. It leaves existing profiles open. Downloads use the isolated browser. The page reader also supports accessible text in other browsers. CSS queries require JavaScript from Apple Events in a supported browser.
+- **browser-use** can open an isolated profile in Chrome, Brave, Edge or Chromium, preferring your default browser, or connect to a running window of one of them with a DevTools endpoint enabled. It leaves existing profiles open. Downloads use the isolated browser. The page reader also supports accessible text in other browsers. CSS queries require JavaScript from Apple Events in a supported browser.
 
 An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in. The Settings switch saves only `{"enabled": false}`.
 
