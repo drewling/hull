@@ -118,7 +118,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. A seat working on it reads the change at the next model call. Inherits the original mission."},
-                "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
+                "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
@@ -439,6 +439,13 @@ fn framed_text(sender: &str, text: &str) -> String {
     format!("Message from {sender}:\n\n{text}")
 }
 
+/// Adds a recipient-only direction without changing the sender's visible message or work outcome.
+fn assignment_text(text: &str) -> String {
+    format!(
+        "{text}\n\nYou are the assigned recipient. Do the requested work yourself; do not delegate it to yourself."
+    )
+}
+
 /// Tells the requester that the work it asked for failed, so it can report the blocker or act on
 /// the saved progress.
 fn failure_text(error: Option<&str>) -> String {
@@ -579,6 +586,8 @@ impl Runtime {
             || (project.is_some()
                 && matches!(settles, Settle::Request { .. })
                 && continuation.is_none());
+        let outcome_text = text.clone();
+        let text = creates_work.then(|| assignment_text(&text)).unwrap_or(text);
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
@@ -611,9 +620,9 @@ impl Runtime {
             }
             let title = match &settles {
                 Settle::Request { title, .. } => title.clone(),
-                _ => hull_core::work::work_title(&message.text),
+                _ => hull_core::work::work_title(&outcome_text),
             };
-            message_work(&message, framed, scope, title)?
+            message_work(&message, framed, scope, title, outcome_text)?
         } else {
             None
         };
@@ -1254,6 +1263,7 @@ fn message_work(
     framed: Message,
     mission: Option<MissionId>,
     title: String,
+    outcome: String,
 ) -> Result<Option<CreateWorkInput>, RuntimeError> {
     let Some((project, task)) = message.work else {
         return Ok(None);
@@ -1262,7 +1272,7 @@ fn message_work(
         task,
         scope: Scope::new(project, mission, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title,
-        outcome: message.text.clone(),
+        outcome,
         done_condition: None,
         owner: message.seat,
         input: vec![framed],
