@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.49 (2026-12-22) — Home Turf
+
+### Improved
+
+- Long conversations with Claude that include screenshots answer sooner. Hull no longer sends the whole conversation an extra time before every reply just to measure it.
+- Clicks, key presses and scrolling in Mac apps take about half as long.
+
+### Fixed
+
+- When an agent opens a page for you, it uses your default browser instead of picking Safari or Chrome. Private background sessions use your default when it’s Chrome, Brave, Edge or Chromium.
+- A stalled size check can no longer hold up a reply for minutes. Hull stops waiting after 30 seconds and carries on.
+
 ## v0.1.1-beta.48 (2026-12-22) — Still Running
 
 ### Fixed
