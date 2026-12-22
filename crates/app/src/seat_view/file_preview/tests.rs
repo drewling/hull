@@ -416,6 +416,37 @@ async fn paged_text_numbers_its_gutter_from_the_file_and_binary_stays_unsupporte
         .await;
     assert_eq!(gutter(&mut *window).0, Some((1000, 1400)));
 
+    // A save re-reads the page in the same editor, so the reader is not moved.
+    let shown = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let Some(FileContent::Source(editor)) = preview(&view, cx)
+                .read(cx)
+                .file_viewer
+                .as_ref()
+                .map(|viewer| &viewer.content)
+            else {
+                panic!("the page stays shown while it is read again");
+            };
+            editor.clone()
+        })
+    };
+    let before = shown(&mut *window);
+    std::fs::write(&text, format!("{}\n", "y".repeat(99)).repeat(1401)).unwrap();
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |preview, cx| preview.refresh_open_file(window, cx))
+    });
+    assert_eq!(shown(&mut *window), before);
+    window
+        .real_condition_for(&view, wait, "page read again", |view, cx| {
+            let preview = view.file_preview.read(cx);
+            preview
+                .text_page
+                .and_then(|index| preview.text_pages.get(index))
+                .is_some_and(|page| (page.first_line, page.last_line) == (1000, 1401))
+        })
+        .await;
+    assert_eq!(shown(&mut *window), before);
+
     open(&mut *window, &binary, None);
     window
         .real_condition_for(&view, wait, "binary file", |view, cx| {

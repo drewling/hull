@@ -36,6 +36,9 @@ impl DecisionsView {
             self.file_preview
                 .update(cx, |preview, _| preview.set_active(active));
             self.schedule_detail_toast(cx);
+            if active && std::mem::take(&mut self.reload_pending) {
+                self.reload(false, cx);
+            }
         }
     }
 

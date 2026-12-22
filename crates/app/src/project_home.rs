@@ -218,6 +218,28 @@ impl ProjectHomeModel {
         }
     }
 
+    /// Starts another load of the same project. What is shown stays until the new read replaces
+    /// it; only a failed section goes back to loading.
+    pub(crate) fn reload(&mut self, selection: ProjectSelection, project_name: impl Into<String>) {
+        fn retrying<T>(section: &mut ProjectHomeSection<T>) {
+            if matches!(section, ProjectHomeSection::Failed(_)) {
+                *section = ProjectHomeSection::Loading;
+            }
+        }
+        self.selection = selection;
+        self.fallback_name = project_name.into();
+        self.metadata_read = selection;
+        self.mission_tree_read = selection;
+        self.active_work_read = selection;
+        self.seats_read = selection;
+        retrying(&mut self.metadata);
+        retrying(&mut self.mission_tree);
+        retrying(&mut self.active_work);
+        retrying(&mut self.lead_designation);
+        retrying(&mut self.seats);
+        retrying(&mut self.needs_you);
+    }
+
     pub(crate) fn begin_mission_usage_load(&mut self, mission: hull_core::MissionId) {
         self.mission_usage = ProjectHomeSection::Loading;
         self.mission_usage_mission = Some(mission);

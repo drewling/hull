@@ -595,3 +595,55 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after the tiled team test");
 }
+
+#[gpui::test]
+async fn reloading_a_project_keeps_it_on_screen_and_queues_one_refresh(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::project_home::ProjectHomeSection;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = open_test_project(&executor, &runtime, root.path(), "Busy");
+    executor
+        .block_on(runtime.create_seat(project, SeatId::new(), "Worker".into(), "worker".into()))
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Busy",
+    );
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            shell.request_project_entry_load(cx);
+        });
+    });
+    let loaded = |shell: &mut super::super::AppShell,
+                  _: &mut gpui::Context<super::super::AppShell>| {
+        shell.project_home_task.is_none() && !shell.project_home_refresh_queued
+    };
+    window.real_condition(&shell, "home loaded", loaded).await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.request_project_entry_load(cx);
+            let home = shell.project_home.as_ref().unwrap();
+            assert!(matches!(home.seats, ProjectHomeSection::Ready(_)));
+            assert!(matches!(home.metadata, ProjectHomeSection::Ready(_)));
+            // Changes while that load runs wait for it instead of restarting it.
+            let window = shell.window_handle;
+            shell.refresh_change_home(data.clone(), window, cx);
+            shell.refresh_change_home(data.clone(), window, cx);
+            assert!(shell.project_home_refresh_queued);
+        });
+    });
+    window
+        .real_condition(&shell, "queued refresh", loaded)
+        .await;
+}

@@ -225,6 +225,8 @@ pub(crate) struct DecisionsView {
     detail_open: bool,
     detail_visible: bool,
     detail_active: bool,
+    /// Something changed while the Inbox was hidden, so its rows are read again when it shows.
+    reload_pending: bool,
     detail_read_error: Option<Rc<str>>,
     detail_read_dismissed: bool,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
@@ -502,6 +504,7 @@ impl DecisionsView {
             detail_open: false,
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
             detail_active: true,
+            reload_pending: false,
             detail_read_error: None,
             detail_read_dismissed: false,
             direct_decision_target: None,
@@ -575,7 +578,11 @@ impl DecisionsView {
         {
             self.load_direct_decision(project, decision, cx);
         }
-        self.reload(false, cx);
+        if self.detail_active {
+            self.reload(false, cx);
+        } else {
+            self.reload_pending = true;
+        }
     }
 
     pub(crate) fn refresh_external_projects(
@@ -598,7 +605,11 @@ impl DecisionsView {
             self.load_direct_decision(project, decision, cx);
         }
         let (completion, receiver) = oneshot::channel();
-        self.reload_with_completion(false, Some(completion), cx);
+        if self.detail_active {
+            self.reload_with_completion(false, Some(completion), cx);
+        } else {
+            self.reload_pending = true;
+        }
         receiver
     }
 
