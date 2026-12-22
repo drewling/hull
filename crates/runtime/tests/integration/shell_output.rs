@@ -682,6 +682,8 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
         .unwrap()
         .unwrap();
     assert_eq!(source, runs[1].run);
+    assert_eq!(runs[0].shell_completion_source, Some(source));
+    assert_eq!(runs[1].shell_completion_source, None);
     assert!(
         matches!(results.as_slice(), [result] if matches!(result.outcome(), hull_core::ToolOutcome::Error { message, .. } if message.contains("suite failed")))
     );
