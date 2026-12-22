@@ -167,7 +167,9 @@ impl AnthropicAdapter {
                     .valid_access_token(credential_ref)
                     .await
                     .map_err(|source| {
-                        ProviderError::with_source(FailureKind::Authentication, source)
+                        source.temporary_provider_error().unwrap_or_else(|| {
+                            ProviderError::with_source(FailureKind::Authentication, source)
+                        })
                     })?,
                 true,
             ),

@@ -30,18 +30,8 @@ impl RouteRecovery {
     /// Waits on the selected route while that fits the recovery budget, otherwise fails.
     pub(super) fn next(&mut self, error: &ProviderError, activity_started: bool) -> Recovery {
         self.output_started |= activity_started;
-        if self.output_started
-            && !matches!(
-                error.response_cause(),
-                ProviderError::StreamEnded { .. }
-                    | ProviderError::StreamEndedDuringToolCall
-                    | ProviderError::TimedOut { .. }
-                    | ProviderError::Caused {
-                        kind: FailureKind::Transient,
-                        ..
-                    }
-            )
-        {
+        // A dropped connection and an overload reported mid-reply are equally temporary.
+        if self.output_started && error.failure_kind() != FailureKind::Transient {
             return Recovery::Fail;
         }
         if let Some(delay) = connection_retry_delay(error, self.retries) {
@@ -144,6 +134,22 @@ mod tests {
             ));
         }
         assert!(matches!(recovery.next(&error, false), Recovery::Fail));
+    }
+
+    #[test]
+    fn an_overload_after_output_retries_and_a_refused_sign_in_does_not() {
+        let overload = ProviderError::Reported {
+            message: "Overloaded".into(),
+            source: Box::new(ProviderError::Transient),
+        };
+        assert!(matches!(
+            RouteRecovery::default().next(&overload, true),
+            Recovery::Wait { .. }
+        ));
+        assert!(matches!(
+            RouteRecovery::default().next(&ProviderError::Authentication, false),
+            Recovery::Fail
+        ));
     }
 
     #[test]

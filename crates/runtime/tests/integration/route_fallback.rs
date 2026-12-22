@@ -229,26 +229,27 @@ async fn max_tokens_after_earlier_tool_work_stays_on_selected_route() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn retry_never_replays_an_attempt_after_output_or_tool_activity() {
+#[tokio::test(start_paused = true)]
+async fn an_overload_mid_reply_is_retried_without_running_the_cut_off_tool() {
     let error = || Err(ProviderError::Transient);
     let mut partial_tool = tool_turn("pending", "list_projects", serde_json::json!({}));
     partial_tool.truncate(1);
     partial_tool.push(error());
     let scenarios = [
-        vec![vec![
-            Ok(ProviderEvent::TextDelta("partial".into())),
-            error(),
-        ]],
-        vec![partial_tool],
+        vec![Ok(ProviderEvent::TextDelta("partial".into())), error()],
+        partial_tool,
     ];
-    for turns in scenarios {
+    for cut_off in scenarios {
         let root = tempfile::tempdir().unwrap();
-        let expected_calls = turns.len();
-        let (runtime, primary, fallback) =
-            runtime(root.path(), 0, turns, vec![text_turn("Recovered")]).await;
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            0,
+            vec![cut_off, text_turn("Recovered")],
+            vec![],
+        )
+        .await;
         let run = RunId::new();
-        let _result = runtime
+        runtime
             .send_to_seat_with_cancellation(
                 message(run, runtime.hull_seat_id()),
                 tokio_util::sync::CancellationToken::new(),
@@ -256,12 +257,24 @@ async fn retry_never_replays_an_attempt_after_output_or_tool_activity() {
             .await
             .unwrap()
             .wait_for_completion()
-            .await;
-        assert_eq!(primary.request_count(), expected_calls);
-        assert_eq!(fallback.request_count(), 0);
+            .await
+            .unwrap();
+        assert_eq!((primary.request_count(), fallback.request_count()), (2, 0));
+        primary.requests(|requests| {
+            assert!(
+                !requests[1]
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.content())
+                    .any(|block| matches!(
+                        block,
+                        ContentBlock::ToolCall(_) | ContentBlock::ToolResult(_)
+                    ))
+            );
+        });
         let record = runtime.run_record(None, run).await.unwrap().unwrap();
         assert_eq!(record.attempt.get(), 1);
-        assert_ne!(record.state, RunState::Completed);
+        assert_eq!(record.state, RunState::Completed);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }

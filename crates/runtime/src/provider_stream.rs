@@ -247,7 +247,9 @@ impl Runtime {
                 Ok(stream) => stream,
                 Err(error) => {
                     tracing::warn!(
-                        failure_class = provider_error_class(&error),
+                        name: "hull.timing.provider_failed",
+                        reason = provider_error_class(&error),
+                        elapsed_ms = started.elapsed().as_millis(),
                         "provider call failed to start"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
@@ -469,7 +471,9 @@ impl Runtime {
                 }
                 Some(Err(error)) => {
                     tracing::warn!(
-                        failure_class = provider_error_class(&error),
+                        name: "hull.timing.provider_failed",
+                        reason = provider_error_class(&error),
+                        elapsed_ms = started.elapsed().as_millis(),
                         "provider stream failed"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(turn)));
@@ -549,16 +553,20 @@ impl Runtime {
             }
             Ok(turn)
         } else {
-            Err((
-                RuntimeError::Provider(if pending.is_empty() {
-                    ProviderError::StreamEnded {
-                        after_activity: turn.activity_started,
-                    }
-                } else {
-                    ProviderError::StreamEndedDuringToolCall
-                }),
-                Box::new(turn),
-            ))
+            let error = if pending.is_empty() {
+                ProviderError::StreamEnded {
+                    after_activity: turn.activity_started,
+                }
+            } else {
+                ProviderError::StreamEndedDuringToolCall
+            };
+            tracing::warn!(
+                name: "hull.timing.provider_failed",
+                reason = provider_error_class(&error),
+                elapsed_ms = started.elapsed().as_millis(),
+                "provider stream ended early"
+            );
+            Err((RuntimeError::Provider(error), Box::new(turn)))
         }
     }
 }

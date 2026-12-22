@@ -45,11 +45,17 @@ pub(super) async fn list_models(
             sessions
                 .valid_access_token(credential_ref)
                 .await
-                .map_err(|source| match source {
-                    crate::adapters::OAuthError::Refused { status, code } => {
-                        ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
-                    }
-                    source => ProviderError::with_source(FailureKind::Authentication, source),
+                .map_err(|source| {
+                    source
+                        .temporary_provider_error()
+                        .unwrap_or_else(|| match source {
+                            crate::adapters::OAuthError::Refused { status, code } => {
+                                ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
+                            }
+                            source => {
+                                ProviderError::with_source(FailureKind::Authentication, source)
+                            }
+                        })
                 })?,
             true,
         ),

@@ -49,11 +49,17 @@ impl OpenAiCredentials {
             Self::Siwc(sessions) => sessions
                 .valid_access_token(credential_ref)
                 .await
-                .map_err(|source| match source {
-                    super::OAuthError::Refused { status, code } => {
-                        ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
-                    }
-                    source => ProviderError::with_source(FailureKind::Authentication, source),
+                .map_err(|source| {
+                    source
+                        .temporary_provider_error()
+                        .unwrap_or_else(|| match source {
+                            super::OAuthError::Refused { status, code } => {
+                                ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
+                            }
+                            source => {
+                                ProviderError::with_source(FailureKind::Authentication, source)
+                            }
+                        })
                 })?
                 .ok_or(ProviderError::MissingOAuthProfile),
         }

@@ -994,6 +994,12 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
                 .filter_map(|s| s.label())
                 .collect::<Vec<_>>()
         );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Continue")),
+            "the latest failed run offers to continue"
+        );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
 }

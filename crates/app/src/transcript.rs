@@ -184,6 +184,8 @@ pub(crate) enum TranscriptEvent {
         seat: hull_core::SeatId,
         task: Option<TaskId>,
     },
+    /// Continue on the latest run's failure notice.
+    ContinueRequested { target: SeatViewTarget },
     /// The chat was rewound; a rewound user message goes back to the composer.
     Rewound {
         target: SeatViewTarget,
