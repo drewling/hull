@@ -131,32 +131,35 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(target_os = "macos")]
 impl crate::Runtime {
-    pub(crate) async fn cursor_worker<'a>(
+    pub(crate) async fn desktop_worker<'a>(
         &self,
         active: &'a crate::ActiveRun,
         session: &McpSession,
         server: &StdioServer,
-    ) -> Result<&'a crate::project_mcp_config::CursorWorker, std::io::Error> {
-        active
-            .cursor_worker
-            .get_or_try_init(|| async {
-                let environment = self
-                    .inner
-                    .shell_environment
-                    .current()
-                    .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
-                tokio::time::timeout(
-                    CONNECT_TIMEOUT,
-                    crate::project_mcp_config::start_cursor_worker(
-                        session.key().clone(),
-                        server.clone(),
-                        &environment.values,
-                        active.cancellation.child_token(),
-                    ),
-                )
-                .await?
-            })
-            .await
+    ) -> Result<&'a crate::project_mcp_config::DesktopWorker, std::io::Error> {
+        let cell = if session.key().server() == "browser-use" {
+            &active.browser_worker
+        } else {
+            &active.desktop_worker
+        };
+        cell.get_or_try_init(|| async {
+            let environment = self
+                .inner
+                .shell_environment
+                .current()
+                .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
+            tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                crate::project_mcp_config::start_desktop_worker(
+                    session.key().clone(),
+                    server.clone(),
+                    &environment.values,
+                    active.cancellation.child_token(),
+                ),
+            )
+            .await?
+        })
+        .await
     }
 }
 
@@ -256,7 +259,7 @@ async fn connect_one(
                 .values;
             let mut server = server;
             let worker =
-                crate::project_mcp_config::cursor_worker_config(&registration.key, &mut server);
+                crate::project_mcp_config::desktop_worker_config(&registration.key, &mut server);
             McpSession::connect_stdio(registration.key, server, environment, worker, cancellation)
                 .await
                 .map_err(|error| {

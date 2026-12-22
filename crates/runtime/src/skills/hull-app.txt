@@ -35,6 +35,8 @@ Recurring or one-off work: a seat uses project.create_routine without target for
 
 ## Other app features
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
+- For desktop UI, use code_mode. Choose one pid and window_id with computer-use list_windows. Use get_window_state with include_screenshot:false for native controls. Use its tree’s element_token values before the next observation, or role and name in run_steps. For pixels use the latest screenshot and capture_id. Check results before repeating an action. For demonstrations use one named session, check get_agent_cursor_state while acting and end_session when done. The overlay leaves the user’s mouse alone.
+- For browser UI use browser-use. Bind a supported window with get_browser_state or explicitly request an isolated Chromium session with browser_prepare. Reuse target_id and tab_id and get fresh refs after changes. The page tool reads visible text in other browsers. Stop ends the current run’s private workers.
 - MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP.
 - Attachments use + in the composer. If a past file is unavailable, ask for it again only when needed.
 - Stopped or interrupted runs never resume by themselves; say so rather than promising continuation. Mechanics behind messages, runs, claims, Away triage and completion: hull-internals.

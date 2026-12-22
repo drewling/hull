@@ -107,7 +107,8 @@ build)
   candidate=$generation
   trap 'rm -rf -- "$candidate"' EXIT
   cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/release/examples/capture_seed" "$generation/"
-  "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
+  "$ROOT/scripts/macos/build-desktop" "$generation"
+  "$ROOT/scripts/sign-dev" "$generation/hull-desktop" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
   echo "$source_sha" >"$generation/hull-app.sha"
   promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" "${HULL_DEV_MONOTONIC:-}" <<'PYTHON'

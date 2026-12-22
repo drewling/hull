@@ -106,7 +106,6 @@ impl Runtime {
         #[cfg(target_os = "macos")]
         if name == "computer-use" {
             crate::project_mcp_config::request_screen_access(&server);
-            crate::project_mcp_config::start_cua_perception_install(&server, &directory);
         }
         let (mut registrations, failures) =
             crate::project_mcp_config::load_host_mcp_servers(BTreeMap::from([(name, server)]));

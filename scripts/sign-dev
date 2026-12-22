@@ -12,7 +12,7 @@ fi
 sign() {
     binary=$1
     identifier=com.hull.desktop.app
-    [ "${binary##*/}" != cua-driver ] || identifier=com.hull.desktop.cua-driver
+    [ "${binary##*/}" != hull-desktop ] || identifier=com.hull.desktop.hull-desktop
     set -- --force --sign "$identity" --identifier "$identifier"
     if [ -n "$team" ]; then
         set -- "$@" --options runtime --timestamp
@@ -21,6 +21,9 @@ sign() {
     fi
     if [ "${binary##*/}" = Hull.app ]; then
         set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements"
+    fi
+    if [ "${binary##*/}" = hull-desktop ]; then
+        set -- "$@" --entitlements "$(dirname "$0")/macos/Desktop.entitlements"
     fi
     codesign "$@" "$binary"
 }

@@ -119,18 +119,15 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_version" "$app/Contents/Info.plist"
           cp "$RUNNER_TEMP/release-app/hull-app" "$RUNNER_TEMP/release-app/hull" "$app/Contents/MacOS/"
           chmod +x "$app/Contents/MacOS/hull-app" "$app/Contents/MacOS/hull"
-          scripts/sign-dev "$app/Contents/MacOS/hull"
-          scripts/macos/fetch-cua-driver "$app/Contents/MacOS"
+          install -m755 "$RUNNER_TEMP/release-app/hull-desktop" "$app/Contents/MacOS/"
+          scripts/sign-dev "$app/Contents/MacOS/hull" "$app/Contents/MacOS/hull-desktop"
           mkdir -p "$app/Contents/Resources"
-          { printf '\n%s\nCua Driver\n' '================================================================================'; cat "$app/Contents/MacOS/cua-driver.LICENSE" "$app/Contents/MacOS/cua-driver.THIRD_PARTY_NOTICES.md"; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
-          rm "$app/Contents/MacOS/cua-driver.LICENSE" "$app/Contents/MacOS/cua-driver.THIRD_PARTY_NOTICES.md"
           xcrun actool assets/icon/Hull.icon --compile "$app/Contents/Resources" --app-icon Hull --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx --minimum-deployment-target 26.0 --output-partial-info-plist "$RUNNER_TEMP/icon-info.plist" > /dev/null
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
           grep -q "Lucide Icons and Contributors" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
-          grep -q "Cua AI, Inc." "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           scripts/sign-dev "$app"
-          for binary in "$app"/Contents/MacOS/{hull-app,hull,cua-driver}; do
+          for binary in "$app"/Contents/MacOS/{hull-app,hull,hull-desktop}; do
             codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$HULL_RELEASE_TEAM\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$binary"
             details=$(codesign -dv --verbose=4 "$binary" 2>&1)
             printf '%s\n' "$details" | grep -q "^TeamIdentifier=$HULL_RELEASE_TEAM$"

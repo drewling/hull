@@ -241,7 +241,9 @@ impl Runtime {
         let active = std::sync::Arc::new(crate::ActiveRun {
             cancellation: tokio_util::sync::CancellationToken::new(),
             #[cfg(target_os = "macos")]
-            cursor_worker: Default::default(),
+            browser_worker: Default::default(),
+            #[cfg(target_os = "macos")]
+            desktop_worker: Default::default(),
             steering_gate: tokio::sync::Mutex::new(true),
             next_call: Default::default(),
             owner: input.owner,

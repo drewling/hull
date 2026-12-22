@@ -56,11 +56,11 @@ pub(super) async fn invoke_registered_mcp(
             .ok_or(RuntimeError::McpCallRejected)?;
         tokio::select! {
             () = cancellation.cancelled() => return Ok(ToolOutcome::Cancelled),
-            result = runtime.cursor_worker(&active,session,server) => match result {
+            result = runtime.desktop_worker(&active,session,server) => match result {
                 Ok(worker) => Some(worker),
                 Err(error) => {
-                    tracing::warn!(%error, "Computer-use worker failed to start");
-                    return Ok(crate::tools::tool_error("mcp_call_not_sent", "The computer-use worker could not start. Nothing ran."));
+                    tracing::warn!(%error, "Desktop worker failed to start");
+                    return Ok(crate::tools::tool_error("mcp_call_not_sent", "The desktop worker could not start. Nothing ran."));
                 }
             },
         }

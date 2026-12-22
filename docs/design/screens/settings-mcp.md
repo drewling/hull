@@ -9,6 +9,7 @@ The live FigCraft page is a visual reference in progress for the app-wide regist
 
 ## States and actions
 
+- The built-in computer-use and browser-use rows use the [existing row actions](../previews/mcp-row-actions-light.png). Enabling or testing computer-use requests macOS permissions for Hull. Test reads the catalog without opening an agent cursor or starting a browser.
 - Loading reads the app-wide registry; an empty registry says no servers have been added. A read failure offers Retry without presenting an empty list as success.
 - Each row shows a sanitized name, transport, enabled control, Edit and Remove. Status is labelled **Last recorded**: Registered, Skipped or Not observed. It is not a live connection or health claim.
 - Add and Edit support Stdio and Streamable HTTP. Saving an enabled server may start it and make its tools available to all seats. Enabling, disabling and removing are explicit actions.
