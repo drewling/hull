@@ -47,6 +47,7 @@ struct StoredOutput {
     id: String,
     run: RunId,
     expires: Instant,
+    read_to_end: bool,
     text: String,
 }
 
@@ -457,7 +458,31 @@ fn images_from(outcome: &ToolOutcome) -> Vec<ContentBlock> {
     }
 }
 
-fn cache_output(runtime: &crate::Runtime, run: RunId, text: String) -> String {
+impl OutputCache {
+    pub(crate) fn finish_run(&mut self, run: RunId) {
+        self.entries.retain(|entry| entry.run != run);
+    }
+
+    // Never evict an unread result after its tool has already run.
+    fn make_room(&mut self, bytes: usize) -> bool {
+        let mut total = self
+            .entries
+            .iter()
+            .map(|entry| entry.text.len())
+            .sum::<usize>()
+            + bytes;
+        self.entries.retain(|entry| {
+            if total > OUTPUT_CACHE_BYTES && entry.read_to_end {
+                total -= entry.text.len();
+                return false;
+            }
+            true
+        });
+        total <= OUTPUT_CACHE_BYTES
+    }
+}
+
+fn cache_output(runtime: &crate::Runtime, run: RunId, text: String) -> Option<String> {
     let id = uuid::Uuid::now_v7().to_string();
     let mut cache = runtime
         .inner
@@ -466,25 +491,17 @@ fn cache_output(runtime: &crate::Runtime, run: RunId, text: String) -> String {
         .unwrap_or_else(PoisonError::into_inner);
     let now = Instant::now();
     cache.entries.retain(|entry| entry.expires > now);
-    let mut bytes = cache
-        .entries
-        .iter()
-        .map(|entry| entry.text.len())
-        .sum::<usize>()
-        + text.len();
-    while bytes > OUTPUT_CACHE_BYTES {
-        let Some(old) = cache.entries.pop_front() else {
-            break;
-        };
-        bytes -= old.text.len();
+    if !cache.make_room(text.len()) {
+        return None;
     }
     cache.entries.push_back(StoredOutput {
         id: id.clone(),
         run,
         expires: now + OUTPUT_EXPIRY,
+        read_to_end: false,
         text,
     });
-    id
+    Some(id)
 }
 
 // Keep the complete envelope outside QuickJS. Only a bounded text preview crosses the heap boundary.
@@ -515,7 +532,9 @@ fn retain_nested_output(
         _ => &output[..output.floor_char_boundary(OUTPUT_PAGE_BYTES)],
     };
     let preview = preview.to_owned();
-    let id = cache_output(runtime, run, output);
+    let Some(id) = cache_output(runtime, run, output) else {
+        return serde_json::json!({"status":"error","detail":{"code":"output_cache_full","message":"The tool ran but the 32 MiB output cache is full. Read earlier pages and check the tool’s effects before retrying."}}).to_string();
+    };
     serde_json::json!({
         "status":status, "output_id":id, "output_bytes":total,
         "detail":{"content":[{"type":"text","value":{"text":preview}}]}
@@ -533,7 +552,17 @@ fn retain_output(
         return output;
     }
     let end = output.floor_char_boundary(OUTPUT_CACHE_BYTES);
-    let id = cache_output(runtime, run, output[..end].to_owned());
+    let Some(id) = cache_output(runtime, run, output[..end].to_owned()) else {
+        let notice = "\n[Output truncated. The 32 MiB cache is full. Tool calls already ran. Read earlier pages before requesting more.]";
+        let mut output = output;
+        output.truncate(
+            output.floor_char_boundary(
+                MAX_OUTPUT_BYTES.saturating_sub(reserved_bytes + notice.len()),
+            ),
+        );
+        output.push_str(notice);
+        return output;
+    };
     truncate_retained_output(output, &id, reserved_bytes, end)
 }
 
@@ -592,12 +621,13 @@ fn read_cached_output_from(
     cache.entries.retain(|entry| entry.expires > now);
     let Some(entry) = cache
         .entries
-        .iter()
+        .iter_mut()
         .find(|entry| entry.id == id && entry.run == run)
     else {
         return serde_json::json!({"status":"error", "detail":{"code":"output_expired", "message":"That Code Mode output expired or belongs to another run."}});
     };
     if offset == entry.text.len() {
+        entry.read_to_end = true;
         return serde_json::json!({"status":"success", "detail":{"content":[]}, "next_offset": null});
     }
     let (start, end) = match output_page_bounds(&entry.text, offset, max_bytes) {
@@ -606,6 +636,7 @@ fn read_cached_output_from(
             return serde_json::json!({"status":"error", "detail":{"code":"invalid_output_page", "message":message}});
         }
     };
+    entry.read_to_end |= end == entry.text.len();
     serde_json::json!({
         "status": "success",
         "detail": {"content": [{"type":"text", "value":{"text": &entry.text[start..end]}}]},
@@ -815,11 +846,14 @@ mod tests {
                 id: "retained".into(),
                 run,
                 expires: now + OUTPUT_EXPIRY,
+                read_to_end: false,
                 text: "before😀after".into(),
             }]
             .into(),
         };
+        assert!(!cache.make_room(OUTPUT_CACHE_BYTES));
         let page = read_cached_output_from(&mut cache, run, "retained".into(), 6, 32, now);
+        assert!(cache.entries[0].read_to_end);
         assert_eq!(page["detail"]["content"][0]["value"]["text"], "😀after");
         assert_eq!(page["next_offset"], serde_json::Value::Null);
         let invalid = read_cached_output_from(&mut cache, run, "retained".into(), 7, 1, now);
