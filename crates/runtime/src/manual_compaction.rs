@@ -223,8 +223,8 @@ impl Runtime {
         ensure_not_cancelled(&input.cancellation)?;
 
         let covered_message_count = prepared.older.len();
-        let covered_through =
-            covered_through(&prepared.older).ok_or(RuntimeError::ContextCompactionUnavailable)?;
+        let covered_through = covered_through(&prepared.older, &Default::default())
+            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
         let summary = summary.with_covered_up_to(covered_through);
         self.persist_transcript(prepared.target.run, prepared.target.attempt, summary)
             .await?;

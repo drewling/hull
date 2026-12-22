@@ -11,6 +11,7 @@ use crate::{
     provider_usage::ResponseSource,
 };
 use hull_core::{AttemptId, Message, MessageId, ProjectId, RunContext, Scope, SeatId};
+use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 /// The seat a summary belongs to; `None` is Hull chat.
@@ -43,6 +44,8 @@ pub(super) struct SummaryStart<'a> {
     pub(super) context: &'a RunContext,
     pub(super) attempt: AttemptId,
     pub(super) history: &'a [Message],
+    /// Messages in `history` that the chat does not hold.
+    pub(super) unsaved: HashSet<MessageId>,
     /// What every request carries beside the history.
     pub(super) fixed_context: Vec<Message>,
     /// The messages the seat is working on.
@@ -58,6 +61,7 @@ pub(super) struct SummaryStart<'a> {
 
 struct SummaryJob {
     split: SplitRequest,
+    unsaved: HashSet<MessageId>,
     run: hull_core::RunId,
     attempt: AttemptId,
     seat: SummarySeat,
@@ -102,6 +106,7 @@ async fn write_summary(
 ) -> SummaryResult {
     let SummaryJob {
         split,
+        unsaved,
         run,
         attempt,
         seat,
@@ -124,7 +129,7 @@ async fn write_summary(
         elapsed_ms = started.elapsed().as_millis(),
         "found where to split the chat"
     );
-    let Some(covered) = covered_through(&older) else {
+    let Some(covered) = covered_through(&older, &unsaved) else {
         return Ok(None);
     };
     let started = std::time::Instant::now();
@@ -190,6 +195,7 @@ impl Runtime {
             )
             .await?;
         let job = SummaryJob {
+            unsaved: start.unsaved,
             run: start.context.run,
             attempt: start.attempt,
             seat: (start.context.project(), start.context.owner),

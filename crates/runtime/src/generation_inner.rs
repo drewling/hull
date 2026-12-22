@@ -149,6 +149,8 @@ impl Runtime {
                 drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut plan_reminders = crate::todo::PlanReminders::new(self, project, owner);
                 let summary_seat = (project, owner);
+                // Kept in model history but never saved, so no summary may end on one.
+                let mut unsaved = std::collections::HashSet::new();
                 // Cleared by each summary until the context is small again, so one that frees
                 // too little is not redone at every step.
                 let mut summarize_early = true;
@@ -251,10 +253,13 @@ impl Runtime {
                         // Keep the draft in model history only, before the replies that superseded it.
                         let draft = Message::from_text(Role::Assistant, std::mem::take(&mut final_text));
                         current_transcript_ids.insert(draft.id());
+                        unsaved.insert(draft.id());
                         compaction_history.push(draft);
                         final_reasoning.clear();
                         finishing = false;
                     }
+                    // Its last message is the reminder, which is for this turn only.
+                    unsaved.extend(answered_beside.last().map(Message::id));
                     for message in answered_beside.into_iter().chain(steered).chain(incoming) {
                         current_transcript_ids.insert(message.id());
                         compaction_history.push(message);
@@ -305,6 +310,33 @@ impl Runtime {
                     let target = compaction_limits.compaction_target(self.auto_compact_percent());
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
+                    // What a summary of the history as it now stands is written from.
+                    macro_rules! summary_start {
+                        ($fixed_context:expr) => {
+                            compaction::SummaryStart {
+                                context: &context,
+                                attempt,
+                                history: &compaction_history,
+                                unsaved: unsaved.clone(),
+                                fixed_context: $fixed_context,
+                                request: messages.clone(),
+                                count: context_compaction::CountRequest {
+                                    adapter: provider.adapter.clone(),
+                                    route: route.clone(),
+                                    messages: Vec::new(),
+                                    tools: call_tools.clone(),
+                                    max_output_tokens: compaction_limits.request_output,
+                                    effort: effort.clone(),
+                                    images: images.clone(),
+                                },
+                                limits: compaction_limits,
+                                target,
+                                provider: provider.name.clone(),
+                                scope,
+                                cancellation: &cancellation,
+                            }
+                        };
+                    }
                     'prepare_compaction: loop {
                     estimated_input = None;
                     if !final_landing_turn && !cancellation.is_cancelled() {
@@ -435,27 +467,7 @@ impl Runtime {
                                 plan_reminders.added(),
                                 stop_continuation.as_ref(),
                             );
-                            let pending = self.start_summary(&mut compaction_hooks, compaction::SummaryStart {
-                                context: &context,
-                                attempt,
-                                history: &compaction_history,
-                                fixed_context,
-                                request: messages.clone(),
-                                count: context_compaction::CountRequest {
-                                    adapter: provider.adapter.clone(),
-                                    route: route.clone(),
-                                    messages: Vec::new(),
-                                    tools: call_tools.clone(),
-                                    max_output_tokens,
-                                    effort: effort.clone(),
-                                    images: images.clone(),
-                                },
-                                limits: compaction_limits,
-                                target,
-                                provider: provider.name.clone(),
-                                scope,
-                                cancellation: &cancellation,
-                            }).await?;
+                            let pending = self.start_summary(&mut compaction_hooks, summary_start!(fixed_context)).await?;
                             (pending, true)
                         }
                     };
@@ -511,27 +523,7 @@ impl Runtime {
                             plan_reminders.added(),
                             stop_continuation.as_ref(),
                         );
-                        let pending = self.start_summary(&mut compaction_hooks, compaction::SummaryStart {
-                            context: &context,
-                            attempt,
-                            history: &compaction_history,
-                            fixed_context,
-                            request: messages.clone(),
-                            count: context_compaction::CountRequest {
-                                adapter: provider.adapter.clone(),
-                                route: route.clone(),
-                                messages: Vec::new(),
-                                tools: call_tools.clone(),
-                                max_output_tokens: compaction_limits.request_output,
-                                effort: effort.clone(),
-                                images: images.clone(),
-                            },
-                            limits: compaction_limits,
-                            target,
-                            provider: provider.name.clone(),
-                            scope,
-                            cancellation: &cancellation,
-                        }).await?;
+                        let pending = self.start_summary(&mut compaction_hooks, summary_start!(fixed_context)).await?;
                         self.keep_pending_summary(summary_seat, pending);
                     }
                     if context_window_retry_pending {

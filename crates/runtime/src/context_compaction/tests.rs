@@ -178,7 +178,7 @@ fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
 fn summarizing_a_summary_again_keeps_the_messages_it_left_out() {
     let (covered, recent) = (text_message("covered"), text_message("recent"));
     let first = text_message("summary").with_covered_up_to(covered.id());
-    let boundary = covered_through(std::slice::from_ref(&first)).unwrap();
+    let boundary = covered_through(std::slice::from_ref(&first), &Default::default()).unwrap();
     let second = text_message("second summary").with_covered_up_to(boundary);
     let projected = [covered, recent.clone(), first, second.clone()];
     assert_eq!(
@@ -313,6 +313,39 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
         .unwrap();
         assert_eq!((split.0.len(), split.1.len()), (prefix_len, 3 - prefix_len));
     }
+}
+
+#[test]
+fn a_summary_never_parts_side_messages_from_the_result_they_were_saved_before() {
+    let call = ToolCall::new(hull_core::ToolCallId::new(), "shell", json!({})).unwrap();
+    let id = call.id();
+    let of = |role, block| Message::new(MessageId::new(), role, vec![block]);
+    let messages = [
+        text_message("request"),
+        of(Role::Assistant, ContentBlock::ToolCall(call)),
+        of(
+            Role::Tool,
+            ContentBlock::ToolResult(ToolResult::new(
+                id,
+                ToolOutcome::Success {
+                    content: Vec::new(),
+                },
+            )),
+        ),
+        text_message("side question"),
+        Message::from_text(Role::Assistant, "side reply").as_side_reply(),
+        text_message("reminder"),
+    ];
+    for split in 2..messages.len() {
+        assert_eq!(include_complete_tool_groups(&messages, split), 1, "{split}");
+    }
+    let unsaved = [messages[5].id()].into();
+    assert_eq!(covered_through(&messages, &unsaved), Some(messages[2].id()));
+    // With no result before them they are the newest saved messages.
+    assert_eq!(
+        covered_through(&[messages[3].clone(), messages[4].clone()], &unsaved),
+        Some(messages[4].id())
+    );
 }
 
 #[tokio::test]
