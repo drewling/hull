@@ -324,6 +324,8 @@ impl Runtime {
                         && last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
                     {
                         outbound_request = count.into_request(Some(owner.to_string()));
+                        // Keep the baseline for the first round that needs a count.
+                        estimated_input = Some(context_compaction::estimated_tokens(&outbound_request, images.len()));
                         break 'prepare_compaction;
                     }
                     let (size, request) = context_compaction::count_outbound_request(
@@ -341,6 +343,13 @@ impl Runtime {
                     let prompt_tokens = size.prompt_tokens(previous_input);
                     let over_limit = prompt_tokens >= target;
                     if (over_limit || context_window_retry_pending) && !compaction_applied {
+                            tracing::info!(
+                                trigger = if context_window_retry_pending { "provider_rejection" } else if size.counted { "count" } else { "estimate" },
+                                window = compaction_limits.context_window,
+                                target, prompt_tokens, last_context_tokens,
+                                content_bytes = ?model_call::context_sizes(outbound_request.messages()).ok(),
+                                "starting automatic compaction"
+                            );
                             let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
                             let fixed_context = context_compaction::complete_projection(
                                 &protected_context, &[], &messages, &current_transcript_ids,
