@@ -662,11 +662,26 @@ fn build_summary_request(
     what_to_keep: Option<&str>,
 ) -> Result<Vec<Message>, RuntimeError> {
     let mut summary_history = older.to_vec();
+    summary_history
+        .iter_mut()
+        .for_each(Message::clear_provider_reasoning);
     crate::provider_dispatch::deduplicate_skills(&mut summary_history);
+    #[derive(serde::Serialize)]
+    struct SummaryMessage<'a> {
+        role: Role,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender_label: Option<&'a str>,
+        content: &'a [ContentBlock],
+    }
     let history = serde_json::to_string(
         &summary_history
             .iter()
             .filter(|message| message.role() != Role::HookNote)
+            .map(|message| SummaryMessage {
+                role: message.role(),
+                sender_label: message.sender_label(),
+                content: message.content(),
+            })
             .collect::<Vec<_>>(),
     )
     .map_err(|_| RuntimeError::CommandPayloadEncoding)?;

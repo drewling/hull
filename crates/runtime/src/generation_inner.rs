@@ -588,6 +588,16 @@ impl Runtime {
                                         connection = next_connection;
                                         effort = defaults.effort;
                                         max_output_tokens = defaults.max_output_tokens;
+                                        // Opaque reasoning can continue only on its original
+                                        // provider's active tool exchange. Keep the calls and
+                                        // results, but never replay that provider's payload to a
+                                        // fallback route.
+                                        protected_context
+                                            .iter_mut()
+                                            .for_each(Message::clear_provider_reasoning);
+                                        compaction_history
+                                            .iter_mut()
+                                            .for_each(Message::clear_provider_reasoning);
                                         // The next provider gets the originals, not copies made for this one.
                                         images.clear();
                                         context_recovery = None;

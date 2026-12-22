@@ -5,13 +5,16 @@ use super::{
 };
 use crate::RuntimeError;
 use futures_util::stream;
-use hull_core::{ContentBlock, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult};
+use hull_core::{
+    ContentBlock, Message, MessageId, MessagePathContext, ProjectFolders, Role, ToolCall,
+    ToolOutcome, ToolResult,
+};
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -86,6 +89,37 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
     let stale = text_message("stale summary").with_covered_up_to(MessageId::new());
     let history = vec![recent, stale];
     assert_eq!(covered_summary_projection(&history), history);
+}
+
+#[test]
+fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
+    let call = ToolCall::new(ToolCallId::new(), "shell", json!({"command": "pwd"}))
+        .unwrap()
+        .with_provider_reasoning(vec![json!({"opaque_reasoning": "do not replay"})]);
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    )
+    .with_sender_label("Useful sender".into())
+    .with_display_text("display-only private wording".into())
+    .with_reasoning_summary("reasoning-only private wording")
+    .with_path_context(MessagePathContext {
+        folders: ProjectFolders::new(PathBuf::from("/summary-private-path"), Vec::new()),
+        working_directory: PathBuf::from("/summary-private-path"),
+    });
+
+    let request = super::build_summary_request(&[message], &[], None).unwrap();
+    let ContentBlock::Text { text } = &request[1].content()[0] else {
+        panic!("summary source text");
+    };
+
+    assert!(text.contains("Useful sender"));
+    assert!(text.contains("command"));
+    assert!(!text.contains("opaque_reasoning"));
+    assert!(!text.contains("display-only private wording"));
+    assert!(!text.contains("reasoning-only private wording"));
+    assert!(!text.contains("summary-private-path"));
 }
 
 #[test]

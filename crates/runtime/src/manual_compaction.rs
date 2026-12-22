@@ -262,6 +262,9 @@ impl Runtime {
                 .store_call(move |store| store.context_transcripts(seat, run))
                 .await?;
             history = Self::chat_history_messages(vec![(None, records)]);
+            history
+                .iter_mut()
+                .for_each(Message::clear_provider_reasoning);
         }
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
