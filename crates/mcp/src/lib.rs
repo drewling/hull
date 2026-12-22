@@ -596,10 +596,13 @@ impl McpSession {
         &self.key
     }
 
-    /// True once the server ended the session or the connection closed, so a new session is needed.
+    /// True once the server ended the session, the connection closed or the session was stopped,
+    /// so a new one is needed.
     #[must_use]
     pub fn is_lost(&self) -> bool {
-        self.lost.load(Ordering::SeqCst) || self.peer.is_transport_closed()
+        self.lost.load(Ordering::SeqCst)
+            || self.cancellation.is_cancelled()
+            || self.peer.is_transport_closed()
     }
 
     /// The latest dispatch outcome. Listing tools does not change it.

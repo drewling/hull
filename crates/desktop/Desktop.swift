@@ -105,7 +105,15 @@ private func launch(_ args: Fields) throws -> Fields {
     workspace.open(
       urls, withApplicationAt: url, configuration: config, completionHandler: completion)
   }
-  while result == nil { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+  let deadline = Date(timeIntervalSinceNow: 30)
+  while result == nil {
+    guard Date() < deadline else {
+      throw ToolError(
+        "The app did not report that it opened within 30 s. It may still open; check list_apps before launching it again."
+      )
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+  }
   return ["pid": try result!.get().processIdentifier]
 }
 

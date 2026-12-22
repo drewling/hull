@@ -165,13 +165,16 @@ final class BrowserConnection {
                 if error != nil { self?.disconnect() }
             }
         }
+        let deadline = Date(timeIntervalSinceNow: 30)
         condition.lock()
         defer { condition.unlock() }
         while reply == nil && !closed {
             if let session, method != "Page.handleJavaScriptDialog", let dialog = dialogs[session] {
                 return ["dialog": dialog]
             }
-            condition.wait()
+            if !condition.wait(until: deadline), reply == nil {
+                throw ToolError("The browser did not answer \(method) within 30 s. It may still have acted; read the page before retrying.")
+            }
         }
         guard let reply else { throw ToolError("The browser connection closed. Check the actual page before continuing.") }
         if let error = reply["error"] as? BrowserJSON {

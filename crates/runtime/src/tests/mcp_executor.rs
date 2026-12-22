@@ -497,3 +497,75 @@ async fn code_mode_overlaps_only_read_only_mcp_calls() {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
+
+/// A call that times out stops its worker. The next one gets a fresh worker and nothing is resent.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_stopped_desktop_worker_is_replaced_for_the_next_call() {
+    let root = tempfile::tempdir().unwrap();
+    let (config, log) = server(root.path());
+    let key = hull_mcp::SessionKey::host("fixture", ContentHash::sha256(b"worker"));
+    let environment = std::env::vars_os().collect::<Vec<_>>();
+    let stop = CancellationToken::new();
+    let catalog = hull_mcp::McpSession::connect_stdio(
+        key.clone(),
+        config.clone(),
+        &environment,
+        Some(config.clone()),
+        stop.clone(),
+    )
+    .await
+    .unwrap();
+    let tools = catalog.discover_tools().await.unwrap();
+    let call = |text: &str, deadline: Duration| {
+        hull_core::McpCall::new(
+            hull_core::RunContext {
+                run: RunId::new(),
+                owner: SeatId::new(),
+                target: hull_core::RunTarget::Project {
+                    project: ProjectId::new(),
+                    task: TaskId::new(),
+                },
+            },
+            hull_core::ToolCall::new(
+                hull_core::ToolCallId::new(),
+                "echo",
+                serde_json::json!({"text": text}),
+            )
+            .unwrap(),
+            tools.revision.clone(),
+            tools.tools[0].schema_hash.clone(),
+            hull_core::Timestamp::from_utc(hull_core::Timestamp::now().as_utc() + deadline)
+                .unwrap(),
+        )
+    };
+    let slot = crate::project_mcp_config::DesktopWorkerSlot::default();
+    let worker = || {
+        crate::project_mcp_config::live_desktop_worker(&slot, &key, &config, &environment, &stop)
+    };
+    let first = worker().await.unwrap();
+    assert!(Arc::ptr_eq(&first, &worker().await.unwrap()));
+    catalog
+        .invoke_on(
+            &first,
+            &call("stall", Duration::from_millis(100)),
+            &stop,
+            || (),
+        )
+        .await
+        .unwrap_err();
+    let second = worker().await.unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    catalog
+        .invoke_on(
+            &second,
+            &call("after", Duration::from_secs(30)),
+            &stop,
+            || (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logged_texts(&log), ["stall", "after"]);
+    second.close().await.unwrap();
+    catalog.close().await.unwrap();
+}

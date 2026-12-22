@@ -131,45 +131,43 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(target_os = "macos")]
 impl crate::Runtime {
-    pub(crate) async fn desktop_worker<'a>(
+    pub(crate) async fn desktop_worker(
         &self,
-        active: &'a crate::ActiveRun,
+        active: &crate::ActiveRun,
         session: &McpSession,
         server: &StdioServer,
-    ) -> Result<&'a crate::project_mcp_config::DesktopWorker, std::io::Error> {
-        let cell = if session.key().server() == "browser-use" {
+    ) -> Result<Arc<McpSession>, std::io::Error> {
+        let slot = if session.key().server() == "browser-use" {
             &active.browser_worker
         } else {
             &active.desktop_worker
         };
-        cell.get_or_try_init(|| async {
-            let environment = self
-                .inner
-                .shell_environment
-                .current()
-                .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
-            // The cursor's label names the seat that is acting.
-            let mut server = server.clone();
-            let seat = if active.owner == self.hull_seat_id() {
-                "Hull".to_owned()
-            } else {
-                self.seat_display_name(active.owner).await
-            };
-            server
-                .environment
-                .push(("HULL_SEAT_NAME".into(), seat.into()));
-            tokio::time::timeout(
-                CONNECT_TIMEOUT,
-                crate::project_mcp_config::start_desktop_worker(
-                    session.key().clone(),
-                    server,
-                    &environment.values,
-                    active.cancellation.child_token(),
-                ),
-            )
-            .await?
-        })
-        .await
+        let environment = self
+            .inner
+            .shell_environment
+            .current()
+            .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
+        // The cursor's label names the seat that is acting.
+        let mut server = server.clone();
+        let seat = if active.owner == self.hull_seat_id() {
+            "Hull".to_owned()
+        } else {
+            self.seat_display_name(active.owner).await
+        };
+        server
+            .environment
+            .push(("HULL_SEAT_NAME".into(), seat.into()));
+        tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            crate::project_mcp_config::live_desktop_worker(
+                slot,
+                session.key(),
+                &server,
+                &environment.values,
+                &active.cancellation,
+            ),
+        )
+        .await?
     }
 }
 

@@ -75,8 +75,36 @@ pub(crate) struct DesktopWorker {
     _on_drop: tokio_util::sync::DropGuard,
 }
 
+/// A run's private worker for one desktop server, started on first use.
 #[cfg(target_os = "macos")]
-pub(crate) async fn start_desktop_worker(
+pub(crate) type DesktopWorkerSlot = tokio::sync::Mutex<Option<DesktopWorker>>;
+
+/// The run's worker, or a new one when a timeout, lost response or crash stopped the last. The
+/// call that stopped it is never sent again, and the new worker holds none of its snapshots or
+/// browser targets.
+#[cfg(target_os = "macos")]
+pub(crate) async fn live_desktop_worker(
+    slot: &DesktopWorkerSlot,
+    key: &hull_mcp::SessionKey,
+    server: &StdioServer,
+    environment: &[(OsString, OsString)],
+    stop: &tokio_util::sync::CancellationToken,
+) -> std::io::Result<std::sync::Arc<hull_mcp::McpSession>> {
+    let mut slot = slot.lock().await;
+    if let Some(worker) = slot.as_ref()
+        && !worker.session.is_lost()
+    {
+        return Ok(worker.session.clone());
+    }
+    let worker =
+        start_desktop_worker(key.clone(), server.clone(), environment, stop.child_token()).await?;
+    let session = worker.session.clone();
+    *slot = Some(worker);
+    Ok(session)
+}
+
+#[cfg(target_os = "macos")]
+async fn start_desktop_worker(
     key: hull_mcp::SessionKey,
     server: StdioServer,
     environment: &[(OsString, OsString)],
