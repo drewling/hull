@@ -182,6 +182,22 @@ async fn streamed_response_stays_visible_until_durable_completion(
             "streaming content follows the last message within the scrollable transcript"
         );
     });
+    // Before any reply text, reasoning shows only its Thinking row; without it, the Working line.
+    for (reasoning, working) in [("weighing it up", false), ("", true)] {
+        window.update(|window, cx| {
+            let streamed = view.update(cx, |view, cx| {
+                view.provisional_reasoning = reasoning.into();
+                cx.notify();
+                std::mem::take(&mut view.provisional_text)
+            });
+            window.draw(cx).clear(cx);
+            let shown = gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Hull is working"));
+            assert_eq!(shown, working, "reasoning {reasoning:?}");
+            view.update(cx, |view, _| view.provisional_text = streamed);
+        });
+    }
     release.send(()).unwrap();
     window.condition(&view, |view, _| view.provisional_text.is_empty() && view.rows.iter().any(|row| row.message().into_iter().flat_map(|message| message.content()).any(|block| matches!(block, ContentBlock::Text { text } if text == "streamed answer")))).await;
     server.join().unwrap();

@@ -4,12 +4,9 @@ use gpui::{App, SpringConfig, Window, sampled_easing};
 use gpui_kit::base::motion::{Transition, transition};
 
 const SETTLING_EPSILON: f32 = 0.001;
-pub(crate) const LOADER_ORBIT: Duration = Duration::from_secs(2);
-pub(crate) const LOADER_TRAIL: Duration = Duration::from_secs(4);
-
-pub(crate) fn loader_ease(progress: f32) -> f32 {
-    gpui_kit::base::animation::cubic_bezier(0.25, 0.1, 0.25, 1.0)(progress)
-}
+pub(crate) const LOADER_ROCK: Duration = Duration::from_millis(2600);
+pub(crate) const LOADER_HOP: Duration = Duration::from_millis(1600);
+pub(crate) const LOADER_PRESS: Duration = Duration::from_millis(1500);
 
 /// Critically damped, 0.35s perceptual duration: stiffness (2π/0.35)², damping 2·(2π/0.35).
 pub(crate) const SMOOTH: SpringConfig = SpringConfig::new(322.3, 35.9, 1.0);

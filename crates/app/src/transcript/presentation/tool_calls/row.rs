@@ -1,4 +1,5 @@
 use super::{ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status};
+use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
@@ -137,7 +138,8 @@ fn render_tool_card_title(
     title
 }
 
-/// `quiet_from` is where a name that leads with a problem returns to the usual text colour.
+/// `pending` is how the loader moves while there is no result; `None` means the result is on a
+/// page not loaded yet. `quiet_from` is where a name that leads with a problem returns to the usual text colour.
 #[expect(clippy::too_many_arguments, reason = "one row for calls and stretches")]
 pub(super) fn render_tool_call_row(
     id: &str,
@@ -145,7 +147,7 @@ pub(super) fn render_tool_call_row(
     quiet_from: Option<usize>,
     file_details: Option<&ToolFileCardDetails>,
     result: Option<&ToolResult>,
-    unloaded: bool,
+    pending: Option<LoaderMode>,
     expanded: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
@@ -161,16 +163,18 @@ pub(super) fn render_tool_call_row(
     } else {
         cx.hull_theme().text_muted
     };
-    let status_icon = match result {
-        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
+    let status_icon = match (result, pending) {
+        (Some(result), _) => gpui_component::Icon::new(tool_call_status_icon(result))
             .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),
-        None if unloaded => gpui_component::Icon::new(gpui_kit::assets::IconName::Ellipsis)
+        (None, None) => gpui_component::Icon::new(gpui_kit::assets::IconName::Ellipsis)
             .size(px(crate::theme::ICON_SIZE))
             .text_color(cx.hull_theme().text_muted)
             .into_any_element(),
-        None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
+        (None, Some(mode)) => {
+            crate::hull_spinner::hull_spinner_for(mode, crate::theme::ICON_SIZE, true, cx)
+        }
     };
     let disclosure_icon = crate::components::DisclosureChevron::new(
         gpui::ElementId::Name(format!("tool-chevron-{id}").into()),
