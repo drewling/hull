@@ -122,7 +122,8 @@ pub(crate) struct TranscriptView {
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
     /// Tool-call groups, by the row that starts the group.
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
-    /// What the active run's running shell calls have printed so far.
+    /// Live output belongs to the commands, which can outlast their turn.
+    live_shell_task: Option<Task<()>>,
     live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
     /// The reasoning summary of the response still streaming, shown as a Thinking row.
@@ -233,7 +234,7 @@ enum OlderRunLoadState {
 #[derive(Clone)]
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
-    shell_completions: Vec<(RunId, Vec<ToolResult>)>,
+    shell_activity: hull_runtime::ShellActivity,
     descriptor_index: usize,
     /// Cursor past the last page ever loaded; it loads when the chat is read at its end.
     next_cursor: Option<TranscriptCursor>,
@@ -251,7 +252,7 @@ impl LoadedTranscriptRun {
         Self {
             metadata,
             descriptor_index,
-            shell_completions: Vec::new(),
+            shell_activity: hull_runtime::ShellActivity::default(),
             next_cursor: None,
             fragment_cursor: None,
             fragment_assembly: None,
@@ -412,6 +413,8 @@ struct TranscriptToolPairs {
 }
 
 enum Pairing {
+    /// The tool returned to handle a message, but its command is still running.
+    Running,
     /// The result block at this row and block index.
     Result { row: usize, block: usize },
     /// A saved completion from a later run or a cancellation inferred from history.
@@ -432,6 +435,7 @@ impl TranscriptToolPairs {
                     _ => None,
                 }
             }
+            Pairing::Running => None,
             Pairing::Activity(result) => Some(result),
         }
     }
@@ -453,8 +457,11 @@ fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
 /// gets a cancelled one: the saved call list comes before dispatch, so a run cut short leaves
 /// calls that never ran. Dispatch is in order and the next response follows the last result, so a
 /// call is over once its run ended, a later call has a result, or a later response was saved.
-fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> TranscriptToolPairs {
-    let mut calls = HashSet::new();
+fn transcript_tool_pairs(
+    rows: &[TranscriptRow],
+    loaded: &[LoadedTranscriptRun],
+) -> TranscriptToolPairs {
+    let mut calls = HashMap::new();
     let mut waiting: Vec<(RunId, ToolCallId)> = Vec::new();
     let mut pairs = TranscriptToolPairs::default();
     for (row_index, row) in rows.iter().enumerate() {
@@ -473,20 +480,31 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
         for (block_index, block) in message.content().iter().enumerate() {
             match block {
                 ContentBlock::ToolCall(call) => {
-                    calls.insert((row.run, call.id()));
+                    calls.insert((row.run, call.id()), call);
                     waiting.push((row.run, call.id()));
                 }
                 ContentBlock::ToolResult(result)
-                    if calls.contains(&(row.run, result.call_id())) =>
+                    if let Some(call) = calls.get(&(row.run, result.call_id())) =>
                 {
                     let key = (row.run, result.call_id());
-                    pairs.results.insert(
-                        key,
-                        Pairing::Result {
-                            row: row_index,
-                            block: block_index,
-                        },
-                    );
+                    if let Some(task) = presentation::background_shell_task(call, result) {
+                        if loaded.iter().any(|item| {
+                            item.metadata.run == row.run
+                                && item.shell_activity.running.contains(&task)
+                        }) {
+                            pairs.results.insert(key, Pairing::Running);
+                        } else {
+                            give_up(&mut pairs, key);
+                        }
+                    } else {
+                        pairs.results.insert(
+                            key,
+                            Pairing::Result {
+                                row: row_index,
+                                block: block_index,
+                            },
+                        );
+                    }
                     if let Some(position) = waiting.iter().position(|waiting| *waiting == key) {
                         // Calls before this one in the batch were passed over.
                         waiting.remove(position);
@@ -508,8 +526,23 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
             }
         }
     }
-    for key in waiting.into_iter().filter(|key| ended.contains(&key.0)) {
-        give_up(&mut pairs, key);
+    for item in loaded {
+        let run = item.metadata.run;
+        if item
+            .metadata
+            .state
+            .is_some_and(|state| state != hull_core::RunState::Running)
+            && item.next_page().is_none()
+        {
+            for key in waiting.iter().filter(|key| key.0 == run) {
+                give_up(&mut pairs, *key);
+            }
+        }
+        for result in &item.shell_activity.results {
+            pairs
+                .results
+                .insert((run, result.call_id()), Pairing::Activity(result.clone()));
+        }
     }
     pairs
 }
@@ -802,6 +835,7 @@ impl TranscriptView {
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
             expanded_tool_groups: Disclosures::default(),
+            live_shell_task: None,
             live_shell: Rc::default(),
             provisional_text: String::new(),
             provisional_reasoning: String::new(),
@@ -936,6 +970,8 @@ impl TranscriptView {
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
+        self.live_shell_task = None;
+        self.live_shell = Rc::default();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
@@ -1044,7 +1080,6 @@ impl TranscriptView {
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
         self.tool_activity_task = None;
-        self.live_shell = Rc::default();
         self.tool_activity = initial_activity;
         self.active_run_waiting = self
             .tool_activity
@@ -1074,8 +1109,6 @@ impl TranscriptView {
                 .ok();
             }
             let mut provisional_closed = false;
-            // One tick per second however often the reply streams, so elapsed time keeps moving.
-            let mut shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
             loop {
                 // Completion is terminal; settle published provisional state before refreshing rows.
                 tokio::select! {
@@ -1113,10 +1146,6 @@ impl TranscriptView {
                             provisional_closed = true;
                         },
                     },
-                    () = &mut shell_tick => {
-                        shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
-                        Self::refresh_live_shell(&this, cx, target, run).await;
-                    }
                 }
             }
         }));
@@ -1319,7 +1348,6 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
-        self.live_shell = Rc::default();
         self.provisional_drop_requested = Some(self.provisional_sequence);
         self.refresh_context_usage(cx);
         self.refresh_run_content(run, cx);
@@ -1358,31 +1386,7 @@ impl TranscriptView {
         let edited = edit(Rc::make_mut(&mut self.rows));
         self.rows_version += 1;
         self.navigation_turns = navigator::turns(&self.rows);
-        let ended = self
-            .loaded_runs
-            .iter()
-            .filter(|loaded| {
-                loaded
-                    .metadata
-                    .state
-                    .is_some_and(|state| state != hull_core::RunState::Running)
-                    && loaded.next_page().is_none()
-            })
-            .map(|loaded| loaded.metadata.run)
-            .collect();
-        let mut pairs = transcript_tool_pairs(&self.rows, &ended);
-        for (source, results) in self
-            .loaded_runs
-            .iter()
-            .flat_map(|run| run.shell_completions.iter())
-        {
-            for result in results {
-                pairs.results.insert(
-                    (*source, result.call_id()),
-                    Pairing::Activity(result.clone()),
-                );
-            }
-        }
+        let pairs = transcript_tool_pairs(&self.rows, &self.loaded_runs);
         self.tool_pairs = Rc::new(pairs);
         self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
         edited

@@ -27,23 +27,23 @@ pub enum TaskReplies {
 }
 
 impl Store {
-    /// Read only the wake that supplied this run's initial input.
-    pub fn delivered_shell_completion(
+    /// Read shell reservations and results even while their seat is busy and delivery waits.
+    pub fn shell_activity(
         &self,
         project: Option<ProjectId>,
         run: RunId,
-    ) -> Result<Option<(RunId, String)>, StoreError> {
+    ) -> Result<Vec<(String, Option<String>)>, StoreError> {
         self.with_connection(|connection| {
-            let wake = connection
-                .query_row(
-                    "SELECT source_run_id, continuation_context FROM wake_intents
-                 WHERE delivered_run_id=?1 AND project_id IS ?2 AND shell_task_id IS NOT NULL",
-                    params![run.to_string(), project.map(|id| id.to_string())],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .optional()?;
-            wake.map(|(source, context)| Ok((parse_id(&source)?, context)))
-                .transpose()
+            let mut statement = connection.prepare(
+                "SELECT shell_task_id, continuation_context
+                 FROM wake_intents WHERE source_run_id=?1 AND project_id IS ?2
+                 AND shell_task_id IS NOT NULL AND (stop_reason IS NULL OR continuation_context IS NOT NULL)",
+            )?;
+            let rows = statement.query_map(
+                params![run.to_string(), project.map(|id| id.to_string())],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            Ok(rows.collect::<Result<_, _>>()?)
         })
     }
 

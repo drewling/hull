@@ -29,9 +29,9 @@ use research::{
     result_details_button,
 };
 use thinking::{ThinkingRow, render_thinking_row};
-pub(super) use tool_calls::ToolGroups;
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
+pub(super) use tool_calls::{ToolGroups, background_shell_task};
 use tool_calls::{render_live_thinking_step, render_thinking_step, render_tool_call_row};
 #[cfg(test)]
 pub(super) use tool_calls::{

@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.48 (2026-12-22) — Still Running
+
+### Fixed
+
+- When you steer a seat during a command, the command keeps showing **Running** with live output. Its original row shows the result as soon as it finishes, even if the seat is busy.
+- Agents now get clearer instructions to wait for the result without repeatedly checking the command.
+
 ## v0.1.1-beta.47 (2026-12-22) — Relay Race
 
 ### Fixed

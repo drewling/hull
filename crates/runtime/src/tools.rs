@@ -1791,7 +1791,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["run", "start", "read", "cancel"],
-                    "description": "run waits for the command and returns its output; use it for quick commands. For anything that may take over a minute, such as builds, test suites, installs, deploys or waiting on CI, use start with wake_on_exit, then do other work or end the turn. start returns a task_id immediately and may report queued. If a message arrives for you while run waits, the command keeps running in the background and you get one message when it exits. If has_more is true, use read with the task_id and after_offset set to next_offset. Do not poll a running task; read it only for live output the user needs or after a wake. Cancel only when the work should stop. Output is temporary and ends with the run unless the command wakes you; storage errors mean output is incomplete and the command is not retried. When a command's shell exits, children it left running are stopped and its result returns within 5 seconds."
+                    "description": "run waits for a quick command. For long work use start with wake_on_exit true. start returns a task_id immediately and may report queued. A message can move run to the background. In either waking case do other work or end the turn. Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. For has_more, pass next_offset as after_offset. Use action cancel to stop. Output expires with the run unless waking. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
                 },
                 "command": {"type": "string"},
                 "wake_on_exit": {
@@ -1804,9 +1804,9 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 },
                 "task_id": {
                     "type": "string",
-                    "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
+                    "description": "Requires action read or cancel. Use the task_id returned by run or start."
                 },
-                "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
+                "after_offset": {"type": "integer", "description": "Only with action read. Byte cursor from next_offset. Omit for the beginning."},
                 "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}
             },
             "required": [],

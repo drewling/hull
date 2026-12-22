@@ -676,13 +676,12 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
         .seat_transcript_runs(Some(project), seat)
         .await
         .unwrap();
-    let (source, results) = restarted
-        .shell_completion_activity(Some(project), runs[0].run)
+    let activity = restarted
+        .shell_activity(Some(project), runs[1].run)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(source, runs[1].run);
-    assert_eq!(runs[0].shell_completion_source, Some(source));
+    let results = activity.results;
+    assert_eq!(runs[0].shell_completion_source, Some(runs[1].run));
     assert_eq!(runs[1].shell_completion_source, None);
     assert!(
         matches!(results.as_slice(), [result] if matches!(result.outcome(), hull_core::ToolOutcome::Error { message, .. } if message.contains("suite failed")))
@@ -755,6 +754,11 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
             .is_empty()
     );
 
+    let activity = runtime.shell_activity(Some(project), run).await.unwrap();
+    assert!(activity.running.is_empty());
+    assert!(
+        matches!(activity.results.as_slice(), [result] if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+    );
     runtime.cancel(run).await.unwrap();
     release.notify_waiters();
     assert!(
@@ -1416,8 +1420,19 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
             .await
             .expect("the seat reads the message while the command runs");
 
+        let activity = runtime.shell_activity(Some(project), run).await.unwrap();
+        assert_eq!(activity.running.len(), 1);
+        assert!(activity.results.is_empty());
         if stop {
             runtime.cancel(run).await.unwrap();
+            assert!(
+                runtime
+                    .shell_activity(Some(project), run)
+                    .await
+                    .unwrap()
+                    .running
+                    .is_empty()
+            );
             let pid = std::fs::read_to_string(&pid_file).unwrap();
             let alive = std::process::Command::new("/bin/kill")
                 .args(["-0", pid.trim()])

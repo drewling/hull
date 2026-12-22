@@ -8,7 +8,7 @@ use std::ffi::OsString;
 
 /// How long a foreground command may still finish once a message is waiting for its seat.
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
-const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Do not rerun or poll it: you get one message when it exits.";
+const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Handle the message, then end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion.";
 
 #[derive(Default)]
 struct ShellCompletionDelivery {
@@ -16,14 +16,21 @@ struct ShellCompletionDelivery {
     retry: Vec<String>,
 }
 
+/// Background commands from one run. A saved batch supersedes its individual reservations.
+#[derive(Clone, Default)]
+pub struct ShellActivity {
+    pub running: std::collections::HashSet<String>,
+    pub results: Vec<hull_core::ToolResult>,
+}
+
 impl Runtime {
     /// The chat shows a shell wake on its original calls. Providers still see a user
     /// continuation because the calls belong to an earlier turn.
-    pub async fn shell_completion_activity(
+    pub async fn shell_activity(
         &self,
         project: Option<hull_core::ProjectId>,
         run: hull_core::RunId,
-    ) -> Result<Option<(hull_core::RunId, Vec<hull_core::ToolResult>)>, crate::RuntimeError> {
+    ) -> Result<ShellActivity, crate::RuntimeError> {
         #[derive(serde::Deserialize)]
         struct Batch {
             results: Vec<Completion>,
@@ -34,14 +41,14 @@ impl Runtime {
             result: serde_json::Value,
         }
         self.store_call(move |store| {
-            let Some((source, context)) = store.delivered_shell_completion(project, run)? else {
-                return Ok(None);
-            };
-            let batch: Batch = serde_json::from_str(&context)?;
-            let results = batch
-                .results
-                .into_iter()
-                .map(|entry| {
+            let mut activity = ShellActivity::default();
+            for (task, context) in store.shell_activity(project, run)? {
+                let Some(context) = context else {
+                    activity.running.insert(task);
+                    continue;
+                };
+                let batch: Batch = serde_json::from_str(&context)?;
+                for entry in batch.results {
                     let result = entry.result;
                     let page = ToolOutcome::Success {
                         content: vec![ContentBlock::Text {
@@ -73,10 +80,12 @@ impl Runtime {
                             ));
                         }
                     };
-                    Ok(hull_core::ToolResult::new(entry.call_id, outcome))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(Some((source, results)))
+                    activity
+                        .results
+                        .push(hull_core::ToolResult::new(entry.call_id, outcome));
+                }
+            }
+            Ok(activity)
         })
         .await
     }

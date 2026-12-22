@@ -177,6 +177,78 @@ fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     });
 }
 
+#[gpui::test]
+fn moved_command_stays_running_after_the_turn_until_exit_or_stop(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "shell", serde_json::json!({"command":"make test"})).unwrap();
+    let handoff = text_success(r#"{"task_id":"job","status":"running","output":"early"}"#).unwrap();
+    let messages = vec![
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        ),
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(id, handoff))],
+        ),
+        Message::from_text(Role::Assistant, "I’ll use the new filename."),
+    ];
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
+    let show = |window: &mut gpui::VisualTestContext, running: bool, results: Vec<ToolResult>| {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let run = view.rows[0].run;
+                let mut loaded = super::super::LoadedTranscriptRun::new(
+                    SeatTranscriptRun {
+                        run,
+                        state: Some(hull_core::RunState::Completed),
+                        error: None,
+                        task: None,
+                        user_messages: vec![],
+                        started_at: hull_core::Timestamp::now(),
+                        fresh_start: None,
+                        shell_completion_source: None,
+                    },
+                    0,
+                );
+                if running {
+                    loaded.shell_activity.running.insert("job".into());
+                }
+                loaded.shell_activity.results = results;
+                view.loaded_runs = vec![loaded];
+                view.edit_rows(|_| ());
+                cx.notify();
+            })
+        });
+        visible_labels(window)
+            .into_iter()
+            .find(|(label, _)| label.contains("details for") && label.contains("make test"))
+            .unwrap()
+            .0
+    };
+    let running = show(window, true, vec![]);
+    assert!(
+        running.contains("Running make test") && running.ends_with("status Running"),
+        "{running}"
+    );
+    let failed = ToolResult::new(
+        id,
+        ToolOutcome::Error {
+            code: "shell_failed".into(),
+            message: "exit 7".into(),
+        },
+    );
+    assert!(show(window, false, vec![failed]).ends_with("Failed"));
+    assert!(show(window, false, vec![]).contains("Stopped make test"));
+}
+
 fn team_card(
     name: &str,
     arguments: serde_json::Value,
