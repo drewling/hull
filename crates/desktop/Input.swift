@@ -63,7 +63,7 @@ extension Desktop {
       return ["ok": true]
     }
     let t = try target(args)
-    let waitsAfterAction = args["post_action_wait"] as? String == "default"
+    let waitsAfterAction = name != "move_cursor" && args["post_action_wait"] as? String != "none"
     let app = AXUIElementCreateApplication(t.pid)
     func activityState() -> (AXUIElement?, Int?, pid_t?) {
       let focused = axGet(app, kAXFocusedWindowAttribute).flatMap { value -> AXUIElement? in

@@ -168,7 +168,7 @@ final class Desktop {
     case "get_guide":
       return [
         "guide":
-          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
+          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Actions wait up to 300 ms by default; use post_action_wait:none for a deliberately quick sequence. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
       ]
     case "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion",
       "set_agent_cursor_badge", "set_agent_cursor_theme":
