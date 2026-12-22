@@ -81,11 +81,11 @@ Agent teams work best with a clear structure: missions and slices, a lead you ca
 
 ## Privacy
 
-Hull has no telemetry. It runs its bundled Cua Driver with Cua's telemetry turned off. Hull itself connects only to:
+Hull has no telemetry. Hull itself connects only to:
 
 - the providers you set up and the MCP servers you add;
 - web search and fetch when an agent uses them: the model's own search, a search key you added, or else Firecrawl's free keyless tier;
-- GitHub, to check for and download Hull updates (release builds only), to download Cua Perception once, and for skill sources you add;
+- GitHub, to check for and download Hull updates (release builds only), and for skill sources you add;
 - the Parakeet dictation model download, only when you ask for it.
 
 Seats can also run shell commands, which reach whatever those commands reach. Provider keys and sign-ins stay in `credentials.json` in the data folder, readable only by you (mode 0600).
@@ -116,7 +116,7 @@ cargo run --release -p hull-app
 
 Windows bring-up is experimental. See the [native Windows build baseline](docs/windows.md) for reproducible diagnostics and the minimal desktop acceptance criteria.
 
-Optional for contributors: `scripts/setup-dev` installs the agent skills pinned in `skills-lock.json` (needs Node) and writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none. UI checks also need [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver), which installs its own skill.
+Optional for contributors: `scripts/setup-dev` installs the agent skills pinned in `skills-lock.json` (needs Node) and writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none. The signed Dev build includes the native desktop and browser tools.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 

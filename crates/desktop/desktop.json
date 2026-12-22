@@ -1,0 +1,499 @@
+[
+  {
+    "name": "list_apps",
+    "description": "List installed and running apps with bundle IDs and pids.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_windows",
+    "description": "Find window_id and pid by app name or pid, including background windows.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "on_screen_only": {
+          "type": "boolean"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_window_state",
+    "description": "Read a window and its fresh tree[].element_token handles. Set include_screenshot:false for AX only or capture_mode:vision for pixels only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_mode": {
+          "enum": [
+            "ax",
+            "vision"
+          ],
+          "type": "string"
+        },
+        "include_accessibility_tree": {
+          "type": "boolean"
+        },
+        "include_screenshot": {
+          "type": "boolean"
+        },
+        "max_depth": {
+          "type": "integer"
+        },
+        "max_elements": {
+          "type": "integer"
+        },
+        "max_image_dimension": {
+          "type": "integer"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "screenshot_out_file": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "window_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "window_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "verify_state",
+    "description": "Check window.exists or bounds and element.selector (role, label_contains) with enabled, selected or value_equals across stable samples.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expect": {
+          "items": {
+            "type": "object",
+            "description": "{window:{exists:true}} or {element:{selector:{role:\"AXButton\",label_contains:\"Save\"},enabled:true}}"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "include_screenshot": {
+          "type": "boolean"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "stable_samples": {
+          "type": "integer"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        },
+        "window_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "window_id",
+        "expect"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "launch_app",
+    "description": "Open an installed app by name or bundle_id without activating it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "additional_arguments": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "creates_new_application_instance": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "kill_app",
+    "description": "Ask the application at pid to quit.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pid"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "bring_to_front",
+    "description": "Activate this exact window.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "window_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "window_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_window_frame",
+    "description": "Move and resize a window in screen points.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "type": "number"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "window_id": {
+          "type": "integer"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "pid",
+        "window_id",
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_agent_cursor_enabled",
+    "description": "Show or hide the session cursor.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "enabled"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_agent_cursor_motion",
+    "description": "Adjust glide, dwell and auto-hide timing in milliseconds. Zero idle_hide_ms keeps it visible.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "arc_size": {
+          "type": "number"
+        },
+        "dwell_after_click_ms": {
+          "type": "number"
+        },
+        "glide_duration_ms": {
+          "type": "number"
+        },
+        "idle_hide_ms": {
+          "type": "number"
+        },
+        "session": {
+          "type": "string"
+        },
+        "style": {
+          "enum": [
+            "classic",
+            "signature_arc"
+          ],
+          "type": "string"
+        },
+        "timing": {
+          "enum": [
+            "native",
+            "fitts",
+            "fixed",
+            "relaxed",
+            "steady",
+            "calm",
+            "deliberate"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_agent_cursor_theme",
+    "description": "Choose blue, green, orange or purple for this session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "reduced_motion": {
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "theme_id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "theme_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_agent_cursor_badge",
+    "description": "Show or hide the session label.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "show_session_label": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "show_session_label"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_agent_cursor_state",
+    "description": "Check the session cursor window visibility and position in global points.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "check_permissions",
+    "description": "Read Accessibility and Screen Recording grants without prompting.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "health_report",
+    "description": "Check macOS, displays and permissions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_config",
+    "description": "Read session settings.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_config",
+    "description": "Set session cursor and observation defaults.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor.badges": {
+          "enum": [
+            "minimal",
+            "verbose",
+            "off",
+            "default"
+          ],
+          "type": "string"
+        },
+        "cursor.motion": {
+          "enum": [
+            "on",
+            "off",
+            "default"
+          ],
+          "type": "string"
+        },
+        "cursor.motion.style": {
+          "enum": [
+            "classic",
+            "signature_arc"
+          ],
+          "type": "string"
+        },
+        "cursor.motion.timing": {
+          "enum": [
+            "native",
+            "fitts",
+            "fixed",
+            "relaxed",
+            "steady",
+            "calm",
+            "deliberate"
+          ],
+          "type": "string"
+        },
+        "get_window_state.max_depth": {
+          "type": "integer"
+        },
+        "get_window_state.max_elements": {
+          "type": "integer"
+        },
+        "max_image_dimension": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_accessibility_tree",
+    "description": "List apps and visible windows. Use get_window_state for their controls.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_guide",
+    "description": "Read desktop usage guidance.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+]

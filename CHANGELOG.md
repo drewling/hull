@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.45 (2026-12-22) — Hands Free
+
+### Improved
+
+- Hull now handles Mac apps and browser tabs with tools built into the app. Agents can read text in screenshots and record demonstrations without downloading extra software.
+- Browser work can run in a separate Chromium profile. Stop ends the current turn’s browser and desktop actions while other seats keep working.
+
 ## v0.1.1-beta.44 (2026-12-22) — Right on Cue
 
 ### Improved

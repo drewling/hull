@@ -1,0 +1,308 @@
+[
+  {
+    "name": "start_recording",
+    "description": "Record window actions and screenshots in a new directory. redact_values affects JSON only. Optional video captures the entire main display.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_accessibility_tree": {
+          "default": true,
+          "type": "boolean"
+        },
+        "output_dir": {
+          "type": "string"
+        },
+        "record_video": {
+          "type": "boolean"
+        },
+        "redact_values": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "output_dir"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "stop_recording",
+    "description": "Stop recording this session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_recording_state",
+    "description": "Read this session\u2019s recording state.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "replay_trajectory",
+    "description": "Replay recorded actions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "delay_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "stop_on_error": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "start_session",
+    "description": "Start or resume a named desktop session and configure its cursor.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "cursor_badge": {
+          "type": "object",
+          "properties": {
+            "show_session_label": {
+              "type": "boolean"
+            }
+          }
+        },
+        "cursor_motion": {
+          "type": "object",
+          "properties": {
+            "arc_size": {
+              "type": "number"
+            },
+            "dwell_after_click_ms": {
+              "type": "number"
+            },
+            "glide_duration_ms": {
+              "type": "number"
+            },
+            "idle_hide_ms": {
+              "type": "number"
+            },
+            "style": {
+              "enum": [
+                "classic",
+                "signature_arc"
+              ],
+              "type": "string"
+            },
+            "timing": {
+              "enum": [
+                "native",
+                "fitts",
+                "fixed",
+                "relaxed",
+                "steady",
+                "calm",
+                "deliberate"
+              ],
+              "type": "string"
+            }
+          }
+        },
+        "cursor_theme": {
+          "type": "object",
+          "properties": {
+            "reduced_motion": {
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
+              "type": "string"
+            },
+            "theme_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_session",
+    "description": "Read a session\u2019s lifecycle state.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_sessions",
+    "description": "List active sessions for this run.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  {
+    "name": "end_session",
+    "description": "End a session and hide its cursor.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  {
+    "name": "run_steps",
+    "description": "Run ordered {tool,args} steps for pid and window_id. Use observe:{} to return fresh controls. Stops on failure.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "delay_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "delivery_mode": {
+          "enum": [
+            "background",
+            "foreground"
+          ],
+          "type": "string"
+        },
+        "observe": {
+          "type": "object"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "args": {
+                "type": "object"
+              },
+              "expect": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "timeout_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tool": {
+                "enum": [
+                  "click",
+                  "double_click",
+                  "right_click",
+                  "set_value",
+                  "type_text",
+                  "press_key",
+                  "hotkey",
+                  "scroll",
+                  "drag",
+                  "move_cursor"
+                ],
+                "type": "string"
+              },
+              "wait_for": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array",
+          "description": "Each args can use a fresh element_token or role and name. wait_for before or expect:[...] after can check role, name, text, enabled, selected or value."
+        },
+        "window": {
+          "type": "string"
+        },
+        "window_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "run_script",
+    "description": "Run an async JavaScript function body. Use await desktop.call(tool, args) for desktop calls.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "script": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "minimum": 100,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "type": "object"
+    }
+  }
+]

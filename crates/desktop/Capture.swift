@@ -1,0 +1,245 @@
+import AppKit
+import ScreenCaptureKit
+import Vision
+
+@_silgen_name("hull_display_create") private func hullDisplayCreate(
+  _ name: UnsafePointer<CChar>, _ width: UInt32, _ height: UInt32, _ serial: UInt32,
+  _ id: UnsafeMutablePointer<UInt32>
+) -> UnsafeMutableRawPointer?
+@_silgen_name("hull_display_release") private func hullDisplayRelease(
+  _ display: UnsafeMutableRawPointer)
+
+func awaitCapture<T>(_ operation: @escaping () async throws -> T) throws -> T {
+  let lock = NSLock()
+  var result: Result<T, Error>?
+  Task.detached {
+    let value: Result<T, Error>
+    do { value = .success(try await operation()) } catch { value = .failure(error) }
+    lock.withLock { result = value }
+  }
+  while true {
+    if let value = lock.withLock({ result }) { return try value.get() }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+  }
+}
+
+final class Capture {
+  private var displays: [UInt32: UnsafeMutableRawPointer] = [:]
+  deinit { for display in displays.values { hullDisplayRelease(display) } }
+  private struct Frame {
+    let image: CGImage
+    let pid: Int?
+    let window: Int?
+    let size: CGSize
+  }
+  private var frames: [String: Frame] = [:]
+  private var latest: String?
+  private var zoomFrame: (String, CGRect)?
+  private func description(_ display: CGDirectDisplayID) -> Fields {
+    var result: Fields = bounds(CGDisplayBounds(display))
+    result["display_id"] = display
+    return result
+  }
+  func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
+    switch name {
+    case "get_screen_size":
+      let d = CGMainDisplayID()
+      let b = CGDisplayBounds(d)
+      return [
+        "width": b.width, "height": b.height,
+        "scale_factor": CGFloat(CGDisplayPixelsWide(d)) / b.width,
+      ]
+    case "get_window_state", "get_desktop_state":
+      guard CGPreflightScreenCaptureAccess() else {
+        throw ToolError(
+          "Hull needs Screen Recording access in System Settings > Privacy & Security.")
+      }
+      let pid = args["pid"] as? Int
+      let wid = args["window_id"] as? Int
+      let isWindow = name == "get_window_state"
+      if isWindow && (pid == nil || wid == nil) {
+        throw ToolError("pid and window_id are required")
+      }
+      // Enumerating offscreen windows can take tens of seconds on a long-lived desktop.
+      let onScreenOnly = isWindow ? windowIsOnscreen(try windowIDs(args).1) : true
+      let content = try awaitCapture {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
+      }
+      let filter: SCContentFilter
+      let size: CGSize
+      if isWindow {
+        guard let window = content.windows.first(where: { Int($0.windowID) == wid! }) else {
+          throw ToolError("window_id_not_found")
+        }
+        guard Int(window.owningApplication?.processID ?? -1) == pid else {
+          throw ToolError("window_owner_pid_mismatch")
+        }
+        filter = SCContentFilter(desktopIndependentWindow: window)
+        size = window.frame.size
+      } else {
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+        else { throw ToolError("primary display unavailable") }
+        filter = SCContentFilter(display: display, excludingWindows: [])
+        size = display.frame.size
+      }
+      let config = SCStreamConfiguration()
+      let scale = CGFloat(filter.pointPixelScale)
+      config.ignoreShadowsSingleWindow = true
+      config.width = max(1, Int(size.width * scale))
+      config.height = max(1, Int(size.height * scale))
+      config.showsCursor = false
+      if let cap = args["max_image_dimension"] as? Int, cap > 0,
+        max(config.width, config.height) > cap
+      {
+        let ratio = CGFloat(cap) / CGFloat(max(config.width, config.height))
+        config.width = max(1, Int(CGFloat(config.width) * ratio))
+        config.height = max(1, Int(CGFloat(config.height) * ratio))
+      }
+      let image = try awaitCapture {
+        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+      }
+      let id = UUID().uuidString
+      frames = frames.filter { $0.value.window != wid || $0.value.pid != pid }
+      frames[id] = Frame(image: image, pid: pid, window: wid, size: size)
+      latest = id
+      zoomFrame = nil
+      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { throw ToolError("PNG encoding failed") }
+      var result: [String: Any] = [
+        "capture_id": id, "screenshot_width": image.width, "screenshot_height": image.height,
+        "screen_width": size.width, "screen_height": size.height,
+        "scale_factor": CGFloat(image.width) / size.width,
+      ]
+      if let path = args["screenshot_out_file"] as? String {
+        let expanded = (path as NSString).expandingTildeInPath
+        try data.write(to: URL(fileURLWithPath: expanded), options: .atomic)
+        result["screenshot_file_path"] = expanded
+      } else {
+        result["image"] = data
+      }
+      return result
+    case "agent_display":
+      switch args["action"] as? String {
+      case "list": return ["displays": displays.keys.sorted().map { description($0) }]
+      case "remove":
+        guard let raw = args["display_id"] as? Int, let id = UInt32(exactly: raw),
+          let display = displays.removeValue(forKey: id)
+        else { throw ToolError("display_id not found in this session") }
+        hullDisplayRelease(display)
+        return ["display_id": id, "removed": true]
+      case "create":
+        let width = args["width"] as? Int ?? 1920
+        let height = args["height"] as? Int ?? 1080
+        guard let w = UInt32(exactly: width), let h = UInt32(exactly: height), w > 0, h > 0 else {
+          throw ToolError("width and height must be positive integers")
+        }
+        var id: UInt32 = 0
+        let serial = UInt32.random(in: 1...UInt32.max)
+        guard
+          let display = (args["name"] as? String ?? "Agent Desktop").withCString({
+            hullDisplayCreate($0, w, h, serial, &id)
+          })
+        else { throw ToolError("virtual display creation failed") }
+        displays[id] = display
+        return description(id)
+      default: throw ToolError("action must be create, list, or remove")
+      }
+    case "zoom":
+      guard let id = latest, let frame = frames[id], frame.window == args["window_id"] as? Int,
+        frame.pid == args["pid"] as? Int
+      else { throw ToolError("screenshot_context_missing") }
+      guard let x1 = args["x1"] as? Double, let y1 = args["y1"] as? Double,
+        let x2 = args["x2"] as? Double, let y2 = args["y2"] as? Double, x2 > x1, y2 > y1
+      else { throw ToolError("invalid zoom bounds") }
+      let rect = CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1).insetBy(
+        dx: -(x2 - x1) * 0.2, dy: -(y2 - y1) * 0.2
+      ).intersection(CGRect(x: 0, y: 0, width: frame.image.width, height: frame.image.height))
+        .integral
+      guard !rect.isEmpty, let image = frame.image.cropping(to: rect),
+        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { throw ToolError("zoom region is outside screenshot") }
+      zoomFrame = (id, rect)
+      return ["image": data, "width": image.width, "height": image.height]
+    case "parse_visual_regions":
+      guard let id = args["capture_id"] as? String, let frame = frames[id] else {
+        throw ToolError("capture_id not found")
+      }
+      let options = args["options"] as? [String: Any] ?? [:]
+      let kinds = options["kinds"] as? [String] ?? ["text", "icon"]
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      try VNImageRequestHandler(cgImage: frame.image).perform([request])
+      var regions: [[String: Any]] = (kinds.contains("text") ? request.results ?? [] : [])
+        .enumerated().compactMap { index, observation in
+          guard let text = observation.topCandidates(1).first,
+            text.confidence >= (options["min_confidence"] as? Float ?? 0)
+          else { return nil }
+          let r = observation.boundingBox
+          return [
+            "id": "\(index)", "kind": "text", "text": text.string, "confidence": text.confidence,
+            "interactive": false,
+            "bounds": [
+              "x": Int(r.minX * CGFloat(frame.image.width)),
+              "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
+              "width": Int(r.width * CGFloat(frame.image.width)),
+              "height": Int(r.height * CGFloat(frame.image.height)),
+            ],
+          ]
+        }
+      if kinds.contains("icon") {
+        let rectangles = VNDetectRectanglesRequest()
+        rectangles.maximumObservations = 100
+        rectangles.minimumConfidence = options["min_confidence"] as? Float ?? 0.5
+        try VNImageRequestHandler(cgImage: frame.image).perform([rectangles])
+        for (index, observation) in (rectangles.results ?? []).enumerated() {
+          let r = observation.boundingBox
+          regions.append([
+            "id": "shape-\(index)", "kind": "icon", "confidence": observation.confidence,
+            "interactive": false,
+            "bounds": [
+              "x": Int(r.minX * CGFloat(frame.image.width)),
+              "y": Int((1 - r.maxY) * CGFloat(frame.image.height)),
+              "width": Int(r.width * CGFloat(frame.image.width)),
+              "height": Int(r.height * CGFloat(frame.image.height)),
+            ],
+          ])
+        }
+      }
+      return [
+        "regions": Array(regions.prefix(max(0, options["max_regions"] as? Int ?? regions.count))),
+        "note":
+          "Icon regions are rectangular visual candidates, not recognized or verified controls.",
+      ]
+    default: throw ToolError("unsupported capture operation: \(name)")
+    }
+  }
+  func point(_ args: [String: Any], _ point: CGPoint) throws -> CGPoint {
+    let id = args["capture_id"] as? String ?? latest
+    guard let id, let frame = frames[id] else { throw ToolError("screenshot_context_missing") }
+    guard frame.window == args["window_id"] as? Int, frame.pid == args["pid"] as? Int else {
+      throw ToolError("capture does not match target")
+    }
+    if let wid = frame.window {
+      guard
+        let info =
+          (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(wid)) as? [[String: Any]])?
+          .first,
+        (info[kCGWindowOwnerPID as String] as? Int) == frame.pid,
+        let bounds = info[kCGWindowBounds as String] as? [String: Any],
+        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.size == frame.size
+      else { throw ToolError("stale capture: window closed or resized") }
+    }
+    var p = point
+    if args["from_zoom"] as? Bool == true {
+      guard let (zoomID, rect) = zoomFrame, zoomID == id else {
+        throw ToolError("zoom_context_missing")
+      }
+      p = CGPoint(x: rect.minX + p.x, y: rect.minY + p.y)
+    }
+    guard p.x >= 0, p.y >= 0, p.x < CGFloat(frame.image.width), p.y < CGFloat(frame.image.height)
+    else { throw ToolError("point outside capture") }
+    return CGPoint(
+      x: p.x * frame.size.width / CGFloat(frame.image.width),
+      y: p.y * frame.size.height / CGFloat(frame.image.height))
+  }
+}
