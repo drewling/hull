@@ -532,6 +532,7 @@ impl Runtime {
                             attempt,
                             adapter: &provider.adapter,
                             request: outbound_request,
+                            layers: &prompt_layers,
                             cancellation: &cancellation,
                             usage_source,
                         },
