@@ -71,7 +71,7 @@ final class Sessions {
             let role = input["role"] as? String
             let name = input["name"] as? String
             let matches = tree.filter { element in
-                if let role, (element["role"] as? String ?? "").caseInsensitiveCompare(role) != .orderedSame { return false }
+                if let role, (element["role"] as? String ?? "").lowercased().replacingOccurrences(of: "ax", with: "") != role.lowercased().replacingOccurrences(of: "ax", with: "") { return false }
                 if let name, !(element["title"] as? String ?? "").localizedCaseInsensitiveContains(name) { return false }
                 return element["element_token"] != nil
             }
@@ -85,15 +85,31 @@ final class Sessions {
     }
 
     private func check(_ desktop: Desktop, _ predicate: [String: Any], defaults: [String: Any], timeout: Int) throws {
-        let supported: Set<String> = ["role", "name", "gone", "app", "window", "timeout_ms", "pid", "window_id"]
+        let supported: Set<String> = ["role", "name", "text", "gone", "value", "value_contains", "enabled", "selected", "app", "window", "timeout_ms", "pid", "window_id"]
         if let unsupported = predicate.keys.first(where: { !supported.contains($0) }) { throw ToolError("Unsupported predicate: \(unsupported)") }
-        var target = defaults
-        for (key, value) in predicate { target[key] = value }
+        var base = defaults
+        for (key, value) in predicate { base[key] = value }
         let end = Date().addingTimeInterval(Double(predicate["timeout_ms"] as? Int ?? timeout) / 1000)
         while true {
+            var target = base
             do {
                 try resolveTarget(desktop, &target)
                 if predicate["gone"] as? Bool == true { throw ToolError("Element is still present") }
+                if predicate["text"] != nil || predicate["value"] != nil || predicate["value_contains"] != nil || predicate["enabled"] != nil || predicate["selected"] != nil {
+                    let state = try desktop.call("get_window_state", ["pid": target["pid"]!, "window_id": target["window_id"]!, "include_screenshot": false])
+                    guard let tree = state["tree"] as? [[String: Any]], let element = tree.first(where: { element in
+                        if let role = predicate["role"] as? String, (element["role"] as? String ?? "").lowercased().replacingOccurrences(of: "ax", with: "") != role.lowercased().replacingOccurrences(of: "ax", with: "") { return false }
+                        if let name = predicate["name"] as? String, !(element["title"] as? String ?? "").localizedCaseInsensitiveContains(name) { return false }
+                        if let text = predicate["text"] as? String, !String(describing: element["value"] ?? "").contains(text) && !(element["title"] as? String ?? "").contains(text) { return false }
+                        return true
+                    }) else { throw ToolError("Element target not found") }
+                    let value = String(describing: element["value"] ?? "")
+                    if let expected = predicate["value"] as? String, value != expected { throw ToolError("Value does not match") }
+                    if let expected = predicate["value_contains"] as? String, !value.contains(expected) { throw ToolError("Value does not contain expected text") }
+                    if let expected = predicate["text"] as? String, !value.contains(expected) && !(element["title"] as? String ?? "").contains(expected) { throw ToolError("Text does not match") }
+                    if let expected = predicate["enabled"] as? Bool, element["enabled"] as? Bool != expected { throw ToolError("Enabled state does not match") }
+                    if let expected = predicate["selected"] as? Bool, element["selected"] as? Bool != expected { throw ToolError("Selected state does not match") }
+                }
                 return
             } catch {
                 if predicate["gone"] as? Bool == true && error.localizedDescription == "Element target not found" { return }
