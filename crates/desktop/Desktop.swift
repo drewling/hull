@@ -32,21 +32,28 @@ private func windows(_ args: Fields) throws -> [Fields] {
   }
 }
 
-private func applications() -> [Fields] {
+/// Running apps, or with a name, every installed or running app that matches it.
+private func applications(matching query: String? = nil) -> [Fields] {
   var list: [Fields] = []
   var seen = Set<URL>()
   func add(_ url: URL, _ app: NSRunningApplication?) {
     seen.insert(url)
+    let name = app?.localizedName ?? url.deletingPathExtension().lastPathComponent
+    let bundle = app?.bundleIdentifier ?? Bundle(url: url)?.bundleIdentifier ?? ""
+    if let query,
+      ![name, bundle, url.path].contains(where: { $0.localizedCaseInsensitiveContains(query) })
+    {
+      return
+    }
     list.append([
-      "name": app?.localizedName ?? url.deletingPathExtension().lastPathComponent,
-      "bundle_id": app?.bundleIdentifier ?? Bundle(url: url)?.bundleIdentifier ?? "",
-      "path": url.path, "pid": Int(app?.processIdentifier ?? 0), "running": app != nil,
+      "name": name, "bundle_id": bundle, "path": url.path, "pid": Int(app?.processIdentifier ?? 0), "running": app != nil,
       "active": app?.isActive ?? false, "hidden": app?.isHidden ?? false,
     ])
   }
   for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
     if let url = app.bundleURL { add(url, app) }
   }
+  guard query != nil else { return list }
   let fm = FileManager.default
   for base in fm.urls(for: .applicationDirectory, in: .allDomainsMask) {
     guard
@@ -73,7 +80,7 @@ private func launch(_ args: Fields) throws -> Fields {
   if let id = args["bundle_id"] as? String {
     url = workspace.urlForApplication(withBundleIdentifier: id)
   } else if let name = args["name"] as? String {
-    url = applications().first {
+    url = applications(matching: name).first {
       ($0["name"] as? String)?.caseInsensitiveCompare(name) == .orderedSame
         || $0["path"] as? String == name
     }
@@ -113,7 +120,7 @@ final class Desktop {
 
   func call(_ name: String, _ args: Fields) throws -> Fields {
     switch name {
-    case "list_apps": return ["apps": applications()]
+    case "list_apps": return ["apps": applications(matching: args["name"] as? String)]
     case "list_windows": return ["windows": try windows(args)]
     case "get_accessibility_tree":
       return ["apps": applications(), "windows": try windows(["on_screen_only": true])]

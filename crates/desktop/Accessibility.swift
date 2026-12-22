@@ -34,17 +34,25 @@ func axWindow(_ pid: pid_t, _ id: CGWindowID) throws -> AXUIElement {
   return window
 }
 
-func axFrame(_ element: AXUIElement) throws -> CGRect {
+private func frame(position: Any?, size dimensions: Any?) -> CGRect? {
   var origin = CGPoint.zero
   var size = CGSize.zero
-  guard let position = axGet(element, kAXPositionAttribute),
+  guard let position = position.map({ $0 as CFTypeRef }),
     CFGetTypeID(position) == AXValueGetTypeID(),
-    let dimensions = axGet(element, kAXSizeAttribute),
+    let dimensions = dimensions.map({ $0 as CFTypeRef }),
     CFGetTypeID(dimensions) == AXValueGetTypeID(),
     AXValueGetValue(position as! AXValue, .cgPoint, &origin),
     AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
-  else { throw ToolError("Target has no accessible bounds") }
+  else { return nil }
   return CGRect(origin: origin, size: size)
+}
+
+func axFrame(_ element: AXUIElement) throws -> CGRect {
+  guard
+    let frame = frame(
+      position: axGet(element, kAXPositionAttribute), size: axGet(element, kAXSizeAttribute))
+  else { throw ToolError("Target has no accessible bounds") }
+  return frame
 }
 
 func bounds(_ frame: CGRect) -> [String: Double] {
@@ -58,11 +66,30 @@ func windowIDs(_ args: [String: Any]) throws -> (pid_t, CGWindowID) {
   return (process, window)
 }
 
+private let labelAttributes = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+
 private func label(_ element: AXUIElement) -> String {
-  for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
+  for key in labelAttributes {
     if let text = axGet(element, key) as? String, !text.isEmpty { return text }
   }
   return ""
+}
+
+/// Everything a row holds, read in one round trip to the app.
+private func axRow(_ element: AXUIElement) -> [String: Any] {
+  let names =
+    labelAttributes + [
+      kAXChildrenAttribute, kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute,
+      kAXEnabledAttribute, kAXSelectedAttribute, kAXFocusedAttribute, kAXPositionAttribute,
+      kAXSizeAttribute,
+    ]
+  var values: CFArray?
+  guard
+    AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &values) == .success,
+    let values = values as? [Any]
+  else { return [:] }
+  // A missing attribute arrives as an AXValue holding its error, which no cast below accepts.
+  return Dictionary(uniqueKeysWithValues: zip(names, values))
 }
 
 struct Snapshot {
@@ -97,18 +124,20 @@ struct Snapshot {
         partial = true
         break
       }
-      if let children = axGet(node, kAXChildrenAttribute) as? [AXUIElement] {
+      let attributes = axRow(node)
+      if let children = attributes[kAXChildrenAttribute] as? [AXUIElement] {
         pending += children.reversed().map { ($0, depth + 1) }
       }
-      guard let role = axGet(node, kAXRoleAttribute) as? String else {
+      guard let role = attributes[kAXRoleAttribute] as? String else {
         partial = true
         continue
       }
-      let title = label(node)
+      let title =
+        labelAttributes.lazy.compactMap { attributes[$0] as? String }.first { !$0.isEmpty } ?? ""
       var row: [String: Any] = ["role": role, "depth": depth]
       if !title.isEmpty { row["title"] = title }
-      if axGet(node, kAXSubroleAttribute) as? String != "AXSecureTextField",
-        let value = axGet(node, kAXValueAttribute), value is String || value is NSNumber
+      if attributes[kAXSubroleAttribute] as? String != "AXSecureTextField",
+        let value = attributes[kAXValueAttribute], value is String || value is NSNumber
       {
         row["value"] = value
       }
@@ -119,11 +148,15 @@ struct Snapshot {
       {
         continue
       }
-      row["enabled"] = axGet(node, kAXEnabledAttribute) as? Bool
-      row["selected"] = axGet(node, kAXSelectedAttribute) as? Bool
-      row["focused"] = axGet(node, kAXFocusedAttribute) as? Bool
+      row["enabled"] = attributes[kAXEnabledAttribute] as? Bool
+      row["selected"] = attributes[kAXSelectedAttribute] as? Bool
+      row["focused"] = attributes[kAXFocusedAttribute] as? Bool
       row["element_token"] = "\(id):\(elements.count)"
-      if let frame = try? axFrame(node) { row["bounds"] = bounds(frame) }
+      if let frame = frame(
+        position: attributes[kAXPositionAttribute], size: attributes[kAXSizeAttribute])
+      {
+        row["bounds"] = bounds(frame)
+      }
       elements.append(node)
       rows.append(row)
     }

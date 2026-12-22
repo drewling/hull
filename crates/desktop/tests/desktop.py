@@ -30,10 +30,10 @@ def exercise(panel, first, second, directory):
         process.stdin.write(json.dumps(request) + "\n")
         process.stdin.flush()
 
-    def call(name, reject=False, **args):
-        send(second, name, args)
+    def call(tool, reject=False, **args):
+        send(second, tool, args)
         reply = json.loads(read(second))["result"]
-        assert reply["isError"] == reject, (name, reply["content"][:1] if reject else str(reply)[:240])
+        assert reply["isError"] == reject, (tool, reply["content"][:1] if reject else str(reply)[:240])
         return reply.get("structuredContent", {})
 
     call("start_session", cursor_motion=dict(style="comet_swoop", arc_flow=-0.5,
@@ -76,6 +76,17 @@ def exercise(panel, first, second, directory):
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
     call("click", **window, element_token=token, reject=True)
+    # A step with expect waits on its check, for a slow demo cursor too.
+    call("set_agent_cursor_motion", glide_duration_ms=150)
+    result = call("run_steps", **window, steps=[
+        {"tool": "click", "args": {"name": title, "role": "button"},
+         "expect": [{"role": "statictext", "text": title}]} for title in ("Pear", "Elm")])
+    assert read(panel) == "Pear" and read(panel) == "Elm"
+    call("set_agent_cursor_motion", glide_duration_ms=100)
+    running = call("list_apps")["apps"]
+    assert running and all(app["running"] for app in running)
+    found = call("list_apps", name="textedit")["apps"]
+    assert [app["name"] for app in found] == ["TextEdit"]
     state = call("get_window_state", **window, include_screenshot=True, screenshot_format="jpeg",
                  screenshot_quality=80, max_image_dimension=400)
     assert state["screenshot_width"] == 400

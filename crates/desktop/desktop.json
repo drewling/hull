@@ -1,10 +1,11 @@
 [
   {
     "name": "list_apps",
-    "description": "List installed and running apps with bundle IDs and pids.",
+    "description": "List running apps with bundle IDs and pids. Pass name to also find installed apps whose name, bundle ID or path contains it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "name": {"type": "string"},
         "session": {
           "type": "string"
         }

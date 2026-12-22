@@ -26,6 +26,13 @@ final class AgentCursor {
     reduced == "on" || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
 
+  /// A slowed or dwelling cursor is being watched, so it arrives before the action does.
+  var leads: Bool {
+    motion["timing"] as? String ?? "native" != "native"
+      || motion["glide_duration_ms"] as? Double ?? 100 > 100
+      || motion["dwell_after_click_ms"] as? Double ?? 0 > 0
+  }
+
   func configure(_ config: Fields) throws {
     var update: Fields = [:]
     var toggles: Fields = [:]

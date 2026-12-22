@@ -218,7 +218,7 @@ final class Sessions {
       } catch {
         if ProcessInfo.processInfo.systemUptime >= end { throw error }
       }
-      Thread.sleep(forTimeInterval: 0.1)
+      Thread.sleep(forTimeInterval: 0.02)
     }
   }
 
@@ -299,7 +299,7 @@ final class Sessions {
       """
       const desktop = Object.freeze({
         call: (name, args = {}) => __call(name, args),
-        listApps: () => __call("list_apps", {}),
+        listApps: (args = {}) => __call("list_apps", args),
         listWindows: (args = {}) => __call("list_windows", args),
         sleep: ms => __call("sleep", {ms}),
         launch: name => desktop.getApp(__call("launch_app", {name})),
@@ -402,6 +402,10 @@ final class Sessions {
           "pid", "window_id", "app", "window", "delivery_mode", "post_action_wait", "session",
         ]
         where input[key] == nil { input[key] = args[key] }
+        // A step that checks its result waits on the check instead.
+        if (step["expect"] as? [[String: Any]])?.isEmpty == false && input["post_action_wait"] == nil {
+          input["post_action_wait"] = "none"
+        }
         try resolveTarget(desktop, &input)
         last = input
         let result = try recording.action(tool, input, desktop: desktop)
