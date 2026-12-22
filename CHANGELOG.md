@@ -2,6 +2,19 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.41 (2026-12-22) — Fresh Coat
+
+### Improved
+
+- Hull has a new icon and logo across the app, website and guide.
+- Agents can search large skill collections on demand, leaving more room for your conversation.
+
+### Fixed
+
+- Open a message recipient directly from chat, even on older messages that didn’t need a reply. Back takes you to the sender.
+- Each image in a series of tool results opens in the image viewer. The repeated “Saved image” label is gone.
+- The composer keeps its neutral background when you switch to another app.
+
 ## v0.1.1-beta.40 (2026-12-22) — Second Wind
 
 ### Improved
