@@ -151,7 +151,7 @@ impl AnthropicStreamState {
 
     fn protocol_error(&self, event_type: &str) -> ProviderError {
         self.log_protocol_error(event_type);
-        ProviderError::Protocol
+        ProviderError::MalformedResponse
     }
 
     fn log_protocol_error(&self, event_type: &str) {
@@ -225,7 +225,7 @@ impl AnthropicStreamState {
                         } else {
                             serde_json::from_str(&tool.arguments)
                         }
-                        .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+                        .map_err(|_| ProviderError::MalformedToolCall)?;
                         Ok((
                             *index,
                             tool.id.clone(),
@@ -277,7 +277,7 @@ impl AnthropicStreamState {
     fn start_message(&mut self, event: &Value) -> Result<(), ProviderError> {
         let usage = event
             .pointer("/message/usage")
-            .ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedResponse)?;
         self.usage.input = number(usage, "input_tokens")?;
         self.usage.cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
         self.usage.cache_write = usage
@@ -289,29 +289,30 @@ impl AnthropicStreamState {
 
     fn start_content_block(&mut self, event: &Value) -> Result<(), ProviderError> {
         let index = event_index(event)?;
-        let block = event.get("content_block").ok_or(ProviderError::Protocol)?;
+        let block = event
+            .get("content_block")
+            .ok_or(ProviderError::MalformedResponse)?;
         let block_type = block
             .get("type")
             .and_then(Value::as_str)
-            .ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedResponse)?;
         if block_type == "tool_use" {
             let id = block
                 .get("id")
                 .and_then(Value::as_str)
-                .ok_or(ProviderError::Protocol)?;
+                .ok_or(ProviderError::MalformedResponse)?;
             let wire_name = block
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or(ProviderError::Protocol)?;
+                .ok_or(ProviderError::MalformedResponse)?;
             if wire_name.trim().is_empty() {
-                return Err(ProviderError::Protocol);
+                return Err(ProviderError::MalformedResponse);
             }
             let requested_name = self.tool_names.get(wire_name);
             let name = requested_name
                 .cloned()
                 .unwrap_or_else(|| wire_name.to_owned());
-            let id = ProviderCallId::new(id)
-                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+            let id = ProviderCallId::new(id).map_err(|_| ProviderError::MalformedToolCall)?;
             self.tools.insert(
                 index,
                 ActiveTool {
@@ -346,13 +347,13 @@ impl AnthropicStreamState {
         if self.ignored_blocks.contains(&index) {
             return Ok(());
         }
-        let delta = event.get("delta").ok_or(ProviderError::Protocol)?;
+        let delta = event.get("delta").ok_or(ProviderError::MalformedResponse)?;
         match delta.get("type").and_then(Value::as_str) {
             Some("text_delta") => self.pending.push_back(Ok(ProviderEvent::TextDelta(
                 delta
                     .get("text")
                     .and_then(Value::as_str)
-                    .ok_or(ProviderError::Protocol)?
+                    .ok_or(ProviderError::MalformedResponse)?
                     .to_owned(),
             ))),
             // The signature and any encrypted continuation data stay out of the display.
@@ -370,8 +371,11 @@ impl AnthropicStreamState {
                 let fragment = delta
                     .get("partial_json")
                     .and_then(Value::as_str)
-                    .ok_or(ProviderError::Protocol)?;
-                let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+                    .ok_or(ProviderError::MalformedResponse)?;
+                let tool = self
+                    .tools
+                    .get_mut(&index)
+                    .ok_or(ProviderError::MalformedToolCall)?;
                 tool.arguments.push_str(fragment);
                 self.pending
                     .push_back(Ok(ProviderEvent::ToolCallArgumentsDelta {
@@ -447,12 +451,12 @@ fn event_index(event: &Value) -> Result<u32, ProviderError> {
         .get("index")
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
-        .ok_or(ProviderError::Protocol)
+        .ok_or(ProviderError::MalformedResponse)
 }
 
 fn number(value: &Value, key: &str) -> Result<u64, ProviderError> {
     value
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or(ProviderError::Protocol)
+        .ok_or(ProviderError::MalformedResponse)
 }

@@ -391,6 +391,16 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
             sse(&json!({"type":"response.output_text.delta","delta":"partial"})),
             "after_output",
         ),
+        (
+            sse(&json!({"type":"response.output_text.delta","delta":42})),
+            "malformed",
+        ),
+        (
+            sse(
+                &json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":"private marker"}),
+            ),
+            "invalid_tool",
+        ),
         ("data: {not json}\n\n".to_owned(), "malformed"),
     ] {
         let (endpoint, _received, server) = fixture("200 OK", "", &body);
@@ -425,6 +435,10 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
                     after_activity: true
                 }
             )),
+            "invalid_tool" => {
+                assert!(matches!(error, ProviderError::MalformedToolCall));
+                assert!(!error.response_reason().contains("private marker"));
+            }
             "malformed" => assert!(matches!(error, ProviderError::MalformedResponse)),
             _ => unreachable!(),
         }

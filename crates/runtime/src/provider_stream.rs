@@ -345,7 +345,7 @@ impl Runtime {
                             .is_some()
                     {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     }
@@ -353,13 +353,13 @@ impl Runtime {
                 Some(Ok(ProviderEvent::ToolCallNotRequested { index })) => {
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     };
                     if started.not_requested || started.complete.is_some() {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     }
@@ -368,13 +368,13 @@ impl Runtime {
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     };
                     if started.complete.is_some() {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     }
@@ -389,7 +389,7 @@ impl Runtime {
                 })) => {
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     };
@@ -398,7 +398,7 @@ impl Runtime {
                         || started.name != name
                     {
                         return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
+                            RuntimeError::Provider(ProviderError::MalformedToolCall),
                             Box::new(turn),
                         ));
                     }
@@ -407,13 +407,13 @@ impl Runtime {
                             serde_json::from_str::<serde_json::Value>(&started.argument_fragments)
                         else {
                             return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
+                                RuntimeError::Provider(ProviderError::MalformedToolCall),
                                 Box::new(turn),
                             ));
                         };
                         if fragment_arguments != arguments {
                             return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
+                                RuntimeError::Provider(ProviderError::MalformedToolCall),
                                 Box::new(turn),
                             ));
                         }
@@ -426,7 +426,7 @@ impl Runtime {
                         Ok(call) => call,
                         Err(_invalid_name) => {
                             return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
+                                RuntimeError::Provider(ProviderError::MalformedToolCall),
                                 Box::new(turn),
                             ));
                         }
@@ -439,7 +439,7 @@ impl Runtime {
                 }
                 Some(Ok(ProviderEvent::Incomplete)) => {
                     return Err((
-                        RuntimeError::Provider(ProviderError::Protocol),
+                        RuntimeError::Provider(ProviderError::IncompleteResponse),
                         Box::new(turn),
                     ));
                 }
@@ -463,7 +463,7 @@ impl Runtime {
             for mut started in pending.into_values() {
                 let Some(call) = started.complete.take() else {
                     return Err((
-                        RuntimeError::Provider(ProviderError::Protocol),
+                        RuntimeError::Provider(ProviderError::UnfinishedToolCall),
                         Box::new(turn),
                     ));
                 };
@@ -532,7 +532,13 @@ impl Runtime {
             Ok(turn)
         } else {
             Err((
-                RuntimeError::Provider(ProviderError::Protocol),
+                RuntimeError::Provider(if pending.is_empty() {
+                    ProviderError::StreamEnded {
+                        after_activity: turn.activity_started,
+                    }
+                } else {
+                    ProviderError::UnfinishedToolCall
+                }),
                 Box::new(turn),
             ))
         }

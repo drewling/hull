@@ -99,7 +99,7 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         .await;
     assert!(matches!(
         result,
-        Err(RuntimeError::Provider(ProviderError::Protocol))
+        Err(RuntimeError::Provider(ProviderError::IncompleteResponse))
     ));
     let record = runtime
         .run_record(Some(project), run)

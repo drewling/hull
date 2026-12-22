@@ -356,8 +356,16 @@ pub enum ProviderError {
         if *after_activity { "before the response was complete" } else { "before it sent output" }
     )]
     StreamEnded { after_activity: bool },
-    #[error("The provider returned malformed response data. Try again in a moment.")]
+    #[error(
+        "The provider sent a malformed event while streaming the response. Check the transcript before retrying."
+    )]
     MalformedResponse,
+    #[error(
+        "The provider sent an invalid tool call while streaming the response. Check earlier tool results before retrying."
+    )]
+    MalformedToolCall,
+    #[error("The provider marked the response incomplete. Check the transcript before retrying.")]
+    IncompleteResponse,
     #[error("The provider ended the response with an unfinished tool call. Try again in a moment.")]
     UnfinishedToolCall,
     #[error(
@@ -659,6 +667,8 @@ impl ProviderError {
             Self::MaxTokens { .. }
             | Self::Protocol
             | Self::MalformedResponse
+            | Self::MalformedToolCall
+            | Self::IncompleteResponse
             | Self::UnfinishedToolCall
             | Self::CodexAccountUnavailable
             | Self::ModelCatalogLimit
