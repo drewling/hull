@@ -63,6 +63,12 @@ private func applications() -> [Fields] {
 
 private func launch(_ args: Fields) throws -> Fields {
   let workspace = NSWorkspace.shared
+  let urls = try (args["urls"] as? [String] ?? []).map { value -> URL in
+    guard let link = URL(string: value), ["http", "https"].contains(link.scheme?.lowercased()),
+      link.host != nil
+    else { throw ToolError("Use HTTP(S) URLs") }
+    return link
+  }
   let url: URL?
   if let id = args["bundle_id"] as? String {
     url = workspace.urlForApplication(withBundleIdentifier: id)
@@ -73,19 +79,13 @@ private func launch(_ args: Fields) throws -> Fields {
     }
     .flatMap { $0["path"] as? String }.map { URL(fileURLWithPath: $0) }
   } else {
-    url = nil
+    url = urls.isEmpty ? nil : defaultBrowser()
   }
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
   config.activates = false
   config.arguments = args["additional_arguments"] as? [String] ?? []
   config.createsNewApplicationInstance = args["creates_new_application_instance"] as? Bool ?? false
-  let urls = try (args["urls"] as? [String] ?? []).map { value -> URL in
-    guard let link = URL(string: value), ["http", "https"].contains(link.scheme?.lowercased()),
-      link.host != nil
-    else { throw ToolError("Use HTTP(S) URLs") }
-    return link
-  }
   var result: Result<NSRunningApplication, Error>?
   let completion: (NSRunningApplication?, Error?) -> Void = { app, error in
     DispatchQueue.main.async {
@@ -168,7 +168,7 @@ final class Desktop {
     case "get_guide":
       return [
         "guide":
-          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Actions wait up to 300 ms by default; use post_action_wait:none for a deliberately quick sequence. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
+          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Actions wait up to 100 ms by default; use post_action_wait:none for a deliberately quick sequence. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
       ]
     case "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion",
       "set_agent_cursor_badge", "set_agent_cursor_theme":

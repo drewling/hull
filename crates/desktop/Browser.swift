@@ -7,6 +7,10 @@ private let browserHomes = [
     "org.chromium.Chromium": "Chromium",
 ]
 
+func defaultBrowser() -> URL? {
+    URL(string: "https://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+}
+
 private func runningBrowser(_ args: BrowserJSON) throws -> NSRunningApplication {
     guard let pid = args["pid"] as? Int32, pid > 0,
           let app = NSRunningApplication(processIdentifier: pid),
@@ -86,7 +90,11 @@ private final class BrowserTarget {
             if args["pid"] != nil {
                 executable = try runningBrowser(args).executableURL
             } else {
-                for id in ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "org.chromium.Chromium"] {
+                // Other Chromium browsers, such as Aside, can show their own first page, fail to take
+                // screenshots and keep running after the pipe closes.
+                let preferred = defaultBrowser().flatMap { Bundle(url: $0)?.bundleIdentifier }
+                let known = ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "org.chromium.Chromium"]
+                for id in known.filter({ $0 == preferred }) + known {
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
                        let bundle = Bundle(url: url), bundle.bundleIdentifier == id, let path = bundle.executableURL {
                         executable = path
