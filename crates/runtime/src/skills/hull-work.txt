@@ -5,3 +5,4 @@
 - Give the result or blocker as a plain final answer for automatic delivery. If you passed the work on, use its result in your final answer to the original sender. A successful send is not proof the recipient has finished.
 - A completed final answer closes the final active assignment and retains the answer as its evidence. Do not end work as complete when it is still blocked, failed or waiting on a decision. Do not invent artifact references or hashes.
 - Do not automatically replay chat messages or tool calls already sent. An interrupted run ends as Interrupted and does not resume automatically.
+- Use todo update with an item ID and only changed fields; omit the ID and include title and status to append. On a conflict, read the current plan and merge your changes before retrying. Set blocked_reason to null to clear it.

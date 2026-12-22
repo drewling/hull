@@ -387,3 +387,18 @@ fn assert_unfinished_plan_nudge(
 }
 
 mod nudge;
+
+#[test]
+fn todo_patch_arguments_preserve_omitted_and_cleared_blockers() {
+    let id = TodoItemId::new();
+    let parsed: TodoArguments = serde_json::from_value(json!({"action":"update", "items":[
+        {"id":id,"status":"completed","blocked_reason":null},
+        {"title":"Next","status":"pending"}
+    ]}))
+    .unwrap();
+    let items = parsed.items.unwrap();
+    assert!(items[0].title.is_none());
+    assert_eq!(items[0].blocked_reason, Some(None));
+    assert!(items[1].id.is_none());
+    assert!(items[1].blocked_reason.is_none());
+}

@@ -210,6 +210,56 @@ impl Store {
         })
     }
 
+    /// Merges partial changes and new items against the expected revision.
+    pub fn patch_seat_todo_plan(
+        &self,
+        mut input: ReplaceSeatTodoPlanInput,
+        patches: Vec<hull_core::TodoItemPatch>,
+    ) -> Result<TodoPlan, StoreError> {
+        input.content.items.clear();
+        self.save_seat_todo_plan(input, |mut items, _, new_ids| {
+            let mut seen = std::collections::HashSet::new();
+            for patch in patches {
+                if !seen.insert(patch.id) {
+                    return Err(StoreError::caused(
+                        StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
+                        hull_core::TodoPlanError::DuplicateItemId,
+                    ));
+                }
+                if new_ids.contains(&patch.id) {
+                    let title = patch.title.ok_or_else(|| {
+                        StoreError::caused(
+                            StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
+                            hull_core::TodoPlanError::InvalidTitle,
+                        )
+                    })?;
+                    let status = patch.status.ok_or_else(unknown_item)?;
+                    items.push(TodoItem {
+                        id: patch.id,
+                        title,
+                        status,
+                        blocked_reason: patch.blocked_reason.flatten(),
+                    });
+                } else {
+                    let item = items
+                        .iter_mut()
+                        .find(|item| item.id == patch.id)
+                        .ok_or_else(unknown_item)?;
+                    if let Some(title) = patch.title {
+                        item.title = title;
+                    }
+                    if let Some(status) = patch.status {
+                        item.status = status;
+                    }
+                    if let Some(reason) = patch.blocked_reason {
+                        item.blocked_reason = reason;
+                    }
+                }
+            }
+            Ok(items)
+        })
+    }
+
     /// Saves the next revision of a seat's plan: `next_items` receives the saved items, the
     /// requested items and the IDs allocated for new ones.
     fn save_seat_todo_plan(
@@ -240,6 +290,9 @@ impl Store {
                 ));
             }
             let items = next_items(current.items, input.content.items, &input.new_item_ids)?;
+            TodoPlanContent { items: items.clone() }.validate().map_err(|source| {
+                StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
+            })?;
             let revision = current
                 .revision
                 .checked_add(1)

@@ -412,6 +412,43 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
         ),
         "unexpected unknown-item result: {unknown:?}"
     );
+    let new_id = TodoItemId::new();
+    let input = ReplaceSeatTodoPlanInput {
+        seat,
+        run,
+        attempt: hull_core::AttemptId::FIRST,
+        owner: seat,
+        expected_revision: updated.revision,
+        new_item_ids: vec![new_id],
+        content: TodoPlanContent { items: vec![] },
+    };
+    let patches = vec![
+        hull_core::TodoItemPatch {
+            id: updated.items[0].id,
+            title: None,
+            status: Some(TodoStatus::Completed),
+            blocked_reason: None,
+        },
+        hull_core::TodoItemPatch {
+            id: new_id,
+            title: Some("Added".into()),
+            status: Some(TodoStatus::Pending),
+            blocked_reason: None,
+        },
+    ];
+    let patched = store
+        .patch_seat_todo_plan(input.clone(), patches.clone())
+        .unwrap();
+    assert_eq!(patched.items[0].title, updated.items[0].title);
+    assert_eq!(patched.items[0].status, TodoStatus::Completed);
+    assert_eq!(patched.items[1], updated.items[1]);
+    assert_eq!(patched.items.last().unwrap().title, "Added");
+    assert!(matches!(
+        store.patch_seat_todo_plan(input, patches),
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
+    ));
     drop(directory);
 }
 
