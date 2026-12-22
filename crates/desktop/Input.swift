@@ -4,6 +4,20 @@ import Carbon
 import CoreGraphics
 
 extension Desktop {
+  func validateInputOptions(_ args: Fields) throws {
+    if let mode = args["delivery_mode"] as? String, !["background", "foreground"].contains(mode) {
+      throw ToolError("Unsupported delivery mode")
+    }
+    if let wait = args["post_action_wait"] as? String, !["default", "none"].contains(wait) {
+      throw ToolError("Unsupported post_action_wait")
+    }
+    if args["locked_input"] as? Bool == true || args["scope"] as? String == "desktop"
+      || args["target"] != nil || args["foreground_fallback"] as? Bool == true
+    {
+      throw ToolError("Use an explicit window and a fresh element_token or screenshot coordinates")
+    }
+  }
+
   func input(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     let pasteboard = NSPasteboard.general
     if name == "clipboard_read" {
@@ -38,7 +52,7 @@ extension Desktop {
       guard let event = CGEvent(source: nil) else { throw ToolError("Cannot read cursor position") }
       return ["x": event.location.x, "y": event.location.y]
     }
-    if args["scope"] as? String == "desktop" { throw ToolError("Desktop input is unavailable") }
+    try validateInputOptions(args)
     if name == "move_cursor", args["pid"] == nil && args["window_id"] == nil {
       guard let x = args["x"] as? Double, let y = args["y"] as? Double,
         NSScreen.screens.contains(where: {
@@ -49,6 +63,37 @@ extension Desktop {
       return ["ok": true]
     }
     let t = try target(args)
+    let waitsAfterAction = name != "move_cursor" && args["post_action_wait"] as? String != "none"
+    let app = AXUIElementCreateApplication(t.pid)
+    func activityState() -> (AXUIElement?, Int?, pid_t?) {
+      let focused = axGet(app, kAXFocusedWindowAttribute).flatMap { value -> AXUIElement? in
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeBitCast(value, to: AXUIElement.self)
+      }
+      return (
+        focused, (axGet(app, kAXWindowsAttribute) as? [AXUIElement])?.count,
+        NSWorkspace.shared.frontmostApplication?.processIdentifier
+      )
+    }
+    let stateBefore = waitsAfterAction ? activityState() : nil
+    defer {
+      if let (focusedBefore, windowCountBefore, frontmostBefore) = stateBefore {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.3
+        while ProcessInfo.processInfo.systemUptime < deadline {
+          let (focusedNow, windowCountNow, frontmostNow) = activityState()
+          let focusChanged =
+            (focusedBefore == nil) != (focusedNow == nil)
+            || (focusedBefore != nil && focusedNow != nil && !CFEqual(focusedBefore!, focusedNow!))
+          if frontmostBefore != frontmostNow
+            || windowCountBefore != windowCountNow || focusChanged
+          {
+            break
+          }
+          let remaining = deadline - ProcessInfo.processInfo.systemUptime
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: min(remaining, 0.01)))
+        }
+      }
+    }
     if args["delivery_mode"] as? String == "foreground",
       NSWorkspace.shared.frontmostApplication?.processIdentifier != t.pid
     {
@@ -109,11 +154,20 @@ extension Desktop {
       }
       indicate(p, click: true)
     }
+    func checkFocus() throws {
+      guard let focused = axGet(app, kAXFocusedWindowAttribute), CFEqual(focused, t.window)
+      else { throw ToolError("Target window is not the application's focused window") }
+    }
     if name == "set_value" || name == "type_text" {
       let key = name == "set_value" ? "value" : "text"
       guard let value = args[key] as? String else { throw ToolError("Missing \(key)") }
+      let delay = args["delay_ms"] as? Int ?? 0
+      guard delay >= 0 else { throw ToolError("delay_ms must be nonnegative") }
       if let element = t.element {
         let attribute = name == "set_value" ? kAXValueAttribute : kAXSelectedTextAttribute
+        guard delay == 0 else {
+          throw ToolError("For paced typing, use a focused window or x and y")
+        }
         let status = AXUIElementSetAttributeValue(element, attribute as CFString, value as CFString)
         guard status == .success else {
           throw ToolError("AX text input failed: \(status.rawValue)")
@@ -122,16 +176,23 @@ extension Desktop {
       }
       guard name == "type_text" else { throw ToolError("An element_token is required") }
       if args["x"] != nil || args["y"] != nil { try focusPoint() }
-      guard let focused = axGet(AXUIElementCreateApplication(t.pid), kAXFocusedWindowAttribute),
-        CFEqual(focused, t.window)
-      else { throw ToolError("Target window is not the application's focused window") }
-      let utf16 = Array(value.utf16)
-      for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else {
-          throw ToolError("Cannot create text event")
+      func type(_ utf16: [UInt16]) throws {
+        try checkFocus()
+        for down in [true, false] {
+          guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else {
+            throw ToolError("Cannot create text event")
+          }
+          event.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+          event.postToPid(t.pid)
         }
-        event.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-        event.postToPid(t.pid)
+      }
+      if delay == 0 {
+        try type(Array(value.utf16))
+      } else {
+        for (index, character) in value.enumerated() {
+          if index > 0 { Thread.sleep(forTimeInterval: Double(delay) / 1000) }
+          try type(Array(String(character).utf16))
+        }
       }
       return ["ok": true]
     }
@@ -159,7 +220,8 @@ extension Desktop {
         throw ToolError("Menu bar unavailable")
       }
       func menuTitle(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "...", with: "…")
+        text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(
+          of: "...", with: "…")
       }
       for title in path {
         let parent = unsafeBitCast(node, to: AXUIElement.self)
@@ -168,7 +230,9 @@ extension Desktop {
           items = axGet(items[0], kAXChildrenAttribute) as? [AXUIElement] ?? []
         }
         let expected = menuTitle(title)
-        let matches = items.filter { menuTitle(axGet($0, kAXTitleAttribute) as? String ?? "") == expected }
+        let matches = items.filter {
+          menuTitle(axGet($0, kAXTitleAttribute) as? String ?? "") == expected
+        }
         guard !expected.isEmpty, matches.count == 1, let next = matches.first else {
           throw ToolError("Menu item missing or ambiguous: \(title)")
         }
@@ -181,9 +245,7 @@ extension Desktop {
     }
     if name == "press_key" || name == "hotkey" {
       if args["x"] != nil || args["y"] != nil { try focusPoint() }
-      guard let focused = axGet(AXUIElementCreateApplication(t.pid), kAXFocusedWindowAttribute),
-        CFEqual(focused, t.window)
-      else { throw ToolError("Target window is not the application's focused window") }
+      try checkFocus()
       let keys =
         name == "hotkey"
         ? (args["keys"] as? [String] ?? [])

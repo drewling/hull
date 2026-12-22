@@ -37,6 +37,8 @@ impl Runtime {
         if active_run.cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
+        let started = std::time::Instant::now();
+        tracing::info!(name: "hull.timing.local_setup_started", stage = "local_setup", "turn preparation started");
         // The user's own turn, or one nobody asked for, has no requester to answer.
         let answers_own_task = input.wake_admission.is_some()
             || input
@@ -60,6 +62,12 @@ impl Runtime {
             setup::prepare(self, &mut activation).await
         }
         .await;
+        tracing::info!(name: "hull.timing.local_setup_finished",
+            stage = "local_setup",
+            elapsed_ms = started.elapsed().as_millis(),
+            success = prompt.is_ok(),
+            "turn preparation finished"
+        );
         let generation_activation::GenerationActivation {
             attempt,
             scope,
@@ -88,7 +96,6 @@ impl Runtime {
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
             let mut final_landing = false;
-            let mut last_context_tokens: Option<u64> = None;
             let mut previous_input = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
@@ -103,6 +110,16 @@ impl Runtime {
                 // Subscribe first, so a tool change during preparation still reaches the next round.
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
+                // A saved full-context report belongs to this selected route and model.  It avoids a
+                // serial provider count for a fresh turn that is safely far from compaction.
+                let mut last_context_tokens = match self.restore_context_usage(project, owner).await? {
+                    Some((_, crate::ContextUsageState::Reported(reading)))
+                        if reading.route == route.id && reading.model == route.model =>
+                    {
+                        reading.tokens.context_total
+                    }
+                    _ => None,
+                };
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
@@ -320,17 +337,35 @@ impl Runtime {
                     };
                     // A recent provider-reported size far below the limit makes the count request
                     // pure latency; a context-window failure still forces a compaction.
+                    let (count_adapter, request, estimate) =
+                        context_compaction::prepare_outbound_request(
+                            count,
+                            Some(owner.to_string()),
+                        );
+                    let new_input_upper_bound = context_compaction::new_input_upper_bound(
+                        &messages,
+                        &compaction_history,
+                        &current_transcript_ids,
+                    );
                     if !context_window_retry_pending
-                        && last_context_tokens.is_some_and(|tokens| tokens <= u64::from(target / 2))
+                        && images.is_empty()
+                        && context_compaction::has_ample_room(
+                            last_context_tokens,
+                            estimate,
+                            request.messages().len(),
+                            new_input_upper_bound,
+                            target,
+                        )
                     {
-                        outbound_request = count.into_request(Some(owner.to_string()));
+                        outbound_request = request;
                         // Keep the baseline for the first round that needs a count.
-                        estimated_input = Some(context_compaction::estimated_tokens(&outbound_request, images.len()));
+                        estimated_input = Some(estimate);
                         break 'prepare_compaction;
                     }
-                    let (size, request) = context_compaction::count_outbound_request(
-                        count,
-                        Some(owner.to_string()),
+                    let (size, request) = context_compaction::count_prepared_outbound_request(
+                        count_adapter,
+                        request,
+                        estimate,
                         cancellation.clone(),
                     )
                     .await?;

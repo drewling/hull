@@ -48,6 +48,12 @@ impl RouteRecovery {
             let started = *self.started.get_or_insert_with(Instant::now);
             if started.elapsed().saturating_add(delay) <= MAX_RECOVERY_TIME {
                 self.retries += 1;
+                tracing::info!(name: "hull.timing.provider_retry",
+                    stage = "provider_retry",
+                    retry = self.retries,
+                    delay_ms = delay.as_millis(),
+                    "waiting to retry the selected route"
+                );
                 return Recovery::Wait {
                     retry: self.retries,
                     delay,

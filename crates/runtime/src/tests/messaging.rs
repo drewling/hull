@@ -1346,7 +1346,7 @@ async fn steering_delivers_each_correction_once_even_across_cancellation() {
                 .await
                 .unwrap();
             until_queued(&runtime, project, seat, 1).await;
-            assert!(runtime.steer_queued_seat_message(queued).unwrap());
+            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
 
             if stop != Stop::BeforeClaim {
                 release.notify_one();
@@ -2563,6 +2563,12 @@ async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() 
         .unwrap()
         .unwrap();
     let original = original.unwrap().1;
+    let mut wrong_recipient = send(None, Settle::Revision(original));
+    wrong_recipient.target = Some((ids.project, ids.alpha));
+    assert_eq!(
+        runtime.send_seat_message(wrong_recipient).await,
+        Err(SendMessageFailure::Revision)
+    );
     for scope in [None, Some(mission)] {
         let (_, _, work) = runtime
             .send_seat_message(send(scope, Settle::Revision(original)))
@@ -2650,6 +2656,27 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 ],
             )
             .unwrap();
+        let active = runtime
+            .store_call(move |store| {
+                store.project_tool_active_work_page_for_run_owner(
+                    (alpha_run, ids.alpha),
+                    ids.project,
+                    None,
+                    25,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            active
+                .work
+                .items
+                .iter()
+                .zip(&active.item_metadata)
+                .find(|(item, _)| item.task == ids.task)
+                .map(|(_, metadata)| metadata.2),
+            Some(Some(ids.bravo))
+        );
         let running = runtime
             .send_to_seat_with_cancellation(
                 user_input(
@@ -2664,15 +2691,15 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             .unwrap();
         started.notified().await;
         let mut changes = runtime.inner.changes.subscribe();
-        let send = async |args: serde_json::Value| {
+        let send = async |sender_task, sender_run, args: serde_json::Value| {
             let context = crate::ToolExecutionContext {
                 runtime: runtime.clone(),
                 run: hull_core::RunContext {
-                    run: alpha_run,
+                    run: sender_run,
                     owner: ids.alpha,
                     target: hull_core::RunTarget::Project {
                         project: ids.project,
-                        task: alpha_task,
+                        task: sender_task,
                     },
                 },
                 attempt: hull_core::AttemptId::FIRST,
@@ -2690,12 +2717,24 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         let revision = serde_json::json!({
             "to": "Bravo", "text": "include migration notes", "revises_task_id": ids.task
         });
-        assert!(matches!(send(revision).await, ToolOutcome::Success { .. }));
+        assert!(matches!(
+            send(alpha_task, alpha_run, revision).await,
+            ToolOutcome::Success { .. }
+        ));
+        runtime
+            .store_call(move |store| {
+                store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
+            })
+            .await
+            .unwrap();
+        // A later sender turn retains the same seat identity but has none of the first turn's
+        // tool receipt. It can still link the correction to the assignment it sent.
+        let (later_task, later_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         let correction = serde_json::json!({
             "to": "Bravo", "text": "keep the changelog concise", "no_reply": true,
             "requires_work": true, "revises_task_id": ids.task
         });
-        let ToolOutcome::Success { content } = send(correction).await else {
+        let ToolOutcome::Success { content } = send(later_task, later_run, correction).await else {
             panic!("one-way revision was rejected")
         };
         let [ContentBlock::Text { text }] = content.as_slice() else {
@@ -2729,12 +2768,13 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         for message in &queued {
             queued_run_changed(message.run).await;
         }
+        let mut manual_id = None;
         if !fail_reader {
-            let independent = serde_json::json!({
-                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
+            let manual = serde_json::json!({
+                "to": "Bravo", "text": "check the release notes", "no_reply": true, "requires_work": true
             });
             assert!(matches!(
-                send(independent).await,
+                send(later_task, later_run, manual).await,
                 ToolOutcome::Success { .. }
             ));
             until_queued(&runtime, Some(ids.project), ids.bravo, 3).await;
@@ -2742,13 +2782,44 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .queued_seat_messages(Some(ids.project), ids.bravo)
                 .unwrap();
             assert!(!rows[2].steering);
+            manual_id = Some(rows[2].message.id());
+            assert!(rows[2].steerable);
+            assert!(
+                runtime
+                    .steer_queued_seat_message(rows[2].run)
+                    .await
+                    .unwrap()
+            );
+            let independent = serde_json::json!({
+                "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
+            });
+            assert!(matches!(
+                send(later_task, later_run, independent).await,
+                ToolOutcome::Success { .. }
+            ));
+            until_queued(&runtime, Some(ids.project), ids.bravo, 4).await;
+            let rows = runtime
+                .queued_seat_messages(Some(ids.project), ids.bravo)
+                .unwrap();
+            assert!(!rows[3].steering);
+            assert!(
+                rows[3].steerable,
+                "only the owner decides which one-way update to steer"
+            );
+            assert!(rows[2].steering);
+            assert!(
+                !runtime
+                    .steer_queued_seat_message(rows[2].run)
+                    .await
+                    .unwrap()
+            );
         }
         release.notify_one();
         for message in &queued {
             queued_run_changed(message.run).await;
         }
         assert_eq!(running.wait_for_completion().await.is_err(), fail_reader);
-        eventually("the independent or released assignment starts", || async {
+        eventually("the released assignment starts", || async {
             provider.request_count() >= 3
         })
         .await;
@@ -2757,7 +2828,16 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 // An unsuccessful reader releases its claims without needing a restart.
                 assignment_text_blocks(&requests[2], "include migration notes");
             } else {
-                assert!(!format!("{:?}", requests[1].messages).contains("audit storage"));
+                let joined = format!("{:?}", requests[1].messages);
+                assert_eq!(
+                    requests[1]
+                        .messages
+                        .iter()
+                        .filter(|message| message.id() == manual_id.unwrap())
+                        .count(),
+                    1
+                );
+                assert!(!joined.contains("audit storage"));
                 assignment_text_blocks(&requests[2], "audit storage");
             }
             let updates = assignment_text_blocks(&requests[1], "include migration notes");
@@ -2828,7 +2908,7 @@ async fn a_steered_message_joins_the_next_turn_when_its_own_ends_first() {
         .send_to_seat_with_cancellation(correction, CancellationToken::new())
         .await
         .unwrap();
-    assert!(runtime.steer_queued_seat_message(queued).unwrap());
+    assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
     assert!(runtime.cancel_seat_message(run).await.unwrap());
     assert!(first.wait_for_completion().await.is_err());
     assert!(matches!(

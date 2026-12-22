@@ -50,6 +50,7 @@ mod startup_trace;
 #[cfg(test)]
 mod test_wait;
 mod theme;
+mod timing;
 mod toast_stack;
 mod transcript;
 mod updater;
@@ -90,15 +91,19 @@ const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
     "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
 
-// Diagnostics go to stderr; a valid RUST_LOG wins over the default filter.
+// RUST_LOG filters both stderr and the timing-only macOS log.
 fn init_diagnostics() {
+    use tracing_subscriber::prelude::*;
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER));
     // A host that already installed a subscriber keeps it, so the result is ignored.
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let stderr = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
-        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE);
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(stderr)
+        .with(timing::Timings)
         .try_init()
         .ok();
 }

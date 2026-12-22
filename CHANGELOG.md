@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.46 (2026-12-22) — Course Correction
+
+### New
+
+- Use Steer on a queued one-way update from the teammate who sent the current assignment. The seat reads it at the next model call and keeps working.
+
+### Improved
+
+- Hull can start a response sooner when there’s plenty of room in the conversation. Timing logs separate setup, token counting, retries and the wait for the first output.
+- Agents can tune the demonstration pointer’s path and effects, pace typing and clicks, and check what changed in a window. They can also request JPEG screenshots and record across sessions in the same turn.
+
+### Fixed
+
+- Hull and teammates can find assignments they sent in earlier turns and link corrections to them. The sender can see whether the correction was linked or queued as separate work.
+
 ## v0.1.1-beta.45 (2026-12-22) — Hands Free
 
 ### Improved

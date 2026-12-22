@@ -164,6 +164,8 @@ impl Runtime {
             reasoning: String::new(),
             context_usage: None,
         });
+        let started = std::time::Instant::now();
+        tracing::info!(name: "hull.timing.provider_stream_started", stage = "provider_stream", "provider request started");
         let mut result = self
             .collect_provider_stream_inner(
                 adapter,
@@ -175,6 +177,12 @@ impl Runtime {
                 snapshot.clone(),
             )
             .await;
+        tracing::info!(name: "hull.timing.provider_stream_finished",
+            stage = "provider_stream",
+            elapsed_ms = started.elapsed().as_millis(),
+            success = result.is_ok(),
+            "provider request finished"
+        );
         let snapshot = snapshot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -231,6 +239,7 @@ impl Runtime {
             )
             .await;
         }
+        let started = std::time::Instant::now();
         let stream: ProviderStream = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
@@ -256,8 +265,13 @@ impl Runtime {
                 () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
                 item = stream.next() => item,
             };
-            if let Some(Ok(event)) = &next {
-                turn.activity_started |= event.starts_answer();
+            if !turn.activity_started && matches!(&next, Some(Ok(event)) if event.starts_answer()) {
+                turn.activity_started = true;
+                tracing::info!(name: "hull.timing.provider_first_output",
+                    stage = "provider_first_output",
+                    elapsed_ms = started.elapsed().as_millis(),
+                    "provider output started"
+                );
             }
             match next {
                 Some(Ok(

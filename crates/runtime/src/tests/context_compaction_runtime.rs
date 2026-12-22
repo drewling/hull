@@ -75,6 +75,17 @@ impl CountingCompactionProvider {
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
+        if self.count_mode.load(Ordering::SeqCst) == 3 {
+            return Ok(Box::pin(stream::iter([
+                Ok(ProviderEvent::TextDelta("fresh answer".to_owned())),
+                Ok(ProviderEvent::Usage(TokenUsage {
+                    input: 100,
+                    context_total: Some(205_000),
+                    ..Default::default()
+                })),
+                Ok(ProviderEvent::Completed),
+            ])));
+        }
         if self.options.fail_after_summary && invocation == 2 {
             return Err(ProviderError::Protocol);
         }
@@ -303,6 +314,7 @@ impl Provider for CountingCompactionProvider {
                     return Ok(u32::MAX);
                 }
                 2 => return Err(ProviderError::UnsupportedCapability),
+                3 => return std::future::pending().await,
                 _ => {}
             }
             if let Some(tokens) = self.options.fixed_input_tokens {

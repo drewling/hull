@@ -1,7 +1,7 @@
 [
   {
     "name": "start_recording",
-    "description": "Record window actions and screenshots in a new directory. redact_values affects JSON only. Optional video captures the entire main display.",
+    "description": "Record this session, or explicitly select scope run for all sessions in this run. Redaction covers JSON only. Video captures the entire main display.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -25,6 +25,18 @@
         },
         "session": {
           "type": "string"
+        },
+        "state_timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 120000
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "session",
+            "run"
+          ]
         }
       },
       "required": [
@@ -48,7 +60,7 @@
   },
   {
     "name": "get_recording_state",
-    "description": "Read this session\u2019s recording state.",
+    "description": "Read this session’s recording state.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -102,22 +114,97 @@
         "cursor_motion": {
           "type": "object",
           "properties": {
+            "arc_flow": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
             "arc_size": {
-              "type": "number"
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
             },
             "dwell_after_click_ms": {
-              "type": "number"
+              "type": "number",
+              "minimum": 0
+            },
+            "effects": {
+              "type": "object",
+              "properties": {
+                "glow": {
+                  "type": "string",
+                  "enum": [
+                    "on",
+                    "off",
+                    "default"
+                  ]
+                },
+                "magnet": {
+                  "type": "string",
+                  "enum": [
+                    "on",
+                    "off",
+                    "default"
+                  ]
+                },
+                "ripple": {
+                  "type": "string",
+                  "enum": [
+                    "on",
+                    "off",
+                    "default"
+                  ]
+                },
+                "squish": {
+                  "type": "string",
+                  "enum": [
+                    "on",
+                    "off",
+                    "default"
+                  ]
+                },
+                "trail": {
+                  "type": "string",
+                  "enum": [
+                    "on",
+                    "off",
+                    "default"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "end_handle": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
             },
             "glide_duration_ms": {
-              "type": "number"
+              "type": "number",
+              "minimum": 0
             },
             "idle_hide_ms": {
-              "type": "number"
+              "type": "number",
+              "minimum": 0
+            },
+            "spring": {
+              "type": "number",
+              "minimum": 0.3,
+              "maximum": 1
+            },
+            "start_handle": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
             },
             "style": {
               "enum": [
                 "classic",
-                "signature_arc"
+                "signature_arc",
+                "spring_settle",
+                "magnetic",
+                "adaptive",
+                "comet_swoop"
               ],
               "type": "string"
             },
@@ -132,6 +219,11 @@
                 "deliberate"
               ],
               "type": "string"
+            },
+            "turn_radius": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000
             }
           }
         },
@@ -162,7 +254,7 @@
   },
   {
     "name": "get_session",
-    "description": "Read a session\u2019s lifecycle state.",
+    "description": "Read a session’s lifecycle state.",
     "inputSchema": {
       "additionalProperties": true,
       "properties": {
@@ -220,6 +312,14 @@
         },
         "observe": {
           "type": "object"
+        },
+        "post_action_wait": {
+          "description": "Wait by default after each action for up to 300 ms. Use none to keep a batch moving.",
+          "enum": [
+            "default",
+            "none"
+          ],
+          "type": "string"
         },
         "pid": {
           "type": "integer"
@@ -283,7 +383,7 @@
   },
   {
     "name": "run_script",
-    "description": "Run an async JavaScript function body. Use await desktop.call(tool, args) for desktop calls.",
+    "description": "Run an async JavaScript body. Return JSON. Use desktop.call(tool,args), desktop.sleep(ms) or desktop.getApp({pid,windowId}) for getState, query, waitFor and actions.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -297,6 +397,10 @@
         "timeout_ms": {
           "minimum": 100,
           "type": "integer"
+        },
+        "max_calls": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [

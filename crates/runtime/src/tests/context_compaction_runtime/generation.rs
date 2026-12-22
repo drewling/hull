@@ -257,8 +257,8 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
                 mission: None,
                 model: "test-model".into(),
                 tokens: TokenUsage {
-                    input: 100,
-                    context_total: Some(100),
+                    input: 7_000,
+                    context_total: Some(7_000),
                     ..Default::default()
                 },
                 cost_microusd: None,
@@ -310,4 +310,97 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
+    let root = tempfile::tempdir().unwrap();
+    let counted_requests = Arc::new(Mutex::new(Vec::new()));
+    let count_mode = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(CountingCompactionProvider {
+        calls: Arc::default(),
+        count_mode: count_mode.clone(),
+        observed_requests: Arc::default(),
+        counted_requests: counted_requests.clone(),
+        options: CompactionProviderOptions {
+            context_window_calls: Vec::new(),
+            second_tool_call: None,
+            transient_summary_call: None,
+            fail_after_summary: false,
+            fixed_input_tokens: None,
+            saved_plan: None,
+            plan_read_started: Arc::new(AtomicUsize::new(0)),
+        },
+    });
+    let (mut route, registration) = test_route_and_provider(provider);
+    route.model = "gpt-6-luna".into();
+    let mut other = route.clone();
+    other.id = RouteId::from("other");
+    other.model = "gpt-6-astra".into();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route, other],
+        vec![registration],
+    )
+    .unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    count_mode.store(3, Ordering::SeqCst);
+    let generate = |run, route: &'static str, input| {
+        runtime.generate(
+            seat,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from(route),
+                max_output_tokens: Some(1024),
+            },
+            vec![Message::from_text(Role::User, input)],
+            None,
+        )
+    };
+    let deadline = std::time::Duration::from_secs(10);
+    // The empty reading uses the full request bound; the matching 205k-token reading then skips
+    // a stalled count for another small turn in the 1M-token model.
+    for text in [
+        "fresh request".to_owned(),
+        "another fresh request".to_owned(),
+    ] {
+        tokio::time::timeout(deadline, generate(RunId::new(), "scripted-route", text))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(counted_requests.lock().unwrap().is_empty());
+    // Dense text can use one token per byte: count it even when the usual four-byte estimate and
+    // matching prior reading are both below half the compaction target.
+    for route in ["scripted-route", "other"] {
+        let run = RunId::new();
+        let stop = async {
+            while counted_requests.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            runtime.cancel(run).await.unwrap();
+            counted_requests.lock().unwrap().clear();
+        };
+        let (result, ()) = tokio::time::timeout(deadline, async {
+            tokio::join!(generate(run, route, "x".repeat(500_000)), stop)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ));
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

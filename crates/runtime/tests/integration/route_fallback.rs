@@ -119,7 +119,7 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
                 )
                 .await
                 .unwrap();
-            assert!(runtime.steer_queued_seat_message(correction).unwrap());
+            assert!(runtime.steer_queued_seat_message(correction).await.unwrap());
             tokio::time::advance(Duration::from_secs(5)).await;
             delivery.wait_for_completion().await.unwrap();
             assert!(matches!(

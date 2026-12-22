@@ -36,29 +36,60 @@ def exercise(panel, first, second, directory):
         assert reply["isError"] == reject, (name, reply["content"][:1] if reject else str(reply)[:240])
         return reply.get("structuredContent", {})
 
-    call("start_session")
+    call("start_session", cursor_motion=dict(style="comet_swoop", arc_flow=-0.5,
+         start_handle=0.1, end_handle=0.8, effects=dict(glow="on", trail="on")))
+    call("set_agent_cursor_motion", spring=0.6, effects={"squish": "on", "ripple": "on"})
+    cursor = call("get_agent_cursor_state")
+    assert cursor["motion"]["arc_flow"] == -0.5
+    assert cursor["motion"]["effects"]["trail"] == "on"
+    call("set_agent_cursor_motion", spring=0, reject=True)
+    assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
+    old_capture = call("get_window_state", **window)["capture_id"]
+    state = call("get_window_state", **window)
+    text = next(e for e in state["tree"] if e.get("title") == "Paced text")
+    scale = state["scale_factor"]
+    x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
+            for key, size in (("x", "width"), ("y", "height"))]
+    call("type_text", **window, x=x, y=y, text="paced", delay_ms=1,
+         post_action_wait="none")
     state = call("get_window_state", **window, include_screenshot=False)
+    assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced"
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]
+    call("run_steps", **window, steps=batch, foreground_fallback=True, reject=True)
     send(first, "run_steps", {**window, "steps": batch, "delay_ms": 1500})
     assert read(panel) == "Pear"
     first.stdin.close()
     first.wait(timeout=1)
+    state = call("get_window_state", **window, include_screenshot=False)
+    token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", **window, element_token=token)
     assert read(panel) == "Oak"
+    changed = call("get_window_state", **window, include_screenshot=False,
+                   since=state["snapshot_id"], timeout_ms=100)
+    assert changed["since_status"] == "changed" and changed["tree"]
     assert call("get_agent_cursor_state")["visible"]
-    result = call("run_steps", **window, steps=batch, delay_ms=300, observe={})
+    assert not call("get_window_state", **window, since="latest", include_screenshot=False)["tree"]
+    result = call("run_steps", **window, steps=batch, delay_ms=300, post_action_wait="default", observe={})
     assert result["observation"]["tree"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
     call("click", **window, element_token=token, reject=True)
-    state = call("get_window_state", **window)
+    state = call("get_window_state", **window, screenshot_format="jpeg", screenshot_quality=80)
+    assert state["screenshot_format"] == "jpeg"
     button = next(e for e in state["tree"] if e.get("title") == "Clear")
     scale = state["scale_factor"]
     x, y = [(button["bounds"][k] - state["bounds"][k] + button["bounds"][size] / 2) * scale
             for k, size in (("x", "width"), ("y", "height"))]
+    call("click", **window, capture_id=old_capture, x=x, y=y, reject=True)
     call("click", **window, capture_id=state["capture_id"], x=x, y=y)
     assert read(panel) == "Clear"
+    regions = call("parse_visual_regions", capture_id=state["capture_id"],
+                   options={"kinds": ["icon", "rectangle"], "max_regions": 100})
+    assert {region["kind"] for region in regions["regions"]} == {"icon_candidate", "rectangle"}
+    icons = [region for region in regions["regions"] if region["kind"] == "icon_candidate"]
+    rectangles = [region for region in regions["regions"] if region["kind"] == "rectangle"]
+    assert min(icon["bounds"]["x"] for icon in icons) < max(rectangle["bounds"]["x"] for rectangle in rectangles)
     folder = str(directory / "recording")
     call("start_recording", output_dir=folder)
     call("click", **window, element_token=button["element_token"])
@@ -67,6 +98,19 @@ def exercise(panel, first, second, directory):
     assert call("replay_trajectory", dir=folder)["steps"][0]["status"] == "ok"
     assert read(panel) == "Clear"
     assert call("run_script", script="return desktop.call('get_agent_cursor_state').enabled")["result"]
+    call("start_recording", scope="run", output_dir=str(directory / "shared"), state_timeout_ms=500)
+    result = call("run_script", session="Maple", script="""
+      const app = desktop.getApp(%s);
+      const [oak] = app.query({role:"button", name:"Oak"});
+      app.click(oak.element_token);
+      return app.waitFor({role:"statictext", text:"Oak"});
+    """ % json.dumps(window))
+    assert result["result"] and read(panel) == "Oak"
+    call("end_session", session="Maple")
+    assert call("get_recording_state")["next_turn"] == 2
+    call("stop_recording")
+    assert (directory / "shared/turn-00001/after.png").exists()
+    call("run_script", script="desktop.sleep(1); desktop.listApps()", max_calls=1, reject=True)
     call("invoke_menu", **window, path=["File", " Save As... "])
     assert read(panel) == "Saved"
     call("end_session")

@@ -13,7 +13,7 @@ type ObservedRuns = HashMap<RunId, (SeatId, Option<TaskId>)>;
 
 pub(crate) struct LocalActiveWorkPage {
     pub snapshot: ProjectActiveWorkSnapshot,
-    pub item_metadata: Vec<(bool, bool)>,
+    pub item_metadata: Vec<(bool, bool, Option<SeatId>)>,
     pub next_after: Option<(bool, TaskId)>,
 }
 

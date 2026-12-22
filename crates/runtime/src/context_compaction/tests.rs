@@ -572,3 +572,33 @@ async fn count_and_summary_use_the_same_visible_skill_projection() {
     assert_eq!(text.matches("complete skill instructions").count(), 1);
     assert!(!text.contains("Identical skill instructions"));
 }
+
+#[test]
+fn preflight_checks_both_current_input_and_reported_usage() {
+    use super::{has_ample_room, new_input_upper_bound};
+    assert!(has_ample_room(None, 100, 1, 0, 1_000));
+    assert!(!has_ample_room(None, 200, 1, 0, 1_000));
+    assert!(has_ample_room(Some(100), 200, 1, 200, 1_000));
+    assert!(!has_ample_room(Some(501), 100, 1, 100, 1_000));
+    assert!(!has_ample_room(Some(100), 501, 1, 100, 1_000));
+
+    let current = Message::from_text(Role::User, "four");
+    let result = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(ToolResult::new(
+            hull_core::ToolCallId::new(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "four".into(),
+                }],
+            },
+        ))],
+    );
+    let current_ids = std::collections::HashSet::from([result.id()]);
+    assert_eq!(
+        new_input_upper_bound(&[current], &[result], &current_ids),
+        72,
+        "current text and same-turn tool output both include framing"
+    );
+}

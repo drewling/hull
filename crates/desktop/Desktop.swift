@@ -161,14 +161,14 @@ final class Desktop {
         "system": ProcessInfo.processInfo.operatingSystemVersionString,
       ]
     case "set_config":
+      try cursor.configure(args)
       config.merge(args.filter { $0.key != "session" }) { _, new in new }
-      cursor.configure(config)
       return config
     case "get_config": return config
     case "get_guide":
       return [
         "guide":
-          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
+          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Actions wait up to 300 ms by default; use post_action_wait:none for a deliberately quick sequence. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
       ]
     case "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion",
       "set_agent_cursor_badge", "set_agent_cursor_theme":
@@ -182,7 +182,8 @@ final class Desktop {
     guard let predicates = args["expect"] as? [Fields], !predicates.isEmpty else {
       throw ToolError("Supply expect predicates")
     }
-    let deadline = Date(timeIntervalSinceNow: max(0, args["timeout_ms"] as? Double ?? 1000) / 1000)
+    let deadline =
+      ProcessInfo.processInfo.systemUptime + max(0, args["timeout_ms"] as? Double ?? 1000) / 1000
     var consecutive = 0
     let required = max(1, args["stable_samples"] as? Int ?? 1)
     repeat {
@@ -221,8 +222,10 @@ final class Desktop {
         } ?? false
       }
       consecutive = matches ? consecutive + 1 : 0
-      if consecutive >= required || Date() >= deadline { break }
-      RunLoop.current.run(until: min(deadline, Date(timeIntervalSinceNow: 0.08)))
+      if consecutive >= required || ProcessInfo.processInfo.systemUptime >= deadline { break }
+      RunLoop.current.run(
+        until: Date(
+          timeIntervalSinceNow: min(0.08, deadline - ProcessInfo.processInfo.systemUptime)))
     } while true
     var result: Fields = ["satisfied": consecutive >= required, "stable_samples": consecutive]
     if args["include_screenshot"] as? Bool == true {

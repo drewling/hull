@@ -116,6 +116,7 @@ pub(crate) struct QueuedSeatMessage {
 /// A message waiting for its busy seat, as the seat will read it.
 pub(crate) struct QueuedMessage {
     pub steering: bool,
+    pub steerable: bool,
     pub run: RunId,
     pub text: String,
     /// Who sent it when it is not the user's own message, which only the user's can be taken back.

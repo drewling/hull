@@ -1396,7 +1396,7 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
             .send_to_seat_with_cancellation(correction, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
-        assert!(runtime.steer_queued_seat_message(queued).unwrap());
+        assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
         tokio::time::timeout(Duration::from_secs(30), gate.notified())
             .await
             .expect("the seat reads the message while the command runs");

@@ -525,7 +525,7 @@ fn encode_local_active_work_page(
     let mut bytes = 0;
     let mut last = None;
     let mut byte_limited = false;
-    for (item, (running, title_truncated)) in
+    for (item, (running, title_truncated, sent_to)) in
         page.snapshot.items.into_iter().zip(page.item_metadata)
     {
         let task = item.task;
@@ -539,6 +539,9 @@ fn encode_local_active_work_page(
             "title_truncated".into(),
             serde_json::Value::Bool(title_truncated),
         );
+        if let Some(seat) = sent_to {
+            value.insert("assigned_by_you_to".into(), serde_json::json!(seat));
+        }
         value.insert("attempt".into(), attempt_label(running));
         let value = serde_json::Value::Object(value);
         let item_bytes = value.to_string().len() + 1;
@@ -597,7 +600,7 @@ mod local_active_work_tests {
             .map(|title| item(TaskId::new(), title))
             .collect::<Vec<_>>();
         LocalActiveWorkPage {
-            item_metadata: vec![(false, false); items.len()],
+            item_metadata: vec![(false, false, None); items.len()],
             next_after: None,
             snapshot: ProjectActiveWorkSnapshot {
                 project: ProjectId::new(),

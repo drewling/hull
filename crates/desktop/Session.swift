@@ -13,6 +13,7 @@ final class Sessions {
   private var desktops: [String: Desktop] = [:]
   private var ended = Set<String>()
   private var recordings: [String: Recording] = [:]
+  private var runRecorder: String?
   private let actions: Set<String> = [
     "click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey",
     "scroll", "drag", "move_cursor",
@@ -38,6 +39,7 @@ final class Sessions {
       defer {
         desktops.removeValue(forKey: session)
         recordings.removeValue(forKey: session)
+        if runRecorder == session { runRecorder = nil }
         ended.insert(session)
       }
       if let desktop = desktops[session], let recording = recordings[session] {
@@ -50,11 +52,28 @@ final class Sessions {
     }
     if ended.contains(session) { throw ToolError("Session ended; call start_session to revive it") }
     let desktop = getDesktop(session)
-    let recording = recordings[session] ?? Recording()
-    recordings[session] = recording
+    let recording = recordings[runRecorder ?? session] ?? Recording()
+    if name == "start_recording" {
+      let scope = args["scope"] as? String ?? "session"
+      guard ["run", "session"].contains(scope) else { throw ToolError("Use session or run scope") }
+      guard runRecorder == nil, scope != "run" || recordings.isEmpty else {
+        throw ToolError("Stop overlapping recordings before starting a run recording")
+      }
+      let result = try recording.call(name, args, desktop: desktop)
+      recordings[session] = recording
+      if scope == "run" { runRecorder = session }
+      return result
+    }
+    if name == "stop_recording" {
+      if let runRecorder, runRecorder != session {
+        throw ToolError("Stop the run recording from the session that started it")
+      }
+      runRecorder = nil
+      recordings.removeValue(forKey: session)
+    }
     if name == "run_steps" { return try runSteps(desktop, recording, args) }
     if name == "run_script" { return try runScript(desktop, recording, args) }
-    if ["start_recording", "stop_recording", "get_recording_state", "replay_trajectory"].contains(
+    if ["stop_recording", "get_recording_state", "replay_trajectory"].contains(
       name)
     {
       return try recording.call(name, args, desktop: desktop)
@@ -145,70 +164,59 @@ final class Sessions {
     }
     guard !predicate.isEmpty else { throw ToolError("Empty condition") }
     var base = defaults
-    for (key, value) in predicate { base[key] = value }
-    let end = Date().addingTimeInterval(Double(predicate["timeout_ms"] as? Int ?? timeout) / 1000)
+    for key in ["pid", "window_id", "app", "window"] {
+      if let value = predicate[key] { base[key] = value }
+    }
+    // A condition matches any row satisfying all its fields. Only actions require unique targets.
+    base.removeValue(forKey: "role")
+    base.removeValue(forKey: "name")
+    let end =
+      ProcessInfo.processInfo.systemUptime + Double(predicate["timeout_ms"] as? Int ?? timeout)
+      / 1000
+    let gone = predicate["gone"] as? Bool == true
     while true {
       var target = base
       do {
         try resolveTarget(desktop, &target)
-        if predicate["gone"] as? Bool == true { throw ToolError("Element is still present") }
-        if predicate["text"] != nil || predicate["value"] != nil
-          || predicate["value_contains"] != nil || predicate["enabled"] != nil
-          || predicate["selected"] != nil
-        {
-          let state = try desktop.call(
-            "get_window_state",
-            ["pid": target["pid"]!, "window_id": target["window_id"]!, "include_screenshot": false])
-          guard let tree = state["tree"] as? [[String: Any]],
-            let element = tree.first(where: { element in
-              if let role = predicate["role"] as? String,
-                (element["role"] as? String ?? "").lowercased().replacingOccurrences(
-                  of: "ax", with: "") != role.lowercased().replacingOccurrences(of: "ax", with: "")
-              {
-                return false
-              }
-              if let name = predicate["name"] as? String,
-                !(element["title"] as? String ?? "").localizedCaseInsensitiveContains(name)
-              {
-                return false
-              }
-              if let text = predicate["text"] as? String,
-                !String(describing: element["value"] ?? "").contains(text)
-                  && !(element["title"] as? String ?? "").contains(text)
-              {
-                return false
-              }
-              return true
-            })
-          else { throw ToolError("Element target not found") }
+        let state = try desktop.call(
+          "get_window_state",
+          ["pid": target["pid"]!, "window_id": target["window_id"]!, "include_screenshot": false])
+        guard let tree = state["tree"] as? [Fields] else { throw ToolError("Tree unavailable") }
+        let found = tree.contains { element in
+          if let role = predicate["role"] as? String,
+            (element["role"] as? String ?? "").lowercased().replacingOccurrences(of: "ax", with: "")
+              != role.lowercased().replacingOccurrences(of: "ax", with: "")
+          {
+            return false
+          }
+          let title = element["title"] as? String ?? ""
           let value = String(describing: element["value"] ?? "")
-          if let expected = predicate["value"] as? String, value != expected {
-            throw ToolError("Value does not match")
-          }
-          if let expected = predicate["value_contains"] as? String, !value.contains(expected) {
-            throw ToolError("Value does not contain expected text")
-          }
-          if let expected = predicate["text"] as? String,
-            !value.contains(expected) && !(element["title"] as? String ?? "").contains(expected)
+          if let name = predicate["name"] as? String, !title.localizedCaseInsensitiveContains(name)
           {
-            throw ToolError("Text does not match")
+            return false
           }
-          if let expected = predicate["enabled"] as? Bool, element["enabled"] as? Bool != expected {
-            throw ToolError("Enabled state does not match")
-          }
-          if let expected = predicate["selected"] as? Bool, element["selected"] as? Bool != expected
+          if let text = predicate["text"] as? String, !value.contains(text) && !title.contains(text)
           {
-            throw ToolError("Selected state does not match")
+            return false
           }
+          if let exact = predicate["value"] as? String, value != exact { return false }
+          if let part = predicate["value_contains"] as? String, !value.contains(part) {
+            return false
+          }
+          for key in ["enabled", "selected"] {
+            if let expected = predicate[key] as? Bool, element[key] as? Bool != expected {
+              return false
+            }
+          }
+          return true
         }
-        return
+        if gone && !found && state["truncated"] as? Bool == true {
+          throw ToolError("Incomplete tree")
+        }
+        if found != gone { return }
+        throw ToolError(gone ? "Element is still present" : "Element target not found")
       } catch {
-        if predicate["gone"] as? Bool == true
-          && error.localizedDescription == "Element target not found"
-        {
-          return
-        }
-        if Date().timeIntervalSince1970 >= end.timeIntervalSince1970 { throw error }
+        if ProcessInfo.processInfo.systemUptime >= end { throw error }
       }
       Thread.sleep(forTimeInterval: 0.1)
     }
@@ -226,6 +234,9 @@ final class Sessions {
     guard timeout > 0 else { throw ToolError("timeout_ms must be positive") }
     setExecutionLimit(group, Double(timeout) / 1000, { _, _ in true }, nil)
     defer { clearExecutionLimit(group) }
+    var remaining = args["max_calls"] as? Int
+    if let remaining, remaining < 1 { throw ToolError("max_calls must be positive") }
+    let end = ProcessInfo.processInfo.systemUptime + Double(timeout) / 1000
     var failure: String?
     context.exceptionHandler = { _, exception in
       failure = exception?.toString() ?? "JavaScript error"
@@ -233,13 +244,46 @@ final class Sessions {
     let bridge: @convention(block) (String, JSValue) -> JSValue = { name, value in
       do {
         var input = value.toDictionary() as? [String: Any] ?? [:]
-        if (self.actions.contains(name) || name == "get_window_state")
+        let secondsLeft = end - ProcessInfo.processInfo.systemUptime
+        guard secondsLeft > 0 else { throw ToolError("Script timed out") }
+        if let count = remaining {
+          guard count > 0 else { throw ToolError("Script reached max_calls") }
+          remaining = count - 1
+        }
+        if name == "bind_window" {
+          guard input["pid"] is Int || !(input["app"] as? String ?? "").isEmpty else {
+            throw ToolError("Specify an app or pid")
+          }
+          try self.resolveTarget(desktop, &input)
+          return JSValue(object: input, in: context)
+        }
+        if name == "sleep" {
+          guard let ms = input["ms"] as? Double, ms >= 0, ms / 1000 < secondsLeft else {
+            throw ToolError("Invalid sleep or script timeout exceeded")
+          }
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: ms / 1000))
+          return JSValue(undefinedIn: context)
+        }
+        if name == "wait_for" {
+          guard var predicate = input.removeValue(forKey: "predicate") as? Fields else {
+            throw ToolError("Specify a predicate")
+          }
+          predicate["timeout_ms"] = min(
+            predicate["timeout_ms"] as? Int ?? 5000, Int(secondsLeft * 1000))
+          try self.check(desktop, predicate, defaults: input, timeout: 5000)
+          return JSValue(bool: true, in: context)
+        }
+        if (self.actions.contains(name)
+          || ["get_window_state", "verify_state", "zoom"].contains(name))
           && (input["app"] != nil || input["window"] != nil || input["role"] != nil
             || input["name"] != nil)
         {
           try self.resolveTarget(desktop, &input)
         }
-        let result = try recording.action(name, input, desktop: desktop)
+        var result = try recording.action(name, input, desktop: desktop)
+        if let image = result.removeValue(forKey: "image") as? Data {
+          result["image"] = image.base64EncodedString()
+        }
         guard JSONSerialization.isValidJSONObject(result) else {
           throw ToolError("Tool result cannot be returned to JavaScript")
         }
@@ -252,7 +296,47 @@ final class Sessions {
     defer { context.setObject(nil, forKeyedSubscript: "__call" as NSString) }
     context.setObject(bridge, forKeyedSubscript: "__call" as NSString)
     context.evaluateScript(
-      #"const desktop = Object.freeze({ call: (name, args = {}) => __call(name, args), listApps: () => __call("list_apps", {}), listWindows: (args = {}) => __call("list_windows", args), getApp: (target) => { const base = typeof target === "object" ? {pid: target.pid, window_id: target.windowId} : {app: target}; return {getState: (opts = {}) => __call("get_window_state", {include_screenshot: false, ...base, ...opts}), click: (args) => __call("click", {...base, ...args}), typeText: (text) => __call("type_text", {...base, text}), pressKey: (key) => __call("press_key", {...base, key})}; } });"#
+      """
+      const desktop = Object.freeze({
+        call: (name, args = {}) => __call(name, args),
+        listApps: () => __call("list_apps", {}),
+        listWindows: (args = {}) => __call("list_windows", args),
+        sleep: ms => __call("sleep", {ms}),
+        launch: name => desktop.getApp(__call("launch_app", {name})),
+        getApp(target) {
+          const base = __call("bind_window", typeof target === "string" ? {app: target}
+            : {pid: target.pid, ...((target.windowId ?? target.window_id) == null ? {}
+              : {window_id: target.windowId ?? target.window_id})});
+          const call = (name, args) => __call(name, {...args, ...base});
+          const point = t => Array.isArray(t) ? {x:t[0], y:t[1]}
+            : typeof t === "string" ? {element_token:t} : t;
+          const getState = opts => call("get_window_state", {include_screenshot:false, ...opts});
+          const waitFor = predicate => call("wait_for", {predicate: {...predicate, ...base}});
+          return {
+            getState, waitFor,
+            query({role, name, text} = {}) {
+              const lower = v => String(v ?? "").toLowerCase();
+              const normalize = v => lower(v).replace(/^ax/, "");
+              return getState().tree.filter(row =>
+                (!role || normalize(row.role) === normalize(role)) &&
+                (!name || lower(row.title).includes(lower(name))) &&
+                (!text || [row.title, row.value].some(v => lower(v).includes(lower(text)))));
+            },
+            verify: tests => [].concat(tests).every(waitFor),
+            click: t => call("click", point(t)),
+            doubleClick: t => call("double_click", point(t)),
+            rightClick: t => call("right_click", point(t)),
+            typeText: (text, t) => call("type_text", {...point(t), text}),
+            pressKey: (key, t) => call("press_key", {...point(t), key}),
+            hotkey: keys => call("hotkey", {keys}),
+            setValue: (t, value) => call("set_value", {...point(t), value}),
+            scroll: (t, direction, amount = 1) => call("scroll", {...point(t), direction, amount}),
+            drag: ([from_x, from_y], [to_x, to_y]) => call("drag", {from_x, from_y, to_x, to_y}),
+            zoom: ([x1, y1, x2, y2]) => call("zoom", {x1, y1, x2, y2})
+          };
+        }
+      });
+      """
     )
     context.evaluateScript(
       "var __done = false, __result, __error; (async function(){\n" + script
@@ -282,9 +366,13 @@ final class Sessions {
     }
     let delay = args["delay_ms"] as? Int ?? 0
     guard delay >= 0 else { throw ToolError("delay_ms must be nonnegative") }
+    try desktop.validateInputOptions(args)
     var results: [[String: Any]] = []
     var last: [String: Any] = [:]
     for (index, step) in steps.enumerated() {
+      if index > 0 && delay > 0 {
+        Thread.sleep(forTimeInterval: Double(delay) / 1000)
+      }
       do {
         if let predicate = step["wait_for"] as? [String: Any] {
           try check(desktop, predicate, defaults: args, timeout: step["timeout_ms"] as? Int ?? 5000)
@@ -310,7 +398,9 @@ final class Sessions {
         }
         guard let tool, actions.contains(tool) else { throw ToolError("Unknown batch action") }
         if step["args"] == nil && step[tool] == nil { input = step.filter { $0.key != "tool" } }
-        for key in ["pid", "window_id", "app", "window", "delivery_mode", "session"]
+        for key in [
+          "pid", "window_id", "app", "window", "delivery_mode", "post_action_wait", "session",
+        ]
         where input[key] == nil { input[key] = args[key] }
         try resolveTarget(desktop, &input)
         last = input
@@ -325,9 +415,6 @@ final class Sessions {
       } catch {
         results.append(["status": "error", "error": error.localizedDescription])
         break
-      }
-      if index + 1 < steps.count && delay > 0 {
-        Thread.sleep(forTimeInterval: Double(delay) / 1000)
       }
     }
     var output: [String: Any] = [
