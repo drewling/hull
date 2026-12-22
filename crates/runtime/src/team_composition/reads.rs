@@ -5,6 +5,7 @@ use crate::{
     ToolCall, ToolOutcome,
 };
 use hull_core::ContentBlock;
+use hull_providers::RouteId;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -58,6 +59,7 @@ pub(crate) async fn list_project_seats(
         cursor: Option<ProjectSeatCursor>,
         #[serde(default)]
         include_models: bool,
+        refresh_source: Option<String>,
     }
 
     if cancellation.is_cancelled() {
@@ -71,6 +73,7 @@ pub(crate) async fn list_project_seats(
         project,
         arguments.cursor,
         arguments.include_models,
+        arguments.refresh_source,
         cancellation,
         None,
     )
@@ -91,6 +94,7 @@ pub(crate) async fn list_seats_of_project(
         cursor: Option<ProjectSeatCursor>,
         #[serde(default)]
         include_models: bool,
+        refresh_source: Option<String>,
     }
 
     if cancellation.is_cancelled() {
@@ -105,6 +109,7 @@ pub(crate) async fn list_seats_of_project(
         arguments.project_id,
         arguments.cursor,
         arguments.include_models,
+        arguments.refresh_source,
         cancellation,
         Some(caller),
     )
@@ -116,6 +121,7 @@ async fn seat_page_outcome(
     project: ProjectId,
     cursor: Option<ProjectSeatCursor>,
     include_models: bool,
+    refresh_source: Option<String>,
     cancellation: CancellationToken,
     caller: Option<(RunId, SeatId)>,
 ) -> ToolOutcome {
@@ -186,6 +192,38 @@ async fn seat_page_outcome(
         "next_cursor": page.next_cursor,
         "seat_preference": runtime.inner.data_dir.as_deref().map(|dir| runtime.seat_preference(dir)).unwrap_or_default().as_str(),
     });
+    let refreshed = match refresh_source {
+        Some(source) if !include_models => {
+            return crate::tools::tool_error(
+                "model_refresh_requires_models",
+                "Pass include_models: true when refreshing a model source.",
+            );
+        }
+        Some(source) => match runtime
+            .refresh_seat_model_source(RouteId::from(source.as_str()), cancellation.clone())
+            .await
+        {
+            Ok(models) => match models.outcome {
+                crate::RouteModelDiscovery::Complete { .. } => {
+                    Some(serde_json::json!({"source": source, "refreshed": true}))
+                }
+                crate::RouteModelDiscovery::Incomplete { .. } => Some(
+                    serde_json::json!({"source": source, "refreshed": false, "error": "The provider returned an incomplete model list. Try again later."}),
+                ),
+                crate::RouteModelDiscovery::Failed { reason, .. } => {
+                    Some(serde_json::json!({"source": source, "refreshed": false, "error": reason}))
+                }
+            },
+            Err(_) if cancellation.is_cancelled() => return ToolOutcome::Cancelled,
+            Err(_) => {
+                return crate::tools::tool_error(
+                    "unknown_model_source",
+                    "Choose a signed-in model source from seat_models.",
+                );
+            }
+        },
+        None => None,
+    };
     if include_models {
         let (models, models_error) = match runtime.seat_model_options().await {
             Ok(models) => (models, None),
@@ -202,15 +240,19 @@ async fn seat_page_outcome(
             .map(|choice| {
                 serde_json::json!({
                     "model": choice.model,
+                    "display_name": choice.display_name,
                     "source": choice.source(),
                     "status": if choice.configured { "configured" } else { "catalog_only" },
                     "efforts": choice.efforts,
                     "default_effort": choice.default_effort(preference),
                     "context_window_tokens": choice.context_window_tokens,
+                    "max_output_tokens": choice.max_output_tokens,
+                    "accepts_images": choice.accepts_images,
                 })
             })
             .collect();
         result["seat_models_error"] = models_error.into();
+        result["seat_models_refresh"] = refreshed.into();
     }
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {
