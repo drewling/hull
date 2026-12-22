@@ -282,6 +282,10 @@ final class Sessions {
     }
     let delay = args["delay_ms"] as? Int ?? 0
     guard delay >= 0 else { throw ToolError("delay_ms must be nonnegative") }
+    let postActionWait = args["post_action_wait"] as? String
+    guard postActionWait == nil || ["default", "none"].contains(postActionWait!) else {
+      throw ToolError("post_action_wait must be default or none")
+    }
     var results: [[String: Any]] = []
     var last: [String: Any] = [:]
     for (index, step) in steps.enumerated() {
@@ -310,7 +314,7 @@ final class Sessions {
         }
         guard let tool, actions.contains(tool) else { throw ToolError("Unknown batch action") }
         if step["args"] == nil && step[tool] == nil { input = step.filter { $0.key != "tool" } }
-        for key in ["pid", "window_id", "app", "window", "delivery_mode", "session"]
+        for key in ["pid", "window_id", "app", "window", "delivery_mode", "post_action_wait", "session"]
         where input[key] == nil { input[key] = args[key] }
         try resolveTarget(desktop, &input)
         last = input

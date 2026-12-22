@@ -221,6 +221,11 @@
         "observe": {
           "type": "object"
         },
+        "post_action_wait": {
+          "description": "Default waits after each action. none keeps a batch moving without the 300 ms wait.",
+          "enum": ["default", "none"],
+          "type": "string"
+        },
         "pid": {
           "type": "integer"
         },
