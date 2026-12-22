@@ -2,6 +2,17 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.44 (2026-12-22) — Right on Cue
+
+### Improved
+
+- Teammates can correct a running assignment without requesting another reply. The seat reads the correction at its next model call, after the current response or tools finish.
+- Agents get clearer guidance to use direct sources for API, file and data tasks and save computer use for work that needs the screen.
+
+### Fixed
+
+- A separate assignment now says “Queued” while the seat is busy. “Next model call” is reserved for messages that can join the current turn.
+
 ## v0.1.1-beta.43 (2026-12-22) — Room Check
 
 ### New
