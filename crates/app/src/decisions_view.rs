@@ -787,7 +787,13 @@ impl DecisionsView {
             if preview.origin() != Some(origin) {
                 preview.retarget(data, Some(origin), name, cx);
             }
-            preview.request_file(std::path::PathBuf::from(path.as_str()), None, window, cx);
+            preview.request_file(
+                std::path::PathBuf::from(path.as_str()),
+                None,
+                None,
+                window,
+                cx,
+            );
         });
     }
 

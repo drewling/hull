@@ -871,7 +871,7 @@ impl FilePreview {
                         {
                             this.request_git_diff(clicked.clone(), window, cx);
                         } else {
-                            this.request_file(clicked.clone(), None, window, cx);
+                            this.request_file(clicked.clone(), None, None, window, cx);
                         }
                     }))
             });

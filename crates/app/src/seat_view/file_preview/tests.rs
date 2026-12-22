@@ -219,7 +219,7 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             seat.file_preview.update(cx, |panel, cx| {
                 panel.open_project_files(window, cx);
                 assert!(panel.is_open());
-                panel.request_file(path, None, window, cx);
+                panel.request_file(path, None, None, window, cx);
             });
             seat.set_active(false, cx);
             seat.set_active(true, cx);

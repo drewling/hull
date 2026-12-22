@@ -207,6 +207,7 @@ pub(crate) enum TranscriptEvent {
         target: SeatViewTarget,
         path: std::path::PathBuf,
         lines: Option<links::CitedLines>,
+        fragment: Option<String>,
     },
     ContextUsageChanged {
         target: SeatViewTarget,

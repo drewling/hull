@@ -359,6 +359,7 @@ impl FilePreview {
         &mut self,
         path: PathBuf,
         lines: Option<CitedLines>,
+        fragment: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -376,6 +377,12 @@ impl FilePreview {
             this.update_in(cx, |this, window, cx| {
                 if is_folder && let Ok(directory) = &result {
                     crate::transcript::links::open_external_file(directory.clone(), window, cx);
+                    return;
+                }
+                if let Ok(resolved) = &result
+                    && crate::transcript::links::is_html_path(resolved)
+                {
+                    crate::transcript::links::open_html(resolved, fragment.as_deref(), window, cx);
                     return;
                 }
                 this.project_folders = folders;
@@ -1651,7 +1658,13 @@ impl FilePreview {
                                     content: FileContent::ResolutionError(live),
                                     ..
                                 }) if resolve && Arc::ptr_eq(live, &failure) => {
-                                    this.request_file(path.clone(), lines.clone(), window, cx);
+                                    this.request_file(
+                                        path.clone(),
+                                        lines.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    );
                                 }
                                 Some(FileViewer {
                                     content: FileContent::Error(live),
@@ -1880,12 +1893,18 @@ impl FilePreview {
                             Some(OpenLink::File(path, lines)) => {
                                 // The panel may have closed before the click.
                                 weak.update(cx, |this, cx| {
-                                    this.request_file(path, lines, window, cx);
+                                    this.request_file(path, lines, None, window, cx);
+                                })
+                                .ok();
+                            }
+                            Some(OpenLink::Html(path, fragment)) => {
+                                weak.update(cx, |this, cx| {
+                                    this.request_file(path, None, fragment, window, cx);
                                 })
                                 .ok();
                             }
                             Some(OpenLink::Web(url)) => open_browser(url, cx),
-                            None => {}
+                            None => crate::transcript::links::notify_file_unavailable(window, cx),
                         }
                     })
                     .selectable(true)
