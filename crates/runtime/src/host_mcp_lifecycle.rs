@@ -295,12 +295,14 @@ impl Runtime {
                         registration,
                         environment.as_ref(),
                         Some(&auth_directory),
-                        abandon,
+                        abandon.clone(),
                     )
                     .await;
                     // A dropped Runtime drops the session, which stops its child.
                     if let Some(inner) = weak.upgrade() {
-                        Runtime { inner }.publish_host_mcp(key, local, result).await;
+                        Runtime { inner }
+                            .publish_host_mcp(key, local, &abandon, result)
+                            .await;
                     }
                 });
             }
@@ -323,13 +325,15 @@ impl Runtime {
         &self,
         key: SessionKey,
         local: bool,
+        abandon: &CancellationToken,
         result: Result<ConnectedMcpServer, HostMcpTestFailure>,
     ) {
         let unused = {
             let Ok(mut context) = self.inner.host_mcp.write() else {
                 return;
             };
-            if context.connecting.remove(&key).is_none() {
+            // Read under the lock that abandons: the key may now hold this attempt's replacement.
+            if abandon.is_cancelled() || context.connecting.remove(&key).is_none() {
                 result.ok().map(|entry| entry.session)
             } else {
                 let mut unused = None;
@@ -519,5 +523,40 @@ mod tests {
             "a_",
             ["b"].into_iter(),
         ));
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_attempt_leaves_its_replacement_connecting() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = crate::tests::test_runtime_with_tools(
+            root.path(),
+            std::sync::Arc::new(crate::testing::ScriptedProvider::new(Vec::new())),
+            Vec::new(),
+        );
+        let key = hull_mcp::SessionKey::host("fixture", ContentHash::sha256(b"fixture"));
+        let abandoned = tokio_util::sync::CancellationToken::new();
+        abandoned.cancel();
+        let replacement = super::ConnectingHostMcp {
+            abandon: Default::default(),
+            done: Default::default(),
+            started: tokio::time::Instant::now(),
+        };
+        runtime
+            .inner
+            .host_mcp
+            .write()
+            .unwrap()
+            .connecting
+            .insert(key.clone(), replacement);
+        runtime
+            .publish_host_mcp(
+                key.clone(),
+                false,
+                &abandoned,
+                Err(crate::HostMcpTestFailure::CouldNotConnect),
+            )
+            .await;
+        let context = runtime.inner.host_mcp.read().unwrap();
+        assert!(context.connecting.contains_key(&key));
     }
 }
