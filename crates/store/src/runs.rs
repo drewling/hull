@@ -205,14 +205,23 @@ pub(crate) fn end_run(
     // A reply remains recoverable until its reader finishes, including across a crash.
     if state == RunState::Completed {
         let own = context.task();
-        let releases = releases_joined(transaction, context.run)?;
-        released
-            .retain(|message| releases && message.work.is_some_and(|(_, task)| Some(task) != own));
-        for message in &released {
+        let releases = !released.is_empty() && releases_joined(transaction, context)?;
+        for message in std::mem::take(&mut released) {
+            // A request whose own work is out waits for that result instead.
+            let Some((_, task)) = message
+                .work
+                .filter(|(_, task)| releases && Some(*task) != own)
+            else {
+                continue;
+            };
+            if crate::pending_messages::work_is_out(transaction, context.run, task)? {
+                continue;
+            }
             transaction.execute(
                 "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
                 [message.id.to_string()],
             )?;
+            released.push(message);
         }
         transaction.execute(
             "UPDATE tasks SET state='completed', revision=revision+1
@@ -280,19 +289,22 @@ pub(crate) fn end_run(
 }
 
 /// Whether a finished turn leaves the requests that joined it to a turn of their own: it asked the
-/// user, or is waiting for work it passed on or a command it started. Only its own work waits.
-fn releases_joined(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
-    Ok(transaction.query_row(
+/// user, or its own request waits for work passed on or a command it started.
+fn releases_joined(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+) -> Result<bool, StoreError> {
+    let waits: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)
              OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
-                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)
-             OR EXISTS(SELECT 1 FROM tasks WHERE requester_run=?1 AND needs_no_answer=0
-                 AND ((reply_message_id IS NULL AND state<>'cancelled')
-                     OR EXISTS(SELECT 1 FROM pending_messages
-                         WHERE id=reply_message_id AND claimed_run IS NULL)))",
-        [run.to_string()],
+                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+        [context.run.to_string()],
         |row| row.get(0),
-    )?)
+    )?;
+    match context.task() {
+        Some(own) if !waits => crate::pending_messages::work_is_out(transaction, context.run, own),
+        _ => Ok(waits),
+    }
 }
 
 /// A requested routine report must say when its run did not complete, too.  The occurrence keeps
@@ -424,16 +436,20 @@ impl Store {
             let own = load_run(&transaction, run)?
                 .source_task_id
                 .filter(|source| *source == task);
-            // What joined is completed too, unless the turn releases it.
-            let joined = Store::read_pending(&transaction, context.project(), None, Some(run))?;
-            let releases = releases_joined(&transaction, run)?;
-            let joined = joined
-                .into_iter()
-                .filter(|_| !releases)
-                .filter_map(|message| message.work.map(|(_, task)| task))
-                .filter(|joined| Some(*joined) != own);
+            // What joined gets this result too, unless the turn releases it or its work is out.
+            let mut joined = Vec::new();
+            let messages = Store::read_pending(&transaction, context.project(), None, Some(run))?;
+            if !messages.is_empty() && !releases_joined(&transaction, &context)? {
+                for (_, task) in messages.into_iter().filter_map(|message| message.work) {
+                    if Some(task) != own
+                        && !crate::pending_messages::work_is_out(&transaction, run, task)?
+                    {
+                        joined.push(task);
+                    }
+                }
+            }
             // The run's own task goes last: completing it ends the run's authority over the rest.
-            for task in joined.chain(own) {
+            for task in joined.into_iter().chain(own) {
                 let Some(project) = context.project() else {
                     break;
                 };

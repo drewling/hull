@@ -84,7 +84,9 @@ Stopping the run that was waiting for it still stops it.
 
 A turn that ends with a question to the user, work passed on or a command still running keeps only
 the request it was started for open, until a later turn has the result. Every request that joined it
-is released to a turn of its own, so no sender waits for work that is not theirs.
+is released to a turn of its own, so no sender waits for work that is not theirs. When requests from
+several senders share a turn, `send_message` names the one the work is for in `on_behalf_of`, and
+only that request waits for the result.
 
 A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
 the seat's model gets the plan, the last few messages and what is running, with no tools and one

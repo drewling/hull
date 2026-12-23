@@ -1008,6 +1008,44 @@ impl Store {
         Ok(requests)
     }
 
+    /// Whose requests a running turn owes an answer to, by the name `send_message` takes: the
+    /// turn's own work first, with no task, then each other sender whose request joined it.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn request_senders(
+        &self,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<Vec<(Option<TaskId>, String)>, StoreError> {
+        let requests = self.open_requests(run, owner)?;
+        let own = match self.transcript_run_context(run)?.task() {
+            Some(task) => self.open_request(task, owner)?.map(|(task, ..)| task),
+            None => None,
+        };
+        let mut senders: Vec<(Option<TaskId>, String)> = Vec::new();
+        if !requests.iter().any(|(task, ..)| Some(*task) == own) {
+            senders.push((None, "user".to_owned()));
+        }
+        for (task, requester, _) in requests {
+            let name: String = self.with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT CASE WHEN project_id IS NULL THEN 'Hull' ELSE name END
+                     FROM seats WHERE id=?1",
+                    [requester.to_string()],
+                    |row| row.get(0),
+                )?)
+            })?;
+            if !senders
+                .iter()
+                .any(|(_, known)| known.eq_ignore_ascii_case(&name))
+            {
+                senders.push(((Some(task) != own).then_some(task), name));
+            }
+        }
+        Ok(senders)
+    }
+
     /// The tasks of the messages that joined this running turn.
     ///
     /// # Errors
@@ -1082,41 +1120,26 @@ impl Store {
         })
     }
 
-    /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
-    /// the user a question that was not withdrawn, the reason it later withdrew one, whether it handed work to another seat whose reply had not
-    /// reached it, so a later turn answers, and its final reply, or else the result it declared for `task`.
-    /// A message the seat sent itself, such as a command's result, counts while it is pending,
-    /// unless it is `run`'s own task.
+    /// What `run`'s answer to `task` depends on, read without its transcript: whether it asked
+    /// the user a question that was not withdrawn, the reason it later withdrew one, whether work passed
+    /// on for `task` is still out, so a later turn answers, and its final reply, or else the result it
+    /// declared for `task`.
     ///
     /// # Errors
     /// Returns an error if the read fails.
-    pub fn run_outcome(
-        &self,
-        run: RunId,
-        task: TaskId,
-        request: TaskId,
-    ) -> Result<RunOutcome, StoreError> {
+    pub fn run_outcome(&self, run: RunId, task: TaskId) -> Result<RunOutcome, StoreError> {
         self.with_connection(|connection| {
-            let (asked, withdrawn, handed_off, reply) = connection.query_row(
+            let handed_off = work_is_out(connection, run, task)?;
+            let (asked, withdrawn, reply) = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1 AND state<>'cancelled'),
                     (SELECT json_extract(summary_json,'$.reason') FROM activity
                         JOIN decisions ON decision_id=ref_id JOIN runs ON runs.id=source_run_id
                         WHERE runs.id=?1 AND kind='decision_cancelled' AND at>=ended_at
                         ORDER BY activity.id DESC LIMIT 1),
-                    EXISTS(SELECT 1 FROM tasks sent
-                        JOIN tasks request ON request.id=?3 JOIN runs run ON run.id=?1
-                        WHERE sent.origin_task=request.id AND sent.requester_seat=run.seat_id AND sent.needs_no_answer=0
-                            AND sent.owner<>request.requester_seat
-                            AND (sent.owner<>run.seat_id OR (sent.state='pending' AND sent.id<>run.task_id))
-                            AND (sent.state<>'cancelled' OR sent.reply_message_id IS NOT NULL)
-                            AND (sent.reply_message_id IS NULL OR EXISTS(
-                                SELECT 1 FROM pending_messages WHERE id=sent.reply_message_id)
-                                OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
-                                    WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid))),
                     COALESCE((SELECT text FROM run_final_replies WHERE run_id=?1),
                         (SELECT outcome_result FROM tasks WHERE id=?2))",
-                params![run.to_string(), task.to_string(), request.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                params![run.to_string(), task.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
             Ok(RunOutcome {
                 asked,
@@ -1323,6 +1346,34 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
     };
     let message: Message = serde_json::from_str(&message)?;
     Ok(message.role() == Role::User && message.sender_label().is_none())
+}
+
+/// Whether work passed on for the request `task` serves had not come back to `run`, so a later turn
+/// answers it. Work sent back to the requester never counts. A message the seat sent itself, such
+/// as a command's result, counts while it is pending, unless it is `run`'s own task.
+pub(crate) fn work_is_out(
+    connection: &rusqlite::Connection,
+    run: RunId,
+    task: TaskId,
+) -> Result<bool, StoreError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=?2
+             LEFT JOIN tasks origin ON origin.id=task.origin_task AND origin.owner=run.seat_id
+             JOIN tasks request ON request.id=COALESCE(origin.id,task.id)
+             JOIN tasks sent ON sent.requester_seat=run.seat_id
+             LEFT JOIN runs source ON source.id=sent.requester_run
+             WHERE run.id=?1 AND COALESCE(sent.origin_task,source.task_id)=request.id
+                 AND sent.needs_no_answer=0 AND sent.owner IS NOT request.requester_seat
+                 AND (sent.owner<>run.seat_id OR (sent.state='pending' AND sent.id<>run.task_id))
+                 AND (sent.state<>'cancelled' OR sent.reply_message_id IS NOT NULL)
+                 AND (sent.reply_message_id IS NULL
+                     OR EXISTS(SELECT 1 FROM pending_messages
+                         WHERE id=sent.reply_message_id AND claimed_run IS NOT ?1)
+                     OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
+                         WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))",
+        params![run.to_string(), task.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 #[cfg(test)]

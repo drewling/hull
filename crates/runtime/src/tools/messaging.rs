@@ -50,6 +50,7 @@ struct SendMessageArguments {
     #[serde(default)]
     no_reply: bool,
     requires_work: Option<bool>,
+    on_behalf_of: Option<String>,
 }
 
 pub(crate) struct SendSeatMessageInput<'a> {
@@ -59,7 +60,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub target: Option<(ProjectId, SeatId)>,
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
-    pub run: Option<RunId>,
+    /// The sender's run and, when the work is for a request that joined it, that request.
+    pub run: Option<(RunId, Option<TaskId>)>,
     /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
     pub settles: Settle,
@@ -102,6 +104,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
+                "on_behalf_of": {"type": "string", "description": "Whose request this work is for, by seat name, or `user`. Needed only when requests from several senders share your turn; that sender then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
             },
             "required": ["text"],
@@ -241,6 +244,40 @@ pub(crate) async fn send_message(
     {
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
+    let to_hull =
+        target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
+    let mut request = None;
+    // Only a project seat's turn is joined by other senders' requests.
+    if project.is_some() && !arguments.no_reply && !to_hull {
+        let (run, owner) = (context.run.run, context.run.owner);
+        let Ok(senders) = runtime
+            .store_call(move |store| store.request_senders(run, owner))
+            .await
+        else {
+            return tool_error("send_failed", "The message was not saved.");
+        };
+        if senders.len() > 1 {
+            let named = arguments.on_behalf_of.as_deref().and_then(|named| {
+                senders
+                    .iter()
+                    .find(|(_, name)| name.eq_ignore_ascii_case(named.trim()))
+            });
+            let Some((joined, _)) = named else {
+                let names: Vec<_> = senders
+                    .iter()
+                    .map(|(_, name)| format!("{name:?}"))
+                    .collect();
+                return tool_error(
+                    "unclear_request",
+                    format!(
+                        "Several senders' requests share this turn. Set `on_behalf_of` to the one this work is for: {}.",
+                        names.join(", ")
+                    ),
+                );
+            };
+            request = *joined;
+        }
+    }
     match runtime
         .send_seat_message(SendSeatMessageInput {
             project,
@@ -249,7 +286,7 @@ pub(crate) async fn send_message(
             target,
             name_project,
             content: (arguments.text, None),
-            run: Some(context.run.run),
+            run: Some((context.run.run, request)),
             mission: arguments.mission_id,
             settles: if arguments.interrupt {
                 Settle::Interrupt(
@@ -274,7 +311,8 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((recipient_project, seat, work))) => {
-            let wait_for_reply = arguments.wait_for_reply && work.is_some();
+            // The turn still owes its own request an answer when the work is for one that joined.
+            let wait_for_reply = arguments.wait_for_reply && work.is_some() && request.is_none();
             if work.filter(|_| !arguments.no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
@@ -438,7 +476,7 @@ impl Runtime {
                     seat.map(|seat| (Some(project), seat))
                 }
                 None => self
-                    .project_lead_named(to, run.map(|run| (run, from_seat)))
+                    .project_lead_named(to, run.map(|(run, _)| (run, from_seat)))
                     .await?
                     .map(|(project, seat)| (Some(project), seat)),
             }
@@ -461,7 +499,7 @@ impl Runtime {
         } else {
             None
         };
-        let sender_run = run.map(|run| (run, expected_name));
+        let sender_run = run.map(|(run, request)| (run, expected_name, request));
         let work = self
             .queue_seat_message(
                 (project, seat),
@@ -478,14 +516,15 @@ impl Runtime {
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
     ///
-    /// The message's task serves the request the sender's turn was started for, which stays open
-    /// until the result comes back. An answer resumes the work its reader's request was made for.
+    /// The message's task serves the request `sender_run` names, or else the one the sender's turn
+    /// was started for, which stays open until the result comes back. An answer resumes the work its
+    /// reader's request was made for.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
-        sender_run: Option<(RunId, Option<String>)>,
+        sender_run: Option<(RunId, Option<String>, Option<TaskId>)>,
         scope: Option<MissionId>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
@@ -616,7 +655,7 @@ impl Runtime {
                         project,
                         sender_run
                             .as_ref()
-                            .map(|(run, name)| (*run, name.as_deref())),
+                            .map(|(run, name, _)| (*run, name.as_deref())),
                         active_run,
                     )?;
                     store
@@ -660,7 +699,7 @@ impl Runtime {
                     project,
                     sender_run
                         .as_ref()
-                        .map(|(run, name)| (*run, name.as_deref())),
+                        .map(|(run, name, _)| (*run, name.as_deref())),
                     settles,
                 )?;
                 if let Some(run) = shown {
@@ -685,12 +724,13 @@ impl Runtime {
                     }
                     Settle::Request(tasks) => tasks.clone(),
                 };
-                // The sender's own answer does not wait for a message that gets no reply.
-                let own = match &sender_run {
-                    Some((run, _)) if !no_reply => store.transcript_run_context(*run)?.task(),
+                // No request waits for a message that gets no reply.
+                let serves = match &sender_run {
+                    Some((_, _, Some(request))) if !no_reply => Some(*request),
+                    Some((run, ..)) if !no_reply => store.transcript_run_context(*run)?.task(),
                     _ => None,
                 };
-                let origin = match own {
+                let origin = match serves {
                     Some(task) => store
                         .open_request(task, from_seat)?
                         .filter(|(_, requester, _)| *requester != from_seat)
@@ -698,7 +738,7 @@ impl Runtime {
                     None => None,
                 };
                 let work = work.as_ref().map(|work| (work, origin));
-                let inserted = if let Some((run, expected_name)) = &sender_run {
+                let inserted = if let Some((run, expected_name, _)) = &sender_run {
                     store
                         .insert_pending_message_for_run(
                             &stored,
@@ -1034,7 +1074,7 @@ impl Runtime {
                     let Some((request, to, text)) = store.open_request(task, seat)? else {
                         continue;
                     };
-                    let mut outcome = store.run_outcome(run, task, request)?;
+                    let mut outcome = store.run_outcome(run, task)?;
                     // The run ended on its question, so why that went away is its answer.
                     if let Some(reason) = outcome.withdrawn.take() {
                         outcome.reply = Some(format!(

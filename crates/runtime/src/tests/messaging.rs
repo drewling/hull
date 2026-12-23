@@ -3082,7 +3082,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                 (Some(ids.project), ids.bravo),
                 from,
                 (text.into(), None),
-                sender.map(|run| (run, None)),
+                sender.map(|run| (run, None, None)),
                 None,
                 Settle::No,
             )
@@ -3219,6 +3219,7 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
                         "delegate",
                         "send_message",
                         serde_json::json!({"to":"Charlie", "text":"walk the garden",
+                        "on_behalf_of": if case == Turn::ForDora { "Dora" } else { "user" },
                         "wait_for_reply": case == Turn::Waiting}),
                     )
                 } else if messages.last().unwrap().role() == Role::Tool {
@@ -3335,6 +3336,165 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
         assert!(store.unanswered_requests().unwrap().is_empty(), "{case:?}");
         let left = store.pending_messages(Some(ids.project)).unwrap();
         assert!(left.is_empty(), "{case:?}: {left:?}");
+    }
+}
+
+/// Work passed on for a request that joined a turn holds that request alone, and a request that
+/// joins a turn still waiting for a second result does not get its progress as the answer.
+#[tokio::test]
+async fn work_passed_on_holds_only_the_request_it_is_for() {
+    for for_alpha in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let gates: Vec<_> = (0..12)
+            .map(|_| Arc::new(tokio::sync::Notify::new()))
+            .collect();
+        let send = |arguments: serde_json::Value| tool_turn("send", "send_message", arguments);
+        let read = || tool_turn("read", "todo", serde_json::json!({"action":"read"}));
+        let mut provider = ScriptedProvider::new(Vec::new()).with_responder(move |_, messages| {
+            let last = side_reply::said(&messages[messages.len() - 1..]);
+            if !side_reply::said(messages).contains("Message from Dora") {
+                return text_turn(if last.contains("count the beds") {
+                    "forty beds"
+                } else if last.contains("count the trees") {
+                    "six trees"
+                } else {
+                    "noted"
+                });
+            }
+            let turn = messages
+                .iter()
+                .filter(|message| message.role() == Role::Assistant)
+                .count();
+            let beds = serde_json::json!({"to":"Charlie", "text":"count the beds"});
+            match (for_alpha, turn) {
+                (true, 0) | (false, 3) => read(),
+                (true, 1) | (false, 0) => send(beds),
+                (true, 2) => {
+                    let refused = format!("{:?}", messages.last());
+                    assert!(refused.contains("unclear_request"), "{refused}");
+                    send(serde_json::json!({"to":"Charlie", "text":"count the beds",
+                            "on_behalf_of":"alpha", "wait_for_reply":true}))
+                }
+                (true, 3) => text_turn("the garden is fine"),
+                (true, _) => text_turn("Alpha has forty beds"),
+                (false, 1) => send(serde_json::json!({"to":"Eve", "text":"count the trees"})),
+                (false, 2) => text_turn("asked both"),
+                (false, 4) => text_turn("still waiting for Eve"),
+                (false, 5) => text_turn("nine tools"),
+                (false, _) => text_turn("forty beds and six trees"),
+            }
+        });
+        for (call, release) in gates.iter().enumerate() {
+            provider = provider.with_gate_at_call(
+                call,
+                Arc::new(tokio::sync::Notify::new()),
+                release.clone(),
+            );
+        }
+        let provider = Arc::new(provider);
+        let runtime = busy_seat_runtime_with_tools(
+            root.path(),
+            provider.clone(),
+            ids,
+            vec![ToolRegistration::project_send_message(ids.project)],
+        )
+        .await;
+        let (charlie, dora, eve) = (SeatId::new(), SeatId::new(), SeatId::new());
+        for (seat, name) in [(charlie, "Charlie"), (dora, "Dora"), (eve, "Eve")] {
+            runtime
+                .create_seat(ids.project, seat, name.into(), "worker".into())
+                .await
+                .unwrap();
+        }
+        let calls = |seat: SeatId| {
+            let seat = seat.to_string();
+            provider.requests(|requests| {
+                requests
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, request)| request.cache_key.as_deref() == Some(seat.as_str()))
+                    .map(|(call, request)| (call, side_reply::said(&request.messages)))
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Lets the seat's `turn`th call through once it has started.
+        let step = async |seat: SeatId, turn: usize| {
+            eventually("the seat's next call", || async {
+                calls(seat).len() > turn
+            })
+            .await;
+            gates[calls(seat)[turn].0].notify_one();
+        };
+        let ask = async |from: SeatId, text: &str| {
+            ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await;
+        };
+        ask(dora, "survey the garden").await;
+        // Alpha asks while Bravo is on its first call, or on the one Charlie's result resumes.
+        let joins = if for_alpha { 0 } else { 3 };
+        for turn in 0..joins {
+            step(ids.bravo, turn).await;
+        }
+        if !for_alpha {
+            step(charlie, 0).await;
+        }
+        eventually("Bravo is working", || async {
+            calls(ids.bravo).len() > joins
+        })
+        .await;
+        ask(ids.alpha, "what do we have").await;
+        let (first, second, helper) = if for_alpha {
+            (
+                (dora, "the garden is fine"),
+                (ids.alpha, "Alpha has forty beds"),
+                charlie,
+            )
+        } else {
+            (
+                (ids.alpha, "nine tools"),
+                (dora, "forty beds and six trees"),
+                eve,
+            )
+        };
+        let resumes = if for_alpha { 4 } else { 6 };
+        for turn in joins..resumes {
+            step(ids.bravo, turn).await;
+        }
+        step(first.0, 0).await;
+        eventually("Bravo is idle", || async {
+            !runtime
+                .working_seats()
+                .contains(&(Some(ids.project), ids.bravo))
+        })
+        .await;
+        // The helper is still working.
+        assert_eq!(calls(ids.bravo).len(), resumes, "{for_alpha}");
+        assert!(calls(second.0).is_empty(), "{for_alpha}");
+        step(helper, 0).await;
+        step(ids.bravo, resumes).await;
+        step(second.0, 0).await;
+        eventually("every request is answered", || async {
+            runtime
+                .store_call(|store| store.unanswered_requests())
+                .await
+                .unwrap()
+                .is_empty()
+        })
+        .await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        for (seat, answer) in [first, second] {
+            let heard = calls(seat);
+            assert_eq!(heard.len(), 1, "{for_alpha}: {heard:?}");
+            assert!(heard[0].1.contains(answer), "{for_alpha}: {heard:?}");
+        }
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let left = store.pending_messages(Some(ids.project)).unwrap();
+        assert!(left.is_empty(), "{for_alpha}: {left:?}");
     }
 }
 
@@ -3506,7 +3666,7 @@ async fn ask_and_finish(
             (Some(ids.project), ids.bravo),
             from,
             (text.into(), None),
-            Some((run, None)),
+            Some((run, None, None)),
             None,
             Settle::No,
         )
@@ -3550,7 +3710,7 @@ async fn withdrawn_question_is_answered_after_restart() {
                 (Some(ids.project), ids.bravo),
                 ids.alpha,
                 ("check the logs".into(), None),
-                Some((alpha_run, None)),
+                Some((alpha_run, None, None)),
                 None,
                 Settle::No,
             )
@@ -3684,7 +3844,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
                 (Some(ids.project), ids.bravo),
                 sender,
                 ("build it".into(), None),
-                requester_run.map(|run| (run, None)),
+                requester_run.map(|run| (run, None, None)),
                 None,
                 Settle::No,
             )
