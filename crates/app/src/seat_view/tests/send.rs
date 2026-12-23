@@ -592,23 +592,16 @@ impl HullChatResponseFixture {
     }
 
     fn new() -> Self {
-        Self::with_provider_input_tokens(None)
+        Self::with_turns(vec![text_turn("Hull replied"), text_turn("Hull continued")])
     }
 
-    fn with_provider_input_tokens(input_tokens: Option<u32>) -> Self {
-        Self::with_turns(
-            input_tokens,
-            vec![text_turn("Hull replied"), text_turn("Hull continued")],
-        )
-    }
-
-    fn with_turns(input_tokens: Option<u32>, turns: Vec<hull_runtime::testing::Turn>) -> Self {
+    fn with_turns(turns: Vec<hull_runtime::testing::Turn>) -> Self {
         let root = TempDir::new().unwrap();
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
-        let (runtime, data, provider) = Self::host_runtime(&root, &executor, input_tokens, turns);
+        let (runtime, data, provider) = Self::host_runtime(&root, &executor, turns);
         Self {
             root,
             runtime,
@@ -653,7 +646,6 @@ impl HullChatResponseFixture {
     fn host_runtime(
         root: &TempDir,
         executor: &tokio::runtime::Runtime,
-        input_tokens: Option<u32>,
         turns: Vec<hull_runtime::testing::Turn>,
     ) -> (
         Runtime,
@@ -678,12 +670,7 @@ impl HullChatResponseFixture {
             serde_json::to_vec(&routes).unwrap(),
         )
         .unwrap();
-        let provider = ScriptedProvider::new(turns);
-        let provider = match input_tokens {
-            Some(tokens) => provider.with_input_tokens(tokens),
-            None => provider,
-        };
-        let provider = Arc::new(provider);
+        let provider = Arc::new(ScriptedProvider::new(turns));
         let runtime = executor
             .block_on(Runtime::open_with_providers(
                 root.path(),
@@ -810,7 +797,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let fixture = HullChatResponseFixture::new();
     let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -881,7 +868,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
 #[gpui::test]
 async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let fixture = HullChatResponseFixture::new();
     let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -1029,12 +1016,9 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     let shown = pictures.path().join("after.png");
     image::RgbaImage::new(600, 150).save(&shown).unwrap();
     let shown = shown.display().to_string();
-    let fixture = HullChatResponseFixture::with_turns(
-        Some(65_536),
-        vec![text_turn(&format!(
-            "Compare these grids:\n\n![grid]({shown})![copy]({shown})"
-        ))],
-    );
+    let fixture = HullChatResponseFixture::with_turns(vec![text_turn(&format!(
+        "Compare these grids:\n\n![grid]({shown})![copy]({shown})"
+    ))]);
     let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -1149,12 +1133,9 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_turns(
-        Some(65_536),
-        vec![vec![Err(
-            hull_runtime::ProviderError::UnsupportedCapability,
-        )]],
-    );
+    let fixture = HullChatResponseFixture::with_turns(vec![vec![Err(
+        hull_runtime::ProviderError::UnsupportedCapability,
+    )]]);
     let (_, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {

@@ -31,6 +31,47 @@ pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
     format!("{}y", months / 12)
 }
 
+/// When something happened, for a row: `Just now`, `2h ago`, `Yesterday`, then `12 Dec`.
+pub(crate) fn age_label(at: Timestamp) -> String {
+    age_label_at(at, Timestamp::now(), &TimeZone::system())
+}
+
+/// `12 Dec`, with the year when it is not this one.
+pub(crate) fn short_date(at: Timestamp) -> String {
+    short_date_at(at, Timestamp::now(), &TimeZone::system())
+}
+
+fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    let day = at.as_utc().to_zoned(timezone.clone()).date();
+    let today = now.as_utc().to_zoned(timezone.clone()).date();
+    if day >= today {
+        let age = relative_age(
+            now.as_utc()
+                .as_second()
+                .saturating_sub(at.as_utc().as_second()),
+        );
+        return if age == "now" {
+            "Just now".to_owned()
+        } else {
+            format!("{age} ago")
+        };
+    }
+    if today.yesterday().is_ok_and(|yesterday| day == yesterday) {
+        return "Yesterday".to_owned();
+    }
+    short_date_at(at, now, timezone)
+}
+
+fn short_date_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    let local = at.as_utc().to_zoned(timezone.clone());
+    let format = if local.year() == now.as_utc().to_zoned(timezone.clone()).year() {
+        "%-d %b"
+    } else {
+        "%-d %b %Y"
+    };
+    local.strftime(format).to_string()
+}
+
 /// Control and bidirectional formatting characters, which display labels never keep.
 pub(crate) fn is_control_or_bidi(character: char) -> bool {
     character.is_control()
@@ -155,15 +196,6 @@ pub(crate) fn cost_label(micros: u64, responses: u64, priced_responses: u64) -> 
     })
 }
 
-/// Cost plus cache hit rate for one seat or mission.
-pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
-    let cost = cost_label(usage.cost_microusd, usage.responses, usage.priced_responses)?;
-    Some(match usage.cache_hit_percent() {
-        Some(percent) => format!("{cost} · {percent}% cached"),
-        None => cost,
-    })
-}
-
 /// `1024` reads `1,024`.
 pub(crate) fn grouped_count(count: u64) -> String {
     let digits = count.to_string();
@@ -179,7 +211,7 @@ pub(crate) fn grouped_count(count: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cost_label, grouped_count, message_time, without_control_and_bidi};
+    use super::{age_label_at, cost_label, grouped_count, message_time, without_control_and_bidi};
     use hull_core::Timestamp;
     use jiff::tz::TimeZone;
 
@@ -230,6 +262,18 @@ mod tests {
             message_time(at("2026-12-09T14:30:00Z"), now, &tokyo),
             "Dec 9, 11:30 PM"
         );
+    }
+
+    #[test]
+    fn ages_read_as_hours_then_yesterday_then_a_date() {
+        let at = |text: &str| Timestamp::from_utc(text.parse().unwrap()).unwrap();
+        let now = at("2026-12-22T18:00:00Z");
+        let age = |text: &str| age_label_at(at(text), now, &TimeZone::UTC);
+        assert_eq!(age("2026-12-22T18:00:00Z"), "Just now");
+        assert_eq!(age("2026-12-22T16:00:00Z"), "2h ago");
+        assert_eq!(age("2026-12-21T23:00:00Z"), "Yesterday");
+        assert_eq!(age("2026-12-12T09:00:00Z"), "12 Dec");
+        assert_eq!(age("2025-12-12T09:00:00Z"), "12 Dec 2025");
     }
 
     #[test]

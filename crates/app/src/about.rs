@@ -5,6 +5,8 @@ use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, Theme, spacing};
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
 use hull_runtime::update::{AvailableUpdate, DownloadProgress};
+use objc2_app_kit::{NSView, NSWindowButton};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
@@ -17,7 +19,9 @@ pub(crate) const ABOUT_WIDTH: f32 = 380.0;
 const HERO_HEIGHT: f32 = 176.0;
 const LOGO_SIZE: (f32, f32) = (146.0, 57.6);
 const LOGO_TOP: f32 = 61.0;
-const PILL_SIZE: (f32, f32) = (64.0, 24.0);
+const PILL_HEIGHT: f32 = 24.0;
+/// Space between the pill's ends and the outer window buttons.
+const PILL_PADDING: f64 = 6.0;
 const NOTES_MAX_HEIGHT: f32 = 112.0;
 
 /// What the command line row knows about `~/.local/bin/hull`.
@@ -38,6 +42,35 @@ pub(crate) struct AboutWindow {
     window_scroll: ScrollHandle,
     command_line: CommandLine,
     cli_task: Option<gpui::Task<()>>,
+}
+
+/// The pill behind the window buttons, sized from where this macOS version puts them.
+fn controls_pill(window: &Window) -> Option<Div> {
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
+    // SAFETY: The window handle's NSView is live on the UI thread while GPUI renders it.
+    let native = unsafe { handle.ns_view.cast::<NSView>().as_ref() }.window()?;
+    let close = native.standardWindowButton(NSWindowButton::CloseButton)?;
+    let zoom = native.standardWindowButton(NSWindowButton::ZoomButton)?;
+    // SAFETY: The titlebar view holding the buttons is live as long as its window.
+    let titlebar = unsafe { close.superview() }?.frame().size.height;
+    let (first, last) = (close.frame(), zoom.frame());
+    // AppKit measures in unzoomed points, up from the bottom of the titlebar.
+    let points = |value: f64| px(value as f32 / window.zoom());
+    let width = last.origin.x + last.size.width - first.origin.x + 2. * PILL_PADDING;
+    let middle = titlebar - first.origin.y - first.size.height / 2.;
+    Some(
+        div()
+            .absolute()
+            .left(points(first.origin.x - PILL_PADDING))
+            .top(points(middle - f64::from(PILL_HEIGHT) / 2.))
+            .w(points(width))
+            .h(points(f64::from(PILL_HEIGHT)))
+            .rounded_full()
+            .bg(rgba(crate::theme::WINDOW_CONTROLS_PILL)),
+    )
 }
 
 /// The `hull` command bundled next to this app.
@@ -424,7 +457,7 @@ fn plain_notes(notes: &str) -> Vec<SharedString> {
 }
 
 impl Render for AboutWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let mut sections = self.render_updates(theme, cx);
         sections.push(
@@ -485,16 +518,7 @@ impl Render for AboutWindow {
                 div().size_full().flex().flex_col().child(content),
             ))
             // Keeps the window controls easy to see over the artwork; takes no clicks.
-            .child(
-                div()
-                    .absolute()
-                    .top(px(spacing::XS))
-                    .left(px(spacing::XS))
-                    .w(px(PILL_SIZE.0))
-                    .h(px(PILL_SIZE.1))
-                    .rounded_full()
-                    .bg(rgba(crate::theme::WINDOW_CONTROLS_PILL)),
-            )
+            .children(controls_pill(window))
     }
 }
 

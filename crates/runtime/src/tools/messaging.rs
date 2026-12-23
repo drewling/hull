@@ -697,8 +697,9 @@ impl Runtime {
                     .messages
                     .iter()
                     .position(|queued| queued.input.message.id() == id)
-                && let Some(urgent) = queue.messages.remove(index)
+                && let Some(mut urgent) = queue.messages.remove(index)
             {
+                urgent.urgent = true;
                 queue.messages.push_front(urgent);
                 active.cancellation.cancel();
             }
@@ -804,9 +805,10 @@ impl Runtime {
                     .messages
                     .iter()
                     .position(|queued| queued.input.message.id() == id)
-                && let Some(urgent) = queue.messages.remove(index)
+                && let Some(mut urgent) = queue.messages.remove(index)
             {
                 // Preserve every waiting message and their relative order.
+                urgent.urgent = true;
                 queue.messages.push_front(urgent);
                 if *gate {
                     active.cancellation.cancel();
@@ -906,6 +908,11 @@ impl Runtime {
                 return;
             }
         };
+        let mut messages = messages;
+        // The user's messages start first; each sender's own order stays.
+        messages.sort_by_key(|message| {
+            message.user_message.is_none() || message.from_seat != message.seat
+        });
         for message in messages {
             self.spawn_delivery(message);
         }

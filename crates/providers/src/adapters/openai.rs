@@ -8,7 +8,7 @@ use crate::{
     FailureKind, Provider, ProviderError, ProviderFuture, ProviderId, ProviderRequest,
     ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
-use futures_util::StreamExt;
+
 use hull_core::{ContentBlock, Message, Role};
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -137,10 +137,6 @@ impl OpenAiAdapter {
         } else {
             format!("{}/v1/responses", self.base_url)
         }
-    }
-
-    fn input_tokens_url(&self) -> String {
-        format!("{}/input_tokens", self.responses_url())
     }
 
     /// Keeps the account-bound stream and search routes on the same Codex endpoint.
@@ -358,84 +354,6 @@ impl Provider for OpenAiAdapter {
                     && route.endpoint().trim_end_matches('/') == self.base_url
                     && route.credential.is_some()
             })
-    }
-
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        let client = self.client.clone();
-        let url = self.input_tokens_url();
-        let provider_id = self.provider_id.clone();
-        let base_url = self.base_url.clone();
-        let credentials = self.credentials.clone();
-
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            if request.route().provider != provider_id
-                || request.route().endpoint().trim_end_matches('/') != base_url
-                || base_url != "https://api.openai.com/v1"
-                || !crate::model_info_for("openai", &request.route().model)
-                    .is_some_and(|info| info.exact_token_count)
-                || !request.tools().is_empty()
-            {
-                return Err(ProviderError::UnsupportedCapability);
-            }
-            let client = client?;
-            let credential_ref = request
-                .route()
-                .credential
-                .as_ref()
-                .ok_or(ProviderError::Authentication)?;
-            if !matches!(&credentials, OpenAiCredentials::ApiKey(_)) {
-                return Err(ProviderError::UnsupportedCapability);
-            }
-            let mut body = request_body(&request, false)?;
-            body.as_object_mut()
-                .ok_or(ProviderError::InvalidRequest)?
-                .remove("stream");
-            body.as_object_mut()
-                .ok_or(ProviderError::InvalidRequest)?
-                .remove("max_output_tokens");
-            body.as_object_mut()
-                .ok_or(ProviderError::InvalidRequest)?
-                .remove("reasoning");
-            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
-            let request = client
-                .post(url)
-                .bearer_auth(secret.expose())
-                .header("content-type", "application/json")
-                .json(&body);
-            drop(body);
-            let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response =
-                super::shared::checked_response(response, &cancellation, Some(secret.expose()))
-                    .await?;
-            if response
-                .content_length()
-                .is_some_and(|length| length > 4096)
-            {
-                return Err(ProviderError::Protocol);
-            }
-            let mut stream = response.bytes_stream();
-            let mut bytes = Vec::new();
-            while let Some(chunk) = stream.next().await {
-                if cancellation.is_cancelled() {
-                    return Err(ProviderError::Cancelled);
-                }
-                let chunk = chunk.map_err(super::shared::map_transport_error)?;
-                if bytes.len().saturating_add(chunk.len()) > 4096 {
-                    return Err(ProviderError::Protocol);
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let value: Value = serde_json::from_slice(&bytes)
-                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
-            parse_input_token_count(&value)
-        })
     }
 
     fn stream(
@@ -754,14 +672,6 @@ mod native_search_tests {
         assert_eq!(results[1].title, "https://example.com/source");
         assert_eq!(results[1].snippet, "");
     }
-}
-
-fn parse_input_token_count(value: &Value) -> Result<u32, ProviderError> {
-    let count = value
-        .get("input_tokens")
-        .and_then(Value::as_u64)
-        .ok_or(ProviderError::Protocol)?;
-    response_u32(count)
 }
 
 fn response_u32(value: u64) -> Result<u32, ProviderError> {

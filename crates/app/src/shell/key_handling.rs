@@ -328,6 +328,11 @@ impl AppShell {
             || self.palette_is_open(cx)
             || !self.main_content_focus.contains_focused(window, cx)
             || event.is_held
+            // An open result covers the rows these keys move through.
+            || self
+                .completed_results
+                .as_ref()
+                .is_some_and(|results| results.read(cx).open.is_some())
         {
             return false;
         }

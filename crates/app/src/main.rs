@@ -1,4 +1,5 @@
 mod about;
+mod app_icon;
 mod assets;
 mod away;
 mod command_origin;
@@ -265,6 +266,8 @@ fn main() {
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
+            // A missing icon is logged; the bundled one stays.
+            app_icon::apply(cx.global::<voice_preferences::VoicePreferences>().app_icon);
             #[cfg(target_os = "macos")]
             {
                 keep_awake::start(cx);

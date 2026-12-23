@@ -7,7 +7,7 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable; has_role_prompt is false when it has no standing instructions) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true before creating seats: it adds configured and catalog-only choices with their known capabilities. To update one source before choosing, pass its source as refresh_source; ordinary roster reads never probe providers.",
+            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable; has_role_prompt is false when it has no standing instructions; context_tokens held of context_window and last_worked, left out when unknown) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true before creating seats: it adds configured and catalog-only choices with their known capabilities. To update one source before choosing, pass its source as refresh_source; ordinary roster reads never probe providers.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "include_models": {"type": "boolean", "description": "Add seat_models: status configured means a signed-in route uses the model. catalog_only comes from its saved provider catalog. Both can be selected. Neither guarantees a successful call. Omit for ordinary roster lookups."},

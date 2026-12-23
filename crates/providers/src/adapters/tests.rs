@@ -335,20 +335,19 @@ fn routes_limit_images_as_their_provider_does() {
         Duration::from_secs(1),
         None,
     );
-    let longest = |adapter: &dyn Provider, model: &str, images| {
+    let budgeted = |adapter: &dyn Provider, model: &str, images| {
         let mut route = route(base.to_owned());
         route.model = model.to_owned();
         let limits = adapter.image_limits(&route, images);
-        limits.map(|limits| limits.max_side)
+        limits.map(|limits| limits.attachment_budget.is_some())
     };
-    assert_eq!(longest(&anthropic, "claude-opus-5-5", 20), Some(8_000));
-    assert_eq!(longest(&anthropic, "claude-opus-5-5", 21), Some(3_000));
+    assert_eq!(budgeted(&anthropic, "claude-opus-5-5", 21), Some(true));
     assert_eq!(
-        longest(&openrouter, "anthropic/claude-opus-5.5", 21),
-        Some(3_000)
+        budgeted(&openrouter, "anthropic/claude-opus-5.5", 21),
+        Some(true)
     );
-    assert_eq!(longest(&openrouter, "openai/gpt-5.5", 21), Some(5_500));
-    assert_eq!(longest(&openrouter, "google/gemini", 21), None);
+    assert_eq!(budgeted(&openrouter, "openai/gpt-5.5", 21), Some(false));
+    assert_eq!(budgeted(&openrouter, "google/gemini", 21), None);
 
     // One more image leaves earlier ones as they were sent, so the provider's cache still matches.
     let limits = |images| {

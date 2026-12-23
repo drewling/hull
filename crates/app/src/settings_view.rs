@@ -137,6 +137,8 @@ pub(crate) struct SettingsView {
     visible: bool,
     appearance: Option<gpui::WindowAppearance>,
     appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    /// The app icon choices are one Tab stop; arrows move within them.
+    app_icon_focus: FocusHandle,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
     nav_scroll: gpui::ScrollHandle,
@@ -233,6 +235,7 @@ impl SettingsView {
             visible: false,
             appearance: None,
             appearance_failure: None,
+            app_icon_focus: cx.focus_handle().tab_stop(true),
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
             nav_scroll: gpui::ScrollHandle::new(),
@@ -444,7 +447,7 @@ impl SettingsView {
                         .render(self.runtime_starting, window, cx),
                 )
                 .into_any_element(),
-            SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
+            SettingsPage::Appearance => self.render_appearance(window, cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(cx),
             SettingsPage::Instructions => self.instructions.clone().into_any_element(),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(

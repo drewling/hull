@@ -2,7 +2,7 @@ use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, Ta
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
 use std::sync::Arc;

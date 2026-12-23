@@ -1,17 +1,21 @@
 use gpui::{
-    Context, IntoElement, ParentElement as _, Styled as _, WindowAppearance, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, WindowAppearance, div, img,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use super::{SettingsEvent, SettingsPage, SettingsView};
+use crate::app_icon::{self, AppIcon};
 use crate::components::settings_section;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
 
 const SETTINGS_APPEARANCE_MENU_WIDTH: f32 = 160.0;
 const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
+const APP_ICON_CHOICE_WIDTH: f32 = 72.0;
 
 struct AppearanceSaveToast;
+struct AppIconToast;
 
 impl SettingsView {
     fn save_appearance(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -85,6 +89,110 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Shows `icon` in the Dock at once and saves it for the next launch.
+    fn choose_app_icon(
+        &mut self,
+        icon: AppIcon,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.remove_toast::<AppIconToast>(cx);
+        let failure = if !app_icon::apply(icon) {
+            Some("This build has no artwork for that icon.")
+        } else if cx
+            .global_mut::<crate::voice_preferences::VoicePreferences>()
+            .set_app_icon(icon)
+            .is_err()
+        {
+            Some("Couldn’t save the app icon.")
+        } else {
+            None
+        };
+        if let Some(message) = failure {
+            window.push_toast(
+                crate::toast_stack::Notice::error()
+                    .id::<AppIconToast>()
+                    .message(message),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn app_icon_choices(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .map(|preferences| preferences.app_icon)
+            .unwrap_or_default();
+        let theme = cx.hull_theme();
+        let choices = AppIcon::ALL.into_iter().enumerate().map(|(index, icon)| {
+            div()
+                .id(("app-icon", index))
+                .debug_selector(move || format!("app-icon-{}", icon.name()))
+                .role(gpui::Role::RadioButton)
+                .aria_toggled(gpui::Toggled::from(icon == selected))
+                .aria_label(icon.label())
+                .w(px(APP_ICON_CHOICE_WIDTH))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(spacing::XS))
+                .py(px(spacing::SM))
+                .rounded(px(SURFACE_RADIUS))
+                .border_1()
+                .border_color(if icon == selected {
+                    theme.accent
+                } else {
+                    gpui::transparent_black().into()
+                })
+                .when(icon == selected, |choice| choice.bg(theme.selected))
+                .hover(move |style| style.bg(theme.hover))
+                .active(move |style| style.bg(theme.selected))
+                .child(match app_icon::preview(icon) {
+                    Some(image) => img(image)
+                        .size(px(app_icon::PREVIEW_SIZE))
+                        .into_any_element(),
+                    None => div().size(px(app_icon::PREVIEW_SIZE)).into_any_element(),
+                })
+                .child(div().text_size(px(META_SIZE)).child(icon.label()))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.choose_app_icon(icon, window, cx);
+                }))
+        });
+        let choices = div()
+            .id("settings-app-icon")
+            .role(gpui::Role::RadioGroup)
+            .aria_label("App icon")
+            .flex()
+            .flex_wrap()
+            .gap(px(spacing::XS))
+            .children(choices.collect::<Vec<_>>())
+            .on_key_down(
+                cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+                    let forward = match event.keystroke.key.as_str() {
+                        "right" | "down" => true,
+                        "left" | "up" => false,
+                        _ => return,
+                    };
+                    let current = AppIcon::ALL.iter().position(|icon| *icon == selected);
+                    if let Some(next) =
+                        crate::list_nav::step_wrapping(current, AppIcon::ALL.len(), forward)
+                        && let Some(icon) = AppIcon::ALL.get(next)
+                    {
+                        view.choose_app_icon(*icon, window, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
+            );
+        crate::theme::focus_ring_on(choices, &self.app_icon_focus, window, cx)
+    }
+
     fn appearance_select(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.appearance;
         let label = match selected {
@@ -124,8 +232,13 @@ impl SettingsView {
             })
     }
 
-    pub(super) fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_appearance(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let select = self.appearance_select(cx);
+        let app_icons = self.app_icon_choices(window, cx);
         let weak = cx.weak_entity();
         let contrast = crate::components::toggle(
             "settings-increase-contrast",
@@ -213,6 +326,14 @@ impl SettingsView {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::SM))
+                    .child(div().text_size(px(BODY_SIZE)).child("App icon"))
+                    .child(app_icons),
+            )
+            .child(
+                div()
                     .w(px(SETTINGS_APPEARANCE_WIDTH))
                     .flex()
                     .items_center()
@@ -280,5 +401,32 @@ mod tests {
             assert!(settings.read(cx).appearance_failure.is_some());
         });
         assert_eq!(emitted.get(), Some(Some(WindowAppearance::Dark)));
+    }
+
+    #[gpui::test]
+    fn arrow_keys_choose_the_app_icon_and_wrap(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init_test_app);
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
+                dir.path(),
+            )));
+        });
+        let (settings, window) = cx.add_window_view(SettingsView::new);
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.page = SettingsPage::Appearance;
+                view.app_icon_focus.focus(window, cx);
+                cx.notify();
+            });
+        });
+        window.run_until_parked();
+        for (key, expected) in [("left", AppIcon::Ember), ("right", AppIcon::Classic)] {
+            window.simulate_keystrokes(key);
+            window.update(|_, cx| {
+                let preferences = cx.global::<crate::voice_preferences::VoicePreferences>();
+                assert_eq!(preferences.app_icon, expected);
+            });
+        }
     }
 }

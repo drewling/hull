@@ -80,15 +80,9 @@ impl AppShell {
                 view.update(cx, |view, cx| view.leave(cx));
             }
         }
-        if self.destination == AppDestination::ProjectHome
-            && destination != AppDestination::ProjectHome
-            && let Some(results) = &self.completed_results
-        {
-            results.update(cx, |results, cx| {
-                results.action_context.cancel();
-                results.action_context = tokio_util::sync::CancellationToken::new();
-                cx.notify();
-            });
+        // Navigating anywhere leaves an open result for the list.
+        if let Some(results) = &self.completed_results {
+            results.update(cx, |results, cx| results.close(cx));
         }
         if self.seat_navigation_task.is_some() || self.destination != destination {
             self.abandon_seat_navigation(cx);
@@ -215,12 +209,6 @@ impl AppShell {
         if !active && let Some(focus) = previous_focus {
             focus.focus(window, cx);
         }
-        self.hull_conversation_subscription = Some(cx.observe(&view, |shell, view, cx| {
-            let unread = view.read(cx).has_unread();
-            if shell.sidebar.read(cx).projected_hull_unread() != unread {
-                cx.notify();
-            }
-        }));
         self.hull_conversation = Some(view);
         cx.notify();
     }

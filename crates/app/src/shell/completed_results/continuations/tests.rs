@@ -111,7 +111,7 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
         0,
         0,
     );
-    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
+    assert_eq!(state.error, Some(ContinuationError::Changed));
 
     let mut wrong_source = outcome_page(binding, 0, "wrong!", None);
     wrong_source.source_task = hull_core::TaskId::new();
@@ -127,41 +127,7 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
         0,
     );
     assert!(state.text.is_empty());
-    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
-}
-
-#[test]
-fn a_refresh_keeps_loaded_detail_only_for_unchanged_results() {
-    let item = |task, task_revision| hull_core::ProjectCompletedWorkItem {
-        scope: hull_core::Scope::of_project(hull_core::ProjectId::new()),
-        latest_delivery: hull_core::Timestamp::now(),
-        task,
-        task_revision,
-        title: "Result".into(),
-        title_truncated: false,
-        accepted_at: None,
-        outcome_revision: Some(1),
-        result_preview: None,
-        result_preview_has_more: false,
-        delivered_by: None,
-        path_context: None,
-    };
-    let page = |items| hull_runtime::ProjectCompletedWorkPage {
-        items,
-        next_offset: None,
-        summaries: Vec::new(),
-    };
-    let (kept, revised) = (hull_core::TaskId::new(), hull_core::TaskId::new());
-    let mut details = std::collections::HashMap::from([
-        (kept, super::super::CompletedWorkDetail::default()),
-        (revised, super::super::CompletedWorkDetail::default()),
-    ]);
-    super::super::keep_unchanged_details(
-        &mut details,
-        &page(vec![item(kept, 1), item(revised, 1)]),
-        &page(vec![item(revised, 2), item(kept, 1)]),
-    );
-    assert_eq!(details.keys().copied().collect::<Vec<_>>(), [kept]);
+    assert_eq!(state.error, Some(ContinuationError::Changed));
 }
 
 #[test]
@@ -176,13 +142,13 @@ fn outcome_revision_conflicts_discard_partial_pages_but_other_errors_preserve_th
     };
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &outcome_conflict);
-    assert_eq!(outcome.error.as_deref(), Some(&ContinuationError::Changed));
+    assert_eq!(outcome.error, Some(ContinuationError::Changed));
     assert!(outcome.text.is_empty() && outcome.evidence.is_empty());
     assert!(outcome.next.is_none());
     assert_eq!(outcome.content, OutcomeContentState::NotLoaded);
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &crate::runtime_data::ProjectLoadError::Busy);
-    assert_eq!(outcome.error.as_deref(), Some(&ContinuationError::Request));
+    assert_eq!(outcome.error, Some(ContinuationError::Request));
     assert_eq!(outcome.text, "partial outcome");
     assert_eq!(outcome.evidence, vec![evidence]);
     assert!(outcome.next.is_some());

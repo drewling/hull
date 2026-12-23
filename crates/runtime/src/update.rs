@@ -545,7 +545,8 @@ fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
 
 /// Starts a detached helper that opens `bundle` once this process has exited, so the new Hull
 /// gets the data-directory lock. The caller quits right after. When armed before an atomic
-/// exchange, the fixed path opens either the new bundle or the untouched old one.
+/// exchange, the fixed path opens either the new bundle or the untouched old one. It opens through
+/// macOS, as from the Dock, so the bundle's `LSEnvironment` applies.
 ///
 /// # Errors
 /// Returns an error if the helper cannot be spawned.
@@ -554,14 +555,22 @@ pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
     let mut command = std::process::Command::new("/bin/sh");
     command
         .arg("-c")
-        .arg(r#"pid=$0; bundle=$1; cwd=$2; shift 2; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; cd "$cwd" || exit; exec "$bundle/Contents/MacOS/hull-app" "$@""#)
+        .arg(r#"pid=$0; bundle=$1; shift; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open -n "$bundle" --args "$@""#)
         .arg(std::process::id().to_string())
         .arg(bundle)
-        .arg(std::env::current_dir().map_err(io_error("read", Path::new("current directory")))?)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    command.args(std::env::args_os().skip(1));
+    // An app macOS opens starts in `/`, so a relative `--data-dir` has to be made absolute here.
+    let mut is_path = false;
+    for argument in std::env::args_os().skip(1) {
+        if is_path {
+            command.arg(std::path::absolute(&argument).map_err(io_error("read", bundle))?);
+        } else {
+            command.arg(&argument);
+        }
+        is_path = argument == "--data-dir";
+    }
     command
         .process_group(0)
         .spawn()

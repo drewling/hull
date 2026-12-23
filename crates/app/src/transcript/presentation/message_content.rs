@@ -1,6 +1,7 @@
 use super::{
-    Disclosures, Role, RunId, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
-    TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div, point, px,
+    Disclosures, Role, RunId, SyntaxHighlights, ToolCallId, TranscriptCodeScrollControl,
+    TranscriptCopyTarget, TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div,
+    point, px,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
@@ -177,8 +178,9 @@ pub(super) fn render_message_content(
     for (segment_index, segment) in transcript_segments(body).into_iter().enumerate() {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && markdown => {
-                let rendered = if let Some(rich) =
-                    context.find.and_then(|find| find.rich(key, segment_index))
+                let rendered = if let Some(rich) = context
+                    .find
+                    .and_then(|find| find.parsed_rich(key, segment_index, context.cx))
                 {
                     gpui_kit::base::text::TextView::new(rich)
                 } else {
@@ -373,20 +375,7 @@ fn render_code_viewport(
     let suffix = key.suffix();
     let syntax = control
         .filter(|control| !control.large)
-        .map(|control| {
-            let theme = &context.cx.theme().highlight_theme;
-            let mut cache = control.syntax.borrow_mut();
-            if cache
-                .as_ref()
-                .is_none_or(|(cached, _)| !std::sync::Arc::ptr_eq(cached, theme))
-            {
-                *cache = Some((theme.clone(), highlight_code_block(&control.block, theme)));
-            }
-            cache
-                .as_ref()
-                .map(|(_, styles)| styles.clone())
-                .unwrap_or_default()
-        })
+        .map(|control| syntax_highlights(control, context))
         .unwrap_or_default();
     let matches = context.find.map_or_else(Vec::new, |find| {
         find.code_ranges(key, code_index, context.cx)
@@ -596,15 +585,62 @@ pub(super) fn role_label(role: Role) -> &'static str {
     }
 }
 
-fn highlight_code_block(
-    block: &gpui_kit::base::text::CodeBlock,
-    theme: &gpui_component::highlighter::HighlightTheme,
+/// Code this short is coloured as it is first drawn; longer blocks take longer than a frame to
+/// colour, so they show plain until a background pass finishes.
+const INLINE_HIGHLIGHT_BYTES: usize = 2 * 1024;
+
+fn syntax_highlights(
+    control: &TranscriptCodeScrollControl,
+    context: &TranscriptRenderContext<'_>,
 ) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
-    let Some(language) = block.lang() else {
+    let theme = &context.cx.theme().highlight_theme;
+    let mut cache = control.syntax.borrow_mut();
+    if let Some(cached) = cache
+        .as_ref()
+        .filter(|cached| std::sync::Arc::ptr_eq(&cached.theme, theme))
+    {
+        return cached.styles.clone();
+    }
+    let Some(language) = control.block.lang() else {
         return Vec::new();
     };
-    let code = block.code();
-    let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(&language);
-    highlighter.update(None, &gpui_component::Rope::from_str(&code), None);
+    let code = control.block.code();
+    let (styles, task) = if code.len() <= INLINE_HIGHLIGHT_BYTES {
+        (highlight_code(&language, &code, theme), None)
+    } else {
+        let background = context.cx.background_executor().spawn({
+            let theme = theme.clone();
+            async move { highlight_code(&language, &code, &theme) }
+        });
+        let slot = std::rc::Rc::downgrade(&control.syntax);
+        let weak = context.weak.clone();
+        let task = context.cx.spawn(async move |cx| {
+            let styles = background.await;
+            let Some(slot) = slot.upgrade() else { return };
+            if let Some(cached) = slot.borrow_mut().as_mut() {
+                cached.styles = styles;
+            }
+            // The view or window may already be closed.
+            weak.update(cx, |_, cx| cx.notify()).ok();
+        });
+        // A theme change keeps the old colours until the new ones are ready.
+        let old = cache.take().map(|cached| cached.styles);
+        (old.unwrap_or_default(), Some(task))
+    };
+    *cache = Some(SyntaxHighlights {
+        theme: theme.clone(),
+        styles: styles.clone(),
+        _task: task,
+    });
+    styles
+}
+
+fn highlight_code(
+    language: &str,
+    code: &str,
+    theme: &gpui_component::highlighter::HighlightTheme,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(language);
+    highlighter.update(None, &gpui_component::Rope::from_str(code), None);
     highlighter.styles(&(0..code.len()), theme)
 }

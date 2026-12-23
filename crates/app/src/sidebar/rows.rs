@@ -55,11 +55,7 @@ pub(super) fn hull_chat_row(
     .on_click(move |_, cx| Sidebar::send(&click, SidebarEvent::OpenHullChat, cx));
     if props.chat_unread {
         item = item.badge(
-            div()
-                .debug_selector(|| "hull-unread-dot".to_owned())
-                .size(px(crate::theme::STATUS_DOT_SIZE))
-                .rounded_full()
-                .bg(cx.hull_theme().accent),
+            unread_dot(cx).debug_selector(|| "hull-unread-dot".to_owned()),
             true,
         );
     }
@@ -72,6 +68,15 @@ pub(super) fn hull_chat_row(
                 cx.stop_propagation();
             }
         })
+}
+
+/// Marks a chat, or a closed project holding one, with a reply the user has not seen.
+pub(super) fn unread_dot(cx: &gpui::App) -> Div {
+    div()
+        .flex_none()
+        .size(px(crate::theme::STATUS_DOT_SIZE))
+        .rounded_full()
+        .bg(cx.hull_theme().accent)
 }
 
 /// Fixed Inbox entry above the project list. Dispatches the same action as the palette so every

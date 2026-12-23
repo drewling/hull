@@ -165,6 +165,8 @@ CREATE TABLE runs(
     source_task_id TEXT REFERENCES tasks(id),
     -- Left out of its seat's chat after a rewind to an earlier message; kept for usage and work records.
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
+    -- A message the user typed while the seat was busy joined this turn, so it answers the user.
+    user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1)),
     UNIQUE(project_id,id),
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
@@ -190,7 +192,9 @@ CREATE TABLE seats(
     todo_items_json TEXT NOT NULL DEFAULT '[]',
     todo_source_task_id TEXT REFERENCES tasks(id),
     todo_source_run_id TEXT REFERENCES runs(id),
-    context_reading_after INTEGER NOT NULL DEFAULT 0
+    context_reading_after INTEGER NOT NULL DEFAULT 0,
+    -- A reply to the user that they have not seen in this seat's chat.
+    unread_reply TEXT CHECK(unread_reply IN ('reply','failed'))
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE chat_resets(

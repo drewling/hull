@@ -345,6 +345,26 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     ))
 }
 
+/// Lines of the live draft that show at once; earlier words scroll off the top.
+const DRAFT_WORD_LINES: f32 = 3.0;
+
+/// The words heard so far, muted and italic so they read as provisional. The caller sets the size.
+pub(crate) fn draft_words(words: gpui::SharedString, cx: &gpui::App) -> gpui::Div {
+    let line = crate::theme::RELAXED_LINE_HEIGHT;
+    div()
+        .debug_selector(|| "dictation-draft".to_owned())
+        .w_full()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .max_h(px(line * DRAFT_WORD_LINES))
+        .overflow_hidden()
+        .line_height(px(line))
+        .italic()
+        .text_color(cx.hull_theme().text_muted)
+        .child(div().flex_none().w_full().child(words))
+}
+
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;

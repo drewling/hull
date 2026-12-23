@@ -1,126 +1,37 @@
-use super::project_home_rendering::{project_home_raised_group, project_home_section};
-use super::{
-    BODY_SIZE, META_SIZE,
-    completed_results::{CompletedResults, CompletedResultsPage},
-    spacing,
+//! The Delivered list and the page one result opens.
+
+use super::completed_results::{
+    ClearResults, CompletedResults, CompletedResultsPage, ContinuationError, NOTHING_CLEARED,
+    OutcomeContentState, words::result_words,
 };
-use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
+use super::project_home_rendering::{project_home_section, scope_back_button};
+use super::{BODY_SIZE, META_SIZE, spacing};
+use crate::components::{
+    ActionSize, ActionVariant, ListRow, action_button, error_state, page_title, row_list,
+    section_heading,
+};
+use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
-use gpui_component::{Disableable, h_flex};
+use gpui_component::{Disableable, Icon, h_flex};
 use gpui_kit::TestSupportExt;
-use std::rc::Rc;
+use gpui_kit::assets::IconName;
 
-use super::completed_results::{
-    ClearResults, ContinuationError, OutcomeContentState, OutcomeContinuation, TitleContinuation,
-    evidence::render_outcome_status,
-};
-
-impl gpui::Render for CompletedResults {
-    fn render(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
-        match &self.items {
-            CompletedResultsPage::Loading => render_loading(self, window, cx),
-            CompletedResultsPage::Failed(_) => {
-                project_home_section("Delivered", div(), cx).into_any_element()
-            }
-            CompletedResultsPage::Ready(page) => render_ready(self, page, window, cx),
-        }
-    }
-}
-
-fn render_loading(
-    model: &CompletedResults,
-    window: &gpui::Window,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    let status = model
-        .notice
-        .clone()
-        .unwrap_or_else(|| "Loading results…".to_owned());
-    div()
-        .child(super::widgets::loading_section_placeholder(
-            "Delivered",
-            3,
-            cx,
-        ))
-        .child(completed_work_status(status, &model.focus, window, cx))
-        .into_any_element()
-}
-
-fn render_ready(
-    model: &CompletedResults,
-    page: &hull_runtime::ProjectCompletedWorkPage,
-    window: &gpui::Window,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    let items = &page.items;
-    if items.is_empty()
-        && model.dismissed.is_empty()
-        && model.undo.is_none()
-        && model.error.is_none()
-        && model.offset == 0
-        && !model.focus.is_focused(window)
-    {
-        return div().into_any_element();
-    }
-    let shell = cx.weak_entity();
-    let rows = render_rows(model, items, cx);
-    let status = if items.is_empty() && model.error.is_none() && model.loading_offset.is_none() {
-        String::new()
-    } else {
-        model.status(items)
+fn seat(
+    model: Option<&ProjectHomeModel>,
+    id: Option<hull_core::SeatId>,
+) -> Option<&hull_core::SeatView> {
+    let ProjectHomeSection::Ready(seats) = &model?.seats else {
+        return None;
     };
-    let action = |label: &'static str, clear: ClearResults| {
-        action_button(label, ActionVariant::Quiet, ActionSize::Small)
-            .label(label)
-            .disabled(model.task.is_some() || model.accepting.is_some())
-            .on_click(cx.listener(move |view, _, _, cx| view.clear(clear.clone(), cx)))
-    };
-    let toolbar = h_flex()
-        .gap(px(spacing::XS))
-        .child(div().flex_1().child(section_heading("Delivered", None, cx)))
-        .when(model.undo.is_some(), |row| {
-            row.child(action("Undo", ClearResults::Undo))
-        })
-        // Undo already restores everything after the first clear.
-        .when(
-            model.scope.mission().is_none()
-                && !model.dismissed.is_empty()
-                && model.undo.as_ref() != Some(&model.dismissed),
-            |row| row.child(action("Restore cleared", ClearResults::Restore)),
-        )
-        .when_some(items.first(), |row, item| {
-            if model.scope.mission().is_some() {
-                row.child(action(
-                    "Clear shown",
-                    ClearResults::Items(items.iter().map(dismissal).collect()),
-                ))
-            } else {
-                row.child(action(
-                    "Clear all",
-                    ClearResults::Through(item.latest_delivery),
-                ))
-            }
-        });
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(toolbar)
-        .child(rows)
-        .when(model.offset > 0 || page.next_offset.is_some(), |content| {
-            content.child(render_paging_controls(model, page.next_offset, &shell))
-        })
-        .child(completed_work_status(status, &model.focus, window, cx))
-        .into_any_element()
+    seats
+        .iter()
+        .find(|seat| Some(seat.view.seat) == id)
+        .map(|seat| &seat.view)
 }
 
 /// The exact revision a clear hides, so a later revision of the same work still shows.
@@ -131,277 +42,531 @@ fn dismissal(item: &hull_core::ProjectCompletedWorkItem) -> hull_core::WorkDismi
     }
 }
 
-fn render_rows(
-    model: &CompletedResults,
-    items: &[hull_core::ProjectCompletedWorkItem],
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::Div {
-    div()
+/// The Delivered section of a project, mission or slice page; nothing when there is nothing in it.
+pub(super) fn delivered_section(
+    results: &Entity<CompletedResults>,
+    model: Option<&ProjectHomeModel>,
+    scroll: &gpui::ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<gpui::AnyElement> {
+    let state = results.read(cx);
+    let focus = state.focus.clone();
+    let page = match &state.items {
+        CompletedResultsPage::Loading => {
+            return Some(
+                div()
+                    .child(super::widgets::loading_section_placeholder(
+                        "Delivered",
+                        3,
+                        cx,
+                    ))
+                    .child(status_line("Loading results…", &focus, window, cx))
+                    .into_any_element(),
+            );
+        }
+        CompletedResultsPage::Failed => {
+            let retry = results.downgrade();
+            return Some(
+                project_home_section(
+                    "Delivered",
+                    error_state(
+                        "retry-completed-results",
+                        "Couldn’t load results.",
+                        state.busy(),
+                        move |_, _, cx| {
+                            retry
+                                .update(cx, |results, cx| results.load_page(results.offset, cx))
+                                .ok();
+                        },
+                        cx,
+                    ),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        CompletedResultsPage::Ready(page) => page,
+    };
+    let (items, next_offset) = (page.items.clone(), page.next_offset);
+    let (offset, busy, notice, failed_offset) = (
+        state.offset,
+        state.busy(),
+        state.notice,
+        state.failed_offset,
+    );
+    let (scoped, undo) = (state.scope.mission().is_some(), state.undo.is_some());
+    let row_focus = state.row_focus.clone();
+    if items.is_empty()
+        && !undo
+        && notice.is_none()
+        && failed_offset.is_none()
+        && offset == 0
+        && !focus.is_focused(window)
+    {
+        return None;
+    }
+
+    let header_action = |label: &'static str, clear: ClearResults| {
+        let results = results.downgrade();
+        let focus = focus.clone();
+        action_button(label, ActionVariant::Quiet, ActionSize::Small)
+            .label(label)
+            .disabled(busy)
+            .on_click(move |_, window, cx| {
+                focus.focus(window, cx);
+                results
+                    .update(cx, |results, cx| results.clear(clear.clone(), cx))
+                    .ok();
+            })
+            .into_any_element()
+    };
+    let header = if undo {
+        Some(header_action("Undo", ClearResults::Undo))
+    } else {
+        items.first().map(|first| {
+            if scoped {
+                header_action(
+                    "Clear shown",
+                    ClearResults::Items(items.iter().map(dismissal).collect()),
+                )
+            } else {
+                header_action("Clear all", ClearResults::Through(first.latest_delivery))
+            }
+        })
+    };
+
+    let rows = items
+        .iter()
+        .map(|item| {
+            let task = item.task;
+            let (title, summary) = result_words(item);
+            let delivered_by = seat(model, item.delivered_by);
+            let age = crate::format::age_label(item.delivered_at);
+            let label = [
+                Some(title.as_str()),
+                delivered_by.map(|seat| seat.display_name.as_str()),
+                Some(age.as_str()),
+                summary.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
+            let clear = {
+                let results = results.downgrade();
+                let focus = focus.clone();
+                let cleared = dismissal(item);
+                crate::components::quiet_icon_action(
+                    format!("clear-result-{task}"),
+                    gpui_component::IconName::Close,
+                    ("Clear", format!("Clear {title}")),
+                    cx,
+                )
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    focus.focus(window, cx);
+                    results
+                        .update(cx, |results, cx| {
+                            results.clear(
+                                ClearResults::Items(std::iter::once(cleared.clone()).collect()),
+                                cx,
+                            );
+                        })
+                        .ok();
+                })
+            };
+            let open = results.downgrade();
+            let mut row = ListRow::new(format!("completed-result-{task}"), title)
+                .label(label)
+                .subtitle(summary)
+                .detail(age)
+                .action(clear)
+                .on_click(move |window, cx| {
+                    open.update(cx, |results, cx| results.open_result(task, window, cx))
+                        .ok();
+                });
+            if let Some(focus) = row_focus.get(&task) {
+                row = row.focus(focus);
+            }
+            if let Some(seat) = item.delivered_by {
+                row = row.icon(crate::seat_symbol::seat_glyph(
+                    seat,
+                    delivered_by.and_then(|seat| seat.icon.as_deref()),
+                    &cx.hull_theme(),
+                ));
+            }
+            row
+        })
+        .collect::<Vec<_>>();
+
+    let theme = cx.hull_theme();
+    let mut section = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(spacing::XXS))
-        .children(items.iter().map(|item| render_result_row(model, item, cx)))
-}
-
-fn render_result_row(
-    model: &CompletedResults,
-    item: &hull_core::ProjectCompletedWorkItem,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    let shell = cx.weak_entity();
-    let task = item.task;
-    let cleared = dismissal(item);
-    let detail = model.details.get(&task);
-    let title = render_title(
-        item,
-        detail.and_then(|detail| detail.title.as_ref()),
-        model,
-        &shell,
-    );
-    let result = render_result(
-        item,
-        detail.and_then(|detail| detail.outcome.as_ref()),
-        model,
-        cx,
-    );
-    let long = crate::components::needs_message_preview;
-    let needs_toggle = item.title_truncated
-        || long(&item.title)
-        || item.result_preview_has_more
-        || item.result_preview.as_deref().is_some_and(long);
-    let expanded = model.expanded.contains(&task);
-    let actions = h_flex()
-        .when(needs_toggle, |row| {
-            row.child(
-                crate::components::message_disclosure(
-                    format!("result-details-{task}"),
-                    expanded,
-                    "for this result",
-                    cx,
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if !view.expanded.remove(&task) {
-                        view.expanded.insert(task);
-                        view.load_visible_results(cx);
-                    }
-                    cx.notify();
-                })),
-            )
-        })
         .gap(px(spacing::XS))
-        .children(render_follow_up_action(model, item, &shell))
-        .child(render_accept_action(model, item, &shell, cx))
-        .child(
-            crate::components::quiet_icon_action(
-                format!("clear-result-{task}"),
-                gpui_component::IconName::Close,
-                ("Clear result", format!("Clear {}", item.title)),
-                cx,
-            )
-            .disabled(model.task.is_some() || model.accepting.is_some())
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.clear(
-                    ClearResults::Items(std::iter::once(cleared.clone()).collect()),
-                    cx,
-                );
-            })),
+        .child(section_heading("Delivered", header, cx));
+    if !rows.is_empty() {
+        section = section.child(row_list(rows, Some(scroll), window, cx));
+    }
+    if let Some(failed) = failed_offset {
+        let retry = results.downgrade();
+        section = section.child(error_state(
+            "retry-completed-results",
+            "Couldn’t load results.",
+            busy,
+            move |_, _, cx| {
+                retry
+                    .update(cx, |results, cx| results.load_page(failed, cx))
+                    .ok();
+            },
+            cx,
+        ));
+    }
+    if offset > 0 || next_offset.is_some() {
+        let page_button = |id: &'static str, label: &'static str, target: Option<usize>| {
+            let results = results.downgrade();
+            let focus = focus.clone();
+            let enabled = target.is_some() && !busy;
+            action_button(id, ActionVariant::Quiet, ActionSize::Small)
+                .debug_selector(move || id.to_owned())
+                .label(label)
+                .disabled(!enabled)
+                .tab_stop(enabled)
+                .on_click(move |_, window, cx| {
+                    let Some(target) = target else { return };
+                    focus.focus(window, cx);
+                    results
+                        .update(cx, |results, cx| results.load_page(target, cx))
+                        .ok();
+                })
+        };
+        section = section.child(
+            h_flex()
+                .gap(px(spacing::SM))
+                .child(page_button(
+                    "completed-results-previous",
+                    "Previous results",
+                    (offset != 0).then(|| {
+                        offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                    }),
+                ))
+                .child(page_button(
+                    "completed-results-next",
+                    "More results",
+                    next_offset,
+                )),
         );
-    project_home_raised_group(
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .child(title)
-            .child(result)
-            .child(actions),
-        cx,
-    )
-    .into_any_element()
+    }
+    let status = notice.unwrap_or(if results.read(cx).loading_offset.is_some() {
+        "Loading results…"
+    } else if items.is_empty() && offset > 0 {
+        "No more results"
+    } else {
+        ""
+    });
+    section = section.child(status_line(status, &focus, window, cx).text_color(
+        if notice.is_some_and(|notice| notice != NOTHING_CLEARED) {
+            theme.status_error
+        } else {
+            theme.text_muted
+        },
+    ));
+    Some(section.into_any_element())
 }
 
-fn render_title(
-    item: &hull_core::ProjectCompletedWorkItem,
-    detail: Option<&TitleContinuation>,
-    model: &CompletedResults,
-    shell: &gpui::WeakEntity<CompletedResults>,
-) -> gpui::AnyElement {
-    let text = detail
-        .filter(|detail| detail.loaded)
-        .map_or_else(|| item.title.clone(), |detail| detail.text.clone());
-    let label = if item.title_truncated && !detail.is_some_and(|detail| detail.loaded) {
-        format!("Title preview: {text}")
+/// Announces the list's state, and holds focus after a control that replaces itself.
+fn status_line(
+    status: &'static str,
+    focus: &gpui::FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    h_flex().text_size(px(META_SIZE)).child(
+        crate::theme::focus_ring_on(
+            div()
+                .id("completed-results-status")
+                .role(gpui::Role::Status)
+                .aria_label(status)
+                .test_support(),
+            focus,
+            window,
+            cx,
+        )
+        .child(status),
+    )
+}
+
+/// The open result: Back, its title and seat, Clear and Follow up, the report, then its files.
+pub(super) fn result_page(
+    results: &Entity<CompletedResults>,
+    model: Option<&ProjectHomeModel>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<gpui::AnyElement> {
+    let state = results.read(cx);
+    let open = state.open.as_ref()?;
+    let theme = cx.hull_theme();
+    let item = open.item.clone();
+    let report = &open.report;
+    let (text, more, loading, error, missing) = (
+        report.text.clone(),
+        report.next.is_some(),
+        report.loading,
+        report.error,
+        report.content == OutcomeContentState::Missing,
+    );
+    let evidence = report.evidence.clone();
+    let (focus, scroll, busy, notice, scope) = (
+        state.focus.clone(),
+        state.scroll.clone(),
+        state.busy(),
+        state.notice,
+        state.scope,
+    );
+    let project = state.selection.project();
+    let (title, _) = result_words(&item);
+    let delivered_by = seat(model, item.delivered_by);
+    let age = crate::format::age_label(item.delivered_at);
+    let byline = delivered_by.map_or_else(
+        || age.clone(),
+        |seat| format!("{} · {age}", seat.display_name),
+    );
+    let back_label = if scope.slice().is_some() {
+        "Back to slice".to_owned()
+    } else if scope.mission().is_some() {
+        "Back to mission".to_owned()
     } else {
-        text.clone()
+        format!(
+            "Back to {}",
+            model.map_or("project", ProjectHomeModel::project_name)
+        )
     };
-    let title = div()
-        .id(format!("completed-result-title-{}", item.task))
-        .role(gpui::Role::Label)
-        .aria_label(label)
-        .when(
-            !model.expanded.contains(&item.task)
-                && (item.title_truncated || crate::components::needs_message_preview(&text)),
-            |title| title.truncate(),
-        )
-        .text_size(px(BODY_SIZE))
-        .child(
-            if item.title_truncated && !detail.is_some_and(|detail| detail.loaded) {
-                cut_text(&text)
-            } else {
-                text
-            },
-        )
-        .test_support();
+    let back = results.downgrade();
+    let clear = results.downgrade();
+    let follow_up = results.downgrade();
+    let cleared = dismissal(&item);
+
     let mut content = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(spacing::XXXS))
-        .child(title);
-    if item.title_truncated {
-        content = content.child(render_title_action(item, detail, model, shell));
+        .gap(px(spacing::MD))
+        .child(
+            h_flex().child(
+                scope_back_button("completed-result-back", back_label)
+                    .ml(px(-spacing::SM))
+                    .on_click(move |_, window, cx| {
+                        back.update(cx, |results, cx| results.back(window, cx)).ok();
+                    }),
+            ),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(spacing::MD))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXS))
+                        .child(crate::theme::focus_ring_on(
+                            page_title(title.clone())
+                                .id("completed-result-title")
+                                .role(gpui::Role::Heading)
+                                .aria_label(title.clone())
+                                .test_support(),
+                            &focus,
+                            window,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(byline),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .gap(px(spacing::XS))
+                        .child(
+                            action_button(
+                                "completed-result-clear",
+                                ActionVariant::Quiet,
+                                ActionSize::Default,
+                            )
+                            .label("Clear")
+                            .accessibility_label(format!("Clear {title}"))
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                clear
+                                    .update(cx, |results, cx| {
+                                        results.focus.focus(window, cx);
+                                        results.clear(
+                                            ClearResults::Items(
+                                                std::iter::once(cleared.clone()).collect(),
+                                            ),
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                            }),
+                        )
+                        .when(item.delivered_by.is_some(), |actions| {
+                            actions.child(
+                                action_button(
+                                    "completed-result-follow-up",
+                                    ActionVariant::Default,
+                                    ActionSize::Default,
+                                )
+                                .label("Follow up")
+                                .accessibility_label(format!("Follow up on {title}"))
+                                .on_click(move |_, _, cx| {
+                                    follow_up
+                                        .update(cx, |results, cx| results.follow_up(cx))
+                                        .ok();
+                                }),
+                            )
+                        }),
+                ),
+        )
+        .children(notice.map(|notice| {
+            div()
+                .id("completed-result-notice")
+                .role(gpui::Role::Status)
+                .aria_label(notice)
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_error)
+                .child(notice)
+                .test_support()
+        }));
+
+    if !text.is_empty() {
+        content = content.child(report_text(results, &item, text, more, cx));
     }
-    content.into_any_element()
-}
-
-/// Text cut by the store: back to the last whole word, then an ellipsis.
-fn cut_text(text: &str) -> String {
-    let text = text.trim_end();
-    let whole = text
-        .rsplit_once(char::is_whitespace)
-        .map_or(text, |(head, _)| head);
-    format!("{}…", whole.trim_end())
-}
-
-/// A delivered result as the text it renders to, links and tables included. Questions use
-/// `components::plain_text` instead, which keeps literal marks such as a glob's `**` that a
-/// Markdown parser would read as bold.
-fn result_preview_text(markdown: &str) -> String {
-    match gpui_kit::base::text::editor_host::parse_markdown(markdown, Default::default()) {
-        Ok(blocks) => blocks.iter().map(|block| block.text()).collect::<String>(),
-        Err(_) => {
-            tracing::warn!("could not parse delivered result preview");
-            "Result preview is unavailable.".into()
+    match error {
+        Some(ContinuationError::Request) => {
+            let retry = results.downgrade();
+            content = content.child(error_state(
+                "retry-completed-report",
+                "Couldn’t load the report.",
+                busy,
+                move |_, _, cx| {
+                    retry.update(cx, |results, cx| results.load_report(cx)).ok();
+                },
+                cx,
+            ));
         }
+        Some(ContinuationError::Changed) => {
+            let retry = results.downgrade();
+            content = content.child(error_state(
+                "retry-completed-report",
+                "This result changed while loading.",
+                busy,
+                move |_, _, cx| {
+                    retry.update(cx, |results, cx| results.refresh(cx)).ok();
+                },
+                cx,
+            ));
+        }
+        None if loading => {
+            content = content.child(crate::components::loading_status(
+                "completed-report-loading",
+                "Loading report…",
+                cx,
+            ));
+        }
+        None if missing => {
+            content = content.child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("No report is available."),
+            );
+        }
+        None => {}
     }
-}
 
-fn continuation_button(
-    selector: &'static str,
-    task: hull_core::TaskId,
-    label: &'static str,
-    model: &CompletedResults,
-) -> gpui_component::button::Button {
-    action_button(
-        format!("{selector}-{task}"),
-        ActionVariant::Quiet,
-        ActionSize::Small,
-    )
-    .debug_selector(move || selector.to_owned())
-    .label(label)
-    .disabled(model.task.is_some() || model.accepting.is_some())
-}
-
-fn render_title_action(
-    item: &hull_core::ProjectCompletedWorkItem,
-    detail: Option<&TitleContinuation>,
-    model: &CompletedResults,
-    shell: &gpui::WeakEntity<CompletedResults>,
-) -> gpui::AnyElement {
-    let Some(label) = title_action_label(detail) else {
-        return div().into_any_element();
-    };
-    let task_item = item.clone();
-    let selection = model.selection;
-    let action_context = model.action_context.clone();
-    let failure = detail.and_then(|detail| detail.error.clone());
-    let weak = shell.clone();
-    continuation_button("completed-result-title-more", item.task, label, model)
-        .on_click(move |_, window, cx| {
-            weak.update(cx, |results, cx| {
-                if action_context.is_cancelled()
-                    || !results.can_continue_item(selection, &task_item)
-                {
-                    return;
-                }
-                let current = results
-                    .details
-                    .get(&task_item.task)
-                    .and_then(|detail| detail.title.as_ref());
-                if title_action_label(current) != Some(label)
-                    || !same_continuation_failure(
-                        current.and_then(|detail| detail.error.as_ref()),
-                        failure.as_ref(),
-                    )
-                {
-                    return;
-                }
-                results.focus.focus(window, cx);
-                results.load_full_title(&task_item, cx);
-            })
-            .ok();
+    let files = item
+        .outcome_revision
+        .map(|outcome_revision| {
+            evidence
+                .iter()
+                .zip(0_u64..)
+                .map(|(artifact, index)| {
+                    let name = file_name(artifact.path.as_str());
+                    let mut row = ListRow::new(format!("completed-result-evidence-{index}"), name)
+                        .icon(
+                            Icon::new(IconName::FileText)
+                                .size(px(crate::theme::ICON_SIZE))
+                                .text_color(theme.text_muted),
+                        );
+                    if let Some(seat) = item.delivered_by {
+                        let selection = hull_core::WorkEvidenceArtifactSelection {
+                            project,
+                            task: item.task,
+                            outcome_revision,
+                            evidence_index: index,
+                        };
+                        let results = results.downgrade();
+                        row = row.chevron().on_click(move |_, cx| {
+                            results
+                                .update(cx, |results, cx| {
+                                    results.open_evidence(seat, selection, cx);
+                                })
+                                .ok();
+                        });
+                    }
+                    row
+                })
+                .collect::<Vec<_>>()
         })
-        .into_any_element()
+        .unwrap_or_default();
+    if !files.is_empty() {
+        let files = row_list(files, Some(&scroll), window, cx);
+        content = content.child(project_home_section("Files", files, cx));
+    }
+    Some(
+        super::project_home_rendering::page_frame("project-result-scroll", &scroll, content, cx)
+            .into_any_element(),
+    )
 }
 
-fn same_continuation_failure(
-    current: Option<&Rc<ContinuationError>>,
-    displayed: Option<&Rc<ContinuationError>>,
-) -> bool {
-    current.map(Rc::as_ptr) == displayed.map(Rc::as_ptr)
-}
-
-fn title_action_label(detail: Option<&TitleContinuation>) -> Option<&'static str> {
-    detail
-        .filter(|detail| detail.error.is_some() && !detail.loading)
-        .map(|_| "Retry loading title")
-}
-
-fn render_result(
-    item: &hull_core::ProjectCompletedWorkItem,
-    detail: Option<&OutcomeContinuation>,
-    model: &CompletedResults,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    let shell = &cx.weak_entity();
-    let preview = item
-        .result_preview
-        .as_deref()
-        .unwrap_or("No result preview is available.");
-    let loaded = detail.filter(|detail| detail.content == OutcomeContentState::Loaded);
-    let result_text = loaded.map_or_else(|| preview.to_owned(), |detail| detail.text.clone());
-    let collapsed = !model.expanded.contains(&item.task)
-        && (item.result_preview_has_more || crate::components::needs_message_preview(&result_text));
-    let incomplete = detail.is_some_and(|detail| detail.next.is_some())
-        || (loaded.is_none() && item.result_preview_has_more);
-    let preview_text = collapsed.then(|| {
-        let text = result_preview_text(preview);
-        if item.result_preview_has_more {
-            cut_text(&text)
-        } else {
-            text
-        }
-    });
-    let accessible = if let Some(text) = &preview_text {
-        format!("Result preview: {text}")
-    } else if incomplete {
-        format!("Result preview: {result_text}")
+fn file_name(path: &str) -> String {
+    let name = crate::format::without_control_and_bidi(if path.contains("/work-evidence/") {
+        "Conversation evidence"
     } else {
-        result_text.clone()
-    };
-    let theme = cx.hull_theme();
-    let results = shell.clone();
+        path.rsplit('/').next().unwrap_or("Evidence")
+    });
+    if name.is_empty() {
+        "Evidence".to_owned()
+    } else {
+        name
+    }
+}
+
+/// The report as written. Links work once it is complete, since a partial one may end inside a path.
+fn report_text(
+    results: &Entity<CompletedResults>,
+    item: &hull_core::ProjectCompletedWorkItem,
+    text: String,
+    incomplete: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let results = results.downgrade();
     let path_context = item.path_context.clone();
     let markdown = gpui_kit::base::text::TextView::markdown(
         format!("completed-result-markdown-{}", item.task),
-        // A cut-off preview may end inside a path, so only a complete one is linked.
         if incomplete {
-            result_text
+            text.clone()
         } else {
-            crate::transcript::links::linkify_paths(&result_text, &[]).into_owned()
+            crate::transcript::links::linkify_paths(&text, &[]).into_owned()
         },
     )
     .image_source(crate::transcript::links::suppress_image)
@@ -410,348 +575,29 @@ fn render_result(
         if incomplete {
             return;
         }
-        match crate::transcript::links::resolve_link(url, None) {
+        let (path, fragment) = match crate::transcript::links::resolve_link(url, None) {
             Some(crate::transcript::links::OpenLink::Web(destination)) => {
-                crate::transcript::links::open_browser(destination, cx);
+                return crate::transcript::links::open_browser(destination, cx);
             }
-            Some(crate::transcript::links::OpenLink::File(path, _)) => {
-                results
-                    .update(cx, |results, cx| {
-                        results.open_result_file(path_context.as_ref(), path, None, window, cx);
-                    })
-                    .ok();
-            }
-            Some(crate::transcript::links::OpenLink::Html(path, fragment)) => {
-                results
-                    .update(cx, |results, cx| {
-                        results.open_result_file(path_context.as_ref(), path, fragment, window, cx);
-                    })
-                    .ok();
-            }
-            None => crate::transcript::links::notify_file_unavailable(window, cx),
-        }
+            Some(crate::transcript::links::OpenLink::File(path, _)) => (path, None),
+            Some(crate::transcript::links::OpenLink::Html(path, fragment)) => (path, fragment),
+            None => return crate::transcript::links::notify_file_unavailable(window, cx),
+        };
+        results
+            .update(cx, |results, cx| {
+                results.open_result_file(path_context.as_ref(), path, fragment, window, cx);
+            })
+            .ok();
     })
     .selectable(true)
-    .text_size(px(if loaded.is_some() {
-        BODY_SIZE
-    } else {
-        META_SIZE
-    }))
-    .text_color(if loaded.is_some() {
-        theme.text
-    } else {
-        theme.text_muted
-    });
-    let summary = div()
-        .id(format!("completed-result-summary-{}", item.task))
+    .text_size(px(BODY_SIZE))
+    .text_color(cx.hull_theme().text);
+    div()
+        .id("completed-result-report")
+        .debug_selector(|| "completed-result-report".to_owned())
         .role(gpui::Role::Label)
-        .aria_label(accessible)
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .map(|summary| {
-            if collapsed {
-                summary
-                    .line_clamp(3)
-                    .text_ellipsis()
-                    .child(preview_text.unwrap_or_default())
-            } else {
-                summary.child(markdown)
-            }
-        })
-        .test_support();
-    let mut content = div()
+        .aria_label(text)
         .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXXS))
-        .child(summary);
-    if detail.is_some_and(|detail| detail.content == OutcomeContentState::Missing) {
-        content = content.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("No outcome is available."),
-        );
-    }
-    if let Some(detail) = detail
-        .filter(|detail| detail.error.is_some() || detail.content == OutcomeContentState::Loaded)
-    {
-        content = content.child(render_outcome_status(item, detail, model, cx));
-    }
-    if item.outcome_revision.is_some() {
-        content = content.child(render_outcome_action(item, detail, model, shell));
-    }
-    content.into_any_element()
-}
-
-fn render_outcome_action(
-    item: &hull_core::ProjectCompletedWorkItem,
-    detail: Option<&OutcomeContinuation>,
-    model: &CompletedResults,
-    shell: &gpui::WeakEntity<CompletedResults>,
-) -> gpui::AnyElement {
-    let Some(action) = outcome_action(detail) else {
-        return div().into_any_element();
-    };
-    let task_item = item.clone();
-    let selection = model.selection;
-    let action_context = model.action_context.clone();
-    let weak = shell.clone();
-    let failure = detail.and_then(|detail| detail.error.clone());
-    continuation_button(
-        "completed-result-outcome-more",
-        item.task,
-        action.label(),
-        model,
-    )
-    .on_click(move |_, window, cx| {
-        weak.update(cx, |results, cx| {
-            if action_context.is_cancelled() || !results.can_continue_item(selection, &task_item) {
-                return;
-            }
-            let current = results
-                .details
-                .get(&task_item.task)
-                .and_then(|detail| detail.outcome.as_ref());
-            if outcome_action(current).as_ref() != Some(&action)
-                || !same_continuation_failure(
-                    current.and_then(|detail| detail.error.as_ref()),
-                    failure.as_ref(),
-                )
-            {
-                return;
-            }
-            results.focus.focus(window, cx);
-            if action == OutcomeAction::Refresh {
-                results.refresh(cx);
-            } else {
-                results.load_full_outcome(&task_item, cx);
-            }
-        })
-        .ok();
-    })
-    .into_any_element()
-}
-
-#[derive(PartialEq, Eq)]
-enum OutcomeAction {
-    Retry(Option<hull_core::WorkOutcomeCursor>),
-    Refresh,
-}
-
-impl OutcomeAction {
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Retry(_) => "Retry outcome page",
-            Self::Refresh => "Refresh results",
-        }
-    }
-}
-
-/// The outcome loads on its own; a button appears only when that failed.
-fn outcome_action(detail: Option<&OutcomeContinuation>) -> Option<OutcomeAction> {
-    let detail = detail.filter(|detail| !detail.loading)?;
-    match detail.error.as_deref()? {
-        ContinuationError::Changed => Some(OutcomeAction::Refresh),
-        ContinuationError::Request => Some(OutcomeAction::Retry(detail.next.clone())),
-    }
-}
-
-/// Opens the delivering seat at this result; acceptance stays as it is.
-fn render_follow_up_action(
-    model: &CompletedResults,
-    item: &hull_core::ProjectCompletedWorkItem,
-    shell: &gpui::WeakEntity<CompletedResults>,
-) -> Option<gpui::AnyElement> {
-    item.delivered_by?;
-    let title = if item.title_truncated {
-        "result".to_owned()
-    } else {
-        item.title.clone()
-    };
-    let rendered = item.clone();
-    let action_context = model.action_context.clone();
-    let weak = shell.clone();
-    Some(
-        action_button(
-            format!("project-home-follow-up-{}", item.task),
-            ActionVariant::Quiet,
-            ActionSize::Default,
-        )
-        .debug_selector(|| "project-home-follow-up".to_owned())
-        .label("Follow up")
-        .accessibility_label(format!("Follow up on {title}"))
-        .on_click(move |_, _, cx| {
-            if action_context.is_cancelled() {
-                return;
-            }
-            weak.update(cx, |results, cx| results.follow_up(&rendered, cx))
-                .ok();
-        })
-        .into_any_element(),
-    )
-}
-
-fn render_accept_action(
-    model: &CompletedResults,
-    item: &hull_core::ProjectCompletedWorkItem,
-    shell: &gpui::WeakEntity<CompletedResults>,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    if item.accepted_at.is_some() {
-        let theme = cx.hull_theme();
-        return div()
-            .id(format!("project-home-accepted-{}", item.task))
-            .role(gpui::Role::Label)
-            .aria_label(if item.title_truncated {
-                "Accepted result".to_owned()
-            } else {
-                format!("Accepted: {}", item.title)
-            })
-            .h_6()
-            .px_2()
-            .flex()
-            .items_center()
-            .text_sm()
-            .text_color(theme.text_muted)
-            .child("Accepted")
-            .test_support()
-            .into_any_element();
-    }
-    let task = item.task;
-    let title = if item.title_truncated {
-        "result".to_owned()
-    } else {
-        item.title.clone()
-    };
-    let pending = model.accepting == Some(task);
-    let rendered = item.clone();
-    let selection = model.selection;
-    let action_context = model.action_context.clone();
-    let weak = shell.clone();
-    action_button(
-        format!("project-home-accept-{task}"),
-        ActionVariant::Default,
-        ActionSize::Default,
-    )
-    .debug_selector(|| "project-home-accept".to_owned())
-    .label(if pending { "Accepting…" } else { "Accept" })
-    .disabled(pending || model.task.is_some())
-    .accessibility_label(if pending {
-        format!("Accepting result: {title}")
-    } else {
-        format!("Accept completed result: {title}")
-    })
-    .on_click(move |_, window, cx| {
-        if action_context.is_cancelled() {
-            return;
-        }
-        weak.update(cx, |results, cx| {
-            results.accept(&rendered, selection, window, cx);
-        })
-        .ok();
-    })
-    .into_any_element()
-}
-
-fn render_paging_controls(
-    model: &CompletedResults,
-    next_offset: Option<usize>,
-    shell: &gpui::WeakEntity<CompletedResults>,
-) -> gpui::AnyElement {
-    let offset = model.offset;
-    let busy = model.task.is_some() || model.accepting.is_some();
-    let page_button = |id: &'static str, label: &'static str, next: bool, target: Option<usize>| {
-        let enabled = target.is_some() && !busy;
-        let context = model.action_context.clone();
-        let weak = shell.clone();
-        action_button(id, ActionVariant::Default, ActionSize::Default)
-            .debug_selector(move || id.to_owned())
-            .label(label)
-            .disabled(!enabled)
-            .tab_stop(enabled)
-            .on_click(move |_, window, cx| {
-                let Some(target) = target else { return };
-                if !enabled || context.is_cancelled() {
-                    return;
-                }
-                weak.update(cx, |results, cx| {
-                    let CompletedResultsPage::Ready(page) = &results.items else {
-                        return;
-                    };
-                    if results.offset != offset
-                        || results.task.is_some()
-                        || results.accepting.is_some()
-                        || (next && page.next_offset != Some(target))
-                    {
-                        return;
-                    }
-                    results.focus.focus(window, cx);
-                    results.notice = None;
-                    results.load_page(target, cx);
-                })
-                .ok();
-            })
-    };
-    h_flex()
-        .gap(px(spacing::SM))
-        .child(page_button(
-            "completed-results-previous",
-            "Previous results",
-            false,
-            (offset != 0)
-                .then(|| offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)),
-        ))
-        .child(page_button(
-            "completed-results-next",
-            "More results",
-            true,
-            next_offset,
-        ))
-        .into_any_element()
-}
-
-fn completed_work_status(
-    status: String,
-    focus: &gpui::FocusHandle,
-    window: &gpui::Window,
-    cx: &gpui::App,
-) -> impl IntoElement {
-    h_flex().child(
-        crate::theme::focus_ring_on(
-            div()
-                .id("completed-results-status")
-                .role(gpui::Role::Status)
-                .aria_label(status.clone())
-                .test_support(),
-            focus,
-            window,
-            cx,
-        )
-        .text_size(px(META_SIZE))
-        .child(status),
-    )
-}
-
-#[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    #[test]
-    fn previews_are_plain_text_and_cut_text_ends_on_a_word_with_an_ellipsis() {
-        assert_eq!(
-            result_preview_text(
-                "Saved [plan](beds/plan.md).\n\n| Plant | Count |\n| --- | --- |\n| Mint | 2 | "
-            )
-            .trim(),
-            "Saved plan.\nPlant Count\nMint 2"
-        );
-        assert_eq!(
-            cut_text(&result_preview_text(
-                "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th"
-            )),
-            "Yes\nlet x = `1`;\nand the rest of…"
-        );
-        assert_eq!(cut_text("a long ti"), "a long…");
-    }
+        .child(markdown)
+        .test_support()
 }

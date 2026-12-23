@@ -419,16 +419,15 @@ pub(super) fn system_instruction_limit_error(
     })
 }
 
-/// Only recount after a failed turn. History, tool definitions and the skill index
-/// must not be blamed on the user's instruction files.
-pub(super) async fn instruction_budget_error(
+/// Only measured after a failed turn. History, tool definitions and the skill index must not be
+/// blamed on the user's instruction files.
+pub(super) fn instruction_budget_error(
     layers: Vec<PromptContextLayer>,
-    mut count: crate::context_compaction::CountRequest,
+    parts: &crate::context_compaction::RequestParts,
     budget: u32,
-    cancellation: tokio_util::sync::CancellationToken,
 ) -> Option<RuntimeError> {
     let mut files = Vec::new();
-    count.messages = system_messages(layers.into_iter().filter(|layer| {
+    let messages = system_messages(layers.into_iter().filter(|layer| {
         if let Some(path) = &layer.source
             && !layer.content.is_empty()
         {
@@ -438,14 +437,11 @@ pub(super) async fn instruction_budget_error(
             false
         }
     }));
-    let size = crate::context_compaction::count_request_input(count, cancellation)
-        .await
-        .ok()?;
-    (size.tokens > budget).then(|| RuntimeError::InstructionsExceedBudget {
+    let tokens = parts.message_tokens(&messages);
+    (tokens > budget).then(|| RuntimeError::InstructionsExceedBudget {
         files: files.join(", "),
         budget,
-        tokens: size.tokens,
-        estimate: if size.counted { "" } else { "about " },
+        tokens,
     })
 }
 

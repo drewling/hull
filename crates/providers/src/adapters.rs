@@ -14,8 +14,8 @@ mod shared;
 
 /// An HTTP/2 connection that leaves a ping unanswered is closed, so a connection that died with a
 /// network change costs seconds, and the retry opens a new one.
-const KEEP_ALIVE_PING_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
-const KEEP_ALIVE_PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const KEEP_ALIVE_PING_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+const KEEP_ALIVE_PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn provider_client(
     connect_timeout: std::time::Duration,

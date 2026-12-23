@@ -293,12 +293,18 @@ fn linkify_plain(
             let (word, tail) = rest.split_at(end);
             rest = tail;
             let inside_link_text = *bracket_depth > 0;
-            *bracket_depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
+            *bracket_depth += word.bytes().fold(0, |depth, byte| match byte {
+                b'[' => depth + 1,
+                b']' => depth - 1,
+                _ => depth,
+            });
             let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*', '_']).len();
             let core = word[leading..]
                 .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_']);
+            // Only a path or a known file name can link; most words are neither.
             if inside_link_text
                 || core.is_empty()
+                || !core.contains(['.', '/']) && !known_file_names.contains(&without_location(core))
                 || ["](", "://", "[", "]", "<", ">", "|"]
                     .iter()
                     .any(|mark| word.contains(mark))

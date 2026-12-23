@@ -1,0 +1,244 @@
+//! The one bordered list behind Needs you, Underway, Delivered, Missions, Slices, Files and Links.
+
+use crate::hull_row::HullRow;
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_component::tooltip::Tooltip;
+use std::rc::Rc;
+
+type RowClick = dyn Fn(&mut Window, &mut App) + 'static;
+
+/// An optional icon, a title, one muted line and one muted detail on the right. Clicking the row is
+/// its action; a row without one is inert.
+pub(crate) struct ListRow {
+    id: ElementId,
+    label: SharedString,
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    icon: Option<AnyElement>,
+    detail: Option<AnyElement>,
+    action: Option<AnyElement>,
+    chevron: bool,
+    focus: Option<FocusHandle>,
+    on_click: Option<Rc<RowClick>>,
+}
+
+impl ListRow {
+    pub(crate) fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+        let title = title.into();
+        Self {
+            id: id.into(),
+            label: title.clone(),
+            title,
+            subtitle: None,
+            icon: None,
+            detail: None,
+            action: None,
+            chevron: false,
+            focus: None,
+            on_click: None,
+        }
+    }
+
+    /// What assistive technology reads instead of the title.
+    pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    pub(crate) fn subtitle(mut self, subtitle: Option<impl Into<SharedString>>) -> Self {
+        self.subtitle = subtitle.map(Into::into);
+        self
+    }
+
+    pub(crate) fn icon(mut self, icon: impl IntoElement) -> Self {
+        self.icon = Some(icon.into_any_element());
+        self
+    }
+
+    pub(crate) fn detail(mut self, detail: impl IntoElement) -> Self {
+        self.detail = Some(detail.into_any_element());
+        self
+    }
+
+    /// A second control on the row, shown on hover and keyboard focus.
+    pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+
+    pub(crate) fn chevron(mut self) -> Self {
+        self.chevron = true;
+        self
+    }
+
+    /// The handle that selects this row; otherwise the list keeps one.
+    pub(crate) fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub(crate) fn on_click(mut self, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(on_click));
+        self
+    }
+}
+
+/// Room the revealed action takes to the right of the detail.
+const ACTION_SPACE: f32 = 28.0;
+
+/// `scroll` is the page's, so a row focused by keyboard is scrolled into view.
+pub(crate) fn row_list(
+    rows: Vec<ListRow>,
+    scroll: Option<&ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let count = rows.len();
+    let mut list = crate::components::raised_surface(cx.hull_theme())
+        .w_full()
+        .flex()
+        .flex_col();
+    for (index, row) in rows.into_iter().enumerate() {
+        list = list.child(render_row(row, index, count, scroll, window, cx));
+    }
+    list
+}
+
+fn render_row(
+    row: ListRow,
+    index: usize,
+    count: usize,
+    scroll: Option<&ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let theme = cx.hull_theme();
+    let group = SharedString::from(format!("list-row-{}", row.id));
+    let focus = row.on_click.is_some().then(|| {
+        row.focus.clone().unwrap_or_else(|| {
+            window
+                .use_keyed_state(format!("{group}-focus"), cx, |_, cx| {
+                    cx.focus_handle().tab_stop(true)
+                })
+                .read(cx)
+                .clone()
+        })
+    });
+    let wrapper_focus = window
+        .use_keyed_state(format!("{group}-within"), cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    let has_action = row.action.is_some();
+    let action_shown = has_action
+        && window.last_input_was_keyboard()
+        && wrapper_focus.contains_focused(window, cx);
+    // The list's border sits outside the rows, so their corners are one pixel tighter.
+    let radius = px(SURFACE_RADIUS - 1.0);
+    let title = row.title.clone();
+    let mut hull_row = HullRow::new(row.id)
+        .accessibility_label(row.label)
+        .group(group.clone())
+        .w_full()
+        .items_center()
+        .gap(px(spacing::SM))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(index == 0, |row| row.rounded_tl(radius).rounded_tr(radius))
+        .when(index + 1 == count, |row| {
+            row.rounded_bl(radius).rounded_br(radius)
+        })
+        .children(row.icon.map(|icon| div().flex_none().child(icon)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{group}-title")))
+                        .truncate()
+                        .text_size(px(BODY_SIZE))
+                        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                        .child(row.title),
+                )
+                .children(row.subtitle.map(|subtitle| {
+                    div()
+                        .truncate()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(subtitle)
+                })),
+        )
+        .children(row.detail.map(|detail| {
+            div()
+                .flex_none()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .when(action_shown, |detail| detail.mr(px(ACTION_SPACE)))
+                .when(has_action, |detail| {
+                    detail.group_hover(group.clone(), |style| style.mr(px(ACTION_SPACE)))
+                })
+                .child(detail)
+        }))
+        .when(row.chevron, |element| {
+            element.child(
+                gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
+                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .text_color(theme.text_muted),
+            )
+        });
+    if let Some(on_click) = row.on_click {
+        hull_row = hull_row
+            .hover_background(theme.hover)
+            .cursor_pointer()
+            .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx));
+    } else {
+        hull_row = hull_row.interaction_feedback(false);
+    }
+    let was_focused = window
+        .use_keyed_state(format!("{group}-reveal"), cx, |_, _| {
+            Rc::<std::cell::Cell<bool>>::default()
+        })
+        .read(cx)
+        .clone();
+    let reveal = scroll.cloned().zip(focus.clone());
+    if let Some(focus) = &focus {
+        hull_row = hull_row.track_focus(focus);
+    }
+    div()
+        .group(group.clone())
+        .track_focus(&wrapper_focus)
+        .relative()
+        .w_full()
+        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+        .when_some(reveal, |row, (scroll, focus)| {
+            gpui_component::ElementExt::on_prepaint(
+                row,
+                crate::components::reveal_focused(scroll, focus, was_focused),
+            )
+        })
+        .child(hull_row)
+        .children(row.action.map(|action| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px(spacing::SM))
+                .flex()
+                .items_center()
+                .when(!action_shown, |action| {
+                    action
+                        .opacity(0.)
+                        .group_hover(group, |style| style.opacity(1.))
+                })
+                .child(action)
+        }))
+        .into_any_element()
+}

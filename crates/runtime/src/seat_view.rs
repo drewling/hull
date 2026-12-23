@@ -74,6 +74,30 @@ impl Runtime {
             .await
     }
 
+    /// Chats with a reply the user has not seen. A request held only by this process, such as a
+    /// running command, keeps its chat from being done.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub async fn unread_chats(&self) -> Result<Vec<hull_core::UnreadChat>, RuntimeError> {
+        let mut chats = self.store_call(|store| store.unread_chats()).await?;
+        for chat in &mut chats {
+            chat.done = chat.done
+                && !self.seat_is_busy((chat.project, chat.seat))?
+                && !self.inner.shell_tasks.seat_waiting(chat.seat);
+        }
+        Ok(chats)
+    }
+
+    /// The user has seen this seat's chat.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub async fn mark_chat_seen(&self, seat: SeatId) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.mark_chat_seen(seat))
+            .await
+    }
+
     /// Saves the unsent composer state for a seat without changing its transcript or work.
     pub async fn save_composer_draft(
         &self,

@@ -330,6 +330,12 @@ pub(super) fn project_actions_menu(
             .disabled(busy || !active),
         )
         .item(
+            item("Show cleared results", |id, _, _, _| {
+                SidebarEvent::ShowClearedResults(id)
+            })
+            .disabled(busy || !active),
+        )
+        .item(
             item("Add Folder…", |id, _, _, _| {
                 SidebarEvent::AddProjectFolder(id)
             })

@@ -338,6 +338,15 @@ impl Composer {
                             .accessibility_id(format!("{}.input", self.config.id_prefix))
                             .aria_label(self.status.input_label.clone()),
                     )
+                    .children(
+                        self.dictation
+                            .as_ref()
+                            .and_then(|dictation| dictation.read(cx).draft_words(cx))
+                            .map(|words| {
+                                crate::voice_controls::draft_words(words, cx)
+                                    .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                            }),
+                    )
                     // The design puts the files under the draft text.
                     .children(attachment_tray),
             )

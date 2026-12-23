@@ -2,19 +2,14 @@ use super::*;
 
 #[tokio::test]
 async fn context_window_rejection_after_tool_dispatch_compacts_and_retries_without_replaying() {
-    const COUNTS: usize = 0;
-    const CANNOT_COUNT: usize = 2;
-    for count_mode in [COUNTS, CANNOT_COUNT] {
-        assert_rejection_compacts_and_retries(count_mode, false).await;
-    }
-    assert_rejection_compacts_and_retries(COUNTS, true).await;
+    assert_rejection_compacts_and_retries(false).await;
+    assert_rejection_compacts_and_retries(true).await;
 }
 
-async fn assert_rejection_compacts_and_retries(count_mode: usize, still_too_long: bool) {
+async fn assert_rejection_compacts_and_retries(still_too_long: bool) {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let counted_requests = Arc::new(Mutex::new(Vec::new()));
     let schema_value = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
@@ -24,11 +19,9 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize, still_too_long
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(CountingCompactionProvider {
+        Arc::new(ScriptedCompactionProvider {
             calls: calls.clone(),
-            count_mode: Arc::new(AtomicUsize::new(count_mode)),
             observed_requests: observed_requests.clone(),
-            counted_requests: counted_requests.clone(),
             options: CompactionProviderOptions {
                 context_window_calls: if still_too_long {
                     vec![1, 3]
@@ -38,7 +31,6 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize, still_too_long
                 second_tool_call: Some(3),
                 transient_summary_call: None,
                 fail_after_summary: false,
-                fixed_input_tokens: Some(100),
                 saved_plan: None,
                 plan_read_started: Arc::new(AtomicUsize::new(0)),
             },
@@ -102,19 +94,12 @@ async fn assert_rejection_compacts_and_retries(count_mode: usize, still_too_long
         2,
         "neither tool is replayed"
     );
-    {
-        let counted = counted_requests.lock().unwrap();
-        for sent in observed_requests.lock().unwrap().iter() {
-            assert!(
-                counted.contains(sent),
-                "every sent request was counted in the same form"
-            );
-            let text = format!("{sent:?}");
-            if text.contains("Summarize the supplied conversation") {
-                assert!(!text.contains("Prefers concise reports"));
-            } else {
-                assert!(text.contains("Prefers concise reports"));
-            }
+    for sent in observed_requests.lock().unwrap().iter() {
+        let text = format!("{sent:?}");
+        if text.contains("Summarize the supplied conversation") {
+            assert!(!text.contains("Prefers concise reports"));
+        } else {
+            assert!(text.contains("Prefers concise reports"));
         }
     }
     assert!(observed_requests.lock().unwrap().iter().any(|request| {
@@ -132,8 +117,8 @@ async fn oversized_first_input_stops_without_replaying() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls, _) =
-        compaction_runtime_with_tool(root.path(), calls.clone(), observed, Some(0), Some(100));
+    let (runtime, tool_calls) =
+        compaction_runtime_with_tool(root.path(), calls.clone(), observed, Some(0));
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime

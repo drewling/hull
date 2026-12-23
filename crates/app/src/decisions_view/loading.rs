@@ -601,6 +601,13 @@ impl DecisionsView {
                                 })
                             });
                         this.recorded_answer = answer.map(|answer| (id, answer));
+                        this.answered_at = page
+                            .items
+                            .iter()
+                            .find(|activity| {
+                                activity.kind == hull_core::DecisionActivityKind::Answered
+                            })
+                            .map(|activity| (id, activity.at));
                         this.history = page
                             .items
                             .iter()

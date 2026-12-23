@@ -8,7 +8,8 @@
 use std::{ops::Range, path::PathBuf};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
+    App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, SharedString, Subscription,
+    Task, Window,
 };
 use gpui_component::{
     input::TextareaState,
@@ -228,6 +229,17 @@ impl Dictation {
         if self.message.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// The words heard so far in this recording. Shown beside the editor, never put in it, so
+    /// they cannot be sent and Discard has nothing to undo.
+    pub(crate) fn draft_words(&self, cx: &App) -> Option<SharedString> {
+        let speech = self.speech.read(cx);
+        speech
+            .status()
+            .is_active()
+            .then(|| speech.transcript())
+            .filter(|words| !words.is_empty())
     }
 
     /// A failure to show, such as a missing model or an unavailable microphone.
@@ -493,6 +505,7 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) {
         match event {
+            // The redraw below shows the newest words from `draft_words`.
             SpeechEvent::Started | SpeechEvent::Partial(_) => {}
             SpeechEvent::Final(text) => self.insert(text.trim(), window, cx),
             SpeechEvent::Cancelled => self.pinned = None,

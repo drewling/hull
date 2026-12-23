@@ -5,13 +5,8 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
-        root.path(),
-        calls.clone(),
-        observed_requests.clone(),
-        None,
-        None,
-    );
+    let (runtime, tool_calls) =
+        compaction_runtime_with_tool(root.path(), calls.clone(), observed_requests.clone(), None);
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -91,8 +86,8 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let (reopened, _, _) =
-        compaction_runtime_with_tool(root.path(), calls, observed_requests.clone(), None, None);
+    let (reopened, _) =
+        compaction_runtime_with_tool(root.path(), calls, observed_requests.clone(), None);
     let followup_task = TaskId::new();
     let followup_input = vec![Message::from_text(
         Role::System,
@@ -214,7 +209,7 @@ async fn reported_context_over_the_model_limit_compacts_without_a_provider_count
 async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
-    let (runtime, _, _) = compaction_runtime_with_plan(
+    let (runtime, _) = compaction_runtime_with_plan(
         root.path(),
         calls.clone(),
         Arc::default(),
@@ -223,7 +218,6 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
             second_tool_call: None,
             transient_summary_call: None,
             fail_after_summary: true,
-            fixed_input_tokens: None,
             saved_plan: None,
             plan_read_started: Arc::new(AtomicUsize::new(0)),
         },
@@ -246,7 +240,7 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
                 target: hull_core::RunTarget::Project { project, task },
                 seat,
                 route_id: "scripted-route".into(),
-                model: "test-model".into(),
+                model: "gpt-6-luna".into(),
             })?;
             store.finish_run(previous, RunState::Completed, seat, None)?;
             store.record_usage(&hull_core::ResponseUsage {
@@ -255,7 +249,7 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
                 seat,
                 project: Some(project),
                 mission: None,
-                model: "test-model".into(),
+                model: "gpt-6-luna".into(),
                 tokens: TokenUsage {
                     input: 7_000,
                     context_total: Some(7_000),
@@ -312,133 +306,124 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
     );
 }
 
+/// The size reported before a restart decides the first message after it, with no request to
+/// measure it: far from the limit the message goes straight out, near it the chat is summarized.
 #[tokio::test]
-async fn stalled_count_is_skipped_with_room_and_cancellable_when_needed() {
-    let root = tempfile::tempdir().unwrap();
-    let counted_requests = Arc::new(Mutex::new(Vec::new()));
-    let count_mode = Arc::new(AtomicUsize::new(0));
-    let provider = Arc::new(CountingCompactionProvider {
-        calls: Arc::default(),
-        count_mode: count_mode.clone(),
-        observed_requests: Arc::default(),
-        counted_requests: counted_requests.clone(),
-        options: CompactionProviderOptions {
-            context_window_calls: Vec::new(),
-            second_tool_call: None,
-            transient_summary_call: None,
-            fail_after_summary: false,
-            fixed_input_tokens: None,
-            saved_plan: None,
-            plan_read_started: Arc::new(AtomicUsize::new(0)),
-        },
-    });
-    let (mut route, registration) = test_route_and_provider(provider);
-    route.model = "gpt-6-luna".into();
-    let mut other = route.clone();
-    other.id = RouteId::from("other");
-    other.model = "gpt-6-astra".into();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![route, other],
-        vec![registration],
-    )
-    .unwrap();
-    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .request_seat_model_change(
-            Some(project),
-            seat,
-            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+async fn the_reported_size_from_before_a_restart_decides_the_first_message() {
+    // The reply that came with the reading counts too.
+    for (input, output, requests_sent) in
+        [(20_000, 0, 1), (1_000_000, 0, 2), (20_000, 1_000_000, 2)]
+    {
+        let root = tempfile::tempdir().unwrap();
+        let provider = Arc::new(ScriptedProvider::new(if requests_sent == 1 {
+            vec![text_turn("answer")]
+        } else {
+            vec![
+                text_turn("Objective: continue the fixture."),
+                text_turn("answer"),
+            ]
+        }));
+        let (mut route, registration) = test_route_and_provider(provider.clone());
+        route.model = "gpt-6-luna".into();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![route],
+            vec![registration],
         )
-        .await
         .unwrap();
-    count_mode.store(3, Ordering::SeqCst);
-    let generate = |run, route: &'static str, input: ContentBlock| {
-        runtime.generate(
-            seat,
-            crate::SeatMessageExecution {
-                run,
-                work: Some((Scope::of_project(project), task)),
-                route: RouteId::from(route),
-                max_output_tokens: Some(1024),
-            },
-            vec![Message::new(MessageId::new(), Role::User, vec![input])],
-            None,
+        let (project, seat, task, previous) =
+            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        create_project_and_task(&runtime, project, seat, task).await;
+        runtime
+            .request_seat_model_change(
+                Some(project),
+                seat,
+                hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.begin_run(&hull_store::NewRun {
+                    id: previous,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat,
+                    route_id: "scripted-route".into(),
+                    model: "gpt-6-luna".into(),
+                })?;
+                for message in [
+                    Message::from_text(Role::User, "earlier request"),
+                    Message::from_text(Role::Assistant, "earlier answer"),
+                ] {
+                    store.append_transcript(previous, AttemptId::FIRST, &message)?;
+                }
+                store.finish_run(previous, RunState::Completed, seat, None)?;
+                store.record_usage(&hull_core::ResponseUsage {
+                    run: previous,
+                    attempt: AttemptId::FIRST,
+                    seat,
+                    project: Some(project),
+                    mission: None,
+                    model: "gpt-6-luna".into(),
+                    tokens: TokenUsage {
+                        input,
+                        output,
+                        context_total: Some(input),
+                        ..Default::default()
+                    },
+                    cost_microusd: None,
+                })
+            })
+            .await
+            .unwrap();
+
+        generate_with_compaction_fixture(&runtime, project, seat, task)
+            .await
+            .unwrap();
+
+        provider.requests(|requests| assert_eq!(requests.len(), requests_sent, "{input} {output}"));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+/// Sizes are estimates, so a provider can refuse the summary request too; shorter ones are sent.
+#[tokio::test]
+async fn a_summary_refused_as_too_long_is_shortened_until_it_fits() {
+    let root = tempfile::tempdir().unwrap();
+    let too_long = || vec![Err(ProviderError::ContextWindowExceeded)];
+    let earlier = |index: usize| {
+        tool_turn(
+            &format!("call-{index}"),
+            "todo",
+            serde_json::json!({"action": "read"}),
         )
     };
-    let deadline = std::time::Duration::from_secs(10);
-    // The empty reading uses the full request bound; the matching 205k-token reading then skips
-    // a stalled count for another small turn in the 1M-token model, with an image or without.
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::new_rgb8(8, 8)
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-    let artifact = runtime
-        .write_image_attachment(png.into_inner(), "image/png".into())
-        .await
-        .unwrap();
-    let text = |text: String| ContentBlock::Text { text };
-    for input in [
-        text("fresh request".to_owned()),
-        text("another fresh request".to_owned()),
-        ContentBlock::Image { artifact },
-        text("a request after the image".to_owned()),
-    ] {
-        tokio::time::timeout(deadline, generate(RunId::new(), "scripted-route", input))
+    let long = |index: usize| text_turn(&format!("answer {index} {}", "detail ".repeat(6_000)));
+    let turns = 8;
+    let mut script: Vec<_> = (1..=turns).flat_map(|i| [earlier(i), long(i)]).collect();
+    script.extend([
+        too_long(),
+        too_long(),
+        too_long(),
+        text_turn("Objective: continue the fixture."),
+        text_turn("compacted answer"),
+    ]);
+    let provider = Arc::new(ScriptedProvider::new(script));
+    let runtime = test_runtime_with_model(root.path(), "gpt-6-luna", provider.clone(), Vec::new());
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    for _ in 0..turns {
+        generate_with_compaction_fixture(&runtime, project, seat, task)
             .await
-            .unwrap()
             .unwrap();
     }
-    assert!(counted_requests.lock().unwrap().is_empty());
-    // Dense text can use one token per byte: count it even when the usual four-byte estimate and
-    // matching prior reading are both below half the compaction target. A short follow-up needs a count
-    // too when an interrupted turn saved such text after that reading.
-    let dense = "x".repeat(950_000);
-    for (route, input, interrupted) in [
-        ("scripted-route", dense.clone(), None),
-        ("other", dense.clone(), None),
-        (
-            "scripted-route",
-            "continue".to_owned(),
-            Some(Message::from_text(Role::User, dense)),
-        ),
-    ] {
-        if let Some(message) = interrupted {
-            let run = RunId::new();
-            runtime
-                .store_call(move |store| {
-                    store.begin_run(&hull_store::NewRun {
-                        id: run,
-                        target: hull_core::RunTarget::Project { project, task },
-                        seat,
-                        route_id: "scripted-route".into(),
-                        model: "gpt-6-luna".into(),
-                    })?;
-                    store.append_transcript(run, AttemptId::FIRST, &message)?;
-                    store.finish_run(run, RunState::Interrupted, seat, None)
-                })
-                .await
-                .unwrap();
-        }
-        let run = RunId::new();
-        let stop = async {
-            while counted_requests.lock().unwrap().is_empty() {
-                tokio::task::yield_now().await;
-            }
-            runtime.cancel(run).await.unwrap();
-            counted_requests.lock().unwrap().clear();
-        };
-        let (result, ()) = tokio::time::timeout(deadline, async {
-            tokio::join!(generate(run, route, text(input)), stop)
-        })
+    // The next turn is refused, then two summaries, then a shorter one and the answer go out.
+    generate_with_compaction_fixture(&runtime, project, seat, task)
         .await
         .unwrap();
-        assert!(matches!(
-            result,
-            Err(RuntimeError::Provider(ProviderError::Cancelled))
-        ));
-    }
+
+    assert_eq!(provider.request_count(), 2 * turns + 5);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -691,10 +691,12 @@ impl TranscriptCopyTarget {
     }
 }
 
-type SyntaxHighlights = (
-    std::sync::Arc<gpui_component::highlighter::HighlightTheme>,
-    Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
-);
+struct SyntaxHighlights {
+    theme: std::sync::Arc<gpui_component::highlighter::HighlightTheme>,
+    styles: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+    /// Colours a large block off the main thread; dropped with the block it was for.
+    _task: Option<Task<()>>,
+}
 
 #[derive(Clone)]
 struct TranscriptCodeScrollControl {
@@ -706,7 +708,7 @@ struct TranscriptCodeScrollControl {
     line_numbers: gpui::SharedString,
     large: bool,
     /// Syntax highlights of `block` for the highlight theme they were computed with.
-    syntax: std::cell::RefCell<Option<SyntaxHighlights>>,
+    syntax: std::rc::Rc<std::cell::RefCell<Option<SyntaxHighlights>>>,
 }
 
 impl TranscriptPageLoadState {

@@ -28,6 +28,7 @@ impl SpeechRecognizer for FakeRecognizer {
         cx: &mut App,
     ) -> Result<Box<dyn RecognitionSession>, SpeechError> {
         sink.ready(cx);
+        sink.hypothesis("fi", cx);
         Ok(Box::new(FakeSession(sink)))
     }
 }
@@ -129,6 +130,16 @@ fn act(
     cx.run_until_parked();
 }
 
+fn draft_words(harness: &Entity<Harness>, cx: &mut gpui::VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        let dictation = harness.read(cx).dictation.clone();
+        dictation
+            .read(cx)
+            .draft_words(cx)
+            .map(|words| words.to_string())
+    })
+}
+
 fn text(harness: &Entity<Harness>, cx: &mut gpui::VisualTestContext) -> String {
     cx.update(|_, cx| harness.read(cx).editor.read(cx).value().to_string())
 }
@@ -160,7 +171,11 @@ fn transcript_lands_at_the_cursor_and_discard_restores_the_text(test_cx: &mut Te
 
     act(&harness, cx, |dictation, _, cx| dictation.begin(cx));
     assert_eq!(state(&harness, cx), VoiceControlState::Recording);
+    // The words so far stay out of the text, where they could be sent.
+    assert_eq!(draft_words(&harness, cx).as_deref(), Some("fi"));
+    assert_eq!(text(&harness, cx), "ship the ");
     act(&harness, cx, |dictation, _, cx| dictation.stop(cx));
+    assert_eq!(draft_words(&harness, cx), None);
 
     assert_eq!(text(&harness, cx), "ship the fix");
     assert_eq!(state(&harness, cx), VoiceControlState::Draft);
@@ -194,6 +209,7 @@ fn cancelling_a_recording_stops_the_microphone_and_leaves_the_text_alone(
 
     assert!(!harness.read_with(cx, |harness, _| *harness.microphone.capturing.borrow()));
     assert_eq!(text(&harness, cx), "keep me");
+    assert_eq!(draft_words(&harness, cx), None);
     assert_eq!(state(&harness, cx), VoiceControlState::Ready);
 }
 

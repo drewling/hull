@@ -754,7 +754,7 @@ impl Runtime {
         Ok(delivery)
     }
 
-    fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
+    pub(crate) fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
         if self.compaction(key.1) == Some(crate::CompactionKind::Manual) {
             return Ok(true);
         }
@@ -851,7 +851,7 @@ impl Runtime {
         let cancellation_finished = cancellation
             .as_ref()
             .map(|watch| watch.finished.clone().drop_guard());
-        queue.messages.push_back(crate::QueuedSeatMessage {
+        let queued = crate::QueuedSeatMessage {
             input: input.take().ok_or(RuntimeError::StoreWorkerFailed)?,
             pending_message: pending_message.take(),
             started,
@@ -859,7 +859,19 @@ impl Runtime {
             cancellation_finished,
             provisional_events,
             replying: false,
-        });
+            urgent: false,
+        };
+        // The user's message goes ahead of teammates' ordinary ones.
+        let position = from_user(&queued)
+            .then(|| {
+                queue
+                    .messages
+                    .iter()
+                    .position(|waiting| !waiting.urgent && !from_user(waiting))
+            })
+            .flatten()
+            .unwrap_or(queue.messages.len());
+        queue.messages.insert(position, queued);
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);
         drop(active);
@@ -998,6 +1010,7 @@ impl Runtime {
             cancellation_finished,
             provisional_events,
             replying: _,
+            urgent: _,
         } = queued;
         let (submission, mut receipt) = oneshot::channel();
         let mut run = Box::pin(self.run_seat_message(SeatMessageRun {

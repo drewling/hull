@@ -312,43 +312,6 @@ impl Provider for AnthropicAdapter {
             })
     }
 
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            let route = request.route();
-            if route.provider != self.provider_id
-                || route.endpoint().trim_end_matches('/') != self.base_url
-            {
-                return Err(ProviderError::UnsupportedCapability);
-            }
-            let credential_ref = route
-                .credential
-                .as_ref()
-                .ok_or(ProviderError::Authentication)?;
-            let mut body = request_body(&request)?;
-            {
-                let body = body.as_object_mut().ok_or(ProviderError::InvalidRequest)?;
-                body.remove("max_tokens");
-                body.remove("stream");
-            }
-            let (response, _, _) = self
-                .authorized_post("messages/count_tokens", credential_ref, body, &cancellation)
-                .await?;
-            let value = super::shared::response_json_bounded(response, &cancellation).await?;
-            let tokens = value
-                .get("input_tokens")
-                .and_then(Value::as_u64)
-                .ok_or(ProviderError::Protocol)?;
-            u32::try_from(tokens).map_err(|_| ProviderError::Protocol)
-        })
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

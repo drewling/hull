@@ -173,12 +173,12 @@ pub struct WorkDismissalIdentity {
     pub revision: u64,
 }
 
-/// The current Delivered page and the first visible result for each child scope.
+/// The current Delivered page and each child scope's newest visible delivery time.
 #[derive(Clone, Debug)]
 pub struct ProjectCompletedWorkPage {
     pub items: Vec<ProjectCompletedWorkItem>,
     pub next_offset: Option<usize>,
-    pub summaries: Vec<(Scope, String)>,
+    pub summaries: Vec<(Scope, Timestamp)>,
 }
 
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
@@ -189,10 +189,9 @@ pub struct ProjectCompletedWorkItem {
     pub latest_delivery: Timestamp,
     pub task: TaskId,
     pub task_revision: u64,
-    pub title: String,
-    pub title_truncated: bool,
-    pub accepted_at: Option<Timestamp>,
+    pub delivered_at: Timestamp,
     pub outcome_revision: Option<u64>,
+    /// The start of the result, which the user reads as its title and summary.
     pub result_preview: Option<String>,
     pub result_preview_has_more: bool,
     /// The seat that declared the outcome, for following up in its chat.

@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 use base64::Engine as _;
@@ -16,6 +16,7 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::{FailureKind, ProviderError, ProviderEvent, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
@@ -23,6 +24,103 @@ use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 pub(crate) const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
+
+/// Timing information retained only for the lifetime of a provider response.
+///
+/// The request identifier is accepted only from an exact, first-party HTTPS provider endpoint.
+/// Configurable endpoints keep the local call ID but never emit a response header as an ID.
+#[derive(Clone)]
+struct ProviderCallLog {
+    call_id: String,
+    started_at: Instant,
+    headers_at: Instant,
+    request_id: Option<String>,
+    request_id_candidate: Option<String>,
+    protocol: Option<&'static str>,
+    first_event_seen: bool,
+}
+
+impl ProviderCallLog {
+    fn response_headers(started_at: Instant, call_id: String, response: &Response) -> Self {
+        Self {
+            call_id,
+            started_at,
+            headers_at: Instant::now(),
+            request_id: None,
+            request_id_candidate: provider_request_id(response),
+            protocol: response_protocol(response.version()),
+            first_event_seen: false,
+        }
+    }
+
+    fn log_response_headers(&mut self, secret: Option<&str>) {
+        self.request_id = self
+            .request_id_candidate
+            .take()
+            .filter(|id| safe_provider_request_id(id, secret));
+        tracing::info!(
+            provider_call_id = self.call_id,
+            provider_request_id = ?self.request_id,
+            response_protocol = ?self.protocol,
+            response_headers_ms = self.headers_at.duration_since(self.started_at).as_millis() as u64,
+            "provider response headers received"
+        );
+    }
+
+    fn first_event(&mut self) {
+        if self.first_event_seen {
+            return;
+        }
+        self.first_event_seen = true;
+        tracing::info!(
+            provider_call_id = self.call_id,
+            provider_request_id = ?self.request_id,
+            response_protocol = ?self.protocol,
+            first_event_ms = self.started_at.elapsed().as_millis() as u64,
+            response_to_first_event_ms = self.headers_at.elapsed().as_millis() as u64,
+            "provider first stream event received"
+        );
+    }
+}
+
+fn safe_provider_request_id(value: &str, secret: Option<&str>) -> bool {
+    secret.is_none_or(|secret| secret.is_empty() || !value.contains(secret))
+}
+
+fn response_protocol(version: reqwest::Version) -> Option<&'static str> {
+    match version {
+        reqwest::Version::HTTP_09 => Some("HTTP/0.9"),
+        reqwest::Version::HTTP_10 => Some("HTTP/1.0"),
+        reqwest::Version::HTTP_11 => Some("HTTP/1.1"),
+        reqwest::Version::HTTP_2 => Some("HTTP/2"),
+        reqwest::Version::HTTP_3 => Some("HTTP/3"),
+        _ => None,
+    }
+}
+
+fn trusted_provider_endpoint(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && matches!(
+            url.host_str(),
+            Some("api.anthropic.com" | "api.openai.com" | "chatgpt.com")
+        )
+}
+
+fn provider_request_id(response: &Response) -> Option<String> {
+    if !trusted_provider_endpoint(response.url()) {
+        return None;
+    }
+    // Anthropic uses request-id; OpenAI uses x-request-id.
+    ["request-id", "x-request-id"].into_iter().find_map(|name| {
+        let value = response.headers().get(name)?.to_str().ok()?;
+        (value.len() <= 128
+            && !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))
+        .then(|| value.to_owned())
+    })
+}
 
 pub(super) fn parse_scope_tokens(scopes: &str) -> Vec<String> {
     scopes.split_ascii_whitespace().map(str::to_owned).collect()
@@ -176,6 +274,9 @@ pub(crate) async fn send_cancellable(
         return Err(ProviderError::Cancelled);
     }
 
+    let started_at = Instant::now();
+    let call_id = Uuid::now_v7().to_string();
+    tracing::info!(provider_call_id = call_id, "provider request started");
     let send = request.send();
     pin_mut!(send);
     let cancellation_wait = cancellation.clone();
@@ -183,17 +284,25 @@ pub(crate) async fn send_cancellable(
     pin_mut!(cancelled);
     match select(cancelled, send).await {
         Either::Left(_) => Err(ProviderError::Cancelled),
-        Either::Right((response, _)) => response.map_err(map_transport_error),
+        Either::Right((response, _)) => {
+            let mut response = response.map_err(map_transport_error)?;
+            let log = ProviderCallLog::response_headers(started_at, call_id, &response);
+            response.extensions_mut().insert(log);
+            Ok(response)
+        }
     }
 }
 
 /// Checks HTTP status and retry semantics. The provider's own error text is shown unless it
 /// echoes the request's secret.
 pub(crate) async fn checked_response(
-    response: Response,
+    mut response: Response,
     cancellation: &CancellationToken,
     secret: Option<&str>,
 ) -> Result<Response, ProviderError> {
+    if let Some(log) = response.extensions_mut().get_mut::<ProviderCallLog>() {
+        log.log_response_headers(secret);
+    }
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -208,7 +317,6 @@ pub(crate) async fn checked_response(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()))
         .or_else(|| subscription_limit_reset(response.headers(), SystemTime::now()));
-    let mut response = response;
     let body = consume_error_body_prefix(&mut response, cancellation).await?;
     let error = serde_json::from_slice::<Value>(&body).ok();
     let mut message = error
@@ -573,11 +681,13 @@ pub(crate) struct SseResponseStream {
     cancellation: CancellationToken,
     decoder: SseDecoder,
     pending: VecDeque<String>,
+    call_log: Option<ProviderCallLog>,
     done: bool,
 }
 
 impl SseResponseStream {
-    pub(crate) fn new(response: Response, cancellation: CancellationToken) -> Self {
+    pub(crate) fn new(mut response: Response, cancellation: CancellationToken) -> Self {
+        let call_log = response.extensions_mut().remove::<ProviderCallLog>();
         Self {
             body: response
                 .bytes_stream()
@@ -586,6 +696,7 @@ impl SseResponseStream {
             cancellation,
             decoder: SseDecoder::default(),
             pending: VecDeque::new(),
+            call_log,
             done: false,
         }
     }
@@ -598,6 +709,9 @@ impl SseResponseStream {
             return Err(ProviderError::Cancelled);
         }
         if let Some(data) = self.pending.pop_front() {
+            if let Some(call_log) = &mut self.call_log {
+                call_log.first_event();
+            }
             return Ok(Some(data));
         }
         if self.done {
@@ -647,6 +761,9 @@ impl SseResponseStream {
                 }
             }
             if let Some(data) = self.pending.pop_front() {
+                if let Some(call_log) = &mut self.call_log {
+                    call_log.first_event();
+                }
                 return Ok(Some(data));
             }
         }
@@ -693,7 +810,39 @@ pub(super) fn wire_name_replay_fixture() -> (
 mod tests {
     use std::error::Error as _;
 
-    use super::{map_transport_error, provider_message, subscription_limit_reset, wait_text};
+    use super::{
+        map_transport_error, provider_message, response_protocol, safe_provider_request_id,
+        subscription_limit_reset, trusted_provider_endpoint, wait_text,
+    };
+
+    #[test]
+    fn request_ids_are_limited_to_trusted_provider_endpoints() {
+        assert!(trusted_provider_endpoint(
+            &reqwest::Url::parse("https://api.anthropic.com/v1/messages").unwrap()
+        ));
+        assert!(trusted_provider_endpoint(
+            &reqwest::Url::parse("https://api.openai.com/v1/responses").unwrap()
+        ));
+        assert!(trusted_provider_endpoint(
+            &reqwest::Url::parse("https://chatgpt.com/backend-api/codex/responses").unwrap()
+        ));
+        assert!(!trusted_provider_endpoint(
+            &reqwest::Url::parse("https://api.openai.com.example/v1/responses").unwrap()
+        ));
+        assert!(!trusted_provider_endpoint(
+            &reqwest::Url::parse("http://api.anthropic.com/v1/messages").unwrap()
+        ));
+        assert!(!safe_provider_request_id(
+            "credential-value",
+            Some("credential-value")
+        ));
+    }
+
+    #[test]
+    fn response_protocol_is_normalized_for_safe_logging() {
+        assert_eq!(response_protocol(reqwest::Version::HTTP_2), Some("HTTP/2"));
+        assert_eq!(response_protocol(reqwest::Version::HTTP_3), Some("HTTP/3"));
+    }
 
     #[test]
     fn a_used_up_subscription_window_says_when_it_resets() {

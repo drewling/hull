@@ -75,7 +75,7 @@ pub use seat_view::{
     AttentionReason, ComposerDraft, ExecutionState, LastActivity, SeatAttention, SeatPod,
     SeatTaskSummary, SeatView, SeatViewPage, SeatViewSnapshot, TranscriptCursor,
     TranscriptFragmentCursor, TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage,
-    TranscriptRecord, ViewError,
+    TranscriptRecord, UnreadChat, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

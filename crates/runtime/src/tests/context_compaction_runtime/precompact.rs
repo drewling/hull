@@ -21,21 +21,19 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     let observed = Arc::new(Mutex::new(Vec::new()));
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let schema = serde_json::json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false});
-    let runtime = test_runtime_with_hooks_and_tools(
+    let runtime = test_runtime_with_hooks_and_model(
         root.path(),
         &project_root,
         &user_data,
-        Arc::new(CountingCompactionProvider {
+        "gpt-6-luna",
+        Arc::new(ScriptedCompactionProvider {
             calls: calls.clone(),
-            count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed.clone(),
-            counted_requests: Arc::default(),
             options: CompactionProviderOptions {
                 context_window_calls: Vec::new(),
                 second_tool_call: None,
                 transient_summary_call: None,
                 fail_after_summary: false,
-                fixed_input_tokens: None,
                 saved_plan: None,
                 plan_read_started: Arc::new(AtomicUsize::new(0)),
             },

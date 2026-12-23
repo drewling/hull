@@ -454,7 +454,10 @@ fn steered_delivery(
             |row| row.get(0),
         )?;
         let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-        if let [saved] = input.as_slice() {
+        // A reply resumes its requester's task, whose saved input is the original request.
+        if let [saved] = input.as_slice()
+            && saved.id() == row.id
+        {
             path_context = saved.path_context().cloned();
             if let [ContentBlock::Text { text: saved }] = saved.content() {
                 text.clone_from(saved);
@@ -507,6 +510,62 @@ fn joins_running_turn(
             |row| row.get(0),
         )
         .map_err(Into::into)
+}
+
+/// While a turn answers the user, teammate messages wait for the next one. A notice starts no
+/// turn, so it joins this one, as does what the answer depends on: a reply to a request this turn
+/// sent, or a correction of its task, along with anything the same sender sent before it.
+fn after_the_user(
+    connection: &rusqlite::Connection,
+    joining: Vec<PendingMessage>,
+    context: &crate::RunContext,
+) -> Result<Vec<PendingMessage>, StoreError> {
+    // A wake's input and a summary are saved as unlabeled user messages too.
+    let answers_user: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transcripts WHERE run_id=?1 AND NOT rewound
+             AND json_extract(message_json,'$.role')='user'
+             AND json_extract(message_json,'$.sender_label') IS NULL
+             AND json_extract(message_json,'$.covered_up_to') IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE delivered_run_id=?1)",
+        [context.run.to_string()],
+        |row| row.get(0),
+    )?;
+    if !answers_user {
+        return Ok(joining);
+    }
+    let mut needed_through = std::collections::HashMap::new();
+    for (index, row) in joining.iter().enumerate() {
+        let task = row
+            .work
+            .map(|(_, task)| task)
+            .filter(|task| Some(*task) != context.task());
+        let needed: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE (reply_message_id=?1 AND requester_run=?2)
+                 OR (id=?3 AND revision_root IS NOT NULL))",
+            params![
+                row.id.to_string(),
+                context.run.to_string(),
+                task.map(|task| task.to_string())
+            ],
+            |row| row.get(0),
+        )?;
+        if needed {
+            needed_through.insert(row.from_seat, index);
+        }
+    }
+    Ok(joining
+        .into_iter()
+        .enumerate()
+        .filter(|(index, row)| {
+            row.from_seat == context.owner
+                // Only a notice from a teammate arrives already framed.
+                || row.user_message.is_some()
+                || needed_through
+                    .get(&row.from_seat)
+                    .is_some_and(|last| index <= last)
+        })
+        .map(|(_, row)| row)
+        .collect())
 }
 
 fn steerable_one_way_task(
@@ -739,6 +798,7 @@ impl Store {
                 record.attempt,
                 message,
             )?;
+            transaction.execute("UPDATE runs SET user_joined=1 WHERE id=?1", [run.to_string()])?;
             transaction.commit()?;
             Ok(message.clone())
         })
@@ -806,14 +866,10 @@ impl Store {
                 None,
                 false,
             )?;
-            let waiting = pending
-                .iter()
-                .filter_map(|row| {
-                    joins_running_turn(connection, row, &context)
-                        .map(|joins| joins.then_some(row.id))
-                        .transpose()
-                })
-                .collect::<Result<_, StoreError>>()?;
+            let waiting = Self::waiting_messages(connection, &context)?
+                .into_iter()
+                .map(|row| row.id)
+                .collect();
             let steerable = match (context.project(), context.task()) {
                 (Some(project), Some(task)) => pending
                     .iter()
@@ -846,14 +902,15 @@ impl Store {
             None,
             false,
         )?;
-        pending
+        let joining = pending
             .into_iter()
             .filter_map(|row| {
                 joins_running_turn(connection, &row, context)
                     .map(|joins| joins.then_some(row))
                     .transpose()
             })
-            .collect()
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        after_the_user(connection, joining, context)
     }
 
     /// Attaches notices and final answers for this work to a running seat, including delivery that

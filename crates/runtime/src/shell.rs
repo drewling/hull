@@ -544,6 +544,11 @@ impl ShellTasks {
             .any(|task| task.state.lock().is_ok_and(|state| state.outstanding()))
     }
 
+    /// Whether a command of this seat will still wake it.
+    pub(super) fn seat_waiting(&self, seat: SeatId) -> bool {
+        !self.outstanding_tasks(|_, owner| owner == seat).is_empty()
+    }
+
     /// The waking commands of these seats still running or still owed to their seat.
     fn outstanding_tasks(
         &self,

@@ -346,9 +346,12 @@ fn find_counts_and_selects_matches_across_messages(test_cx: &mut gpui::TestAppCo
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
-    let messages = ["**zed** and zed", "no match here", "`zed` last"]
-        .map(|text| Message::from_text(Role::Assistant, text.to_owned()));
-    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages.into());
+    let mut messages = ["**zed** and zed", "no match here", "`zed` last"]
+        .map(|text| Message::from_text(Role::Assistant, text.to_owned()))
+        .to_vec();
+    // Typed text is searched at once, while the Markdown above it is still parsing.
+    messages.push(Message::from_text(Role::User, "a typed zed".to_owned()));
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
     window.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.simulate_input("zed");
@@ -359,16 +362,40 @@ fn find_counts_and_selects_matches_across_messages(test_cx: &mut gpui::TestAppCo
             let rows: Vec<_> = results.matches.iter().map(|item| item.row).collect();
             assert_eq!(
                 rows,
-                [0, 0, 2],
+                [0, 0, 2, 3],
                 "each message's matches stay in reading order"
             );
             results.selected
         })
     };
     assert_eq!(selected(window), 0);
-    for expected in [1, 2, 0] {
+    for expected in [1, 2, 3, 0] {
         window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
         window.run_until_parked();
         assert_eq!(selected(window), expected);
     }
+}
+
+#[gpui::test]
+fn a_long_code_block_is_coloured_after_it_first_draws(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let code = "fn main() { let total = 1; }\n".repeat(200);
+    let message = Message::from_text(Role::Assistant, format!("```rust\n{code}```"));
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), vec![message]);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let controls = &view.read(cx).code_scroll_controls;
+        let coloured = controls.values().any(|control| {
+            control
+                .syntax
+                .borrow()
+                .as_ref()
+                .is_some_and(|syntax| !syntax.styles.is_empty())
+        });
+        assert!(coloured, "the background pass fills in the colours");
+    });
 }

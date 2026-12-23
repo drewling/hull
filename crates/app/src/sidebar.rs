@@ -53,6 +53,7 @@ pub(crate) enum SidebarEvent {
     RenameProject(ProjectId),
     OpenProjectInstructions(ProjectId),
     OpenProjectSecrets(ProjectId),
+    ShowClearedResults(ProjectId),
     /// Asks for an existing folder to add to the project.
     AddProjectFolder(ProjectId),
     /// Removes an added folder from the project; its files stay on disk.
@@ -135,6 +136,9 @@ pub(crate) struct SidebarProps {
     pub needs_you: Option<usize>,
     pub inbox: InboxCountState,
     pub chat_unread: bool,
+    /// Seats, and the projects holding them, with a reply the user has not seen.
+    pub unread_seats: std::collections::HashSet<hull_core::SeatId>,
+    pub unread_projects: std::collections::HashSet<ProjectId>,
     pub away: AwayFooterState,
     pub command_busy: bool,
     /// The open project while a seat there is running; true once a stop is under way.
@@ -258,10 +262,6 @@ impl Sidebar {
         };
         let wrapper_focused = return_focus.is_focused(window) && window.last_input_was_keyboard();
         self.switcher(props, width, wrapper_focused, return_focus, cx)
-    }
-
-    pub(crate) fn projected_hull_unread(&self) -> bool {
-        self.props.as_ref().is_some_and(|props| props.chat_unread)
     }
 
     fn matches_rendered_host(&self, rendered: Option<&RuntimeHostData>) -> bool {

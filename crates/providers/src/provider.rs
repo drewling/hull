@@ -101,12 +101,16 @@ pub struct ProviderSearchResult {
 /// What a provider accepts for each image in one request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageLimits {
-    /// Longest side in pixels.
-    pub max_side: u32,
     /// Image size in bytes, before base64.
     pub max_bytes: usize,
     /// Combined raw bytes of all images and files, before base64.
     pub attachment_budget: Option<usize>,
+    /// How an image's input tokens follow from its size: it is scaled to at most `MAX_SIDE`
+    /// pixels, costs one patch per started `patch_side` square up to `max_patches`, and each
+    /// patch costs `percent_per_patch` hundredths of a token.
+    patch_side: u32,
+    max_patches: u32,
+    percent_per_patch: u32,
 }
 
 /// Serialized body bytes Claude accepts in one request.
@@ -119,16 +123,18 @@ const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_ATTACHMENT_
 const _: () = assert!(CLAUDE_ATTACHMENT_BUDGET.div_ceil(3) * 4 < CLAUDE_REQUEST_BYTES);
 const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
 
-// The largest square OpenAI gets is inside its limit, so every other shape is too.
-const _: () = assert!(ImageLimits::OPENAI.max_side.div_ceil(32).pow(2) <= 30_000);
-
 impl ImageLimits {
-    /// `OpenAI` refuses an image of more than 30,000 patches of 32 by 32 pixels.
+    /// The longest side sent to any provider. Claude scales larger images down to this before
+    /// the model sees them, and it is inside every provider's own limit.
+    pub const MAX_SIDE: u32 = 2_576;
+
     /// <https://developers.openai.com/api/docs/guides/images-vision>
     pub const OPENAI: Self = Self {
-        max_side: 5_500,
         max_bytes: usize::MAX,
         attachment_budget: None,
+        patch_side: 32,
+        max_patches: 10_000,
+        percent_per_patch: 120,
     };
 
     /// Claude's limits for each image in a request that sends `image_count` of them. Images from
@@ -141,10 +147,29 @@ impl ImageLimits {
         // changes its bytes, and the provider then rereads the conversation instead of its cache.
         let share = CLAUDE_ATTACHMENT_BUDGET / image_count.next_power_of_two();
         Self {
-            max_side: if image_count > 20 { 3_000 } else { 8_000 },
             attachment_budget: Some(CLAUDE_ATTACHMENT_BUDGET),
             max_bytes: if share < 7_500_000 { share } else { 7_500_000 },
+            // The high-resolution tier, which costs no less than the standard one.
+            patch_side: 28,
+            max_patches: 4_784,
+            percent_per_patch: 100,
         }
+    }
+
+    /// The input tokens one image of this size costs, by the provider's published rule.
+    /// <https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size>
+    /// <https://developers.openai.com/api/docs/guides/images-vision>
+    #[must_use]
+    pub fn image_tokens(&self, width: u32, height: u32) -> u32 {
+        let long = width.max(height).max(1);
+        let billed = long.min(Self::MAX_SIDE);
+        let patches = |side: u32| {
+            (u64::from(side) * u64::from(billed))
+                .div_ceil(u64::from(long) * u64::from(self.patch_side))
+        };
+        let patches = (patches(width) * patches(height)).min(u64::from(self.max_patches));
+        u32::try_from((patches * u64::from(self.percent_per_patch)).div_ceil(100))
+            .unwrap_or(u32::MAX)
     }
 }
 
@@ -156,7 +181,7 @@ impl ImageLimits {
 pub struct ProviderRequest {
     route: Route,
     messages: Vec<Message>,
-    /// Shared so a request, its token count and each retry do not copy every tool schema.
+    /// Shared so a request and each retry do not copy every tool schema.
     tools: Arc<[ToolSchema]>,
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
@@ -213,7 +238,7 @@ impl ProviderRequest {
         &self,
         artifact: &hull_core::ArtifactRef,
     ) -> Result<(&str, &[u8]), ProviderError> {
-        let media_type = match artifact.media_type.as_deref() {
+        let stored = match artifact.media_type.as_deref() {
             Some("image/png") => "image/png",
             Some("image/jpeg") => "image/jpeg",
             _ => return Err(ProviderError::UnsupportedCapability),
@@ -224,6 +249,9 @@ impl ProviderRequest {
             .find(|(candidate, _)| candidate == artifact)
             .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)?;
+        // The bytes may be a smaller WebP copy of the stored file.
+        let webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+        let media_type = if webp { "image/webp" } else { stored };
         Ok((media_type, bytes))
     }
 
@@ -709,18 +737,6 @@ pub trait Provider: Send + Sync {
     /// Window kinds this OAuth route can report. `None` means the route is not OAuth-backed.
     fn oauth_rate_limit_window_kinds(&self, _route: &Route) -> Option<Vec<RateLimitWindowKind>> {
         None
-    }
-
-    /// Counts the exact model input for a request when the provider offers a trusted preflight.
-    ///
-    /// Implementations without an exact provider-side counter fail closed. Callers must not
-    /// substitute a character or byte heuristic for this result.
-    fn count_input_tokens(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
     }
 
     /// Lists models exposed by this configured route and reports only guaranteed pagination

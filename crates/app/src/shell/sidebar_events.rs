@@ -36,6 +36,17 @@ impl AppShell {
                     open(data, *id, self.project_name(*id, cx), window, cx);
                 }
             }
+            SidebarEvent::ShowClearedResults(id) => {
+                // The menu only offers this for the open project; a stale menu does nothing.
+                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
+                    self.show_project_home(cx);
+                    if let Some(results) = &self.completed_results {
+                        results.update(cx, |results, cx| {
+                            results.clear(super::completed_results::ClearResults::Restore, cx);
+                        });
+                    }
+                }
+            }
             SidebarEvent::AddProjectFolder(id) => self.add_project_folder(*id, cx),
             SidebarEvent::RemoveProjectFolder(id, folder) => {
                 self.remove_project_folder(*id, folder.clone(), cx);
@@ -494,10 +505,9 @@ impl AppShell {
             locate_folder: home.is_some_and(ProjectHomeModel::shows_missing_folder_recovery),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.workspace_inbox_count.read(cx).state,
-            chat_unread: self
-                .hull_conversation
-                .as_ref()
-                .is_some_and(|view| view.read(cx).has_unread()),
+            chat_unread: self.unread.hull(),
+            unread_seats: self.unread.seats(),
+            unread_projects: self.unread.projects(),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
             stop_team: self.stop_team_state(),

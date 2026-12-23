@@ -10,6 +10,8 @@ impl AppShell {
         let window_handle = self.window_handle;
         self.actionable_decisions = None;
         self.refresh_inbox_count(cx);
+        self.unread = Default::default();
+        self.refresh_unread(cx);
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let change = match changes.recv().await {
@@ -31,21 +33,24 @@ impl AppShell {
                     }
                 };
                 let Ok(Ok(refresh)) = cx.update_window(window_handle, |_, window, app| {
-                    this.update(app, |shell, cx| match change {
-                        Some(hull_runtime::RuntimeChange::Run(change)) => {
-                            shell.refresh_run_change(Some(change), cx)
-                        }
-                        Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
-                            if decision.is_some() || project.is_none() {
-                                shell.refresh_inbox_count(cx);
+                    this.update(app, |shell, cx| {
+                        shell.refresh_unread(cx);
+                        match change {
+                            Some(hull_runtime::RuntimeChange::Run(change)) => {
+                                shell.refresh_run_change(Some(change), cx)
                             }
-                            shell.refresh_data_change((project, decision), false, window, cx)
-                        }
-                        Some(_) => None,
-                        None => {
-                            shell.refresh_inbox_count(cx);
-                            drop(shell.refresh_data_change((None, None), true, window, cx));
-                            shell.refresh_run_change(None, cx)
+                            Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
+                                if decision.is_some() || project.is_none() {
+                                    shell.refresh_inbox_count(cx);
+                                }
+                                shell.refresh_data_change((project, decision), false, window, cx)
+                            }
+                            Some(_) => None,
+                            None => {
+                                shell.refresh_inbox_count(cx);
+                                drop(shell.refresh_data_change((None, None), true, window, cx));
+                                shell.refresh_run_change(None, cx)
+                            }
                         }
                     })
                 }) else {

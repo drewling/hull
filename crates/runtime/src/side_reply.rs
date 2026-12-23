@@ -288,7 +288,10 @@ impl Runtime {
         // The message is in the transcript now, so the seat reads it even if the answer is lost.
         let answer = reply.clone();
         let saved = self
-            .store_call(move |store| store.append_transcript(run, attempt, &answer))
+            .store_call(move |store| {
+                store.append_transcript(run, attempt, &answer)?;
+                store.mark_side_reply(key.1)
+            })
             .await;
         let mut unread = vec![message];
         unread.extend(saved.is_ok().then_some(reply));

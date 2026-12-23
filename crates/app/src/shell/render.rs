@@ -705,6 +705,19 @@ impl AppShell {
                 .child(self.away.clone())
                 .into_any_element();
         }
+        if matches!(
+            self.destination,
+            AppDestination::ProjectHome | AppDestination::ProjectScope(_)
+        ) && let Some(results) = self.completed_results.clone()
+            && let Some(page) = super::project_completed_work_rendering::result_page(
+                &results,
+                self.project_home.as_ref(),
+                window,
+                cx,
+            )
+        {
+            return page;
+        }
         if self.destination == AppDestination::ProjectHome && self.snapshot.project_name.is_some() {
             return self.render_project_home_content(window, cx);
         }
