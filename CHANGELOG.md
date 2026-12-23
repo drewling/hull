@@ -2,6 +2,28 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.51 (2026-12-22) — Travel Light
+
+### New
+
+- A Mac notification tells you when work you asked for finishes or fails while you are in another app.
+- A dot marks leads and seats that have replied since you last looked.
+- Words appear while you dictate.
+- Choose Hull’s Dock icon in Settings, Appearance.
+
+### Improved
+
+- Long chats full of screenshots send far less with every step, and replies no longer wait for Hull to measure the request first.
+- Delivered, missions and answered questions are simpler: each result has a readable title and its own page, and you can clear it and undo.
+- Hull finishes answering you before it handles updates from the team.
+- Leads can see how full each seat is and start one fresh for unrelated work.
+- Long code and long command output no longer hold up the window, and Find keeps up as you type.
+
+### Fixed
+
+- The new version starts normally after an in-app update, so its memory setting applies.
+- The buttons in the About window sit centred in their pill.
+
 ## v0.1.1-beta.50 (2026-12-22) — No Waiting
 
 ### New
