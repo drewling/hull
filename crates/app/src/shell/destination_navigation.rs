@@ -80,15 +80,9 @@ impl AppShell {
                 view.update(cx, |view, cx| view.leave(cx));
             }
         }
-        if self.destination == AppDestination::ProjectHome
-            && destination != AppDestination::ProjectHome
-            && let Some(results) = &self.completed_results
-        {
-            results.update(cx, |results, cx| {
-                results.action_context.cancel();
-                results.action_context = tokio_util::sync::CancellationToken::new();
-                cx.notify();
-            });
+        // Navigating anywhere leaves an open result for the list.
+        if let Some(results) = &self.completed_results {
+            results.update(cx, |results, cx| results.close(cx));
         }
         if self.seat_navigation_task.is_some() || self.destination != destination {
             self.abandon_seat_navigation(cx);

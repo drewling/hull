@@ -229,6 +229,8 @@ impl AppShell {
                 });
             },
         ));
+        // The shell draws the list and the open result, so it redraws when they change.
+        self.completed_results_observation = Some(cx.observe(&results, |_, _, cx| cx.notify()));
         self.completed_results = Some(results);
     }
 
@@ -251,38 +253,8 @@ impl AppShell {
             });
             return;
         }
-        if let Some(previous) = self.completed_results.take() {
-            let window = self.window_handle;
-            let key = ("completed-results-load", previous.entity_id());
-            cx.defer(move |cx| {
-                window
-                    .update(cx, |_, window, cx| {
-                        use crate::toast_stack::ToastWindowExt as _;
-                        window.remove_toast1::<super::completed_results::CompletedResults>(key, cx);
-                    })
-                    .ok();
-            });
-            previous.update(cx, |results, _| {
-                results.action_context.cancel();
-                drop(results.task.take());
-                results.refresh_pending = false;
-                // A last-painted Retry can still refer to the outgoing results entity.
-                if matches!(
-                    results.items,
-                    completed_results::CompletedResultsPage::Failed(_)
-                ) {
-                    results.items = completed_results::CompletedResultsPage::Loading;
-                }
-            });
-        }
-        let results = cx.new(|cx| {
-            super::completed_results::CompletedResults::new(
-                data.clone(),
-                selection,
-                self.window_handle,
-                cx,
-            )
-        });
+        let results = cx
+            .new(|cx| super::completed_results::CompletedResults::new(data.clone(), selection, cx));
         results.update(cx, |results, cx| results.set_scope(scope, cx));
         self.set_completed_results(results, cx);
     }

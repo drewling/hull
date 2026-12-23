@@ -423,6 +423,7 @@ mod instructions_editor;
 mod list_state;
 mod menu_style;
 mod resize_divider;
+mod row_list;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState, enter_progress};
 pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
@@ -439,6 +440,7 @@ pub(crate) use menu_style::MenuStyle;
 pub(crate) use resize_divider::{
     ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
 };
+pub(crate) use row_list::{ListRow, row_list};
 
 pub(crate) fn text_input_state(
     input: Input,

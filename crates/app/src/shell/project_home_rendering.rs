@@ -1,9 +1,9 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, error_state_with_button, page_title, section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_title,
+    row_list, section_heading,
 };
-use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
 
@@ -103,13 +103,23 @@ pub(super) fn project_home_view(
     } else {
         content = content.child(super::widgets::loading_active_work(cx));
     }
+    page_frame("project-home-scroll", input.scroll, content, cx).into_any_element()
+}
+
+/// The scrolling, centred column of a project, mission, slice or result page.
+pub(super) fn page_frame(
+    id: &'static str,
+    scroll: &gpui::ScrollHandle,
+    content: impl IntoElement,
+    cx: &gpui::App,
+) -> impl IntoElement {
     div()
-        .id("project-home-scroll")
+        .id(id)
         .flex_1()
         .h_full()
         .overflow_y_scroll()
-        .track_scroll(input.scroll)
-        .bg(theme.bg)
+        .track_scroll(scroll)
+        .bg(cx.hull_theme().bg)
         .child(
             div().w_full().flex().justify_center().child(
                 div()
@@ -120,23 +130,26 @@ pub(super) fn project_home_view(
                     .child(content),
             ),
         )
-        .into_any_element()
 }
 
-/// Summarize the same work and deliveries the user can open on this page.
-pub(super) fn scope_summary(
+/// What a mission or slice row says on its right, from the work and deliveries the user can open.
+pub(super) fn scope_status(
     model: &ProjectHomeModel,
     scope: hull_core::Scope,
+    waiting: u64,
     results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
     cx: &gpui::App,
 ) -> Option<String> {
+    if waiting > 0 {
+        return Some(format!("{waiting} waiting on you"));
+    }
     if let ProjectHomeSection::Ready(work) = &model.active_work
-        && let Some(item) = work
-            .items
-            .iter()
-            .find(|item| item.scope.is_some_and(|s| scope.contains(s)))
+        && work.items.iter().any(|item| {
+            item.scope.is_some_and(|s| scope.contains(s))
+                && matches!(&item.observed_active_seat_ids, Ok(seats) if !seats.is_empty())
+        })
     {
-        return Some(item.title.clone());
+        return Some("Working".to_owned());
     }
     let results = results?.read(cx);
     let super::completed_results::CompletedResultsPage::Ready(page) = &results.items else {
@@ -144,8 +157,10 @@ pub(super) fn scope_summary(
     };
     page.summaries
         .iter()
-        .find(|(summary_scope, _)| scope.contains(*summary_scope))
-        .map(|(_, title)| format!("Delivered · {title}"))
+        .filter(|(summary_scope, _)| scope.contains(*summary_scope))
+        .map(|(_, at)| *at)
+        .max_by_key(|at| at.as_utc())
+        .map(|at| format!("Last update {}", crate::format::short_date(at)))
 }
 
 pub(super) fn project_scope_view(
@@ -256,8 +271,6 @@ pub(super) fn project_scope_view(
             ),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         });
-        let idle = needs_you_count == 0 && scoped_items.as_ref().is_some_and(Vec::is_empty);
-        let weak = shell.clone();
         let heading = div()
             .flex()
             .flex_col()
@@ -274,42 +287,7 @@ pub(super) fn project_scope_view(
                             .child(goal.to_owned()),
                     )
                 },
-            )
-            .when(needs_you_count > 0, |heading| {
-                let label = format!("{needs_you_count} waiting on you");
-                heading.child(
-                    HullRow::new(format!("project-scope-inbox-{scope:?}"))
-                        .focusable()
-                        .accessibility_label(format!("{label}, open in Inbox"))
-                        .hover_background(theme.hover)
-                        .w_full()
-                        .h(px(crate::theme::CONTROL_HEIGHT))
-                        .items_center()
-                        .justify_between()
-                        .px(px(spacing::MD))
-                        .text_size(px(BODY_SIZE))
-                        .child(div().text_color(theme.accent).child(label))
-                        .child(
-                            h_flex()
-                                .gap(px(spacing::XXS))
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Open in Inbox")
-                                .child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .size(px(crate::theme::INLINE_ICON_SIZE)),
-                                ),
-                        )
-                        .on_click(move |_, window, cx| {
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination == AppDestination::ProjectScope(scope) {
-                                    shell.enter_scope_inbox(scope, window, cx);
-                                }
-                            })
-                            .ok();
-                        }),
-                )
-            });
+            );
         let mut content = content.child(
             div()
                 .flex()
@@ -319,11 +297,29 @@ pub(super) fn project_scope_view(
                 .child(back)
                 .child(heading),
         );
+        if needs_you_count > 0 {
+            let label = format!("{needs_you_count} waiting on you");
+            let weak = shell.clone();
+            let row = ListRow::new(format!("project-scope-inbox-{scope:?}"), label.clone())
+                .label(format!("{label}, open in Inbox"))
+                .detail("Open in Inbox")
+                .chevron()
+                .on_click(move |window, cx| {
+                    weak.update(cx, |shell, cx| {
+                        if shell.destination == AppDestination::ProjectScope(scope) {
+                            shell.enter_scope_inbox(scope, window, cx);
+                        }
+                    })
+                    .ok();
+                });
+            content = content.child(row_list(vec![row], Some(scroll), window, cx));
+        }
         let slices = if scope.slice().is_none() {
             super::project_scope_slices::project_scope_slices(
                 model,
                 scope,
                 completed_results.as_ref(),
+                scroll,
                 shell,
                 window,
                 cx,
@@ -333,32 +329,25 @@ pub(super) fn project_scope_view(
         };
         let has_slices = slices.is_some();
         content = content.children(slices);
+        let mut active_empty = false;
         if let Some(model) = model {
             match &model.active_work {
                 ProjectHomeSection::Ready(_) => {
                     let items = scoped_items.unwrap_or_default();
                     if !items.is_empty() {
-                        let rows =
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .children(items.iter().enumerate().map(|(index, item)| {
+                        let rows = items
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| {
                                 super::project_active_work_rendering::project_home_active_work_row(
                                     index, item, model, shell, cx,
                                 )
-                            }));
-                        content = content.child(project_home_section(
-                            "Active work",
-                            project_home_raised_group(rows, cx),
-                            cx,
-                        ));
-                    } else if !has_slices {
-                        content = content.child(crate::components::empty_state_note(
-                            "Nothing running here yet.",
-                            cx,
-                        ));
+                            })
+                            .collect();
+                        let rows = row_list(rows, Some(scroll), window, cx);
+                        content = content.child(project_home_section("Underway", rows, cx));
                     }
+                    active_empty = items.is_empty();
                 }
                 ProjectHomeSection::Loading => {
                     content = content.child(super::widgets::loading_active_work(cx))
@@ -374,11 +363,20 @@ pub(super) fn project_scope_view(
                 }
             }
         }
-        if let Some(results) = completed_results {
-            content = content.child(results);
+        let delivered = completed_results.as_ref().and_then(|results| {
+            super::project_completed_work_rendering::delivered_section(
+                results, model, scroll, window, cx,
+            )
+        });
+        if active_empty && !has_slices && delivered.is_none() {
+            content = content.child(crate::components::empty_state_note(
+                "Nothing running here yet.",
+                cx,
+            ));
         }
+        content = content.children(delivered);
         if scope.slice().is_none() {
-            content = content.child(mission_usage_line(model, scope, idle, cx));
+            content = content.children(mission_cost_line(model, scope, cx));
         }
         content
     } else {
@@ -411,29 +409,12 @@ pub(super) fn project_scope_view(
             )
         };
         if scope.slice().is_none() {
-            content.child(mission_usage_line(model, scope, false, cx))
+            content.children(mission_cost_line(model, scope, cx))
         } else {
             content
         }
     };
-    div()
-        .id("project-scope-scroll")
-        .track_scroll(scroll)
-        .flex_1()
-        .h_full()
-        .overflow_y_scroll()
-        .bg(theme.bg)
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .py(px(spacing::XL))
-                    .child(content),
-            ),
-        )
-        .into_any_element()
+    page_frame("project-scope-scroll", scroll, content, cx).into_any_element()
 }
 
 fn mission_tree_error(
@@ -469,66 +450,47 @@ fn mission_tree_error(
     )
 }
 
-/// The muted usage line that ends a mission page; an idle mission prefixes it with "Idle · ".
-fn mission_usage_line(
+/// The muted cost line that ends a mission page; nothing when no response has a price.
+fn mission_cost_line(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
-    idle: bool,
     cx: &gpui::App,
-) -> gpui::AnyElement {
+) -> Option<gpui::AnyElement> {
     let theme = cx.hull_theme();
     let usage = model
         .filter(|model| {
             model.project == scope.project() && model.mission_usage_mission == scope.mission()
         })
         .map(|model| &model.mission_usage);
-    let (usage_content, show_retry) = match usage {
+    let line = match usage {
         Some(ProjectHomeSection::Ready(usage)) => {
-            let line = crate::format::usage_label(usage).map_or_else(
-                || "No usage yet".to_owned(),
-                |cost| {
-                    format!(
-                        "{cost} · {} tokens",
-                        crate::format::grouped_count(usage_tokens(usage))
-                    )
-                },
-            );
-            let line = if idle {
-                format!("Idle · {line}")
-            } else {
-                line
-            };
-            (line.into_any_element(), false)
+            let cost = crate::format::cost_label(
+                usage.cost_microusd,
+                usage.responses,
+                usage.priced_responses,
+            )
+            .filter(|_| usage.priced_responses > 0)?;
+            format!("{} so far", cost.strip_prefix("Cost ").unwrap_or(&cost))
         }
-        Some(ProjectHomeSection::Failed(_)) => ("Usage unavailable".into_any_element(), true),
-        Some(ProjectHomeSection::Loading) | None => ("Loading usage…".into_any_element(), false),
+        Some(ProjectHomeSection::Failed(_)) => "Couldn’t load the cost.".to_owned(),
+        Some(ProjectHomeSection::Loading) | None => return None,
     };
-    let tooltip_usage = h_flex()
-        .id("mission-usage-summary")
-        .when(
-            matches!(usage, Some(ProjectHomeSection::Loading) | None),
-            |row| row.role(gpui::Role::Status).aria_label("Loading usage…"),
-        )
-        .when(show_retry, |row| {
-            row.role(gpui::Role::Status).aria_label("Usage unavailable")
-        })
-        .items_center()
-        .min_h(px(CONTROL_HEIGHT_SM))
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .tooltip(|window, cx| {
-            Tooltip::new("Includes this mission and its slices.").build(window, cx)
-        })
-        .child(usage_content);
-    tooltip_usage.into_any_element()
-}
-
-fn usage_tokens(usage: &hull_core::UsageTotals) -> u64 {
-    usage
-        .input_tokens
-        .saturating_add(usage.output_tokens)
-        .saturating_add(usage.cache_read_tokens)
-        .saturating_add(usage.cache_write_tokens)
+    Some(
+        h_flex()
+            .id("mission-usage-summary")
+            .role(gpui::Role::Status)
+            .aria_label(line.clone())
+            .items_center()
+            .min_h(px(CONTROL_HEIGHT_SM))
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .tooltip(|window, cx| {
+                Tooltip::new("Includes this mission and its slices.").build(window, cx)
+            })
+            .child(line)
+            .test_support()
+            .into_any_element(),
+    )
 }
 
 fn project_home_header(
@@ -812,36 +774,48 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    let missions = if model.shows_unavailable_folder_recovery() {
-        None
-    } else {
-        sections = sections
-            .children(
-                super::project_active_work_rendering::project_home_needs_you(
-                    model,
-                    &input.view,
-                    input.scroll,
-                    input.row_focus,
-                    window,
-                    cx,
-                ),
-            )
-            .children(
-                super::project_active_work_rendering::project_home_active_work(model, shell, cx),
-            );
-        super::project_active_work_rendering::project_home_missions(
-            model,
-            input.completed_results,
-            &input.view,
+    let delivered = input.completed_results.and_then(|results| {
+        super::project_completed_work_rendering::delivered_section(
+            results,
+            Some(model),
             input.scroll,
-            input.row_focus,
             window,
             cx,
         )
-    };
-    sections
-        .children(missions)
-        .children(input.completed_results.cloned())
+    });
+    if model.shows_unavailable_folder_recovery() {
+        return sections.children(delivered);
+    }
+    sections = sections
+        .children(
+            super::project_active_work_rendering::project_home_needs_you(
+                model,
+                &input.view,
+                input.scroll,
+                input.row_focus,
+                window,
+                cx,
+            ),
+        )
+        .children(
+            super::project_active_work_rendering::project_home_active_work(
+                model,
+                input.scroll,
+                shell,
+                window,
+                cx,
+            ),
+        );
+    let missions = super::project_active_work_rendering::project_home_missions(
+        model,
+        input.completed_results,
+        &input.view,
+        input.scroll,
+        input.row_focus,
+        window,
+        cx,
+    );
+    sections.children(delivered).children(missions)
 }
 
 pub(super) fn project_home_section(

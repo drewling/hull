@@ -32,20 +32,6 @@ pub(crate) struct ProjectHomeLoadOutcome {
 }
 
 impl RuntimeProjectData {
-    pub async fn accept_completed_work(
-        &self,
-        task: hull_core::TaskId,
-    ) -> Result<(), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        self.tracker
-            .drain_operation(&self.executor, async move {
-                runtime.accept_task(task, hull_core::Actor::User).await
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)
-    }
-
     pub async fn completed_work_page(
         &self,
         scope: hull_core::Scope,
@@ -109,22 +95,6 @@ impl RuntimeProjectData {
                 runtime
                     .work_dismissals(Some(project), hull_core::WorkDismissalKind::Delivered)
                     .await
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)
-    }
-
-    /// Reads one authorized task's complete title for explicit Project Home detail requests.
-    pub async fn project_task_title(
-        &self,
-        task: hull_core::TaskId,
-    ) -> Result<String, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.tracker
-            .drain_operation(&self.executor, async move {
-                runtime.project_task_title(project, task).await
             })
             .await
             .map_err(ProjectLoadError::from)?

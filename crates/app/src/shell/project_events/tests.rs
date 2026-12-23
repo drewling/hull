@@ -647,3 +647,155 @@ async fn reloading_a_project_keeps_it_on_screen_and_queues_one_refresh(
         .real_condition(&shell, "queued refresh", loaded)
         .await;
 }
+
+#[gpui::test]
+async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::TestAppContext) {
+    use crate::shell::completed_results::{
+        ClearResults, CompletedResults, CompletedResultsPage, OutcomeContentState,
+    };
+    use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, TaskId};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    let route = RouteId::from("primary");
+    let runtime = executor.block_on(async {
+        let runtime = Runtime::open_with_providers(
+            root.path(),
+            vec![Route::new(
+                route.clone(),
+                ProviderId::from("primary"),
+                "https://example.invalid",
+                "scripted",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("primary"),
+                name: "scripted".into(),
+                adapter: std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![
+                    hull_runtime::testing::text_turn(
+                        "Install instructions checked. They work on a clean Mac.",
+                    ),
+                ])),
+            }],
+        )
+        .await
+        .unwrap();
+        runtime
+            .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+                default_route: Some(route.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        runtime
+            .create_project(project, "Hull".into(), root.path().into())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Builder".into(), "builder".into())
+            .await
+            .unwrap();
+        runtime
+            .create_user_requested_work(CreateWorkInput {
+                task,
+                scope: Scope::of_project(project),
+                title: "Check the instructions".into(),
+                outcome: "Check the instructions".into(),
+                done_condition: Some("Checked".into()),
+                owner: seat,
+                input: vec![Message::from_text(Role::User, "Check the instructions")],
+            })
+            .await
+            .unwrap();
+        runtime
+            .send_to_seat_with_cancellation(
+                hull_runtime::DeliverSeatMessageInput {
+                    steer_busy: false,
+                    seat,
+                    message: Message::from_text(Role::User, "Check the instructions"),
+                    execution: hull_runtime::SeatMessageExecution {
+                        run: RunId::new(),
+                        work: Some((Scope::of_project(project), task)),
+                        route: route.clone(),
+                        max_output_tokens: None,
+                    },
+                },
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+        runtime
+    });
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Hull",
+    );
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.snapshot.project_name = Some("Hull".into());
+            shell.show_project_home(cx);
+            shell.request_project_entry_load(cx);
+            shell.sync_destination_views(window, cx);
+        });
+    });
+    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
+    let listed = |count: usize| {
+        move |results: &mut CompletedResults, _: &mut gpui::Context<CompletedResults>| {
+            !results.busy()
+                && matches!(&results.items, CompletedResultsPage::Ready(page) if page.items.len() == count)
+        }
+    };
+    window
+        .real_condition(&results, "delivered result listed", listed(1))
+        .await;
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| results.open_result(task, window, cx));
+    });
+    window
+        .real_condition(&results, "report read", |results, _| {
+            results
+                .open
+                .as_ref()
+                .is_some_and(|open| open.report.content == OutcomeContentState::Loaded)
+        })
+        .await;
+    window.run_until_parked();
+    assert!(window.debug_bounds("completed-result-report").is_some());
+
+    let cleared = window.update(|_, cx| {
+        let item = &results.read(cx).open.as_ref().unwrap().item;
+        std::collections::HashSet::from([hull_core::WorkDismissalIdentity {
+            work_id: item.task.to_string(),
+            revision: item.task_revision,
+        }])
+    });
+    let clear = |window: &mut gpui::VisualTestContext, action: ClearResults| {
+        window.update(|_, cx| results.update(cx, |results, cx| results.clear(action, cx)));
+    };
+    clear(window, ClearResults::Items(cleared.clone()));
+    window
+        .real_condition(&results, "cleared from its page", listed(0))
+        .await;
+    window.update(|_, cx| assert!(results.read(cx).open.is_none()));
+    clear(window, ClearResults::Undo);
+    window.real_condition(&results, "undone", listed(1)).await;
+    clear(window, ClearResults::Items(cleared));
+    window
+        .real_condition(&results, "cleared again", listed(0))
+        .await;
+    clear(window, ClearResults::Restore);
+    window
+        .real_condition(&results, "cleared results shown", listed(1))
+        .await;
+}

@@ -56,17 +56,13 @@ fn requester_icon(
     let icon = project
         .and_then(|project| seats.get(&(project, seat)))
         .and_then(|(_, icon)| icon.as_deref());
-    let (path, tone) = crate::seat_symbol::seat_icon(seat, icon);
-    gpui::svg()
-        .path(path)
-        .size(px(ICON_SIZE))
-        .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone))
+    crate::seat_symbol::seat_glyph(seat, icon, &cx.hull_theme())
 }
 
 impl DecisionsView {
     pub(super) fn render_inline_answer(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let content = self.render_inline_answer_content(window, cx);
@@ -111,7 +107,7 @@ impl DecisionsView {
 
     fn render_inline_answer_content(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = div()
@@ -154,7 +150,7 @@ impl DecisionsView {
     pub(super) fn render_detail(
         &self,
         narrow: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -265,7 +261,7 @@ impl DecisionsView {
         &self,
         mut content: gpui::Stateful<gpui::Div>,
         snapshot: &hull_core::DecisionSnapshot,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -321,7 +317,7 @@ impl DecisionsView {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(format!("{requester} · {project}")),
+                        .child(source_label(requester, project)),
                 );
             content = if requester_available && !answered {
                 content.child(
@@ -388,11 +384,11 @@ impl DecisionsView {
                     ))),
             )
             .when(
-                self.inline || !request.blocked.items.is_empty(),
+                self.inline || (!answered && !request.blocked.items.is_empty()),
                 |content| {
                     let mut parts = Vec::new();
                     if self.inline {
-                        parts.push(format!("{requester} · {project}"));
+                        parts.push(source_label(requester, project));
                     }
                     if !request.blocked.items.is_empty() {
                         parts.push(format!("Blocks {} tasks", request.blocked.items.len()));
@@ -415,7 +411,12 @@ impl DecisionsView {
                     .child("Refresh to answer."),
             );
         }
-        if !request.blocked.summary.trim().is_empty() {
+        // Once answered, only the answer and its links still matter.
+        let settled = !self.inline && answered;
+        if settled {
+            content = content.children(self.render_given_answer(snapshot, cx));
+        }
+        if !settled && !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
                     .w_full()
@@ -423,7 +424,7 @@ impl DecisionsView {
                     .child(request.blocked.summary.clone()),
             );
         }
-        for item in &request.blocked.items {
+        for item in request.blocked.items.iter().filter(|_| !settled) {
             content = content.child(
                 div()
                     .w_full()
@@ -431,7 +432,7 @@ impl DecisionsView {
                     .child(item.summary.clone()),
             );
         }
-        for evidence in &request.evidence {
+        for evidence in request.evidence.iter().filter(|_| !settled) {
             content = content.child(
                 div()
                     .w_full()
@@ -462,6 +463,7 @@ impl DecisionsView {
                     .project()
                     .map(|project| (project, request.origin.requester)),
                 &request.review_links,
+                window,
                 cx,
             ));
         }
@@ -477,16 +479,11 @@ impl DecisionsView {
                 .child(
                     action_button(
                         "open-requesting-seat",
-                        ActionVariant::Default,
+                        ActionVariant::Quiet,
                         ActionSize::Small,
                     )
-                    .label(if project_id.is_some() {
-                        "Open seat"
-                    } else {
-                        "Open Hull"
-                    })
-                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                    .accessibility_label(format!("Open {requester}"))
+                    .label(format!("Open {requester}’s chat"))
+                    .ml(px(-spacing::SM))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(OpenRequestingSeat {
                             project: project_id,
@@ -506,6 +503,15 @@ impl DecisionsView {
             content = content.child(self.render_answer_status(&status, cx));
         }
         content.children(self.render_correction(cx))
+    }
+}
+
+/// The seat and project a question came from, once when they are the same.
+fn source_label(requester: &str, project: &str) -> String {
+    if requester == project {
+        requester.to_owned()
+    } else {
+        format!("{requester} · {project}")
     }
 }
 
@@ -546,6 +552,59 @@ impl DecisionsView {
             );
         }
         row
+    }
+
+    /// The answer as given, under its question.
+    fn render_given_answer(
+        &self,
+        snapshot: &hull_core::DecisionSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let id = snapshot.request.id;
+        let (_, answer) = self
+            .recorded_answer
+            .as_ref()
+            .filter(|(decision, _)| *decision == id)?;
+        let text = super::correction::answer_text(&snapshot.request, answer)?;
+        let who = if matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. }) {
+            "Answered for you while you were away"
+        } else {
+            "You answered"
+        };
+        let when = self
+            .answered_at
+            .filter(|(decision, _)| *decision == id)
+            .map(|(_, at)| match crate::format::age_label(at).as_str() {
+                age @ ("Just now" | "Yesterday") => age.to_lowercase(),
+                age => age.to_owned(),
+            });
+        let heading = match when {
+            Some(when) => format!("{who} {when}"),
+            None => who.to_owned(),
+        };
+        let theme = cx.hull_theme();
+        Some(
+            div()
+                .id("inbox-given-answer")
+                .debug_selector(|| "inbox-given-answer".to_owned())
+                .role(gpui::Role::Label)
+                .aria_label(format!("{heading}: {text}"))
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .p(px(spacing::SM))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(theme.surface)
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(heading),
+                )
+                .child(div().text_size(px(BODY_SIZE)).child(text))
+                .into_any_element(),
+        )
     }
 
     fn render_answers(
@@ -911,7 +970,11 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        if !self.history.is_empty() {
+        let settled = !self.inline
+            && self.state.selected().is_some_and(|snapshot| {
+                snapshot.request.state == hull_core::DecisionState::Answered
+            });
+        if !settled && !self.history.is_empty() {
             content = content.child(
                 div()
                     .w_full()

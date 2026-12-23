@@ -381,7 +381,7 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
 }
 
 #[test]
-fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
+fn outcome_reads_distinguish_authorization_and_missing_tasks() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -442,24 +442,6 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, foreign_task, None),
-        Err(hull_store::StoreError::Project(
-            hull_store::ProjectErrorKind::NotFound
-        ))
-    ));
-    assert!(matches!(
-        store.get_project_task_title_for_user(&[], project, task),
-        Err(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::NotAuthorized
-        ))
-    ));
-    assert!(matches!(
-        store.get_project_task_title_for_user(&[project], project, TaskId::new()),
-        Err(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::TaskNotFound
-        ))
-    ));
-    assert!(matches!(
-        store.get_project_task_title_for_user(&[project], project, foreign_task),
         Err(hull_store::StoreError::Project(
             hull_store::ProjectErrorKind::NotFound
         ))

@@ -6,7 +6,7 @@ hover:900,600
 scroll 0 -24000
 wait-for-button More results
 click-button More results
-wait-for-visible Couldn’t load completed results.
+wait-for-visible Couldn’t load results.
 wait-for-button Retry
 shot completed-results-page-failure
-# Do not activate Retry or Accept.
+# Do not activate Retry.

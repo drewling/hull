@@ -16,27 +16,31 @@ pub(super) fn answer_text(
         .response_options
         .iter()
         .find(|option| option.id == answer.selected_option)?;
-    let payload = match &answer.payload {
+    // What the user typed or picked, in their words.
+    Some(match &answer.payload {
         DecisionResponsePayload::Choose {
             value: DecisionValue::Text(value),
-        } => value.clone(),
+        } => {
+            let picked = option.constraints.iter().any(|constraint| {
+                matches!(constraint, DecisionConstraint::AllowedValues(values)
+                    if values.iter().any(|allowed| matches!(allowed, DecisionValue::Text(text) if text == value)))
+            });
+            if picked {
+                option.label.clone()
+            } else {
+                value.clone()
+            }
+        }
         DecisionResponsePayload::Approve => "Approved".to_owned(),
-        DecisionResponsePayload::Reject { reason } => format!(
-            "Rejected{}",
-            reason
-                .as_ref()
-                .map_or(String::new(), |reason| format!(": {reason}"))
+        DecisionResponsePayload::Reject { reason } => reason.as_ref().map_or_else(
+            || "Rejected".to_owned(),
+            |reason| format!("Rejected: {reason}"),
         ),
         DecisionResponsePayload::Defer { until } => until.map_or_else(
             || "Deferred".to_owned(),
             |time| format!("Deferred until {time}"),
         ),
         DecisionResponsePayload::ResolveBlock { answer } => answer.clone(),
-    };
-    Some(if payload == option.label {
-        payload
-    } else {
-        format!("{}: {payload}", option.label)
     })
 }
 
@@ -240,13 +244,8 @@ impl DecisionsView {
             .state
             .selected()
             .filter(|snapshot| snapshot.request.id == *decision)?;
-        let original = answer_text(&snapshot.request, answer)?;
-        let theme = cx.hull_theme();
-        let mut panel = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
-            div()
-                .text_color(theme.text_muted)
-                .child(format!("Automatically answered: {original}")),
-        );
+        answer_text(&snapshot.request, answer)?;
+        let mut panel = div().w_full().flex().flex_col().gap(px(spacing::XS));
         if let Some(state) = self
             .correction
             .as_ref()

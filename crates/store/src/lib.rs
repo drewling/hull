@@ -39,7 +39,6 @@ mod project_folders;
 mod project_lead;
 mod project_paths;
 mod project_reads;
-mod project_task_title;
 mod project_tree;
 mod project_work;
 mod restart_interrupt;

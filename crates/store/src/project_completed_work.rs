@@ -7,17 +7,14 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 type CompletedWorkRow = (
     i64,
-    i64,
     String,
     i64,
-    i64,
-    Option<String>,
+    String,
     Option<i64>,
     Option<i64>,
     Option<String>,
     Option<String>,
     String,
-    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -39,7 +36,7 @@ pub(crate) const DELIVERIES: &str = "deliveries AS (
      WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))";
 
 impl Store {
-    /// Reads bounded result previews first, then accepted completed tasks for Project Home.
+    /// Reads bounded result previews, newest delivery first, for Project Home.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -69,25 +66,24 @@ fn load_completed_work_page(
     let rows = {
         let mut statement = transaction.prepare(&format!(
             "WITH {DELIVERIES}, visible AS (
-             SELECT task_row,task_row AS title_row,mission,slice,
+             SELECT task_row,mission,slice,
                     CASE WHEN ?4 IS NULL THEN mission ELSE slice END AS summary_scope,
                     MAX(outcome_declared_at) OVER () AS latest,
-                    ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
+                    ROW_NUMBER() OVER (ORDER BY outcome_declared_at DESC,id DESC) AS position,
                     ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?4 IS NULL THEN mission ELSE slice END
-                        ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
+                        ORDER BY outcome_declared_at DESC,id DESC) AS in_scope
              FROM deliveries WHERE newest_revision=1
                AND (?4 IS NULL OR mission=?4) AND (?5 IS NULL OR slice=?5)
                AND NOT EXISTS (SELECT 1 FROM work_dismissals
                                WHERE scope_id=?1 AND work_id=id AND revision=task_revision
                                  AND kind='delivered')
              )
-             SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
+             SELECT tasks.rowid,tasks.id,tasks.revision,tasks.outcome_declared_at,tasks.outcome_revision,
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
                     position > ?3 AND position <= ?3 + ?2 AS on_page,
                     ?5 IS NULL AND summary_scope IS NOT NULL AND in_scope=1 AS summary,
-                    title_row, slices.name, tasks.outcome_path_context
-             FROM visible JOIN tasks ON tasks.rowid=task_row JOIN tasks label ON label.rowid=title_row
-             LEFT JOIN slices ON slices.id=visible.slice
+                    tasks.outcome_path_context
+             FROM visible JOIN tasks ON tasks.rowid=task_row
              WHERE on_page OR summary ORDER BY position",
         ))?;
         statement
@@ -103,11 +99,10 @@ fn load_completed_work_page(
                 ],
                 |row| {
                     Ok((
+                        row.get::<_, bool>(11)?,
                         row.get::<_, bool>(12)?,
-                        row.get::<_, bool>(13)?,
                         (
                             row.get(0)?,
-                            row.get(14)?,
                             row.get(1)?,
                             row.get(2)?,
                             row.get(3)?,
@@ -118,9 +113,7 @@ fn load_completed_work_page(
                             row.get(8)?,
                             row.get(9)?,
                             row.get(10)?,
-                            row.get(11)?,
-                            row.get(15)?,
-                            row.get(16)?,
+                            row.get(13)?,
                         ),
                     ))
                 },
@@ -132,7 +125,7 @@ fn load_completed_work_page(
     for (on_page, summary, row) in rows {
         let item = parse_completed_work_row(transaction, scope.project(), row)?;
         if summary {
-            summaries.push((item.scope, item.title.clone()));
+            summaries.push((item.scope, item.delivered_at));
         }
         if on_page {
             items.push(item);
@@ -155,11 +148,9 @@ fn parse_completed_work_row(
 ) -> Result<ProjectCompletedWorkItem, StoreError> {
     let (
         row_id,
-        title_row,
         task,
         task_revision,
-        title_bytes,
-        accepted_at,
+        delivered_at,
         outcome_revision,
         result_bytes,
         source_task,
@@ -167,7 +158,6 @@ fn parse_completed_work_row(
         latest_delivery,
         mission,
         slice,
-        slice_name,
         path_context,
     ) = row;
     let scope = Scope::new(
@@ -188,14 +178,6 @@ fn parse_completed_work_row(
         .ok_or(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,
         ))?;
-    let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
-    let (title, title_truncated) = match slice_name {
-        Some(name) => (name, false),
-        None => read_preview(transaction, title_row, "title", title_bytes, limit)?,
-    };
-    let accepted_at = accepted_at
-        .map(|value| parse_timestamp(&value))
-        .transpose()?;
     let (outcome_revision, result_preview, result_preview_has_more) = match outcome_revision {
         Some(revision) => {
             let revision = u64::try_from(revision)
@@ -219,7 +201,7 @@ fn parse_completed_work_row(
                 result_bytes.ok_or(StoreError::Persistence(
                     crate::PersistenceError::MalformedRecord,
                 ))?,
-                limit,
+                PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
             )?;
             (Some(revision), Some(preview), has_more)
         }
@@ -244,9 +226,7 @@ fn parse_completed_work_row(
         latest_delivery: parse_timestamp(&latest_delivery)?,
         task,
         task_revision,
-        title,
-        title_truncated,
-        accepted_at,
+        delivered_at: parse_timestamp(&delivered_at)?,
         outcome_revision,
         result_preview,
         result_preview_has_more,
@@ -485,7 +465,13 @@ mod tests {
         };
         let page = store.project_completed_work(home, 0).unwrap();
         assert!(!page.items.iter().any(|item| item.task == request));
-        assert_eq!(page.summaries, [(scoped, "Research".into())]);
+        let scopes = |page: &ProjectCompletedWorkPage| {
+            page.summaries
+                .iter()
+                .map(|(scope, _)| *scope)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(scopes(&page), [scoped]);
         let next = store
             .project_completed_work(home, page.next_offset.unwrap())
             .unwrap();
@@ -565,11 +551,10 @@ mod tests {
             let mut cards = page.items.iter().filter(|item| item.scope == list);
             let card = cards.next().unwrap();
             assert_eq!(card.task, update);
-            assert_eq!(card.title, "Reorder list");
             assert_eq!(cards.next().unwrap().task, independent);
             assert!(cards.next().is_none());
             if scope != list {
-                assert_eq!(page.summaries, [(list, "Reorder list".into())]);
+                assert_eq!(scopes(&page), [list]);
             }
         }
         dismiss(update, true);

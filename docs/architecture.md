@@ -70,7 +70,7 @@ summary stays in memory across the seat's runs; Stop, a manual compaction and qu
 
 A busy seat reads user messages, teammate updates and answers for its current work before its
 next model request, after the current generation or tool batch. A new request keeps its own task
-and waits for its own turn, so its question, outcome and Delivered card stay together.
+and waits for its own turn, so its question, outcome and Delivered result stay together.
 A one-way correction names the assignment it revises. Unlinked work stays separate even from the same sender.
 Hull chat reads each saved answer once. It keeps the original request and later corrections attached so it can report
 incomplete work honestly and incorporate later answers without polling teammates.

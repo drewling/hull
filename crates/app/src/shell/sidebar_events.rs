@@ -36,6 +36,17 @@ impl AppShell {
                     open(data, *id, self.project_name(*id, cx), window, cx);
                 }
             }
+            SidebarEvent::ShowClearedResults(id) => {
+                // The menu only offers this for the open project; a stale menu does nothing.
+                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
+                    self.show_project_home(cx);
+                    if let Some(results) = &self.completed_results {
+                        results.update(cx, |results, cx| {
+                            results.clear(super::completed_results::ClearResults::Restore, cx);
+                        });
+                    }
+                }
+            }
             SidebarEvent::AddProjectFolder(id) => self.add_project_folder(*id, cx),
             SidebarEvent::RemoveProjectFolder(id, folder) => {
                 self.remove_project_folder(*id, folder.clone(), cx);
