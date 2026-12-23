@@ -53,6 +53,7 @@ mod team_composition;
 mod team_definition;
 mod todo;
 mod transcript;
+mod unread;
 mod usage;
 pub use usage::ContextReading;
 mod user_profile;
@@ -121,7 +122,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 134;
+pub const CURRENT_SCHEMA_VERSION: i64 = 135;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

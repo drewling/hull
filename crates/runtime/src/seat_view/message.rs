@@ -754,7 +754,7 @@ impl Runtime {
         Ok(delivery)
     }
 
-    fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
+    pub(crate) fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
         if self.compaction(key.1) == Some(crate::CompactionKind::Manual) {
             return Ok(true);
         }

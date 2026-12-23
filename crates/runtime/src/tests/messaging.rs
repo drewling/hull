@@ -1862,6 +1862,16 @@ async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         })
         .await
         .unwrap();
+    // Alpha served the user, so the chat is unread, and not done while Bravo owes an answer.
+    let unread = |done| {
+        vec![hull_core::UnreadChat {
+            project: Some(ids.project),
+            seat: ids.alpha,
+            failed: false,
+            done,
+        }]
+    };
+    assert_eq!(runtime.unread_chats().await.unwrap(), unread(false));
     runtime.spawn_delivery(pending);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while provider.request_count() < calls {
@@ -1885,6 +1895,10 @@ async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_f
             .state,
         hull_core::TaskState::Completed
     );
+    // Bravo only answered a teammate, so only Alpha's chat has something for the user.
+    assert_eq!(runtime.unread_chats().await.unwrap(), unread(true));
+    runtime.mark_chat_seen(ids.alpha).await.unwrap();
+    assert!(runtime.unread_chats().await.unwrap().is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     // Bravo's answer and Alpha's one turn; nothing answers either seat again.
     assert_eq!(provider.request_count(), calls);

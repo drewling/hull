@@ -739,6 +739,7 @@ impl Store {
                 record.attempt,
                 message,
             )?;
+            transaction.execute("UPDATE runs SET user_joined=1 WHERE id=?1", [run.to_string()])?;
             transaction.commit()?;
             Ok(message.clone())
         })

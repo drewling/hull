@@ -257,6 +257,7 @@ pub(crate) fn end_run(
             }
         }
     }
+    crate::unread::mark_reply(transaction, context, state)?;
     if let Some(project) = context.project() {
         routine::occurrence_run_transition(transaction, project, context.run, state, now)?;
     }

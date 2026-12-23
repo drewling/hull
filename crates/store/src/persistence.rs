@@ -598,6 +598,9 @@ ALTER TABLE seats ADD COLUMN context_reading_after INTEGER NOT NULL DEFAULT 0;",
     "CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);
 CREATE INDEX runs_by_started_at ON runs(started_at);
 CREATE INDEX transcripts_by_created_at ON transcripts(created_at);",
+    // Unread replies: the sidebar's dot and the finished-work notification read them.
+    "ALTER TABLE runs ADD COLUMN user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1));
+ALTER TABLE seats ADD COLUMN unread_reply TEXT CHECK(unread_reply IN ('reply','failed'));",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

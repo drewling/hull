@@ -56,6 +56,17 @@ pub struct SeatPod {
     pub name: String,
 }
 
+/// A chat holding a reply the user has not seen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UnreadChat {
+    /// None is Hull chat.
+    pub project: Option<ProjectId>,
+    pub seat: SeatId,
+    pub failed: bool,
+    /// Nothing the request set in motion is still working or waiting.
+    pub done: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatView {
     pub project: ProjectId,
