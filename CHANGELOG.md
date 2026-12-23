@@ -11,15 +11,15 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- With ChatGPT sign-in, Hull sends only what is new at each step, so tool tasks finish about 20% faster.
+- With ChatGPT sign-in, Hull can send just the new steps in a tool task, cutting the wait between steps.
 - Long replies stream with far less work.
-- Long chats stay responsive with command output open, around code blocks and while you type in Find.
+- Hull does less work when you scroll past code and command output or search a long chat.
 - Hull ends its turn once the team has the work, instead of carrying on with the same job.
-- Agents spend fewer replies ticking off plans and fetching guides.
+- Agents get reporting instructions with each assignment and can update plans in fewer steps.
 
 ### Fixed
 
-- A request that gets stuck while sending is sent again on a new connection, and very slow connections are no longer cut off.
+- Hull retries stalled uploads on a fresh connection and gives slow uploads more time.
 - When your internet drops, work waits and continues once it is back.
 - Hull starts even while macOS is still asking for permission to open a project folder.
 - A command-line message to a busy seat now reaches it instead of leaving a task behind.
