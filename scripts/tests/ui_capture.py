@@ -318,9 +318,10 @@ with tempfile.TemporaryDirectory() as temporary:
     (source / "scripts/sign-dev").write_text("#!/bin/sh\nset -eu\n")
     (source / "scripts/sign-dev").chmod(0o700)
     (source / "scripts/macos").mkdir()
-    helper = source / "scripts/macos/build-desktop"
-    helper.write_text('#!/bin/sh\ntouch "$1/hull-desktop"\n')
-    helper.chmod(0o700)
+    for name, output in [("build-desktop", "hull-desktop"), ("build-icons", "Icons.bundle")]:
+        helper = source / "scripts/macos" / name
+        helper.write_text(f'#!/bin/sh\ntouch "$1/{output}"\n')
+        helper.chmod(0o700)
     build_script = source / "scripts/ui-capture/dev.sh"
     build_script.write_bytes((scripts / "dev.sh").read_bytes())
     build_script.chmod(0o700)
