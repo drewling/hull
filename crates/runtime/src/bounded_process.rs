@@ -8,8 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::shell;
 
-/// How long leftover descendants and open output pipes may hold a command whose shell has exited.
-/// A running shell is never limited by this.
+/// How long open output pipes may hold a command whose shell has exited. A running shell is never
+/// limited by this.
 const POST_EXIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
@@ -92,7 +92,7 @@ pub(super) struct ProcessOutput {
 /// Runs the process and returns its outcome, plus its exit status and output when it exited.
 #[expect(
     clippy::too_many_lines,
-    reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
+    reason = "Process creation, cancellation, timeouts, output capture, and descendant termination share one bounded safety path."
 )]
 pub(super) async fn run_bounded_process(
     config: ProcessRunConfig,
@@ -249,10 +249,7 @@ pub(super) async fn run_bounded_process(
             ProcessWait::Cancelled => match child.try_wait() {
                 Ok(Some(status)) if task_output.is_some() => (Some(status), true),
                 _ => {
-                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
-                    if let Some(output) = task_output.as_ref() {
-                        output.set_cleanup_complete(cleanup_complete);
-                    }
+                    terminate_process_group(&mut child, process_group).await;
                     stdin_task.abort();
                     reader_cancellation.cancel();
                     drop(tokio::join!(&mut stdout_task, &mut stderr_task));
@@ -260,10 +257,7 @@ pub(super) async fn run_bounded_process(
                 }
             },
             ProcessWait::TimedOut => {
-                let cleanup_complete = terminate_process_group(&mut child, process_group).await;
-                if let Some(output) = task_output.as_ref() {
-                    output.set_cleanup_complete(cleanup_complete);
-                }
+                terminate_process_group(&mut child, process_group).await;
                 stdin_task.abort();
                 let drained = if task_output.is_some() {
                     reader_cancellation.cancel();
@@ -307,57 +301,8 @@ pub(super) async fn run_bounded_process(
         }
         let post_exit = tokio::time::Instant::now() + POST_EXIT_LIMIT;
         let deadline = Some(deadline.map_or(post_exit, |deadline| deadline.min(post_exit)));
-        if process_group_exists(process_group) {
-            if !signalable_process_group(process_group) {
-                if let Some(output) = task_output.as_ref() {
-                    output.set_cleanup_complete(false);
-                }
-                stdin_task.abort();
-                reader_cancellation.cancel();
-                drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                return (ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message: "process group could not be safely verified; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-                }, None);
-            }
-            kill_group_best_effort(process_group, libc::SIGTERM);
-            loop {
-                if !process_group_exists(process_group) {
-                    break;
-                }
-                if !exited_shell && cancellation.is_cancelled() {
-                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
-                    if let Some(output) = task_output.as_ref() {
-                        output.set_cleanup_complete(cleanup_complete);
-                    }
-                    stdin_task.abort();
-                    reader_cancellation.cancel();
-                    drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                    return (ToolOutcome::Cancelled, None);
-                }
-                if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
-                    if let Some(output) = task_output.as_ref() {
-                        output.set_cleanup_complete(cleanup_complete);
-                    }
-                    stdin_task.abort();
-                    reader_cancellation.cancel();
-                    drop(tokio::join!(&mut stdout_task, &mut stderr_task));
-                    return (ToolOutcome::Error {
-                        code: "outcome_unknown".into(),
-                            message: "process descendants did not quiesce before the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-                    }, None);
-                }
-                tokio::select! {
-                    () = cancellation.cancelled(), if !exited_shell => {}
-                    () = wait_for_deadline(deadline) => {}
-                    () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
-                }
-            }
-        }
-        if let Some(output) = task_output.as_ref() {
-            output.set_cleanup_complete(!process_group_exists(process_group));
-        }
+        // Anything the command left running in its group ends with it.
+        kill_group_best_effort(process_group, libc::SIGKILL);
         let drained = {
             let drain = async { tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task) };
             tokio::pin!(drain);
@@ -379,15 +324,9 @@ pub(super) async fn run_bounded_process(
                 },
             }
         };
-        // The group is gone by now, so only a descendant outside it can still hold the pipes.
-        let pipes_held = drained.is_none();
         let Some((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) =
             drained
         else {
-            let cleanup_complete = terminate_process_group(&mut child, process_group).await;
-            if let Some(output) = task_output.as_ref() {
-                output.set_cleanup_complete(cleanup_complete && !pipes_held);
-            }
             if task_output.is_none() {
                 stdin_task.abort();
                 stdout_task.abort();
@@ -512,31 +451,18 @@ where
 }
 
 #[cfg(unix)]
-pub(super) async fn terminate_process_group(
-    child: &mut tokio::process::Child,
-    process_group: u32,
-) -> bool {
+pub(super) async fn terminate_process_group(child: &mut tokio::process::Child, process_group: u32) {
     kill_group_best_effort(process_group, libc::SIGKILL);
     if let Err(error) = child.start_kill() {
         tracing::warn!(kind = ?error.kind(), "could not kill child process");
     }
-    let child_reaped =
-        match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
-            Ok(Ok(_)) => true,
-            Ok(Err(error)) => {
-                tracing::warn!(kind = ?error.kind(), "could not reap child process");
-                false
-            }
-            Err(_) => {
-                tracing::warn!("timed out reaping child process");
-                false
-            }
-        };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    while process_group_exists(process_group) && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(kind = ?error.kind(), "could not reap child process");
+        }
+        Err(_) => tracing::warn!("timed out reaping child process"),
     }
-    child_reaped && !process_group_exists(process_group)
 }
 
 #[cfg(unix)]

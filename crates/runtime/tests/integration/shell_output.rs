@@ -1260,7 +1260,7 @@ async fn leftover_preview_child_releases_the_seat_and_its_queued_messages() {
     );
 }
 
-async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
+async fn leftover_child(child: &str, cancel: bool, in_group: bool) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
@@ -1315,15 +1315,21 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     .expect("a leftover child must not hold the seat");
 
     if !cancel {
-        let hull_core::ToolOutcome::Error { code, message } =
-            last_tool_outcome(&runtime, Some(project), run).await
-        else {
-            panic!("a leftover child leaves the outcome uncertain");
+        let page = match last_tool_outcome(&runtime, Some(project), run).await {
+            hull_core::ToolOutcome::Success { content } if in_group => {
+                let [ContentBlock::Text { text }] = content.as_slice() else {
+                    panic!("a shell result is one text block");
+                };
+                text.clone()
+            }
+            hull_core::ToolOutcome::Error { code, message } if !in_group => {
+                assert_eq!(code, "outcome_unknown");
+                message
+            }
+            outcome => panic!("unexpected leftover child outcome: {outcome:?}"),
         };
-        assert_eq!(code, "outcome_unknown");
-        let page = tool_result(&Value::String(message)).unwrap();
+        let page = tool_result(&Value::String(page)).unwrap();
         assert_eq!(page["exit_code"], 0);
-        assert_eq!(page["cleanup_complete"], cleaned);
     }
     let alive = std::process::Command::new("/bin/kill")
         .args(["-9", pid.trim()])
@@ -1331,7 +1337,7 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
         .unwrap()
         .status
         .success();
-    assert_eq!(alive, !cleaned);
+    assert_eq!(alive, !in_group);
     assert_eq!(std::fs::read_to_string(files.join("runs")).unwrap(), "x");
     assert_eq!(
         std::fs::read_to_string(files.join("preview.html")).unwrap(),

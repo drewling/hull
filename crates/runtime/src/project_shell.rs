@@ -867,7 +867,6 @@ fn shell_task_completion(
         status,
         exit_code: output.exit_code(),
         detail,
-        cleanup_complete: output.cleanup_complete(),
     }
 }
 
@@ -884,7 +883,6 @@ fn shell_task_outcome(
                     "command": view.command,
                     "output_bytes": view.output_bytes,
                     "detail": view.detail,
-                    "cleanup_complete": view.cleanup_complete,
                     "output": view.output,
                     "next_offset": view.next_offset,
                     "has_more": view.has_more,

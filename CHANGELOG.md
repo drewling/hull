@@ -19,6 +19,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Team seats no longer add projects to your sidebar. Only Hull chat adds one.
 - Commands agents run stop when asked, so scripts no longer hang after their work is done.
 - Find shows the match inside a very long reply instead of jumping to its start.
+- A command that leaves a process behind reports its real result at once, not an unknown outcome.
 
 ## v0.1.1-beta.53 (2026-12-23) — Light Load
 

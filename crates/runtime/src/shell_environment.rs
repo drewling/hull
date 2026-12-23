@@ -257,16 +257,12 @@ async fn capture_login_output(
     let status = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
-            if !terminate_process_group(&mut child, group).await {
-                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
-            }
+            terminate_process_group(&mut child, group).await;
             return Err(RuntimeError::LoginShellEnvironment("cancelled"));
         }
         status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
         () = tokio::time::sleep_until(deadline) => {
-            if !terminate_process_group(&mut child, group).await {
-                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
-            }
+            terminate_process_group(&mut child, group).await;
             if cancellation.is_cancelled() {
                 return Err(RuntimeError::LoginShellEnvironment("cancelled"));
             }
