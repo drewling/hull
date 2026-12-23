@@ -257,7 +257,12 @@ async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     provider.requests(|requests| {
-        assert!(!requests[0].tools.iter().any(|tool| tool.name == "add_project"));
+        assert!(
+            !requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "add_project")
+        );
         let results = format!("{:?}", requests[2].messages);
         assert!(results.contains("ran-fine"), "{results}");
         assert!(!results.contains("project_id must identify"), "{results}");

@@ -248,7 +248,7 @@ pub(super) async fn start(
         .filter(|idle| idle.opened.elapsed() < MAX_AGE && idle.account == target.account)
     {
         // Dropping the sender also stops the holder, but this one wants the connection back.
-        let _ = idle.stop.send(());
+        idle.stop.send(()).ok();
         if let Ok(Some(socket)) = idle.held.await {
             reuse = Some((socket, idle.opened, idle.previous));
         }
