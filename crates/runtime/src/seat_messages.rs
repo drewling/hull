@@ -12,6 +12,8 @@ pub(super) struct QueuedSeatMessage {
     pub(super) provisional_events: mpsc::Sender<crate::ProvisionalOutput>,
     /// Being answered beside the running turn, which does not read it until then.
     pub(super) replying: bool,
+    /// A teammate's interrupt, which even the user's next message waits behind.
+    pub(super) urgent: bool,
 }
 
 pub(super) struct QueuedSeatMessages {

@@ -2007,7 +2007,7 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
 }
 
 #[tokio::test]
-async fn a_follow_up_keeps_the_checked_assignment_through_its_final_draft() {
+async fn a_follow_up_is_answered_before_the_report_that_arrives_during_it() {
     use tokio::sync::Notify;
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -2057,18 +2057,21 @@ async fn a_follow_up_keeps_the_checked_assignment_through_its_final_draft() {
             }
             finish.notify_one();
         });
+        while hull.request_count() < 4 {
+            tokio::task::yield_now().await;
+        }
     })
     .await
     .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runs = store.seat_recent_runs(None, seat, None, 10).unwrap();
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3);
     assert!(store.pending_messages(None).unwrap().is_empty());
-    let transcript = store.transcripts_for_run(runs[0].run).unwrap();
-    let text = format!("{transcript:?}");
-    assert!(text.contains("Two beds") && text.contains("Garden: two beds"));
-    assert!(!text.contains("Still counting"));
+    let [report, follow_up] =
+        [0, 1].map(|run| format!("{:?}", store.transcripts_for_run(runs[run].run).unwrap()));
+    assert!(follow_up.contains("Still counting") && !follow_up.contains("Two beds"));
+    assert!(report.contains("Two beds") && report.contains("Garden: two beds"));
 }
 
 #[tokio::test]

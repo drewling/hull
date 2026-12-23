@@ -2152,6 +2152,169 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// A teammate reporting back while the user is being answered waits for the next turn, and the
+/// user's next message goes ahead of it, in Hull chat, a lead's chat and a seat's.
+#[tokio::test]
+async fn teammate_updates_wait_until_the_user_is_answered() {
+    for recipient in ["hull", "lead", "seat"] {
+        let root = tempfile::tempdir().unwrap();
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let provider = Arc::new(
+            ScriptedProvider::new(
+                ["First answer", "Second answer", "Noted", "Noted"]
+                    .map(text_turn)
+                    .into(),
+            )
+            .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+        let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+        let (project, seat) = match recipient {
+            "hull" => (None, runtime.hull_seat_id()),
+            "lead" => {
+                let project = ids.project;
+                let lead = runtime
+                    .store_call(move |store| {
+                        store.ensure_project_lead(project, SeatId::new(), None)
+                    })
+                    .await
+                    .unwrap()
+                    .designation
+                    .seat
+                    .unwrap();
+                (Some(project), lead)
+            }
+            _ => (Some(ids.project), ids.bravo),
+        };
+        // The request the teammate reports on was sent by an earlier turn of the same task.
+        let (task, earlier) = match project {
+            Some(project) => begin_requester(&runtime, project, seat).await,
+            None => (TaskId::new(), RunId::new()),
+        };
+        let request = TaskId::new();
+        if let Some(project) = project {
+            let delegated = hull_store::PendingMessage {
+                id: MessageId::new(),
+                seat: ids.alpha,
+                work: Some((project, request)),
+                from_seat: seat,
+                text: "Count the beds".into(),
+                display_text: None,
+                created_at: Timestamp::now(),
+                user_message: None,
+            };
+            let (sender, label) = runtime
+                .store_call(move |store| store.message_sender_label(Some(project), seat))
+                .await
+                .unwrap();
+            let work = hull_core::CreateWorkInput {
+                task: request,
+                scope: Scope::of_project(project),
+                title: "Count the beds".into(),
+                outcome: "Count the beds".into(),
+                done_condition: None,
+                owner: ids.alpha,
+                input: vec![saved_input(
+                    delegated.id,
+                    (&sender, &label, "Count the beds"),
+                )],
+            };
+            let alpha = ids.alpha;
+            runtime
+                .store_call(move |store| {
+                    store.insert_pending_message_for_run(
+                        &delegated,
+                        Some((&work, None)),
+                        (earlier, None),
+                        false,
+                        None,
+                    )?;
+                    store.delete_pending_message(delegated.id)?;
+                    store.finish_run(earlier, hull_core::RunState::Completed, seat, None)?;
+                    assert_ne!(alpha, seat);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        let ask = |text: &str| crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::from_text(Role::User, text),
+            execution: crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: project.map(|project| (Scope::of_project(project), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: None,
+            },
+        };
+        let first = runtime
+            .send_to_seat(ask("Where are we?"), None, None)
+            .await
+            .unwrap();
+        started.notified().await;
+        runtime
+            .queue_seat_message(
+                (project, seat),
+                ids.alpha,
+                ("Forty beds".into(), None),
+                None,
+                None,
+                if project.is_some() {
+                    Settle::Request(vec![request])
+                } else {
+                    Settle::No
+                },
+            )
+            .await
+            .unwrap();
+        until_queued(&runtime, project, seat, 1).await;
+        let second = runtime
+            .send_to_seat(ask("And the paths?"), None, None)
+            .await
+            .unwrap();
+        let waiting = runtime.queued_seat_messages(project, seat).unwrap();
+        assert_eq!(
+            waiting
+                .iter()
+                .map(|queued| queued.from_user)
+                .collect::<Vec<_>>(),
+            [true, false],
+            "{recipient}: the user's message goes ahead of the teammate's"
+        );
+        release.notify_one();
+        first.wait_for_completion().await.unwrap();
+        second.wait_for_completion().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{recipient}: the update is handled after the answers"));
+        let heard = provider.requests(|requests| {
+            requests
+                .iter()
+                .map(|request| {
+                    request.messages.iter().any(|message| {
+                        message.content().iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text } if text.contains("Forty beds"))
+                        })
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(heard, [false, false, true], "{recipient}");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
 /// A seat whose saved model is missing keeps its messages and says so; choosing a working model
 /// starts them in order, once each, without a restart.
 #[tokio::test]
@@ -2881,8 +3044,8 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
     }
 }
 
-/// The turn a steered message was sent to ends before reading it, and a teammate's request is next.
-/// The message joins that turn's first call instead of waiting for a turn of its own.
+/// The turn a steered message was sent to ends before reading it, and another message is next.
+/// The steered one joins that turn's first call instead of waiting for a turn of its own.
 #[tokio::test]
 async fn a_steered_message_joins_the_next_turn_when_its_own_ends_first() {
     let root = tempfile::tempdir().unwrap();
@@ -2913,15 +3076,8 @@ async fn a_steered_message_joins_the_next_turn_when_its_own_ends_first() {
         .await
         .unwrap();
     started.notified().await;
-    runtime
-        .queue_seat_message(
-            (Some(ids.project), ids.bravo),
-            ids.alpha,
-            ("check the logs".into(), None),
-            None,
-            None,
-            Settle::No,
-        )
+    let _next = runtime
+        .send_to_seat(input("check the logs"), None, None)
         .await
         .unwrap();
     until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
