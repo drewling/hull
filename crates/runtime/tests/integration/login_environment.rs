@@ -84,10 +84,15 @@ async fn cancelling_started_login_shell_kills_its_process_group() {
         .expect("cancel must finish")
         .unwrap();
     assert!(result.is_err());
-    // SAFETY: querying a negative PID checks the process group without signalling it.
-    assert_eq!(unsafe { libc::kill(-pid, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
+    // The OS reaps orphaned descendants separately from the shell we waited for.
+    crate::eventually(
+        std::time::Duration::from_secs(5),
+        "the cancelled login shell's process group must disappear",
+        || {
+            // SAFETY: signal zero checks the group without signalling it.
+            (unsafe { libc::kill(-pid, 0) } == -1)
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        },
+    )
+    .await;
 }
