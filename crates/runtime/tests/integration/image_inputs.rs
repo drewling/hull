@@ -128,30 +128,19 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     };
     let originals = originals.map(|(bytes, _)| Arc::<[u8]>::from(bytes));
 
-    // Twenty images or fewer may be up to 8000 px on a side. The oversized ones come last, so they
-    // are the recent images later turns keep.
-    let mut blocks: Vec<_> = (0..18).map(|_| image(2)).collect();
-    blocks.extend([image(0), image(1)]);
-    send(&runtime, "claude", blocks).await.unwrap();
-    // Claude gets the same pictures, as WebP where that is smaller.
-    for (copy, original) in sent(&claude, &artifacts).iter().zip(&originals) {
-        let size = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().dimensions();
-        assert_eq!(size(copy), size(original));
-        assert!(copy.len() <= original.len());
-    }
+    // Five a time keeps the last two Claude requests in one byte share, so their copies are reused.
+    let all = || vec![image(0), image(1), image(2), image(2), image(2)];
+    send(&runtime, "claude", all()).await.unwrap();
+    // A picture inside the limit keeps its size.
+    let small = image::load_from_memory(&sent(&claude, &artifacts)[2]).unwrap();
+    assert_eq!(small.dimensions(), (40, 30));
 
-    // One more image takes the thread past twenty, on a provider without the limit.
+    // A provider without limits gets the stored bytes.
     send(&runtime, "other", vec![image(2)]).await.unwrap();
     assert!(sent(&other, &artifacts) == originals);
 
-    // Past twenty in one turn Claude gets copies at most 3000 px on a side. An output stop must
-    // not resend the images to the other provider.
-    let many = || {
-        let mut blocks: Vec<_> = (0..19).map(|_| image(2)).collect();
-        blocks.extend([image(0), image(1)]);
-        blocks
-    };
-    let stopped = send(&runtime, "claude", many()).await;
+    // An output stop must not resend the images to the other provider.
+    let stopped = send(&runtime, "claude", all()).await;
     assert!(matches!(
         stopped,
         Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
@@ -160,17 +149,17 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     let resized = sent(&claude, &artifacts);
     for attempt in 0..2 {
         if attempt == 1 {
-            send(&runtime, "claude", many()).await.unwrap();
+            send(&runtime, "claude", all()).await.unwrap();
         }
         let copies = sent(&claude, &artifacts);
         // A later turn sends the same copy instead of resizing the file again.
         assert!(Arc::ptr_eq(&copies[0], &resized[0]) && Arc::ptr_eq(&copies[1], &resized[1]));
         let png = image::load_from_memory_with_format(&copies[0], ImageFormat::WebP).unwrap();
-        assert_eq!(png.dimensions(), (3_000, 375));
+        assert_eq!(png.dimensions(), (2_576, 322));
         assert!(png.get_pixel(300, 100).0[0] > 245);
         assert!(png.get_pixel(2_000, 300).0[0] < 30);
         let jpeg = image::load_from_memory_with_format(&copies[1], ImageFormat::WebP).unwrap();
-        assert_eq!(jpeg.dimensions(), (375, 3_000));
+        assert_eq!(jpeg.dimensions(), (322, 2_576));
         assert!(sent(&other, &artifacts) == originals);
     }
     send(&runtime, "other", text("compare original"))

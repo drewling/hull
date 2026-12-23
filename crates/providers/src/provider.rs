@@ -102,15 +102,13 @@ pub struct ProviderSearchResult {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageLimits {
     /// Longest side in pixels.
-    pub max_side: u32,
     /// Image size in bytes, before base64.
     pub max_bytes: usize,
     /// Combined raw bytes of all images and files, before base64.
     pub attachment_budget: Option<usize>,
-    /// How an image's input tokens follow from its size: it is scaled to at most `billed_side`
+    /// How an image's input tokens follow from its size: it is scaled to at most `MAX_SIDE`
     /// pixels, costs one patch per started `patch_side` square up to `max_patches`, and each
     /// patch costs `percent_per_patch` hundredths of a token.
-    billed_side: u32,
     patch_side: u32,
     max_patches: u32,
     percent_per_patch: u32,
@@ -126,17 +124,15 @@ const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_ATTACHMENT_
 const _: () = assert!(CLAUDE_ATTACHMENT_BUDGET.div_ceil(3) * 4 < CLAUDE_REQUEST_BYTES);
 const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
 
-// The largest square OpenAI gets is inside its limit, so every other shape is too.
-const _: () = assert!(ImageLimits::OPENAI.max_side.div_ceil(32).pow(2) <= 30_000);
-
 impl ImageLimits {
-    /// `OpenAI` refuses an image of more than 30,000 patches of 32 by 32 pixels.
+    /// The longest side sent to any provider. Claude scales larger images down to this before
+    /// the model sees them, and it is inside every provider's own limit.
+    pub const MAX_SIDE: u32 = 2_576;
+
     /// <https://developers.openai.com/api/docs/guides/images-vision>
     pub const OPENAI: Self = Self {
-        max_side: 5_500,
         max_bytes: usize::MAX,
         attachment_budget: None,
-        billed_side: 6_000,
         patch_side: 32,
         max_patches: 10_000,
         percent_per_patch: 120,
@@ -152,11 +148,9 @@ impl ImageLimits {
         // changes its bytes, and the provider then rereads the conversation instead of its cache.
         let share = CLAUDE_ATTACHMENT_BUDGET / image_count.next_power_of_two();
         Self {
-            max_side: if image_count > 20 { 3_000 } else { 8_000 },
             attachment_budget: Some(CLAUDE_ATTACHMENT_BUDGET),
             max_bytes: if share < 7_500_000 { share } else { 7_500_000 },
             // The high-resolution tier, which costs no less than the standard one.
-            billed_side: 2_576,
             patch_side: 28,
             max_patches: 4_784,
             percent_per_patch: 100,
@@ -169,7 +163,7 @@ impl ImageLimits {
     #[must_use]
     pub fn image_tokens(&self, width: u32, height: u32) -> u32 {
         let long = width.max(height).max(1);
-        let billed = long.min(self.billed_side);
+        let billed = long.min(Self::MAX_SIDE);
         let patches = |side: u32| {
             (u64::from(side) * u64::from(billed))
                 .div_ceil(u64::from(long) * u64::from(self.patch_side))

@@ -24,13 +24,11 @@ const PARALLEL_RESIZES: usize = 4;
 const IMAGE_STEP: usize = 10;
 /// Keeps interface text readable.
 const WEBP_QUALITY: f32 = 85.0;
-/// The longest side a WebP image can have.
-const WEBP_MAX_SIDE: u32 = 16_383;
 /// Most resized bytes kept for later turns, about three full Claude requests.
 const RESIZED_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The file and the limits a copy was resized for.
-type ResizedKey = (ContentHash, u32, usize);
+type ResizedKey = (ContentHash, usize);
 
 /// Resized copies kept across turns, least recently sent first, so a chat's images are not
 /// decoded and encoded again every turn.
@@ -112,11 +110,7 @@ impl Runtime {
                     if !is_image(artifact.media_type.as_deref()) {
                         return Ok((artifact, bytes));
                     }
-                    let key = (
-                        artifact.content_hash.clone(),
-                        limits.max_side,
-                        limits.max_bytes,
-                    );
+                    let key = (artifact.content_hash.clone(), limits.max_bytes);
                     let cache = || {
                         resized_images
                             .lock()
@@ -315,8 +309,8 @@ pub(crate) fn decoded_size(bytes: &[u8], format: ImageFormat) -> ImageResult<(u3
 fn fit(bytes: &[u8], limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
     let decoder = image_reader(bytes)?.into_decoder()?;
     let (width, height) = decoder.dimensions();
-    let fits = width.max(height) <= limits.max_side && bytes.len() <= limits.max_bytes;
-    if fits && (bytes.starts_with(b"RIFF") || width.max(height) > WEBP_MAX_SIDE) {
+    let fits = width.max(height) <= ImageLimits::MAX_SIDE && bytes.len() <= limits.max_bytes;
+    if fits && bytes.starts_with(b"RIFF") {
         return Ok(None);
     }
     let image = decode(decoder)?;
@@ -324,7 +318,7 @@ fn fit(bytes: &[u8], limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
         let copy = webp(&image)?;
         return Ok((copy.len() < bytes.len()).then(|| copy.into()));
     }
-    let mut side = width.max(height).min(limits.max_side).min(WEBP_MAX_SIDE);
+    let mut side = width.max(height).min(ImageLimits::MAX_SIDE);
     loop {
         let resized = webp(&image.resize(side, side, image::imageops::FilterType::Triangle))?;
         if resized.len() <= limits.max_bytes {

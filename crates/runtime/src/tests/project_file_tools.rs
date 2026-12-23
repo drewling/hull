@@ -989,7 +989,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         // A smaller WebP copy of the same picture is sent.
         assert!(bytes.len() <= original.len());
         let copy = image::load_from_memory(bytes).unwrap();
-        assert_eq!((copy.width(), copy.height()), (3_200, 400));
+        assert_eq!((copy.width(), copy.height()), (2_576, 322));
     }
 
     // Twenty newer images push the earlier one out of the request.
