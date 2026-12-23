@@ -65,6 +65,20 @@ pub(super) async fn codex_search_response(
     }
 }
 
+pub(super) enum Events {
+    Http(Box<crate::adapters::shared::SseResponseStream>),
+    Socket(Box<super::socket::SocketEvents>),
+}
+
+impl Events {
+    async fn next_data(&mut self) -> Result<Option<String>, ProviderError> {
+        match self {
+            Self::Http(events) => events.next_data().await,
+            Self::Socket(events) => events.next_data().await,
+        }
+    }
+}
+
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
@@ -73,7 +87,7 @@ struct ActiveTool {
 }
 
 pub(super) struct OpenAiStreamState {
-    events: crate::adapters::shared::SseResponseStream,
+    events: Events,
     http_status: u16,
     /// The request credential, so an error event that echoes it is dropped.
     secret: Secret,
@@ -92,19 +106,19 @@ pub(super) struct OpenAiStreamState {
 
 impl OpenAiStreamState {
     pub(super) fn new(
-        response: Response,
+        events: Events,
+        http_status: u16,
         cancellation: CancellationToken,
         tool_names: WireToolNames,
         rate_limits: Vec<ProviderRateLimitWindow>,
         secret: Secret,
     ) -> Self {
-        let http_status = response.status().as_u16();
         let pending = rate_limits
             .into_iter()
             .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
             .collect();
         Self {
-            events: crate::adapters::shared::SseResponseStream::new(response, cancellation.clone()),
+            events,
             http_status,
             secret,
             cancellation,

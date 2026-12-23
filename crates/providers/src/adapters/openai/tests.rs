@@ -1004,3 +1004,134 @@ async fn reports_total_without_optional_cache_write() {
         matches!(events.first(), Some(Ok(ProviderEvent::Usage(usage))) if usage.context_total == Some(100) && usage.input == 60 && usage.cache_read == Some(40) && usage.cache_write.is_none())
     );
 }
+
+/// One conversation over the socket: what is sent when the server still has the last reply, when
+/// it says it does not, and when it has closed the connection.
+#[tokio::test]
+async fn a_conversation_sends_only_new_items_over_its_socket() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as Frame;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let call =
+            json!({"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"});
+        let completed = |id: &str| json!({"type":"response.completed","response":{"id":id}});
+        let replies = [
+            vec![
+                vec![
+                    json!({"type":"response.output_item.added","output_index":0,"item":call}),
+                    json!({"type":"response.output_item.done","output_index":0,"item":call}),
+                    completed("r1"),
+                ],
+                vec![
+                    json!({"type":"response.output_text.delta","delta":"found"}),
+                    completed("r2"),
+                ],
+                vec![json!({"type":"error","error":{"code":"previous_response_not_found"}})],
+            ],
+            vec![vec![completed("r3")]],
+            vec![vec![completed("r4")]],
+        ];
+        let mut frames = Vec::new();
+        for connection in replies {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            for events in connection {
+                let frame = socket.next().await.unwrap().unwrap().into_text().unwrap();
+                frames.push(serde_json::from_str::<Value>(frame.as_str()).unwrap());
+                for event in events {
+                    socket.send(Frame::text(event.to_string())).await.unwrap();
+                }
+            }
+        }
+        frames
+    });
+    let mut adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    adapter.socket = Some(super::SocketRoute {
+        client: crate::adapters::upgrade_client(Duration::from_secs(5)),
+        url,
+        idle_timeout: Some(Duration::from_secs(20)),
+        sockets: super::socket::Sockets::default(),
+    });
+
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(call_id, "lookup", json!({}))
+        .unwrap()
+        .with_provider_call_id(ProviderCallId::new("call_1").unwrap());
+    let found = ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: "found".to_owned(),
+        }],
+    };
+    let mut messages = vec![text(Role::User, "look it up")];
+    let turns = [
+        vec![],
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(call_id, found))],
+            ),
+        ],
+        vec![text(Role::Assistant, "found"), text(Role::User, "again")],
+        vec![text(Role::User, "and again")],
+    ];
+    for turn in turns {
+        messages.extend(turn);
+        let lookup = ToolSchema {
+            name: "lookup".to_owned(),
+            version: 1,
+            schema: json!({"type":"object"}),
+            schema_hash: ContentHash::sha256(b"lookup"),
+        };
+        let request = ProviderRequest::new(
+            route("https://api.openai.com/v1".to_owned(), "openai"),
+            messages.clone(),
+            vec![lookup],
+            None,
+        )
+        .with_cache_key("seat");
+        let events: Vec<_> = adapter
+            .stream(request, CancellationToken::new())
+            .await
+            .unwrap()
+            .collect()
+            .await;
+        assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
+    }
+
+    let sent: Vec<_> = server
+        .await
+        .unwrap()
+        .iter()
+        .map(|frame| {
+            (
+                frame["previous_response_id"].as_str().map(str::to_owned),
+                frame["input"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    let after = |id: &str| Some(id.to_owned());
+    // Full; the tool output; the next question; full after the refusal; full on a new connection.
+    assert_eq!(
+        sent,
+        [
+            (None, 1),
+            (after("r1"), 1),
+            (after("r2"), 1),
+            (None, 5),
+            (None, 6)
+        ]
+    );
+}

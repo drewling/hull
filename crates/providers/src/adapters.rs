@@ -39,6 +39,18 @@ fn provider_client(
         .map_err(|error| crate::ProviderError::with_source(crate::FailureKind::Transient, error))
 }
 
+/// A client for connections that upgrade to a WebSocket, which needs HTTP/1.1.
+fn upgrade_client(
+    connect_timeout: std::time::Duration,
+) -> Result<reqwest::Client, crate::ProviderError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(connect_timeout)
+        .http1_only()
+        .build()
+        .map_err(|error| crate::ProviderError::with_source(crate::FailureKind::Transient, error))
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
