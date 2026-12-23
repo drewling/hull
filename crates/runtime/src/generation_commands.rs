@@ -1,8 +1,8 @@
 use super::{Runtime, RuntimeError};
-use crate::{ProvisionalOutput, RunAdmitted, generation_payload};
+use crate::{RunAdmitted, generation_payload};
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
 struct FinalizationNotification {
     sender: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
@@ -20,14 +20,12 @@ impl Drop for FinalizationNotification {
     }
 }
 
-/// Runtime-owned admission, completion, and provisional output for a prepared work run.
+/// Runtime-owned admission and completion for a prepared work run.
 pub struct PreparedWorkDelivery {
     /// Sent after durable admission; closure before this receipt is not an admission signal.
     pub admitted: oneshot::Receiver<RunAdmitted>,
-    /// Authoritative run completion. Closing the provisional stream does not complete the run.
+    /// Authoritative run completion.
     pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
-    /// Bounded provisional output for this run only.
-    pub handle: mpsc::Receiver<ProvisionalOutput>,
 }
 
 /// Why a run could not be confirmed as admitted.
@@ -140,17 +138,15 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
-            provisional_events: None,
         })
         .await
     }
 
-    /// Generates a persisted work turn with durable admission, completion, and bounded
-    /// per-run provisional output. The caller must observe the completion receipt separately.
+    /// Generates a persisted work turn with durable admission and completion. The caller must observe the completion receipt separately.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down before the run is registered.
-    pub fn generate_prepared_work_with_stream(
+    pub fn generate_prepared_work_delivery(
         &self,
         run: RunId,
         work: (Scope, TaskId),
@@ -160,7 +156,6 @@ impl Runtime {
         let operation = self.begin_public_operation()?;
         let (admission_receipt, admitted) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
-        let (provisional_events, provisional_receiver) = mpsc::channel(64);
         let input = generation_payload::GenerateInnerInput {
             run,
             work: Some(work),
@@ -176,7 +171,6 @@ impl Runtime {
             pending_message: None,
             admission_receipt: Some(admission_receipt),
             submission_receipt: None,
-            provisional_events: Some(provisional_events),
         };
         let runtime = self.clone();
         drop(tokio::spawn(async move {
@@ -187,7 +181,6 @@ impl Runtime {
         Ok(PreparedWorkDelivery {
             admitted,
             completion,
-            handle: provisional_receiver,
         })
     }
 
@@ -221,7 +214,6 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
-            provisional_events: None,
         })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -253,9 +245,7 @@ impl Runtime {
             task: input.work.map(|(_, task)| task),
             done: done.clone(),
             hook_diagnostics: std::sync::Mutex::new(Vec::new()),
-            provisional_events: input.provisional_events.clone(),
-            response_wakeup: std::sync::Mutex::new(None),
-            response_committed: std::sync::atomic::AtomicBool::new(false),
+            response_changed: tokio::sync::watch::Sender::new(0),
             live_response: std::sync::Arc::new(std::sync::Mutex::new(None)),
             output_sequence: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });

@@ -72,6 +72,7 @@ pub(super) struct ModelPage {
 
 fn saved_model(id: &str) -> ProviderModel {
     ProviderModel {
+        speeds: Vec::new(),
         accepts_images: None,
         supported_efforts: Vec::new(),
         id: id.to_owned(),

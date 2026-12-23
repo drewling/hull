@@ -28,6 +28,7 @@ pub use hull_instructions::HullInstructions;
 mod file_claims;
 mod manual_compaction;
 mod message_helpers;
+mod network_path;
 mod portable_instruction_update;
 mod presence;
 mod project_active_work;
@@ -157,7 +158,7 @@ pub use hooks::{
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
-    ProviderStream, Route, RouteId,
+    ProviderSpeed, ProviderStream, Route, RouteId,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
@@ -354,13 +355,9 @@ pub enum ContextUsageState {
     Reported(Arc<ContextUsageSnapshot>),
 }
 
-/// Replaceable, non-durable stream data;
-/// a context-only update has empty text.
+/// The reply an active run is writing: replaceable, non-durable stream data.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {
-    /// First delta from a new model request, even when the attempt stays the same.
-    pub starts_response: bool,
-    pub run: RunId,
     pub attempt: AttemptId,
     pub sequence: u64,
     pub text: String,

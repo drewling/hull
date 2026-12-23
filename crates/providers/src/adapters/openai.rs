@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     FailureKind, Provider, ProviderError, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
+    ProviderSearchResult, ProviderStream, Route,
 };
 
 use hull_core::{ContentBlock, Message, Role};
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -24,10 +24,21 @@ use tokio_util::sync::CancellationToken;
 /// HTTP client initialization failures are returned as transient provider errors when an
 /// operation is attempted, rather than panicking during adapter construction.
 pub struct OpenAiAdapter {
-    client: Result<Client, ProviderError>,
+    client: super::PooledClient,
     provider_id: ProviderId,
     base_url: String,
     credentials: OpenAiCredentials,
+    /// Set for the `ChatGPT` sign-in, whose conversations stream over a kept WebSocket. API-key
+    /// and compatible endpoints stay on HTTP.
+    socket: Option<SocketRoute>,
+}
+
+#[derive(Clone)]
+struct SocketRoute {
+    client: Result<Client, ProviderError>,
+    url: String,
+    idle_timeout: Option<Duration>,
+    sockets: socket::Sockets,
 }
 
 #[derive(Clone)]
@@ -105,13 +116,20 @@ impl OpenAiAdapter {
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
-        Self::with_optional_timeouts(
+        let mut adapter = Self::with_optional_timeouts(
             provider_id,
             "https://api.openai.com/v1",
             OpenAiCredentials::Siwc(sessions),
             connect_timeout,
             idle_timeout,
-        )
+        );
+        adapter.socket = Some(SocketRoute {
+            client: super::upgrade_client(connect_timeout),
+            url: CODEX_RESPONSES_URL.to_owned(),
+            idle_timeout,
+            sockets: socket::Sockets::default(),
+        });
+        adapter
     }
 
     fn with_optional_timeouts(
@@ -122,12 +140,11 @@ impl OpenAiAdapter {
         idle_timeout: Option<Duration>,
     ) -> Self {
         Self {
-            // Client construction can fail while initializing the TLS backend. Keep adapter
-            // creation infallible, then report the redacted failure from provider operations.
-            client: super::provider_client(connect_timeout, idle_timeout, None),
+            client: super::PooledClient::new(connect_timeout, idle_timeout, None),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
+            socket: None,
         }
     }
 
@@ -225,7 +242,7 @@ impl Provider for OpenAiAdapter {
         route: &Route,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<crate::ProviderModelList, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -275,7 +292,7 @@ impl Provider for OpenAiAdapter {
         max_results: usize,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -336,35 +353,16 @@ impl Provider for OpenAiAdapter {
         })
     }
 
-    fn oauth_rate_limit_window_kinds(
-        &self,
-        route: &crate::Route,
-    ) -> Option<Vec<RateLimitWindowKind>> {
-        matches!(&self.credentials, OpenAiCredentials::Siwc(_))
-            .then_some(
-                [
-                    RateLimitWindowKind::Requests,
-                    RateLimitWindowKind::Tokens,
-                    RateLimitWindowKind::ProjectTokens,
-                ]
-                .into(),
-            )
-            .filter(|_| {
-                route.provider == self.provider_id
-                    && route.endpoint().trim_end_matches('/') == self.base_url
-                    && route.credential.is_some()
-            })
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
+        let socket = self.socket.clone();
 
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -387,20 +385,36 @@ impl Provider for OpenAiAdapter {
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
             body["include"] = json!(["reasoning.encrypted_content"]);
-            let request = self.responses_request(&client, &secret, account, &body)?;
-            // The request holds the serialized body; the JSON tree is not needed while it waits.
-            drop(body);
-            let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response =
-                super::shared::checked_response(response, &cancellation, Some(secret.expose()))
-                    .await?;
-            let rate_limits = if siwc {
-                crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
+            let target = socket.as_ref().zip(request.cache_key());
+            let (events, http_status) = if let Some((socket, key)) = target {
+                let client = socket.client.clone()?;
+                let target = socket::Target {
+                    client: &client,
+                    url: &socket.url,
+                    secret: &secret,
+                    account,
+                    key,
+                    idle_timeout: socket.idle_timeout,
+                };
+                let events = socket::start(&socket.sockets, target, body, &cancellation).await?;
+                (Events::Socket(Box::new(events)), 101)
             } else {
-                Vec::new()
+                let request = self.responses_request(&client, &secret, account, &body)?;
+                // The request holds the serialized body; the JSON tree is not needed while it
+                // waits.
+                drop(body);
+                let response =
+                    super::shared::send_upload(request, || self.client.renew(), &cancellation)
+                        .await?;
+                let response =
+                    super::shared::checked_response(response, &cancellation, Some(secret.expose()))
+                        .await?;
+                let status = response.status().as_u16();
+                let events = super::shared::SseResponseStream::new(response, cancellation.clone());
+                (Events::Http(Box::new(events)), status)
             };
             let state =
-                OpenAiStreamState::new(response, cancellation, tool_names, rate_limits, secret);
+                OpenAiStreamState::new(events, http_status, cancellation, tool_names, secret);
             let stream =
                 futures_util::stream::unfold(
                     state,
@@ -679,6 +693,7 @@ fn response_u32(value: u64) -> Result<u32, ProviderError> {
 }
 
 mod request;
+mod socket;
 use request::{request_body, system_instructions};
 
 /// ChatGPT sign-in rejects (HTTP 400) a request whose `instructions` exceed this many characters.
@@ -686,7 +701,7 @@ use request::{request_body, system_instructions};
 const SIWC_INSTRUCTIONS_LIMIT: usize = 1024 * 1024;
 
 mod stream;
-use stream::{OpenAiStreamState, codex_search_response};
+use stream::{Events, OpenAiStreamState, codex_search_response};
 
 #[cfg(test)]
 mod tests;

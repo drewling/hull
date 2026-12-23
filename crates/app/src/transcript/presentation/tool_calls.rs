@@ -856,6 +856,7 @@ fn render_tool_call_card(
                         return;
                     };
                     let generation = this.expanded_tool_calls.toggle(call_key);
+                    this.tool_details.entry(call_key).or_default();
                     this.settle_disclosure(
                         move |this| this.expanded_tool_calls.settle(&call_key, generation),
                         cx,
@@ -868,29 +869,37 @@ fn render_tool_call_card(
         },
     );
     if let Some(state) = disclosure {
-        let shell_text = shell_result_text(call, result).or_else(|| {
-            result
-                .is_none()
-                .then(|| live_shell_text(call, live))
-                .flatten()
-        });
-        let prose = message_success || (failed_or_denied && shell_text.is_none());
-        let mut details = if unloaded {
-            "Load the next page to see this result.".to_owned()
-        } else {
-            shell_text.unwrap_or_else(|| tool_result_details_text(result))
-        };
-        if message_success
-            && let Some(text) = call
-                .arguments()
-                .get("text")
-                .and_then(serde_json::Value::as_str)
-        {
-            let text = clean_tool_output(text);
-            if !text.is_empty() {
-                details = text;
+        let describe = || {
+            let shell_text = shell_result_text(call, result).or_else(|| {
+                result
+                    .is_none()
+                    .then(|| live_shell_text(call, live))
+                    .flatten()
+            });
+            let prose = message_success || (failed_or_denied && shell_text.is_none());
+            let mut details = if unloaded {
+                "Load the next page to see this result.".to_owned()
+            } else {
+                shell_text.unwrap_or_else(|| tool_result_details_text(result))
+            };
+            if message_success
+                && let Some(text) = call
+                    .arguments()
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+            {
+                let text = clean_tool_output(text);
+                if !text.is_empty() {
+                    details = text;
+                }
             }
-        }
+            (prose, gpui::SharedString::from(details))
+        };
+        // A saved result never changes; a running call's output does.
+        let (prose, details) = match render_context.tool_details.get(&call_key) {
+            Some(saved) if result.is_some() => saved.get_or_init(describe).clone(),
+            _ => describe(),
+        };
         if !details.is_empty() {
             let result_block = render_tool_result_block(&details, prose, message_success, cx);
             let result_card = div()

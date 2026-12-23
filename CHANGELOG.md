@@ -2,6 +2,28 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.52 (2026-12-23) — Second Wind
+
+### New
+
+- Choose Fast for OpenAI seats, or Ultrafast where the model and your plan offer it. The picker shows what each uses from your plan.
+- Agents can open WebP images, and you can attach them.
+
+### Improved
+
+- With ChatGPT sign-in, Hull can send just the new steps in a tool task, cutting the wait between steps.
+- Long replies stream with far less work.
+- Hull does less work when you scroll past code and command output or search a long chat.
+- Hull ends its turn once the team has the work, instead of carrying on with the same job.
+- Agents get reporting instructions with each assignment and can update plans in fewer steps.
+
+### Fixed
+
+- Hull retries stalled uploads on a fresh connection and gives slow uploads more time.
+- When your internet drops, work waits and continues once it is back.
+- Hull starts even while macOS is still asking for permission to open a project folder.
+- A command-line message to a busy seat now reaches it instead of leaving a task behind.
+
 ## v0.1.1-beta.51 (2026-12-22) — Travel Light
 
 ### New

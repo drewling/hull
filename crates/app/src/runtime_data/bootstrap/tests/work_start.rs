@@ -75,12 +75,11 @@ async fn generate_prepared_work(
     let owner = plan.create.owner;
     let delivery = fixture
         .runtime
-        .generate_prepared_work_with_stream(run, work, owner, plan.create.input)
+        .generate_prepared_work_delivery(run, work, owner, plan.create.input)
         .expect("the prepared work delivery is registered");
     let hull_runtime::PreparedWorkDelivery {
         admitted: admission,
         completion,
-        handle: _handle,
     } = delivery;
     let admitted = tokio::time::timeout(Duration::from_secs(5), admission)
         .await

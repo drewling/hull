@@ -264,8 +264,8 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
         .is_none_or(|output| output.text != "Early external reply")
     {
         assert!(matches!(
-            futures_util::future::select(Box::pin(observer.recv()), deadline.as_mut()).await,
-            futures_util::future::Either::Left((Some(()), _))
+            futures_util::future::select(Box::pin(observer.changed()), deadline.as_mut()).await,
+            futures_util::future::Either::Left((Ok(()), _))
         ));
     }
     drop(observer);

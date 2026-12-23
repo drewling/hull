@@ -11,7 +11,7 @@ use crate::{
 };
 use base64::Engine as _;
 use hull_core::{ContentBlock, Role, ToolOutcome};
-use reqwest::{Client, Response};
+use reqwest::Response;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -31,7 +31,7 @@ use stream::AnthropicStreamState;
 /// HTTP client initialization failures are returned as transient provider errors when an
 /// operation is attempted, rather than panicking during adapter construction.
 pub struct AnthropicAdapter {
-    client: Result<Client, ProviderError>,
+    client: super::PooledClient,
     provider_id: ProviderId,
     base_url: String,
     credentials: AnthropicCredentials,
@@ -105,9 +105,7 @@ impl AnthropicAdapter {
         idle_timeout: Option<Duration>,
     ) -> Self {
         Self {
-            // Client construction can fail while initializing the TLS backend. Keep adapter
-            // creation infallible, then report the redacted failure from provider operations.
-            client: super::provider_client(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
+            client: super::PooledClient::new(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -155,7 +153,7 @@ impl AnthropicAdapter {
         mut body: Value,
         cancellation: &CancellationToken,
     ) -> Result<(Response, bool, Secret), ProviderError> {
-        let client = self.client.as_ref().map_err(ProviderError::clone)?;
+        let client = self.client.get()?;
         let (secret, oauth) = match &self.credentials {
             AnthropicCredentials::ApiKey(source) => (
                 source
@@ -195,8 +193,9 @@ impl AnthropicAdapter {
         if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
             return Err(ProviderError::ContextWindowExceeded);
         }
-        let request = request.body(bytes);
-        let response = super::shared::send_cancellable(request, cancellation).await?;
+        let response =
+            super::shared::send_upload(request.body(bytes), || self.client.renew(), cancellation)
+                .await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
         Ok((response, oauth, secret))

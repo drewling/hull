@@ -325,6 +325,7 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
                 seat,
                 hull_core::SeatModelRoute {
                     route_id: route.as_str().to_owned(),
+                    speed: None,
                 },
             )
             .await

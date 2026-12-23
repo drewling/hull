@@ -38,11 +38,6 @@ const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
         include_str!("skills/hull-team.txt"),
     ),
     (
-        "hull-work",
-        "Hull's rules for reporting and closing an assignment a lead or seat delegated to you.",
-        include_str!("skills/hull-work.txt"),
-    ),
-    (
         "hull-questions",
         "Hull's rules for project.ask_user, Away decisions and interrupted runs. Load only when using one of them.",
         include_str!("skills/hull-questions.txt"),

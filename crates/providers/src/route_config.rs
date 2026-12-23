@@ -375,6 +375,17 @@ fn is_openrouter_endpoint(value: &str, allow_loopback: bool) -> bool {
         && path == "/v1"
 }
 
+/// Whether the endpoint is on this Mac, so reaching it needs no network.
+#[must_use]
+pub fn loopback_endpoint(value: &str) -> bool {
+    Url::parse(value).is_ok_and(|endpoint| match endpoint.host() {
+        Some(url::Host::Domain(domain)) => domain == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    })
+}
+
 pub fn valid_endpoint(value: &str) -> bool {
     if value.len() > 2048
         || value

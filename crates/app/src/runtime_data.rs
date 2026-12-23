@@ -11,8 +11,7 @@ pub use bootstrap::{
 };
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, QueuedMessage, QueuedSeatMessage,
-    RunProvisionalEvent, RunProvisionalReceiver, SeatMessageResult, StartedRun, TakenBackMessage,
-    instructions, routines, user_model,
+    SeatMessageResult, StartedRun, TakenBackMessage, instructions, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

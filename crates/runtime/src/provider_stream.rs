@@ -10,7 +10,6 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// Silence before the chat says so. Long enough that an ordinary reply never shows it.
@@ -30,7 +29,6 @@ pub(super) struct ProviderTurn {
 pub(super) struct StreamPublication {
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
-    pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
     active: Option<Arc<crate::ActiveRun>>,
     snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
     sequence: Arc<std::sync::atomic::AtomicU64>,
@@ -42,6 +40,12 @@ impl StreamPublication {
             .as_ref()
             .and_then(|active| runtime.context_usage(active.owner))
             .map_or(ContextUsageState::Unknown, |(_, usage)| usage)
+    }
+
+    fn wake(&self) {
+        if let Some(active) = &self.active {
+            active.response_changed.send_modify(|_| {});
+        }
     }
 }
 
@@ -84,9 +88,6 @@ impl Runtime {
         let publication = publish_provisional.then(|| StreamPublication {
             run,
             attempt,
-            provisional_events: active
-                .as_ref()
-                .and_then(|run| run.provisional_events.clone()),
             active: active.clone(),
             snapshot: active.as_ref().map_or_else(
                 || Arc::new(Mutex::new(None)),
@@ -116,39 +117,19 @@ impl Runtime {
         value
     }
 
-    async fn publish_provisional(
-        &self,
-        publication: &StreamPublication,
-        cancellation: &CancellationToken,
-        output: ProvisionalOutput,
-    ) {
+    /// Marks a response boundary on the live snapshot and wakes its observers.
+    fn publish_boundary(&self, publication: &StreamPublication, sequence: u64) {
+        let context_usage = publication.context_usage(self);
+        if let Some(snapshot) = publication
+            .snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
         {
-            let mut snapshot = publication
-                .snapshot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(snapshot) = snapshot.as_mut() {
-                snapshot.sequence = output.sequence;
-                if output.context_usage.is_some() {
-                    snapshot.context_usage.clone_from(&output.context_usage);
-                }
-            }
+            snapshot.sequence = sequence;
+            snapshot.context_usage = Some(context_usage);
         }
-        if let Some(active) = &publication.active {
-            active.wake_response_observer();
-        }
-        if let Some(events) = &publication.provisional_events {
-            tokio::select! {
-                biased;
-                () = cancellation.cancelled() => {},
-                result = events.send(output.clone()) => {
-                    // Closing the App view drops provisional output without cancelling the run.
-                    if let Err(event) = result {
-                        drop(event.0);
-                    }
-                }
-            }
-        }
+        publication.wake();
     }
 
     pub(super) async fn collect_provider_stream(
@@ -164,16 +145,12 @@ impl Runtime {
             || Arc::new(Mutex::new(None)),
             |value| value.snapshot.clone(),
         );
-        let (run, attempt) = publication
+        let attempt = publication
             .as_ref()
-            .map_or((RunId::new(), AttemptId::FIRST), |value| {
-                (value.run, value.attempt)
-            });
+            .map_or(AttemptId::FIRST, |value| value.attempt);
         *snapshot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProvisionalOutput {
-            starts_response: true,
-            run,
             attempt,
             sequence: publication.as_ref().map_or(0, |value| {
                 value.sequence.load(std::sync::atomic::Ordering::Relaxed)
@@ -236,26 +213,12 @@ impl Runtime {
         let route_id = request.route().id.clone();
         let route = request.route().clone();
         let mut sequence = 0_u64;
-        let mut first = true;
         if let Some(publication) = &publication {
             sequence = publication
                 .sequence
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 + 1;
-            self.publish_provisional(
-                publication,
-                &cancellation,
-                ProvisionalOutput {
-                    starts_response: std::mem::take(&mut first),
-                    run: publication.run,
-                    attempt: publication.attempt,
-                    sequence,
-                    text: String::new(),
-                    reasoning: String::new(),
-                    context_usage: Some(publication.context_usage(self)),
-                },
-            )
-            .await;
+            self.publish_boundary(publication, sequence);
         }
         // Only a published reply has a chat to tell; other requests match no run.
         let run = publication
@@ -340,25 +303,7 @@ impl Runtime {
                         state.sequence = sequence;
                     }
                     if let Some(publication) = &publication {
-                        let (text, reasoning) = if is_text {
-                            (delta, String::new())
-                        } else {
-                            (String::new(), delta)
-                        };
-                        self.publish_provisional(
-                            publication,
-                            &cancellation,
-                            ProvisionalOutput {
-                                starts_response: std::mem::take(&mut first),
-                                run: publication.run,
-                                attempt: publication.attempt,
-                                sequence,
-                                text,
-                                reasoning,
-                                context_usage: None,
-                            },
-                        )
-                        .await;
+                        publication.wake();
                     }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
@@ -558,20 +503,7 @@ impl Runtime {
                         readings.insert(active.owner, (publication.run, usage));
                     }
                 }
-                self.publish_provisional(
-                    publication,
-                    &cancellation,
-                    ProvisionalOutput {
-                        starts_response: std::mem::take(&mut first),
-                        run: publication.run,
-                        attempt: publication.attempt,
-                        sequence,
-                        text: String::new(),
-                        reasoning: String::new(),
-                        context_usage: Some(publication.context_usage(self)),
-                    },
-                )
-                .await;
+                self.publish_boundary(publication, sequence);
             }
             Ok(turn)
         } else {

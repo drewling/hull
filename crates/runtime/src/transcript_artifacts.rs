@@ -3,7 +3,7 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    Role, RunId, ToolOutcome,
+    Role, RunId, ToolOutcome, image_media_type,
 };
 use hull_store::ChatHistory;
 use std::{
@@ -25,7 +25,7 @@ pub(crate) const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
 impl Runtime {
-    /// Stores a PNG or JPEG attachment for a user message. The bytes are borrowed from the caller's
+    /// Stores a PNG, JPEG or WebP attachment for a user message. The bytes are borrowed from the caller's
     /// owner, so a shared buffer is written without a copy.
     ///
     /// # Errors
@@ -35,11 +35,7 @@ impl Runtime {
         bytes: impl AsRef<[u8]> + Send + 'static,
         media_type: String,
     ) -> Result<ArtifactRef, RuntimeError> {
-        let valid = match media_type.as_str() {
-            "image/png" => bytes.as_ref().starts_with(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg" => bytes.as_ref().starts_with(&[0xff, 0xd8, 0xff]),
-            _ => false,
-        };
+        let valid = image_media_type(bytes.as_ref()) == Some(media_type.as_str());
         if !valid || bytes.as_ref().len() > MAX_IMAGE_BYTES {
             return Err(RuntimeError::ArtifactWrite);
         }
@@ -315,10 +311,7 @@ impl Runtime {
                 if let Ok(mut response) = active.live_response.lock() {
                     *response = None;
                 }
-                active
-                    .response_committed
-                    .store(true, std::sync::atomic::Ordering::Release);
-                active.wake_response_observer();
+                active.response_changed.send_modify(|saved| *saved += 1);
             }
             // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
             drop(
@@ -475,15 +468,12 @@ pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<Artifa
 }
 
 fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
-    if !matches!(
-        artifact.media_type.as_deref(),
-        Some(
-            "image/png"
-                | "image/jpeg"
-                | "application/octet-stream"
-                | ArtifactRef::LOCAL_FILE_MEDIA_TYPE
+    if !artifact.is_image()
+        && !matches!(
+            artifact.media_type.as_deref(),
+            Some("application/octet-stream" | ArtifactRef::LOCAL_FILE_MEDIA_TYPE)
         )
-    ) {
+    {
         return None;
     }
     let file = crate::workflows::open_artifact_file(root, artifact).ok()?;

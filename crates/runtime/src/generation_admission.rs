@@ -93,7 +93,7 @@ pub(super) async fn prepare(
         prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
     }
 
-    let routes = generation_setup::prepare_generation_routes(
+    let mut routes = generation_setup::prepare_generation_routes(
         route_registry,
         input
             .route_id
@@ -104,6 +104,15 @@ pub(super) async fn prepare(
             max_output_tokens: input.max_output_tokens,
         },
     )?;
+    if input.use_seat_model_selection {
+        let selected = runtime
+            .load_seat_model(input.project(), input.owner)
+            .await?;
+        routes.route.service_tier = selected
+            .current
+            .filter(|selected| selected.route_id == routes.route.id.as_str())
+            .and_then(|selected| selected.speed);
+    }
 
     let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;

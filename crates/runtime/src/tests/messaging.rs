@@ -2395,6 +2395,7 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
                 ids.bravo,
                 hull_core::SeatModelRoute {
                     route_id: "gone".into(),
+                    speed: None,
                 },
             )
         })
@@ -2461,6 +2462,7 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
             ids.bravo,
             hull_core::SeatModelRoute {
                 route_id: "scripted-route".into(),
+                speed: None,
             },
         )
         .await

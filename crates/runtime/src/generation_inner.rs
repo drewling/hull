@@ -509,25 +509,16 @@ impl Runtime {
                             if !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                match recovery.next(provider_failure, activity_started) {
-                                    retry::Recovery::Wait { retry, delay } => {
-                                        self.inner.tool_activity.set_provider_status(
-                                            run,
-                                            Some(format!("Retry {retry} after {}s", delay.as_secs())),
-                                        );
-                                        tokio::select! {
-                                            () = cancellation.cancelled() => {
-                                                provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
-                                                break;
-                                            }
-                                            () = tokio::time::sleep(delay) => {
-                                                self.inner.tool_activity.set_provider_status(run, None);
-                                                final_landing = final_landing_turn;
-                                                continue 'generation_turns;
-                                            }
-                                        }
+                                match self.wait_to_retry(run, route.endpoint(), &mut recovery, provider_failure, activity_started, &cancellation).await {
+                                    retry::Waited::Retry => {
+                                        final_landing = final_landing_turn;
+                                        continue 'generation_turns;
                                     }
-                                    retry::Recovery::Fail => {}
+                                    retry::Waited::Stopped => {
+                                        provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                        break;
+                                    }
+                                    retry::Waited::Failed => {}
                                 }
                             }
                             // Out of output tokens after tool work: one text-only turn over the

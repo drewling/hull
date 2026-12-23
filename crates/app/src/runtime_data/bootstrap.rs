@@ -32,8 +32,8 @@ use hull_runtime::ProjectRuntimeContexts;
 #[cfg(test)]
 use hull_runtime::ReadAdmission;
 use hull_runtime::{
-    GitFileChange, GitFileDiff, HostProviderRouteSettings, ProvisionalOutput, Runtime,
-    RuntimeError, open_project_free_host_runtime,
+    GitFileChange, GitFileDiff, HostProviderRouteSettings, Runtime, RuntimeError,
+    open_project_free_host_runtime,
 };
 pub(crate) use hull_runtime::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use hull_runtime::{ReadExecutionError, ReadGuard, ReadTracker};
@@ -57,41 +57,6 @@ pub(crate) struct WorkStartPlan {
     pub run: RunId,
 }
 
-pub(crate) enum RunProvisionalReceiver {
-    Snapshot(tokio::sync::mpsc::Receiver<()>),
-    PerRun(tokio::sync::mpsc::Receiver<ProvisionalOutput>),
-}
-
-pub(crate) enum RunProvisionalEvent {
-    Snapshot,
-    Delta(ProvisionalOutput),
-}
-
-impl RunProvisionalReceiver {
-    pub(crate) fn is_per_run(&self) -> bool {
-        matches!(self, Self::PerRun(_))
-    }
-
-    pub(crate) async fn recv(&mut self) -> Option<RunProvisionalEvent> {
-        match self {
-            Self::Snapshot(receiver) => receiver
-                .recv()
-                .await
-                .map(|()| RunProvisionalEvent::Snapshot),
-            Self::PerRun(receiver) => receiver.recv().await.map(RunProvisionalEvent::Delta),
-        }
-    }
-
-    pub(crate) fn try_recv(
-        &mut self,
-    ) -> Result<RunProvisionalEvent, tokio::sync::mpsc::error::TryRecvError> {
-        match self {
-            Self::Snapshot(receiver) => receiver.try_recv().map(|()| RunProvisionalEvent::Snapshot),
-            Self::PerRun(receiver) => receiver.try_recv().map(RunProvisionalEvent::Delta),
-        }
-    }
-}
-
 pub(crate) struct StartedRun {
     pub project: Option<ProjectId>,
     pub task: Option<TaskId>,
@@ -99,7 +64,8 @@ pub(crate) struct StartedRun {
     pub run: RunId,
     pub attempt: AttemptId,
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
-    pub provisional: RunProvisionalReceiver,
+    /// Wakes on each change to the live reply; None once the run is already over.
+    pub live_changes: Option<tokio::sync::watch::Receiver<u64>>,
     pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
@@ -1012,14 +978,13 @@ impl RuntimeProjectData {
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
         self.executor.spawn(async move {
-            let (admitted, run_completion, handle) =
-                match prepare_start_work_run(&runtime, plan).await {
-                    Ok(delivery) => delivery,
-                    Err(message) => {
-                        drop(started_sender.send(Err(message)));
-                        return;
-                    }
-                };
+            let (admitted, run_completion) = match prepare_start_work_run(&runtime, plan).await {
+                Ok(delivery) => delivery,
+                Err(message) => {
+                    drop(started_sender.send(Err(message)));
+                    return;
+                }
+            };
             let started = StartedRun {
                 project: admitted.project,
                 task: admitted.task,
@@ -1027,7 +992,8 @@ impl RuntimeProjectData {
                 run: admitted.run,
                 attempt: admitted.attempt,
                 tool_activity,
-                provisional: RunProvisionalReceiver::PerRun(handle),
+                // A run that already ended has nothing live; completion loads what it saved.
+                live_changes: runtime.observe_live_response(admitted.run).ok(),
                 completion,
             };
             drop(started_sender.send(Ok(started)));
@@ -1051,7 +1017,6 @@ async fn prepare_start_work_run(
     (
         hull_runtime::RunAdmitted,
         oneshot::Receiver<Result<(), RuntimeError>>,
-        tokio::sync::mpsc::Receiver<hull_runtime::ProvisionalOutput>,
     ),
     String,
 > {
@@ -1062,9 +1027,8 @@ async fn prepare_start_work_run(
     let hull_runtime::PreparedWorkDelivery {
         admitted,
         mut completion,
-        handle,
     } = runtime
-        .generate_prepared_work_with_stream(
+        .generate_prepared_work_delivery(
             plan.run,
             (plan.create.scope, plan.create.task),
             plan.create.owner,
@@ -1080,7 +1044,7 @@ async fn prepare_start_work_run(
             }
             RunAdmissionFailure::WorkerStopped => "Hull stopped before the run could be confirmed.",
         })?;
-    Ok((admitted, completion, handle))
+    Ok((admitted, completion))
 }
 
 async fn execute_work_start_operation<T, F>(

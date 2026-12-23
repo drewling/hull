@@ -5,8 +5,8 @@
 use super::{
     CredentialSource,
     shared::{
-        self, SseResponseStream, WireToolNames, checked_response, send_cancellable,
-        tool_description, tool_parameters, tool_result_images, tool_result_text,
+        self, SseResponseStream, WireToolNames, checked_response, send_upload, tool_description,
+        tool_parameters, tool_result_images, tool_result_text,
     },
 };
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
 };
 use base64::Engine as _;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
-use reqwest::Client;
+
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -73,7 +73,7 @@ pub const PRESETS: &[Preset] = &[
 /// Chat Completions adapter. Client initialization failures surface as transient provider
 /// errors when an operation is attempted.
 pub struct ChatCompletionsAdapter {
-    client: Result<Client, ProviderError>,
+    client: super::PooledClient,
     provider_id: ProviderId,
     base_url: String,
     credentials: Option<Arc<dyn CredentialSource>>,
@@ -90,7 +90,7 @@ impl ChatCompletionsAdapter {
         idle_timeout: Option<Duration>,
     ) -> Self {
         Self {
-            client: super::provider_client(connect_timeout, idle_timeout, None),
+            client: super::PooledClient::new(connect_timeout, idle_timeout, None),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -113,7 +113,7 @@ impl Provider for ChatCompletionsAdapter {
         route: &crate::Route,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<crate::ProviderModelList, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -152,7 +152,7 @@ impl Provider for ChatCompletionsAdapter {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let url = format!("{}/chat/completions", self.base_url);
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
@@ -191,7 +191,7 @@ impl Provider for ChatCompletionsAdapter {
             if let Some(secret) = &secret {
                 builder = builder.bearer_auth(secret.expose());
             }
-            let response = send_cancellable(builder, &cancellation).await?;
+            let response = send_upload(builder, || self.client.renew(), &cancellation).await?;
             let response = checked_response(
                 response,
                 &cancellation,

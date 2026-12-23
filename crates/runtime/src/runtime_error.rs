@@ -181,8 +181,6 @@ pub enum RuntimeError {
     RunSteered,
     #[error("tool activity is already observed for this run")]
     ToolActivityAlreadyObserved,
-    #[error("live output is already observed for this run")]
-    RunOutputAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
     #[error("the saved seat model route is unavailable")]

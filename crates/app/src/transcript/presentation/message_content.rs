@@ -143,6 +143,7 @@ pub(super) struct TranscriptRenderContext<'a> {
         &'a HashMap<gpui::SharedString, crate::transcript::images::Thumbnail>,
     pub(super) expanded_relayed_messages: &'a Disclosures<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    pub(super) tool_details: &'a super::super::ToolDetails,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
     pub(super) tool_groups: &'a super::tool_calls::ToolGroups,
     pub(super) expanded_tool_groups: &'a Disclosures<TranscriptMessageKey>,
@@ -585,10 +586,8 @@ pub(super) fn role_label(role: Role) -> &'static str {
     }
 }
 
-/// Code this short is coloured as it is first drawn; longer blocks take longer than a frame to
-/// colour, so they show plain until a background pass finishes.
-const INLINE_HIGHLIGHT_BYTES: usize = 2 * 1024;
-
+/// Colouring even a short block can take longer than a frame, so code shows plain until a
+/// background pass finishes.
 fn syntax_highlights(
     control: &TranscriptCodeScrollControl,
     context: &TranscriptRenderContext<'_>,
@@ -605,32 +604,27 @@ fn syntax_highlights(
         return Vec::new();
     };
     let code = control.block.code();
-    let (styles, task) = if code.len() <= INLINE_HIGHLIGHT_BYTES {
-        (highlight_code(&language, &code, theme), None)
-    } else {
-        let background = context.cx.background_executor().spawn({
-            let theme = theme.clone();
-            async move { highlight_code(&language, &code, &theme) }
-        });
-        let slot = std::rc::Rc::downgrade(&control.syntax);
-        let weak = context.weak.clone();
-        let task = context.cx.spawn(async move |cx| {
-            let styles = background.await;
-            let Some(slot) = slot.upgrade() else { return };
-            if let Some(cached) = slot.borrow_mut().as_mut() {
-                cached.styles = styles;
-            }
-            // The view or window may already be closed.
-            weak.update(cx, |_, cx| cx.notify()).ok();
-        });
-        // A theme change keeps the old colours until the new ones are ready.
-        let old = cache.take().map(|cached| cached.styles);
-        (old.unwrap_or_default(), Some(task))
-    };
+    let background = context.cx.background_executor().spawn({
+        let theme = theme.clone();
+        async move { highlight_code(&language, &code, &theme) }
+    });
+    let slot = std::rc::Rc::downgrade(&control.syntax);
+    let weak = context.weak.clone();
+    let task = context.cx.spawn(async move |cx| {
+        let styles = background.await;
+        let Some(slot) = slot.upgrade() else { return };
+        if let Some(cached) = slot.borrow_mut().as_mut() {
+            cached.styles = styles;
+        }
+        // The view or window may already be closed.
+        weak.update(cx, |_, cx| cx.notify()).ok();
+    });
+    // A theme change keeps the old colours until the new ones are ready.
+    let styles = cache.take().map(|cached| cached.styles).unwrap_or_default();
     *cache = Some(SyntaxHighlights {
         theme: theme.clone(),
         styles: styles.clone(),
-        _task: task,
+        _task: Some(task),
     });
     styles
 }

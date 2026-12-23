@@ -116,13 +116,23 @@ fn team_model_import_keeps_the_saved_route_when_omitted_and_replaces_it_when_set
         .sync_project_team_definition(root.path(), &definition)
         .unwrap();
     let seat = definition.seats[1].id;
+    let mut fast = SeatModelRoute::new("route-a").unwrap();
+    fast.speed = Some("priority".to_owned());
     let saved = store
-        .set_seat_model(
-            definition.project,
-            seat,
-            SeatModelRoute::new("route-a").unwrap(),
-        )
+        .set_seat_model(definition.project, seat, fast)
         .unwrap();
+
+    // The file names only the route, so importing the same route keeps the user's speed.
+    definition.seats[1].model = Some(SeatModelRoute::new("route-a").unwrap());
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    assert_eq!(
+        store
+            .seat_model_selection(definition.project, seat)
+            .unwrap(),
+        saved
+    );
 
     definition.seats[1].model = None;
     store

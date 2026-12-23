@@ -836,6 +836,15 @@ fn find_ranges(text: &str, needle: &[char]) -> Vec<Range<usize>> {
     if needle.is_empty() {
         return matches;
     }
+    // Many times faster, and the same offsets: ASCII lower-casing never moves a byte.
+    if text.is_ascii() && needle.iter().all(char::is_ascii) {
+        let needle: String = needle.iter().collect();
+        return text
+            .to_ascii_lowercase()
+            .match_indices(&needle)
+            .map(|(start, found)| start..start + found.len())
+            .collect();
+    }
     for (start, _) in text.char_indices() {
         if matches.last().is_some_and(|last| start < last.end) {
             continue;

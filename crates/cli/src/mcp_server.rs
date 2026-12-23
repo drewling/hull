@@ -76,13 +76,8 @@ async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-// The Settings switch lives in the app's preferences file; read it per call so a change applies
-// to the next tool call without restarting the client.
 fn access_enabled(data_dir: &Path) -> bool {
-    std::fs::read(data_dir.join("preferences.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|preferences| preferences["hull_mcp_server"] == true)
+    super::seat_send::app_preference(data_dir, "hull_mcp_server") == Some(Value::Bool(true))
 }
 
 fn tools() -> Value {

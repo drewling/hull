@@ -1,5 +1,10 @@
 use super::*;
-use hull_runtime::ShutdownMode;
+use hull_runtime::{
+    HostProviderRouteSettings, ProviderId, ProviderRegistration, Route, RouteId, ShutdownMode,
+};
+use serde_json::json;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 mod foreground_routines;
 
@@ -83,6 +88,133 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
             .to_string(),
         "built-in command /help is not supported by seat send; use /help for available CLI operations"
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
+    use std::sync::Arc;
+
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path();
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (later_started, later_release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn("read", "project.read_file", json!({"path": "note.txt"})),
+            text_turn("first done"),
+            text_turn("second working"),
+            text_turn("own turn done"),
+        ])
+        .with_gate_at_call(0, started.clone(), release.clone())
+        .with_gate_at_call(2, later_started.clone(), later_release.clone()),
+    );
+    let runtime = Runtime::open_with_providers(
+        data,
+        vec![Route::new(
+            RouteId::from("primary"),
+            ProviderId::from("primary"),
+            "https://primary.invalid",
+            "scripted-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .await
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("primary")),
+            configured_routes: vec![RouteId::from("primary")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    fs::write(data.join("note.txt"), "note").unwrap();
+    runtime
+        .create_project(project, "Busy".into(), data.to_owned())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    let artifacts = data.join("artifacts");
+    let send = |text: &str| {
+        let (runtime, artifacts) = (runtime.clone(), artifacts.clone());
+        let command = CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: text.into(),
+            route: None,
+            effort: None,
+            max_output_tokens: None,
+        };
+        tokio::spawn(async move {
+            seat_send::send(
+                &runtime,
+                project,
+                &artifacts,
+                &command,
+                &CancellationToken::new(),
+            )
+            .await
+        })
+    };
+    let waiting = || async {
+        while runtime
+            .queued_seat_messages(Some(project), seat)
+            .unwrap()
+            .is_empty()
+        {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    // By default the running turn reads the follow-up at its next model call.
+    let first = send("first request");
+    started.notified().await;
+    let follow_up = send("follow-up");
+    waiting().await;
+    release.notify_one();
+    let follow_up = follow_up.await.unwrap().unwrap();
+    assert_eq!(follow_up["steered"], true);
+    let first = first.await.unwrap().unwrap();
+    assert_eq!(follow_up["task"], first["task"]);
+
+    // With the setting off it takes a turn of its own.
+    fs::write(
+        data.join("preferences.json"),
+        r#"{"steer_busy_messages":false}"#,
+    )
+    .unwrap();
+    let second = send("second request");
+    later_started.notified().await;
+    let queued = send("queued follow-up");
+    waiting().await;
+    later_release.notify_one();
+    second.await.unwrap().unwrap();
+    assert_eq!(queued.await.unwrap().unwrap()["completed"], true);
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 4);
+        for (text, call) in [("follow-up", 1), ("queued follow-up", 3)] {
+            let delivered = |index: usize| {
+                requests[index]
+                    .messages
+                    .iter()
+                    .filter(|message| {
+                        matches!(message.content(), [hull_core::ContentBlock::Text { text: sent }] if sent == text)
+                    })
+                    .count()
+            };
+            assert_eq!((delivered(call - 1), delivered(call)), (0, 1), "{text}");
+        }
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

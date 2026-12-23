@@ -40,7 +40,7 @@ fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restriction
 }
 
 #[test]
-fn image_attachments_accept_png_and_jpeg_up_to_the_image_limit() {
+fn image_attachments_accept_png_jpeg_and_webp_up_to_the_image_limit() {
     let directory = tempfile::tempdir().unwrap();
     let png = directory.path().join("image.png");
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -57,6 +57,12 @@ fn image_attachments_accept_png_and_jpeg_up_to_the_image_limit() {
     assert!(matches!(
         read_attachment(&jpeg).unwrap().contents,
         AttachmentContent::Image { media_type, .. } if media_type == "image/jpeg"
+    ));
+    let webp = directory.path().join("image.webp");
+    std::fs::write(&webp, b"RIFF\0\0\0\0WEBPVP8 ").unwrap();
+    assert!(matches!(
+        read_attachment(&webp).unwrap().contents,
+        AttachmentContent::Image { media_type, .. } if media_type == "image/webp"
     ));
     let mut bytes = vec![0xff, 0xd8, 0xff];
     bytes.resize(hull_runtime::MAX_IMAGE_BYTES + 1, 0);

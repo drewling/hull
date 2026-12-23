@@ -99,15 +99,9 @@ fn read_paths(paths: &[PathBuf]) -> Vec<Result<PendingAttachment, AttachmentFail
         .collect()
 }
 
-/// An image when the bytes are a PNG or JPEG, up to 32 MiB; otherwise a file, up to 32 MiB.
+/// An image when the bytes are a PNG, JPEG or WebP, up to 32 MiB; otherwise a file, up to 32 MiB.
 fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
-    let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("image/jpeg")
-    } else {
-        None
-    };
+    let media_type = hull_core::image_media_type(&bytes);
     match media_type {
         Some(_) if bytes.len() > hull_runtime::MAX_IMAGE_BYTES => {
             return Err(AttachmentError::ImageTooLarge);
@@ -145,7 +139,7 @@ pub(crate) fn pasted_attachments(
         match entry {
             ClipboardEntry::Image(image) => {
                 let result = classify("Pasted image.png".to_owned(), image.bytes.clone());
-                // A format other than PNG or JPEG would be sent as a file under an image name.
+                // A format other than PNG, JPEG or WebP would be sent as a file under an image name.
                 results.push(
                     match result {
                         Ok(PendingAttachment {

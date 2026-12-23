@@ -596,6 +596,16 @@ impl Runtime {
         let work = if let Some((project, task)) = message.work.filter(|_| creates_work) {
             let outcome = message.text.clone();
             message.text.push_str("\n\nYou are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.");
+            // How to report comes with the assignment, so no reply is spent fetching it.
+            if !matches!(
+                settles,
+                Settle::OneWay(_) | Settle::Interrupt(Answer::OneWay)
+            ) {
+                message.text.push_str("\n\n");
+                message
+                    .text
+                    .push_str(include_str!("../skills/hull-work.txt").trim_end());
+            }
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let mut framed = Message::new(
                 message.id,

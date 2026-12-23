@@ -37,10 +37,7 @@ pub(crate) use self::navigator::navigator_bindings;
 pub(crate) use self::presentation::code_scroll_bindings;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    runtime_data::{
-        ProjectLoadError, RunProvisionalEvent, RunProvisionalReceiver, RuntimeHostData, StartedRun,
-        TranscriptFragmentAssembly,
-    },
+    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
     seat_view::SeatViewTarget,
 };
 
@@ -54,6 +51,14 @@ const DISCLOSURE_SETTLE: Duration = Duration::from_millis(300);
 pub(crate) fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
+
+type ToolDetails = HashMap<
+    (TranscriptMessageKey, ToolCallId),
+    Rc<std::cell::OnceCell<(bool, gpui::SharedString)>>,
+>;
+
+/// The shortest gap between two redraws of a live reply.
+const LIVE_REPLY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
 pub(crate) struct TranscriptView {
     window: gpui::AnyWindowHandle,
@@ -120,6 +125,9 @@ pub(crate) struct TranscriptView {
     /// Relayed seat messages use a separate disclosure from tool-result details.
     expanded_relayed_messages: Disclosures<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    /// What each opened tool card shows, filled on first draw: cleaning a large result is too
+    /// slow to repeat every frame.
+    tool_details: ToolDetails,
     /// Tool-call groups, by the row that starts the group.
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
     /// Live output belongs to the commands, which can outlast their turn.
@@ -840,6 +848,7 @@ impl TranscriptView {
             rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
+            tool_details: ToolDetails::default(),
             expanded_tool_groups: Disclosures::default(),
             live_shell_task: None,
             live_shell: Rc::default(),
@@ -950,6 +959,7 @@ impl TranscriptView {
         self.expanded_message_details.clear();
         self.expanded_relayed_messages.clear();
         self.expanded_tool_calls.clear();
+        self.tool_details.clear();
         self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.run_descriptors.clear();
@@ -1003,22 +1013,11 @@ impl TranscriptView {
         self.reset_for_started_run(&started, initial_activity, initial_attempt, cx);
         let target = self.target;
         let run = started.run;
-        let mut activity = started.tool_activity;
-        let provisional_activity = activity
-            .as_mut()
-            .filter(|activity| activity.snapshot().run == run)
-            .map(|activity| activity.receiver_mut().clone());
+        let activity = started.tool_activity;
         if let Some(activity) = activity {
             self.watch_tool_activity(activity, target, run, cx);
         }
-        self.watch_run_stream(
-            started.provisional,
-            started.completion,
-            provisional_activity,
-            target,
-            run,
-            cx,
-        );
+        self.watch_run_stream(started.live_changes, started.completion, target, run, cx);
         cx.notify();
     }
 
@@ -1097,211 +1096,71 @@ impl TranscriptView {
         self.load_history(cx);
     }
 
+    /// Follows a run's live reply until it completes, redrawing at most once a frame however
+    /// fast the provider sends.
     fn watch_run_stream(
         &mut self,
-        mut provisional: RunProvisionalReceiver,
+        mut changes: Option<tokio::sync::watch::Receiver<u64>>,
         mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
-        provisional_activity: Option<
-            tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
-        >,
         target: SeatViewTarget,
         run: RunId,
         cx: &mut Context<Self>,
     ) {
+        if let Some(changes) = &mut changes {
+            // Show what arrived before this view started watching.
+            changes.mark_changed();
+        }
         self.stream_task = Some(cx.spawn(async move |this, cx| {
-            let per_run_stream = provisional.is_per_run();
-            if !per_run_stream {
-                this.update(cx, |this, cx| {
-                    this.recover_after_stream_lag(target, run, cx)
-                })
-                .ok();
-            }
-            let mut provisional_closed = false;
-            loop {
-                // Completion is terminal; settle published provisional state before refreshing rows.
-                tokio::select! {
-                    biased;
-                    _ = &mut completion => {
-                        Self::settle_provisional_stream(
-                            &this,
-                            cx,
-                            &mut provisional,
-                            provisional_activity.as_ref(),
-                            target,
-                            run,
-                        );
-                        this.update(cx, |this, cx| {
-                            this.finish_run_stream(target, run, cx);
-                        }).ok();
-                        break;
-                    }
-                    event = provisional.recv(), if !provisional_closed => match event {
-                        Some(RunProvisionalEvent::Delta(event)) => Self::apply_stream_event(
-                            &this,
-                            cx,
-                            provisional_activity.as_ref(),
-                            target,
-                            run,
-                            &event,
-                        ),
-                        Some(RunProvisionalEvent::Snapshot) => {
-                            this.update(cx, |this, cx| {
-                                this.refresh_live_response(target, run, cx);
-                            }).ok();
+            let mut saved = 0;
+            if let Some(mut changes) = changes {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = &mut completion => break,
+                        // The run is over once its sender drops; completion follows.
+                        changed = changes.changed() => if changed.is_err() {
+                            // A dropped completion still ends the stream.
+                            completion.await.ok();
+                            break;
                         }
-                        None => {
-                            // ActiveRun teardown closes this stream before completion is delivered.
-                            provisional_closed = true;
-                        },
-                    },
+                    }
+                    let now = *changes.borrow_and_update();
+                    let newly_saved = std::mem::replace(&mut saved, now) != now;
+                    let updated = this.update(cx, |this, cx| {
+                        this.refresh_live_response(target, run, newly_saved, cx)
+                    });
+                    if updated.is_err() {
+                        return;
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = &mut completion => break,
+                        () = cx.background_executor().timer(LIVE_REPLY_INTERVAL) => {}
+                    }
                 }
+            } else {
+                // A dropped completion still ends the stream.
+                completion.await.ok();
             }
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| this.finish_run_stream(target, run, cx))
+                .ok();
         }));
-    }
-
-    fn settle_provisional_stream(
-        this: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
-        provisional: &mut RunProvisionalReceiver,
-        provisional_activity: Option<
-            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
-        >,
-        target: SeatViewTarget,
-        run: RunId,
-    ) {
-        loop {
-            match provisional.try_recv() {
-                Ok(RunProvisionalEvent::Delta(event)) => {
-                    Self::apply_stream_event(this, cx, provisional_activity, target, run, &event)
-                }
-                Ok(RunProvisionalEvent::Snapshot) => {
-                    this.update(cx, |this, cx| {
-                        this.refresh_live_response(target, run, cx);
-                    })
-                    .ok();
-                }
-                Err(
-                    tokio::sync::mpsc::error::TryRecvError::Empty
-                    | tokio::sync::mpsc::error::TryRecvError::Disconnected,
-                ) => break,
-            }
-        }
-    }
-
-    fn apply_stream_event(
-        this: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
-        provisional_activity: Option<
-            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
-        >,
-        target: SeatViewTarget,
-        run: RunId,
-        event: &hull_runtime::ProvisionalOutput,
-    ) {
-        let activity_attempt = provisional_activity.and_then(|activity| {
-            if activity.is_closed() {
-                return None;
-            }
-            let snapshot = activity.borrow();
-            (snapshot.run == run).then_some(snapshot.attempt)
-        });
-        let event_run_matches = event.run == run;
-        // The view or window may already be closed.
-        this.update(cx, |this, cx| {
-            this.apply_provisional_event(
-                target,
-                run,
-                event_run_matches,
-                activity_attempt,
-                event,
-                cx,
-            );
-        })
-        .ok();
-    }
-
-    fn apply_provisional_event(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        event_run_matches: bool,
-        active_attempt: Option<AttemptId>,
-        event: &hull_runtime::ProvisionalOutput,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target || self.run != Some(run) {
-            return;
-        }
-        let previous_attempt = self.provisional_attempt;
-        if !append_provisional_output(
-            &mut self.provisional_text,
-            &mut self.provisional_attempt,
-            &mut self.provisional_sequence,
-            ProvisionalOutputEvent {
-                starts_response: event.starts_response,
-                run_matches: event_run_matches,
-                active_attempt,
-                attempt: event.attempt,
-                sequence: event.sequence,
-                delta: &event.text,
-            },
-        ) {
-            return;
-        }
-        if event.starts_response || previous_attempt != Some(event.attempt) {
-            self.reset_live_image_tracking();
-            self.provisional_reasoning.clear();
-        }
-        self.provisional_reasoning
-            .push_str(&presentation::without_control_and_bidi_keeping_lines(
-                &event.reasoning,
-            ));
-        if event.context_usage.is_some() {
-            self.refresh_context_usage(cx);
-        }
-        if !event.text.is_empty() {
-            self.active_run_waiting = false;
-        }
-        self.remeasure_provisional_row();
-        cx.notify();
-    }
-
-    fn recover_after_stream_lag(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target || self.run != Some(run) {
-            return;
-        }
-        if self.update_live_response(target, run, cx) {
-            self.refresh_run_content(run, cx);
-            return;
-        }
-        self.refresh_context_usage(cx);
-        self.provisional_text.clear();
-        self.reset_live_image_tracking();
-        self.provisional_reasoning.clear();
-        self.remeasure_provisional_row();
-        self.provisional_attempt = None;
-        self.provisional_sequence = 0;
-        self.refresh_run_content(run, cx);
     }
 
     fn refresh_live_response(
         &mut self,
         target: SeatViewTarget,
         run: RunId,
+        newly_saved: bool,
         cx: &mut Context<Self>,
     ) {
         if self.target != target || self.run != Some(run) {
             return;
         }
-        let committed = self.data.runtime.take_response_commit(run);
-        if !self.update_live_response(target, run, cx) {
+        if !self.update_live_response(run, cx) {
             self.refresh_committed_response(target, run, cx);
-        } else if committed {
+        } else if newly_saved {
             self.refresh_run_content(run, cx);
         }
     }
@@ -1322,23 +1181,20 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn update_live_response(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.target != target || self.run != Some(run) {
-            return false;
-        }
+    fn update_live_response(&mut self, run: RunId, cx: &mut Context<Self>) -> bool {
         let Some(snapshot) = self.data.runtime.live_response(run) else {
             return false;
         };
+        // A reply only grows, so anything else is a new one.
+        if self.provisional_attempt != Some(snapshot.attempt)
+            || !snapshot.text.starts_with(&self.provisional_text)
+        {
+            self.reset_live_image_tracking();
+        }
         self.provisional_attempt = Some(snapshot.attempt);
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
         self.provisional_text = snapshot.text;
-        self.reset_live_image_tracking();
         self.provisional_reasoning =
             presentation::without_control_and_bidi_keeping_lines(&snapshot.reasoning);
         if snapshot.context_usage.is_some() {
@@ -1448,39 +1304,6 @@ fn selection_matches(
         Some(seat) => target.project == Some(seat.project) && target.seat == seat.seat,
         None => target.project.is_none() && target.seat == hull_seat,
     }
-}
-
-#[derive(Clone, Copy)]
-struct ProvisionalOutputEvent<'a> {
-    starts_response: bool,
-    run_matches: bool,
-    active_attempt: Option<AttemptId>,
-    attempt: AttemptId,
-    sequence: u64,
-    delta: &'a str,
-}
-
-fn append_provisional_output(
-    text: &mut String,
-    displayed_attempt: &mut Option<AttemptId>,
-    last_sequence: &mut u64,
-    event: ProvisionalOutputEvent<'_>,
-) -> bool {
-    if !event.run_matches
-        || event
-            .active_attempt
-            .is_some_and(|active| active != event.attempt)
-        || event.sequence <= *last_sequence
-    {
-        return false;
-    }
-    if event.starts_response || *displayed_attempt != Some(event.attempt) {
-        text.clear();
-    }
-    *displayed_attempt = Some(event.attempt);
-    *last_sequence = event.sequence;
-    text.push_str(event.delta);
-    true
 }
 
 fn apply_activity_attempt_change(

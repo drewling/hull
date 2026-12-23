@@ -66,6 +66,7 @@ opt-level = "z"
 
 [workspace.dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
+bytes = "=1.12.2"
 bzip2 = "=0.6.1"
 base64 = "=0.23.1"
 clap = { version = "=4.6.7", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
@@ -83,6 +84,7 @@ getrandom = { version = "=0.4.3", features = ["std"] }
 hmac = { version = "=0.13.0", default-features = false }
 async-trait = "=0.1.92"
 http = "=1.5.0"
+h2 = "=0.4.20"
 httpdate = "=1.0.3"
 dom_smoothie = "=0.20.0"
 roxmltree = "0.21"
@@ -111,6 +113,7 @@ thiserror = "=2.0.21"
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 tokio-util = { version = "=0.7.20", default-features = false, features = ["rt"] }
 url = "=2.5.9"
 uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }

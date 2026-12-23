@@ -1,13 +1,19 @@
 use super::{
-    QueuedMessage, QueuedSeatMessage, RunProvisionalReceiver, RuntimeProjectData,
-    SeatMessageResult, StartedRun, TakenBackMessage, message_blocks,
+    QueuedMessage, QueuedSeatMessage, RuntimeProjectData, SeatMessageResult, StartedRun,
+    TakenBackMessage, message_blocks,
 };
 use hull_core::{Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
 use tokio::sync::oneshot;
 
-type StartedSeatMessage =
-    Result<(hull_runtime::RunAdmitted, RunProvisionalReceiver), hull_runtime::RuntimeError>;
+/// The admitted run and the wakes for its live reply.
+type StartedSeatMessage = Result<
+    (
+        hull_runtime::RunAdmitted,
+        Option<tokio::sync::watch::Receiver<u64>>,
+    ),
+    hull_runtime::RuntimeError,
+>;
 type SeatMessageCompletion = Result<hull_core::RunState, hull_runtime::RuntimeError>;
 
 impl RuntimeProjectData {
@@ -122,7 +128,7 @@ impl super::RuntimeHostData {
             .await
             .map_err(|_| "Hull stopped before the image could be attached.".to_owned())?
             .map_err(|_| {
-                "The image could not be attached. Choose a PNG or JPEG of at most 32 MiB."
+                "The image could not be attached. Choose a PNG, JPEG or WebP of at most 32 MiB."
                     .to_owned()
             })
     }
@@ -329,17 +335,13 @@ impl super::RuntimeHostData {
                 let handle = runtime
                     .send_to_seat_with_cancellation(input, cancellation)
                     .await;
-                let (started_receipt, run_completion, provisional) = match handle {
+                let (started_receipt, run_completion) = match handle {
                     Ok(handle) => {
                         if handle.queued {
                             // The sender's caller may have stopped waiting; it then needs no notice.
                             queued_tx.send(()).ok();
                         }
-                        (
-                            handle.admitted,
-                            handle.completion,
-                            RunProvisionalReceiver::PerRun(handle.deltas),
-                        )
+                        (handle.admitted, handle.completion)
                     }
                     Err(error) => {
                         drop(started_tx.send(Err(error)));
@@ -357,7 +359,9 @@ impl super::RuntimeHostData {
                         return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
                     }
                 };
-                drop(started_tx.send(Ok((admitted, provisional))));
+                // A run that already ended has nothing live; completion loads what it saved.
+                let live_changes = runtime.observe_live_response(admitted.run).ok();
+                drop(started_tx.send(Ok((admitted, live_changes))));
                 run_completion
                     .await
                     .map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)?
@@ -456,9 +460,9 @@ async fn await_admission(
     let (project, task, owner, run) = expected;
     tokio::select! {
         receipt = &mut started => match receipt {
-            Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+            Ok(Ok((event, live_changes))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
                 Ok(Some(StartedRun {
-                    project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
+                    project, task, owner, run, attempt: event.attempt, tool_activity, live_changes, completion,
                 }))
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
@@ -468,8 +472,8 @@ async fn await_admission(
         },
         result = &mut completion => {
             let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
-            let (event, provisional) = match started.try_recv() {
-                Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, provisional),
+            let (event, live_changes) = match started.try_recv() {
+                Ok(Ok((event, live_changes))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, live_changes),
                 Ok(Err(hull_runtime::RuntimeError::RunSteered)) => return Ok(None),
                 Ok(Err(error)) => return Err(unconfirmed(&error)),
                 _ => return Err(UNCONFIRMED.to_owned()),
@@ -483,7 +487,7 @@ async fn await_admission(
                 run,
                 attempt: event.attempt,
                 tool_activity,
-                provisional,
+                live_changes,
                 completion,
             }))
         }

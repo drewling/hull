@@ -1,5 +1,6 @@
 mod request_errors;
 mod streaming;
+mod upload;
 
 use super::{AnthropicAdapter, AuthError, CredentialSource, Secret};
 use crate::{Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId};
@@ -359,4 +360,40 @@ fn routes_limit_images_as_their_provider_does() {
     for images in 1..200 {
         assert!(limits(images).max_bytes * images <= limits(images).attachment_budget.unwrap());
     }
+}
+
+#[tokio::test]
+async fn a_stuck_upload_is_sent_again_on_a_new_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let length = 16 * 1024 * 1024;
+    let server = std::thread::spawn(move || {
+        let mut chunk = vec![0; 64 * 1024];
+        // Reads the start of the first request, then nothing more.
+        let (mut stuck, _) = listener.accept().expect("first connection");
+        let _ = stuck.read(&mut chunk).expect("read");
+        let (mut socket, _) = listener.accept().expect("second connection");
+        let (mut request, mut read) = (Vec::new(), 0);
+        while read < length {
+            let count = socket.read(&mut chunk).expect("read");
+            assert!(count > 0, "upload ended early");
+            request.extend_from_slice(&chunk[..count]);
+            if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                read = request.len() - end - 4;
+            }
+        }
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").expect("reply");
+    });
+    let client = || super::provider_client(Duration::from_secs(5), None, None);
+
+    let response = super::shared::send_upload(
+        client().expect("client").post(url).body(vec![b'x'; length]),
+        client,
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("the second send succeeds");
+
+    assert!(response.status().is_success());
+    server.join().expect("server");
 }

@@ -671,6 +671,7 @@ impl TranscriptView {
         self.expanded_relayed_messages
             .retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
+        self.tool_details.retain(|(key, _), _| key.run() != run);
         self.expanded_tool_groups.retain(|key| key.run() != run);
         self.expanded_thinking.retain(|key| key.run() != run);
     }

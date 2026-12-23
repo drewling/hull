@@ -898,7 +898,9 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
         endpoint.clone(),
         Arc::new(FixtureCredentials),
     );
-    let request = request(endpoint, "openai", vec![text(Role::User, "hi")])
+    let mut chosen = route(endpoint, "openai");
+    chosen.service_tier = Some("priority".to_owned());
+    let request = ProviderRequest::new(chosen, vec![text(Role::User, "hi")], Vec::new(), Some(128))
         .with_effort(Some("high".to_owned()));
     let events = adapter
         .stream(request, CancellationToken::new())
@@ -917,6 +919,7 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
     assert_eq!(summary, "Check the parser.\n\nThen the tests.");
     let body = captured_body(&received.recv().expect("request captured"));
     assert_eq!(body["reasoning"], json!({"effort":"high","summary":"auto"}));
+    assert_eq!(body["service_tier"], "priority");
 }
 
 #[tokio::test]
@@ -1000,4 +1003,290 @@ async fn reports_total_without_optional_cache_write() {
     assert!(
         matches!(events.first(), Some(Ok(ProviderEvent::Usage(usage))) if usage.context_total == Some(100) && usage.input == 60 && usage.cache_read == Some(40) && usage.cache_write.is_none())
     );
+}
+
+/// One conversation over the socket: what is sent when the server still has the last reply, when
+/// it says it does not, and when it has closed the connection.
+#[tokio::test]
+async fn a_conversation_sends_only_new_items_over_its_socket() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as Frame;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let call =
+            json!({"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"});
+        let completed = |id: &str| json!({"type":"response.completed","response":{"id":id}});
+        let replies = [
+            vec![
+                vec![
+                    json!({"type":"response.output_item.added","output_index":0,"item":call}),
+                    json!({"type":"response.output_item.done","output_index":0,"item":call}),
+                    completed("r1"),
+                ],
+                vec![
+                    json!({"type":"response.output_text.delta","delta":"found"}),
+                    completed("r2"),
+                ],
+                vec![json!({"type":"error","error":{"code":"previous_response_not_found"}})],
+            ],
+            vec![vec![completed("r3")]],
+            vec![vec![completed("r4")]],
+        ];
+        let mut frames = Vec::new();
+        for connection in replies {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            for events in connection {
+                let frame = socket.next().await.unwrap().unwrap().into_text().unwrap();
+                frames.push(serde_json::from_str::<Value>(frame.as_str()).unwrap());
+                for event in events {
+                    socket.send(Frame::text(event.to_string())).await.unwrap();
+                }
+            }
+        }
+        frames
+    });
+    let mut adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    adapter.socket = Some(super::SocketRoute {
+        client: crate::adapters::upgrade_client(Duration::from_secs(5)),
+        url,
+        idle_timeout: Some(Duration::from_secs(20)),
+        sockets: super::socket::Sockets::default(),
+    });
+
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(call_id, "lookup", json!({}))
+        .unwrap()
+        .with_provider_call_id(ProviderCallId::new("call_1").unwrap());
+    let found = ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: "found".to_owned(),
+        }],
+    };
+    let mut messages = vec![text(Role::User, "look it up")];
+    let turns = [
+        vec![],
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(call_id, found))],
+            ),
+        ],
+        vec![text(Role::Assistant, "found"), text(Role::User, "again")],
+        vec![text(Role::User, "and again")],
+    ];
+    for turn in turns {
+        messages.extend(turn);
+        let lookup = ToolSchema {
+            name: "lookup".to_owned(),
+            version: 1,
+            schema: json!({"type":"object"}),
+            schema_hash: ContentHash::sha256(b"lookup"),
+        };
+        let request = ProviderRequest::new(
+            route("https://api.openai.com/v1".to_owned(), "openai"),
+            messages.clone(),
+            vec![lookup],
+            None,
+        )
+        .with_cache_key("seat");
+        let events: Vec<_> = adapter
+            .stream(request, CancellationToken::new())
+            .await
+            .unwrap()
+            .collect()
+            .await;
+        assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
+    }
+
+    let sent: Vec<_> = server
+        .await
+        .unwrap()
+        .iter()
+        .map(|frame| {
+            (
+                frame["previous_response_id"].as_str().map(str::to_owned),
+                frame["input"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    let after = |id: &str| Some(id.to_owned());
+    // Full; the tool output; the next question; full after the refusal; full on a new connection.
+    assert_eq!(
+        sent,
+        [
+            (None, 1),
+            (after("r1"), 1),
+            (after("r2"), 1),
+            (None, 5),
+            (None, 6)
+        ]
+    );
+}
+
+/// A large request over the socket: one the server stops reading goes again on a new connection,
+/// and one still draining when it has all been handed over is waited for.
+#[tokio::test]
+async fn a_socket_request_is_resent_only_when_it_stops_moving() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as Frame;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    // On its own thread and clock, so the test can jump the client's.
+    let listener = listener.into_std().unwrap();
+    let (held, waiting) = std::sync::mpsc::channel();
+    let (reply, replying) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let mut kept = Vec::new();
+            for connection in 0..3 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                match connection {
+                    // Never reads the request.
+                    0 => {}
+                    // Reads it only when told, as if it were still on its way.
+                    2 => {
+                        held.send(()).unwrap();
+                        replying.recv().unwrap();
+                        let _ = socket.next().await;
+                    }
+                    _ => {
+                        let _ = socket.next().await;
+                    }
+                }
+                if connection > 0 {
+                    let done = json!({"type":"response.completed","response":{"id":"r"}});
+                    socket.send(Frame::text(done.to_string())).await.unwrap();
+                }
+                kept.push(socket);
+            }
+            std::future::pending::<()>().await;
+        });
+    });
+    let mut adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    adapter.socket = Some(super::SocketRoute {
+        client: crate::adapters::upgrade_client(Duration::from_secs(5)),
+        url,
+        idle_timeout: Some(Duration::from_secs(300)),
+        sockets: super::socket::Sockets::default(),
+    });
+    let adapter = Arc::new(adapter);
+    let send = |key: &str, length| {
+        let adapter = Arc::clone(&adapter);
+        let request = ProviderRequest::new(
+            route("https://api.openai.com/v1".to_owned(), "openai"),
+            vec![text(Role::User, &"x".repeat(length))],
+            vec![],
+            None,
+        )
+        .with_cache_key(key);
+        tokio::spawn(async move {
+            adapter
+                .stream(request, CancellationToken::new())
+                .await
+                .map(drop)
+        })
+    };
+
+    send("stuck", 8 * 1024 * 1024).await.unwrap().unwrap();
+
+    let slow = send("slow", 200 * 1024);
+    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::pause();
+    for _ in 0..30 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        // A pending blocking task also stops the clock from jumping by itself.
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
+            .await
+            .unwrap();
+    }
+    assert!(!slow.is_finished(), "the draining request was cut off");
+    tokio::time::resume();
+    reply.send(()).unwrap();
+    slow.await.unwrap().unwrap();
+}
+
+/// An upgrade that is never answered times out, and a kept connection that goes silent after
+/// taking a request, while still answering pings, is not sent that request again.
+#[tokio::test]
+async fn a_silent_server_times_out_without_the_request_being_sent_again() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as Frame;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let accepted = Arc::clone(&connections);
+    tokio::spawn(async move {
+        let mut unanswered = Vec::new();
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            // The first upgrade gets no answer.
+            if accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                unanswered.push(stream);
+                continue;
+            }
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                socket.next().await;
+                let done = json!({"type":"response.completed","response":{"id":"r"}});
+                socket.send(Frame::text(done.to_string())).await.unwrap();
+                // Reading answers pings.
+                while socket.next().await.is_some() {}
+            });
+        }
+    });
+    let mut adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    adapter.socket = Some(super::SocketRoute {
+        client: crate::adapters::upgrade_client(Duration::from_secs(5)),
+        url,
+        idle_timeout: Some(Duration::from_secs(1)),
+        sockets: super::socket::Sockets::default(),
+    });
+    let send = || {
+        let request = ProviderRequest::new(
+            route("https://api.openai.com/v1".to_owned(), "openai"),
+            vec![text(Role::User, "hello")],
+            vec![],
+            None,
+        )
+        .with_cache_key("k");
+        adapter.stream(request, CancellationToken::new())
+    };
+
+    assert!(matches!(send().await, Err(ProviderError::TimedOut { .. })));
+    let mut reply = send().await.unwrap();
+    while reply.next().await.is_some() {}
+    assert!(matches!(send().await, Err(ProviderError::TimedOut { .. })));
+    assert_eq!(connections.load(std::sync::atomic::Ordering::Relaxed), 2);
 }

@@ -266,6 +266,7 @@ impl SeatView {
         };
         let show_open_folder = self.showing_open_folder(cx);
         let effort_levels = self.effort_levels(cx);
+        let speed = picker.and_then(crate::model_picker::ModelPicker::speed);
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
             initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
@@ -332,6 +333,9 @@ impl SeatView {
             effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
             effort_levels,
             effort_saving: self.effort_task.is_some(),
+            speeds: picker.map_or_else(Vec::new, |picker| picker.speeds().to_vec()),
+            speed,
+            speed_saving: picker.is_some_and(|picker| picker.submission_blocker().is_some()),
             ..ComposerStatus::default()
         };
         self.composer
@@ -436,6 +440,19 @@ impl SeatView {
             }
             ComposerEvent::EffortChanged(route, effort) => {
                 self.save_effort(route.clone(), effort.clone(), window, cx);
+            }
+            // Speed is saved with the seat's model choice, so the picker saves and retries it.
+            ComposerEvent::SpeedChanged(route, speed) => {
+                if let Some(picker) = &self.model_picker {
+                    let target = crate::composer_pill::ModelChoiceTarget::Configured(
+                        hull_core::SeatModelRoute {
+                            route_id: route.as_str().to_owned(),
+                            speed: speed.clone(),
+                        },
+                    );
+                    picker.update(cx, |picker, cx| picker.select(target, window, cx));
+                }
+                cx.notify();
             }
             ComposerEvent::Stop => {
                 self.stop_active_run(cx);

@@ -1,9 +1,9 @@
 use super::RunHandle;
-use crate::{ProvisionalOutput, RunAdmitted, Runtime, RuntimeError};
+use crate::{RunAdmitted, Runtime, RuntimeError};
 use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// Execution settings used by a user-initiated seat message.
@@ -67,7 +67,6 @@ struct SeatMessageRun {
     completion: oneshot::Sender<Result<(), RuntimeError>>,
     submission: Option<oneshot::Sender<Result<(), RuntimeError>>>,
     cancellation_finished: Option<DropGuard>,
-    provisional_events: mpsc::Sender<ProvisionalOutput>,
 }
 
 pub(crate) struct SeatMessageCancellation {
@@ -754,7 +753,12 @@ impl Runtime {
         Ok(delivery)
     }
 
-    pub(crate) fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
+    /// Whether a message sent to the seat now waits for its turn: it is running, compacting or
+    /// already has messages waiting.
+    ///
+    /// # Errors
+    /// Returns an error if queue bookkeeping fails.
+    pub fn seat_is_busy(&self, key: (Option<ProjectId>, SeatId)) -> Result<bool, RuntimeError> {
         if self.compaction(key.1) == Some(crate::CompactionKind::Manual) {
             return Ok(true);
         }
@@ -840,7 +844,6 @@ impl Runtime {
         }
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
-        let (provisional_events, provisional_receiver) = mpsc::channel(64);
         let queue = queues
             .entry(key)
             .or_insert_with(|| crate::QueuedSeatMessages {
@@ -857,7 +860,6 @@ impl Runtime {
             started,
             completion,
             cancellation_finished,
-            provisional_events,
             replying: false,
             urgent: false,
         };
@@ -893,7 +895,6 @@ impl Runtime {
             queued: true,
             admitted: started_receiver,
             completion: completion_receiver,
-            deltas: provisional_receiver,
         }))
     }
 
@@ -906,7 +907,6 @@ impl Runtime {
     ) -> Result<RunHandle, RuntimeError> {
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
-        let (provisional_events, provisional_receiver) = mpsc::channel(64);
         let (submission, mut submission_receiver) = oneshot::channel();
         let runtime = self.clone();
         let mut generation = Box::pin(async move {
@@ -919,7 +919,6 @@ impl Runtime {
                     completion,
                     submission: Some(submission),
                     cancellation_finished,
-                    provisional_events,
                 })
                 .await;
         });
@@ -942,7 +941,6 @@ impl Runtime {
             queued: false,
             admitted: started_receiver,
             completion: completion_receiver,
-            deltas: provisional_receiver,
         })
     }
 
@@ -1008,7 +1006,6 @@ impl Runtime {
             started,
             completion,
             cancellation_finished,
-            provisional_events,
             replying: _,
             urgent: _,
         } = queued;
@@ -1020,7 +1017,6 @@ impl Runtime {
             completion,
             submission: Some(submission),
             cancellation_finished,
-            provisional_events,
         }));
         tokio::select! {
             _ = &mut run => {}
@@ -1041,7 +1037,6 @@ impl Runtime {
             completion,
             submission,
             cancellation_finished,
-            provisional_events,
         } = request;
         let _cancellation_finished = cancellation_finished;
         let (admission_sender, mut admission) = oneshot::channel();
@@ -1096,7 +1091,6 @@ impl Runtime {
             pending_message,
             admission_receipt: Some(admission_sender),
             submission_receipt: submission,
-            provisional_events: Some(provisional_events),
         });
         tokio::pin!(generation);
         let mut started_sender = Some(started);
