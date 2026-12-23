@@ -3102,10 +3102,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
     );
     from_user.steer_busy = true;
     from_user.execution.work = Some((Scope::of_project(ids.project), build));
-    let from_user = runtime
-        .send_to_seat_with_cancellation(from_user, CancellationToken::new())
-        .await
-        .unwrap();
+    let from_user = runtime.send_to_seat(from_user).await.unwrap();
     assert!(matches!(
         from_user.admitted.await.unwrap(),
         Err(RuntimeError::RunSteered)
@@ -3224,16 +3221,12 @@ async fn work_passed_on_for_a_joined_request_returns_to_its_sender() {
         .await
         .unwrap();
     let turn = runtime
-        .send_to_seat(
-            user_input(
-                ids,
-                vec![ContentBlock::Text {
-                    text: "Where are we?".into(),
-                }],
-            ),
-            None,
-            None,
-        )
+        .send_to_seat(user_input(
+            ids,
+            vec![ContentBlock::Text {
+                text: "Where are we?".into(),
+            }],
+        ))
         .await
         .unwrap();
     started.notified().await;
