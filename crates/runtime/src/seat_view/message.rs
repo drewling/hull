@@ -40,10 +40,8 @@ pub struct QueuedSeatMessageInfo {
     /// Typed by the user, so only the user's messages can be taken back; others come from a
     /// teammate or Hull and carry their sender in the message.
     pub from_user: bool,
-    /// It joins the running turn at the next model call instead of taking a turn of its own.
+    /// The seat reads it at its next model call. Only a message the user queued waits for a turn.
     pub steering: bool,
-    /// The chat owner can explicitly join this compatible one-way update to the active turn.
-    pub steerable: bool,
 }
 
 /// A message the user typed, not one a teammate or Hull handed to the seat.
@@ -226,23 +224,6 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Vec<QueuedSeatMessageInfo>, RuntimeError> {
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .values()
-            .find(|active| {
-                active.project == project
-                    && active.owner == seat
-                    && !active.cancellation.is_cancelled()
-            })
-            .cloned();
-        let next_call = active
-            .as_ref()
-            .map(|active| active.next_call.lock())
-            .transpose()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         let queues = self
             .inner
             .queued_seat_messages
@@ -257,13 +238,10 @@ impl Runtime {
                 message: queued.input.message.clone(),
                 from_user: from_user(queued),
                 steering: queued.input.steer_busy
-                    || next_call
+                    || queued
+                        .pending_message
                         .as_ref()
-                        .is_some_and(|ids| ids.ready.contains(&queued.input.message.id())),
-                steerable: from_user(queued)
-                    || next_call
-                        .as_ref()
-                        .is_some_and(|ids| ids.steerable.contains(&queued.input.message.id())),
+                        .is_some_and(|pending| pending.from_seat != pending.seat),
             })
             .collect())
     }
@@ -328,13 +306,13 @@ impl Runtime {
         Ok(Some(message))
     }
 
-    /// Lets the chat owner steer their own correction, or a compatible one-way teammate update,
-    /// into whichever turn makes the seat's next model call. Returns false once the seat has read it.
+    /// Lets the user steer a message they queued into whichever turn makes the seat's next model
+    /// call. Returns false once the seat has read it.
     ///
     /// # Errors
     /// Returns an error if queue bookkeeping fails.
     pub async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
-        let (key, message) = {
+        let key = {
             let mut queues = self
                 .inner
                 .queued_seat_messages
@@ -349,42 +327,14 @@ impl Runtime {
             }) else {
                 return Ok(false);
             };
-            if queued.input.steer_busy || queued.pending_message.is_none() {
+            if queued.input.steer_busy || queued.pending_message.is_none() || !from_user(queued) {
                 return Ok(false);
             }
-            if from_user(queued) {
-                queued.input.steer_busy = true;
-                drop(queues);
-                self.seat_queue_changed(key, run);
-                self.start_side_reply(run);
-                return Ok(true);
-            }
-            (key, queued.input.message.id())
+            queued.input.steer_busy = true;
+            key
         };
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .iter()
-            .find(|(_, active)| active.project == key.0 && active.owner == key.1)
-            .map(|(run, active)| (*run, active.clone()));
-        let Some((active_run, active)) = active else {
-            return Ok(false);
-        };
-        let gate = active.steering_gate.lock().await;
-        if !*gate || active.cancellation.is_cancelled() {
-            return Ok(false);
-        }
-        if !self
-            .store_call(move |store| store.steer_queued_one_way_message(active_run, message))
-            .await?
-        {
-            return Ok(false);
-        }
-        self.refresh_next_call(key.0, key.1).await?;
-        drop(gate);
         self.seat_queue_changed(key, run);
+        self.start_side_reply(run);
         Ok(true)
     }
 
@@ -472,11 +422,7 @@ impl Runtime {
                 return;
             }
             match self
-                .store_call(move |store| {
-                    Ok(store
-                        .next_call_messages(project, owner)?
-                        .is_some_and(|(id, ready)| id == run && !ready.ready.is_empty()))
-                })
+                .store_call(move |store| store.has_waiting_messages(run))
                 .await
             {
                 Ok(true) => return,
@@ -651,31 +597,6 @@ impl Runtime {
         }
     }
 
-    // Keep synchronous queue reads off SQLite. Only admission and a new delivery can
-    // make a waiting teammate message eligible for the running turn.
-    pub(crate) async fn refresh_next_call(
-        &self,
-        project: Option<ProjectId>,
-        owner: SeatId,
-    ) -> Result<(), RuntimeError> {
-        if let Some((run, next_call)) = self
-            .store_call(move |store| store.next_call_messages(project, owner))
-            .await?
-            && let Some(active) = self
-                .inner
-                .active
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .get(&run)
-        {
-            *active
-                .next_call
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)? = next_call;
-        }
-        Ok(())
-    }
-
     async fn deliver_seat_message_inner(
         &self,
         mut input: DeliverSeatMessageInput,
@@ -719,12 +640,6 @@ impl Runtime {
             }
             saved => saved,
         };
-        if pending_message
-            .as_ref()
-            .is_some_and(|pending| pending.from_seat != input.seat)
-        {
-            self.refresh_next_call(input.project(), input.seat).await?;
-        }
         let mut input = Some(input);
         let mut cancellation = cancellation;
         if let Some(queued) = self.queue_seat_message_if_busy(

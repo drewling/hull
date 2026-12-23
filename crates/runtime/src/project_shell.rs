@@ -6,9 +6,18 @@ use super::{
 use crate::tools::tool_error;
 use std::ffi::OsString;
 
+/// How long a foreground command may hold its seat when nothing is waiting.
+const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How long a foreground command may still finish once a message is waiting for its seat.
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Handle the message, then end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion.";
+const LIMIT_NOTE: &str = "This command ran for two minutes, so it moved to the background and is still running. Go on with other work, or end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion. If it has already done its work and will not exit, such as a server, cancel it.";
+
+enum ForegroundWait {
+    Finished(ToolOutcome),
+    /// It runs on in the background and wakes the seat when it exits. Carries what to tell the model.
+    Moved(&'static str),
+}
 
 #[derive(Default)]
 struct ShellCompletionDelivery {
@@ -287,8 +296,9 @@ impl Runtime {
                     }
                     return tool_error("shell_task_unavailable", "worker attach failed");
                 }
+                let mut moved_note = None;
                 let outcome = if foreground {
-                    let Ok(outcome) = self
+                    let Ok(waited) = self
                         .wait_for_foreground(context, &handle, finished_receiver, &cancellation)
                         .await
                     else {
@@ -297,12 +307,18 @@ impl Runtime {
                             "shell finished; output unavailable",
                         );
                     };
-                    if cancellation.is_cancelled()
-                        && matches!(outcome, Some(ToolOutcome::Cancelled))
-                    {
-                        return ToolOutcome::Cancelled;
+                    match waited {
+                        ForegroundWait::Finished(ToolOutcome::Cancelled)
+                            if cancellation.is_cancelled() =>
+                        {
+                            return ToolOutcome::Cancelled;
+                        }
+                        ForegroundWait::Finished(outcome) => Some(outcome),
+                        ForegroundWait::Moved(note) => {
+                            moved_note = Some(note);
+                            None
+                        }
                     }
-                    outcome
                 } else {
                     None
                 };
@@ -331,8 +347,10 @@ impl Runtime {
                     Ok(view) => view,
                     Err(error) => return shell_task_outcome(Err(error)),
                 };
-                if foreground && view.status == "running" {
-                    view.detail = Some(MOVED_NOTE.to_owned());
+                if let Some(note) = moved_note
+                    && view.status == "running"
+                {
+                    view.detail = Some(note.to_owned());
                 } else if foreground && (view.read_to_end() || view.gap) {
                     // It finished after moving, and this call returns its result.
                     manager.result_read(&id, run);
@@ -439,34 +457,38 @@ impl Runtime {
             })
     }
 
-    /// Waits for a foreground command to finish. `None` means a message arrived for the seat, so
-    /// the command moved to the background and wakes the seat when it exits.
+    /// Waits for a foreground command to finish, or moves it to the background once a message is
+    /// waiting for the seat or the command has run for [`FOREGROUND_LIMIT`].
     async fn wait_for_foreground(
         &self,
         context: &RunContext,
         handle: &shell::ShellTaskHandle,
         mut finished: tokio::sync::oneshot::Receiver<ToolOutcome>,
         cancellation: &CancellationToken,
-    ) -> Result<Option<ToolOutcome>, tokio::sync::oneshot::error::RecvError> {
-        let deadline = tokio::select! {
+    ) -> Result<ForegroundWait, tokio::sync::oneshot::error::RecvError> {
+        let limit = tokio::time::Instant::now() + FOREGROUND_LIMIT;
+        let moves = tokio::select! {
             biased;
             () = cancellation.cancelled() => None,
-            outcome = &mut finished => return outcome.map(Some),
-            () = self.message_waiting(context.run, (context.project(), context.owner)) => Some(tokio::time::Instant::now() + MOVE_GRACE),
-        };
-        if let Some(deadline) = deadline {
+            outcome = &mut finished => return outcome.map(ForegroundWait::Finished),
+            () = tokio::time::sleep_until(limit) => Some((limit, LIMIT_NOTE)),
             // A command that is about to finish keeps its result in this call.
+            () = self.message_waiting(context.run, (context.project(), context.owner)) => {
+                Some((tokio::time::Instant::now() + MOVE_GRACE, MOVED_NOTE))
+            }
+        };
+        if let Some((deadline, note)) = moves {
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => {}
-                outcome = &mut finished => return outcome.map(Some),
+                outcome = &mut finished => return outcome.map(ForegroundWait::Finished),
                 () = tokio::time::sleep_until(deadline) => {
                     if self.inner.shell_tasks.move_to_background(&handle.id) {
                         if self.reserve_shell_wake(context, handle.id.clone()).await.is_err() {
                             handle.cancellation.cancel();
-                            return finished.await.map(Some);
+                            return finished.await.map(ForegroundWait::Finished);
                         }
-                        return Ok(None);
+                        return Ok(ForegroundWait::Moved(note));
                     }
                 }
             }
@@ -474,7 +496,7 @@ impl Runtime {
         if cancellation.is_cancelled() {
             handle.cancellation.cancel();
         }
-        finished.await.map(Some)
+        finished.await.map(ForegroundWait::Finished)
     }
 
     /// What a running `shell` call has printed so far and how long it has run, or `None` when

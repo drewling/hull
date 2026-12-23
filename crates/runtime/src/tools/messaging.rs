@@ -117,9 +117,9 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. A seat working on it reads the change at the next model call. Inherits the original mission."},
+                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. Inherits the original mission."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
-                "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
+                "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
@@ -306,15 +306,21 @@ pub(crate) async fn send_message(
         Ok(Some((recipient_project, seat, work))) => {
             // Waiting ends the turn without an answer, so a turn that other requests joined goes on
             // until it has answered them.
-            let (run, owner) = (context.run.run, context.run.owner);
+            let (run, owner, own_task) = (context.run.run, context.run.owner, context.run.task());
             let answers_first = arguments.wait_for_reply
                 && runtime
-                    .store_call(move |store| store.open_requests(run, owner))
+                    .store_call(move |store| {
+                        let own = match own_task {
+                            Some(task) => store.open_request(task, owner)?,
+                            None => None,
+                        };
+                        let own = own.map(|(task, ..)| task);
+                        let owed = store.open_requests(run, owner)?;
+                        Ok(owed.iter().any(|(task, ..)| Some(*task) != own))
+                    })
                     .await
                     .inspect_err(|error| tracing::warn!(%error, "owed answers could not be read"))
-                    .map_or(true, |owed| {
-                        owed.iter().any(|(task, ..)| *task != owed[0].0)
-                    });
+                    .unwrap_or(true);
             let wait_for_reply = arguments.wait_for_reply && work.is_some() && !answers_first;
             if work.filter(|_| !arguments.no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
@@ -345,7 +351,7 @@ pub(crate) async fn send_message(
                 String::new()
             };
             let correction = if work.is_some() && arguments.revises_task_id.is_some() {
-                " Linked correction. If that assignment is running, the recipient reads it at the next model call."
+                " Linked correction."
             } else if work.is_some() && !arguments.interrupt {
                 " Separate assignment. For changes, pass task as revises_task_id, even with no_reply."
             } else {

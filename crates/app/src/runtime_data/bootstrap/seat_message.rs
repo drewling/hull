@@ -253,7 +253,6 @@ impl super::RuntimeHostData {
             .map(|queued| QueuedMessage {
                 run: queued.run,
                 steering: queued.steering,
-                steerable: queued.steerable,
                 text: user_text(&queued.message),
                 sender: (!queued.from_user).then(|| {
                     crate::format::without_control_and_bidi(

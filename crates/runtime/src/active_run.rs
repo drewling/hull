@@ -14,8 +14,6 @@ pub(super) struct ActiveRun {
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,
-    /// Store's queue projection, refreshed on admission and incoming deliveries.
-    pub(super) next_call: std::sync::Mutex<hull_store::NextCallMessages>,
     pub(super) done: CancellationToken,
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
     /// Wakes live-reply observers; the value counts the replies saved so far.

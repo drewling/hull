@@ -231,7 +231,7 @@ async fn a_script_error_keeps_the_calls_that_finished_and_omits_an_empty_list() 
 }
 
 /// Moves the clock past `by` without waiting for it.
-async fn skip(by: Duration) {
+pub(crate) async fn skip(by: Duration) {
     tokio::time::pause();
     tokio::time::advance(by).await;
     tokio::time::resume();

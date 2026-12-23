@@ -39,7 +39,7 @@ impl Provider for BesideProvider {
     }
 }
 
-fn said(messages: &[Message]) -> String {
+pub(super) fn said(messages: &[Message]) -> String {
     messages
         .iter()
         .flat_map(|message| message.content())
@@ -129,22 +129,18 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     assert!(turn.send(text_turn("report, dated")).is_ok());
     first.wait_for_completion().await.unwrap();
 
-    // The turn writes its final answer while the reply is still being written: it waits, then
-    // does what was asked rather than ending on the promise.
+    // The turn writes its final answer while the reply is still being written: the answer goes
+    // out, and the next turn reads the message as usual.
     let (_, second) = send("write another").await;
     let (_, turn) = requests.recv().await.unwrap();
-    let (_, _question) = send("date that one too").await;
+    let (_, question) = send("date that one too").await;
     reply_requests.recv().await.unwrap();
     assert!(turn.send(text_turn("report")).is_ok());
-    reply_gate.add_permits(1);
-    let (request, turn) = requests.recv().await.unwrap();
-    let request = said(&request);
-    assert!(
-        request.contains("date that one too") && request.contains("has not been shown"),
-        "{request}"
-    );
-    assert!(turn.send(text_turn("report, dated")).is_ok());
     second.wait_for_completion().await.unwrap();
+    let (request, turn) = requests.recv().await.unwrap();
+    assert!(said(&request).contains("date that one too"));
+    assert!(turn.send(text_turn("report, dated")).is_ok());
+    question.wait_for_completion().await.unwrap();
 
     // A turn that ends without reading the answered message is followed by one that acts on it.
     let (_, ending) = send("write one more").await;

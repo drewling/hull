@@ -47,8 +47,9 @@ impl Store {
         })
     }
 
-    /// Read the request and its still-owed replies in one snapshot. An answer in transit
-    /// still counts until its requester has admitted it or read it in a running turn.
+    /// Read the request, its still-owed replies and the commands it left running in one snapshot.
+    /// An answer in transit still counts until its requester has admitted it or finished the
+    /// running turn that read it.
     pub fn task_replies(&self, project: ProjectId, run: RunId) -> Result<TaskReplies, StoreError> {
         self.with_connection(|connection| {
             let record = crate::runs::load_run(connection, run)?;
@@ -57,13 +58,15 @@ impl Store {
                 .task()
                 .filter(|_| record.context.project() == Some(project))
                 .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))?;
-            // Most prompts never delegate. Use the requester index before walking any history.
-            let delegated: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE requester_run=?1 AND needs_no_answer=0)",
+            // Most prompts leave nothing behind. Use the indexes before walking any history.
+            let unfinished: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE requester_run=?1 AND needs_no_answer=0)
+                     OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
+                         AND shell_task_id IS NOT NULL AND stop_reason IS NULL)",
                 [run.to_string()],
                 |row| row.get(0),
             )?;
-            if !delegated && record.state != RunState::Running {
+            if !unfinished && record.state != RunState::Running {
                 return Ok(TaskReplies::Finished(vec![run]));
             }
             let mut statement = connection.prepare(
@@ -80,12 +83,22 @@ impl Store {
                     EXISTS(SELECT 1 FROM decisions WHERE source_run_id=r.id AND state='open'),
                     tasks.project_id,tasks.owner
                 FROM requests JOIN tasks ON tasks.id=requests.task
-                LEFT JOIN runs r ON r.task_id=requests.task ORDER BY r.rowid",
+                LEFT JOIN runs r ON r.task_id=requests.task
+                    -- A result can come back in a turn on other work, which then answers this too.
+                    OR (requests.task=?1 AND r.id IN (SELECT run_id FROM transcripts
+                        JOIN tasks sent ON sent.reply_message_id=message_id
+                        JOIN runs sender ON sender.id=sent.requester_run
+                        WHERE sender.task_id=?1 AND sent.requester_seat=sender.seat_id AND NOT transcripts.rewound)) ORDER BY r.rowid",
             )?;
             let mut runs = Vec::new();
             let mut active = Vec::new();
             let mut pending = Vec::new();
-            let mut waiting = false;
+            let mut waiting: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=?1
+                     AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
             let mut ended = false;
             let mut rows = statement.query(params![task.to_string(), project.to_string()])?;
             while let Some(row) = rows.next()? {

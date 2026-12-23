@@ -33,9 +33,6 @@ pub fn is_side_reply_follow_up(message: &Message) -> bool {
     matches!(message.content(), [ContentBlock::Text { text }] if text == ANSWERED)
 }
 
-/// Added when the answer arrived after the turn had written its final answer.
-const DRAFT_NOT_SHOWN: &str = "Your answer above has not been shown to the user yet. Give it again as your reply, changed if the message asks for that.";
-
 impl Runtime {
     /// Starts a reply to the user message waiting as `queued_run`, if its seat is mid-turn.
     pub(crate) fn start_side_reply(&self, queued_run: RunId) {
@@ -77,7 +74,7 @@ impl Runtime {
     }
 
     /// Waits until no message of this seat is being answered, so the turn reads it at the same
-    /// boundary as it would have, and a turn about to end still takes it.
+    /// boundary as it would have.
     pub(crate) async fn side_reply_settled(
         &self,
         key: SeatKey,
@@ -332,25 +329,14 @@ impl Runtime {
     }
 
     /// The answered messages the seat has not read, as the turn should see them: after
-    /// `history`, which already holds them when an earlier run saved them. `draft_waiting` says
-    /// the turn has a final answer it has not shown.
-    pub(crate) fn take_side_replies(
-        &self,
-        key: SeatKey,
-        history: &[Message],
-        draft_waiting: bool,
-    ) -> Vec<Message> {
+    /// `history`, which already holds them when an earlier run saved them.
+    pub(crate) fn take_side_replies(&self, key: SeatKey, history: &[Message]) -> Vec<Message> {
         let Some(UnreadReplies { mut messages, .. }) = self.side_replies().remove(&key) else {
             return Vec::new();
         };
         messages.retain(|message| !history.iter().any(|prior| prior.id() == message.id()));
-        let note = if draft_waiting {
-            format!("{ANSWERED} {DRAFT_NOT_SHOWN}")
-        } else {
-            ANSWERED.to_owned()
-        };
         // Not a system message: providers move those above the whole conversation.
-        messages.push(Message::from_text(Role::User, note));
+        messages.push(Message::from_text(Role::User, ANSWERED));
         messages
     }
 

@@ -1791,7 +1791,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["run", "start", "read", "cancel"],
-                    "description": "run waits for a quick command. For long work use start with wake_on_exit true. start returns a task_id immediately and may report queued. A message can move run to the background. In either waking case do other work or end the turn. Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Output expires with the run unless waking. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
+                    "description": "run waits for a quick command. For long work use start with wake_on_exit true. start returns a task_id immediately and may report queued. A message, or two minutes, moves run to the background. In either waking case do other work or end the turn. Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Output expires with the run unless waking. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
                 },
                 "command": {"type": "string"},
                 "wake_on_exit": {

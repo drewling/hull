@@ -407,33 +407,54 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            if let Some(project) = context.project()
-                && crate::work_lifecycle::work_needs_completion_in(
+            let own = load_run(&transaction, run)?
+                .source_task_id
+                .filter(|source| *source == task);
+            // What joined is completed too, unless the turn asked the user and releases it.
+            let joined =
+                Store::read_pending(&transaction, context.project(), None, Some(run), false)?;
+            let asked: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            let joined = joined
+                .into_iter()
+                .filter(|_| !asked)
+                .filter_map(|message| message.work.map(|(_, task)| task))
+                .filter(|joined| Some(*joined) != own);
+            // The run's own task goes last: completing it ends the run's authority over the rest.
+            for task in joined.chain(own) {
+                let Some(project) = context.project() else {
+                    break;
+                };
+                if !crate::work_lifecycle::work_needs_completion_in(
                     &transaction,
                     project,
                     task,
                     owner,
-                )?
-            {
+                )? {
+                    continue;
+                }
                 if result.trim().is_empty() {
                     crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
-                } else {
-                    crate::work_outcome::validate_result(&result, evidence)?;
-                    let declaration = crate::work_outcome::WorkOutcomeDeclaration {
-                        task,
-                        run,
-                        attempt,
-                        owner,
-                        result,
-                        evidence: evidence.to_vec(),
-                    };
-                    crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
-                    crate::work_outcome::persist_declaration(
-                        &transaction,
-                        &declaration,
-                        path_context.as_ref(),
-                    )?;
+                    continue;
                 }
+                crate::work_outcome::validate_result(&result, evidence)?;
+                let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+                    task,
+                    run,
+                    attempt,
+                    owner,
+                    result: result.clone(),
+                    evidence: evidence.to_vec(),
+                };
+                crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
+                crate::work_outcome::persist_declaration(
+                    &transaction,
+                    &declaration,
+                    path_context.as_ref(),
+                )?;
             }
             let released = end_run(&transaction, &context, RunState::Completed, None)?;
             transaction.commit()?;

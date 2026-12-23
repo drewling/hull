@@ -11,6 +11,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Claude receives long chats in about a fifth of the data, so replies start sooner.
 - Selecting text in a very long reply stays smooth.
 - Agents work on web pages in your default browser, whichever it is. The separate private browser and its `browser-use` tools are gone.
+- A working seat reads every message at its next step, whether it comes from you, Hull chat or another seat. Messages you choose to queue still wait for their own turn.
+- A command that runs for more than two minutes moves to the background, so the seat can carry on with other work.
 
 ### Fixed
 

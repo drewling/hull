@@ -237,7 +237,6 @@ impl Runtime {
             #[cfg(target_os = "macos")]
             desktop_worker: Default::default(),
             steering_gate: tokio::sync::Mutex::new(true),
-            next_call: Default::default(),
             owner: input.owner,
             project: input.project(),
             task: input.work.map(|(_, task)| task),

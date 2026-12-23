@@ -1358,8 +1358,8 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
 }
 
 #[tokio::test]
-async fn a_message_moves_a_foreground_command_to_the_background() {
-    for stop in [false, true] {
+async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background() {
+    for (stop, message) in [(false, true), (true, true), (false, false)] {
         let root = tempfile::tempdir().unwrap();
         let project = ProjectId::new();
         let (seat, task) = (SeatId::new(), TaskId::new());
@@ -1401,17 +1401,24 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         })
         .await;
 
-        let mut correction = project_shell_message(seat, project, task, RunId::new());
-        correction.message = Message::from_text(Role::User, "also check the logs");
-        let queued = correction.execution.run;
-        let _correction = runtime
-            .send_to_seat_with_cancellation(correction, tokio_util::sync::CancellationToken::new())
-            .await
-            .unwrap();
-        assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+        if message {
+            let mut correction = project_shell_message(seat, project, task, RunId::new());
+            correction.message = Message::from_text(Role::User, "also check the logs");
+            let queued = correction.execution.run;
+            let _correction = runtime
+                .send_to_seat_with_cancellation(
+                    correction,
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+        } else {
+            crate::code_mode_cancel::skip(Duration::from_secs(120)).await;
+        }
         tokio::time::timeout(Duration::from_secs(30), gate.notified())
             .await
-            .expect("the seat reads the message while the command runs");
+            .expect("the seat works on while the command runs");
 
         let activity = runtime.shell_activity(Some(project), run).await.unwrap();
         assert_eq!(activity.running.len(), 1);
@@ -1445,15 +1452,18 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         }
         release.notify_one();
         handle.wait_for_completion().await.unwrap();
-        std::fs::write(root.path().join("project/go"), "").unwrap();
-        crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-            provider.request_count() == 3
-        })
-        .await;
+        // A one-shot prompt waits for the turn that reads the result.
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let (runs, ()) = tokio::join!(
+            runtime.wait_for_task_reply(project, run, &cancellation),
+            async { std::fs::write(root.path().join("project/go"), "").unwrap() }
+        );
+        assert_eq!(runs.unwrap().len(), 2);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let seen = seen.lock().unwrap();
         assert!(
-            seen[0].contains("also check the logs")
+            seen[0].contains("also check the logs") == message
+                && seen[0].contains("ran for two minutes") != message
                 && seen[0].contains("early")
                 && seen[0].contains("moved to the background"),
             "{}",

@@ -5,7 +5,7 @@ pub(crate) use paging::decode_text_page;
 
 use super::{
     Actor, ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp,
-    increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
+    increment_work_revision, timestamp_text, validate_evidence_obligation,
     validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
 };
 use rusqlite::{OptionalExtension, params};
@@ -68,7 +68,7 @@ fn validate_active_declaration(
     }
     let (completed, cancelled) =
         validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
-    let source: Option<(String, String)> = transaction
+    let source: Option<(Option<String>, Option<String>)> = transaction
         .query_row(
             "SELECT task_id,source_task_id FROM runs WHERE id=?1",
             [declaration.run.to_string()],
@@ -78,8 +78,14 @@ fn validate_active_declaration(
     let Some((source_task, source_task_id)) = source else {
         return Err(StoreError::Run(crate::RunErrorKind::NotFound));
     };
-    if parse_id::<TaskId>(&source_task)? != declaration.task
-        || source_task_id != declaration.task.to_string()
+    let joined: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE claimed_run=?1 AND task_id=?2)",
+        params![declaration.run.to_string(), declaration.task.to_string()],
+        |row| row.get(0),
+    )?;
+    if !joined
+        && (source_task.as_deref() != Some(declaration.task.to_string().as_str())
+            || source_task_id != source_task)
     {
         return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }

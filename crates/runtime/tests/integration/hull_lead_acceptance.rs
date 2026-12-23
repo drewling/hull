@@ -1479,10 +1479,10 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request waits for its own lead turn while the first delegates work. Both results still
-/// reach Hull once.
+/// A second request joins the lead's turn before the first is passed on. Each still gets its own
+/// result, once.
 #[tokio::test]
-async fn requests_that_wait_for_their_own_turn_are_each_answered_once() {
+async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
@@ -1517,8 +1517,11 @@ async fn requests_that_wait_for_their_own_turn_are_each_answered_once() {
     .await;
     tell_hull(&garden.runtime, "Count the beds and pull the weeds").await;
     started.notified().await;
-    release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while hull_provider.request_count() < 3 {
+            tokio::task::yield_now().await;
+        }
+        release.notify_one();
         while !hull_provider.requests(|requests| {
             let heard = user_texts(&requests.last().unwrap().messages).join("\n");
             heard.contains("Verified: 2 beds") && heard.contains("Weeds pulled")
@@ -1548,10 +1551,8 @@ async fn requests_that_wait_for_their_own_turn_are_each_answered_once() {
         let (count_turn, count_message) = first_user_message("Count the beds");
         let (weeds_turn, weeds_message) = first_user_message("Pull the weeds");
         assert_ne!(count_message, weeds_message, "each task has its own input");
-        assert_ne!(
-            count_turn, weeds_turn,
-            "the second task should start its own lead turn"
-        );
+        assert_eq!(count_turn, 0);
+        assert!(weeds_turn <= 1, "read no later than the next call");
     });
     hull_provider.requests(|requests| {
         let heard = user_texts(&requests.last().unwrap().messages).join("\n");
@@ -1941,7 +1942,7 @@ async fn assert_scope_isolation(
 }
 
 #[tokio::test]
-async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
+async fn identical_replies_arriving_during_a_final_answer_share_the_next_turn() {
     use tokio::sync::Notify;
     let root = tempfile::tempdir().unwrap();
     let drafting = Arc::new(Notify::new());
@@ -1953,7 +1954,7 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
         ScriptedProvider::new(vec![
             tell("first", "Garden lead", "Count red beds"),
             tell("second", "Garden lead", "Count blue beds"),
-            text_turn("Unpublished draft"),
+            text_turn("Asked for both counts"),
             text_turn("Two beds of each colour"),
         ])
         .with_gate_at_call(1, Arc::new(Notify::new()), first_started.clone())
@@ -1985,7 +1986,7 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
         let tail = &messages[messages.len() - 3..];
         assert_eq!(tail[0].role(), Role::Assistant);
         assert!(
-            matches!(&tail[0].content()[0], ContentBlock::Text{text} if text=="Unpublished draft")
+            matches!(&tail[0].content()[0], ContentBlock::Text{text} if text=="Asked for both counts")
         );
         let replies = user_texts(tail);
         assert_eq!(replies.len(), 2);
@@ -1999,10 +2000,8 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
     });
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runs = store.seat_recent_runs(None, seat, None, 10).unwrap();
-    assert_eq!(runs.len(), 1);
+    assert_eq!(runs.len(), 2, "the finished answer goes out first");
     assert!(store.pending_messages(None).unwrap().is_empty());
-    let transcript = store.transcripts_for_run(runs[0].run).unwrap();
-    assert!(!format!("{transcript:?}").contains("Unpublished draft"));
 }
 
 #[tokio::test]

@@ -200,7 +200,6 @@ impl Runtime {
                 {
                     return Ok(());
                 }
-                let mut finishing = false;
                 'generation_turns: loop {
                     if cancellation.is_cancelled() {
                         break;
@@ -208,13 +207,10 @@ impl Runtime {
                     self.side_reply_settled(summary_seat, &cancellation).await;
                     // Saving an urgent interruption and claiming ordinary delivery share this
                     // boundary. Once held, no late interruption can be claimed behind a call.
-                    let mut steering = active_run.steering_gate.lock().await;
+                    let steering = active_run.steering_gate.lock().await;
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    let answers_requests = finishing
-                        && task.is_some()
-                        && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty();
                     let incoming = match self.store_call(move |store| store.claim_waiting_messages(run, attempt)).await {
                         Ok(incoming) => incoming,
                         Err(error) => {
@@ -222,12 +218,6 @@ impl Runtime {
                             break;
                         }
                     };
-                    // A finished answer goes out as it is unless something for this work supersedes
-                    // it. Anything else waiting gets the next turn at once.
-                    if answers_requests && incoming.is_empty() && !self.has_side_reply(summary_seat) {
-                        *steering = false;
-                        break;
-                    }
                     claimed_updates |= !incoming.is_empty();
                     let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
@@ -236,22 +226,8 @@ impl Runtime {
                             break;
                         }
                     };
-                    let answered_beside = self.take_side_replies(summary_seat, &compaction_history, finishing);
-                    if finishing && incoming.is_empty() && steered.is_empty() && answered_beside.is_empty()
-                    {
-                        *steering = false;
-                        break;
-                    }
+                    let answered_beside = self.take_side_replies(summary_seat, &compaction_history);
                     drop(steering);
-                    if finishing {
-                        // Keep the draft in model history only, before the replies that superseded it.
-                        let draft = Message::from_text(Role::Assistant, std::mem::take(&mut final_text));
-                        current_transcript_ids.insert(draft.id());
-                        unsaved.insert(draft.id());
-                        compaction_history.push(draft);
-                        final_reasoning.clear();
-                        finishing = false;
-                    }
                     // Its last message is the reminder, which is for this turn only.
                     unsaved.extend(answered_beside.last().map(Message::id));
                     for message in answered_beside.into_iter().chain(steered).chain(incoming) {
@@ -579,13 +555,9 @@ impl Runtime {
                             response::ProviderResponseAction::Continue => {
                                 continue 'generation_turns;
                             }
-                            response::ProviderResponseAction::Stop => {
-                                if final_landing_turn {
-                                    break;
-                                }
-                                finishing = true;
-                                continue 'generation_turns;
-                            }
+                            // A finished answer goes out before anything new is read. What is
+                            // waiting gets the next turn at once.
+                            response::ProviderResponseAction::Stop => break,
                         }
                     }
                     let crate::provider_stream::ProviderTurn {

@@ -68,28 +68,25 @@ summary stays in memory across the seat's runs; Stop, a manual compaction and qu
 
 ## Busy seats
 
-A busy seat reads user messages, teammate updates and answers for its current work before its
-next model request, after the current generation or tool batch. A new request keeps its own task
-and waits for its own turn, so its question, outcome and Delivered result stay together.
-A one-way correction names the assignment it revises. Unlinked work stays separate even from the same sender.
+Everything saved for a running seat joins at its next model request, after the current generation
+or tool batch, whoever sent it: Hull chat, a lead, a seat or the user. Several messages arrive
+together, in order, once. Only a message the user chose to queue waits for a turn of its own.
+Each request keeps its own task and requester, so its question, outcome and Delivered result stay
+together. A correction names the assignment it revises, which does not change when it is read.
 Hull chat reads each saved answer once. It keeps the original request and later corrections attached so it can report
 incomplete work honestly and incorporate later answers without polling teammates.
 
-While a turn answers the user, teammate messages wait for the next turn and the user's queued
-message goes ahead of them. A notice, which starts no turn of its own, a reply to a request that
-turn sent and a correction of its task still join (`after_the_user` in `pending_messages.rs`).
-
 A foreground shell command does not hold a message back. Once something is waiting, the command
-has two seconds to finish, then moves to the background and wakes the seat when it exits.
+has two seconds to finish, then moves to the background and wakes the seat when it exits. A
+command that has run for two minutes moves the same way with nothing waiting.
 Stopping the run that was waiting for it still stops it. A request that run was serving stays open
-until the turn the exit wakes answers it.
+until the turn the exit wakes answers it. Requests that joined the run get its answer at once.
 
 A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
 the seat's model gets the plan, the last few messages and what is running, with no tools and one
 minute. The message and the answer are then saved in the chat, and the turn reads both at its
 next step, waiting there for a reply still being written, so a requested change is still the
-turn's to make. If that turn ends first, by waiting, failing or closing, the queue worker starts
-one more turn to act on it. If the reply fails or takes too long, the message is read as usual.
+turn's to make. If that turn ends first, the queue worker starts one more turn to act on it. If the reply fails or takes too long, the message is read as usual.
 Stop, clearing the chat and rewinding discard an unread one.
 
 Any other tool gets 330 seconds to return a result, so a tool that hangs holds messages back for
@@ -103,11 +100,11 @@ separate turn. Command-Return reverses the choice once. A steered message belong
 not to one run, so if the turn ends first the next turn reads it at its first request.
 
 A turn ends with one answer, which goes to everyone whose request joined it. Work passed on
-keeps the turn's first request open until the result returns, and the turn that reads the
-result answers it. A seat cannot end such a turn by waiting: it answers the other requests
+keeps the turn's first open request open until the result returns, and the result resumes that
+request, even when it had joined a turn on other work, so whoever asked gets it. A seat cannot end such a turn by waiting: it answers the other requests
 first. A turn that ends by asking the user answers nothing: requests that joined
-it get their own turn. A finished answer to a request goes out before anything new is read,
-so a late message cannot replace it.
+it get their own turn. A finished answer goes out before anything new is read. Whatever arrived
+while it was being written gets the next turn at once.
 If a reader fails, its saved messages from other seats return to delivery. Stop Seat
 removes pending work before cancelling the reader.
 
