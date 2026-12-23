@@ -201,6 +201,13 @@ impl AnthropicAdapter {
         if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
             return Err(ProviderError::ContextWindowExceeded);
         }
+        // History shrinks by about 40% or more, which is most of the send on a long chat.
+        // Only Anthropic is sent this: compatible endpoints may not read it.
+        let (request, bytes) = if self.base_url == API_BASE_URL.trim_end_matches('/') {
+            (request.header("content-encoding", "gzip"), gzip(&bytes)?)
+        } else {
+            (request, bytes)
+        };
         let response =
             super::shared::send_upload(request.body(bytes), || self.client.renew(), cancellation)
                 .await?;
@@ -224,6 +231,13 @@ impl AnthropicAdapter {
             url
         }
     }
+}
+
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, ProviderError> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, bytes)
+        .and_then(|()| encoder.finish())
+        .map_err(|_| ProviderError::InvalidRequest)
 }
 
 impl Provider for AnthropicAdapter {

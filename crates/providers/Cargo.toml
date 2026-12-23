@@ -10,6 +10,7 @@ test-support = []
 
 [dependencies]
 bytes = { workspace = true }
+flate2 = "1"
 hull-core = { path = "../core" }
 libc = { workspace = true }
 futures-util = { workspace = true }

@@ -8,6 +8,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - With Claude subscription sign-in, chats with screenshots answer sooner, most when several seats work at once. Claude keeps attached images and PDFs for a day.
 - With ChatGPT sign-in, a message sent after a pause in a long chat starts answering sooner.
+- Claude receives long chats in about a fifth of the data, so replies start sooner.
 
 ### Fixed
 

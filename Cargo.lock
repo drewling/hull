@@ -3860,6 +3860,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "h2",
