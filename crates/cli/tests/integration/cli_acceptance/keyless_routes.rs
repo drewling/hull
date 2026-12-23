@@ -332,6 +332,68 @@ async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close() {
+    let (root, _, seat, endpoint, mut received) = fixture().await;
+    configured(&root, &endpoint, None);
+    let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py");
+    // The server connects here as it exits and waits to be released, which never happens.
+    let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let seat = seat.as_uuid().to_string();
+    for slow in [false, true] {
+        let mut environment = serde_json::json!({});
+        if slow {
+            environment = serde_json::json!({
+                "MCP_EXIT_NOTIFY": gate.local_addr().unwrap().to_string(),
+                "MCP_EXIT_GATE": "1",
+            });
+        }
+        fs::write(
+            root.path().join("data/mcp.json"),
+            serde_json::json!({"mcpServers": {"fixture": {
+                "command": "python3",
+                "args": [server, "stdio"],
+                "cwd": root.path(),
+                "env": environment,
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        for args in [
+            &["-p", "Reply once"][..],
+            &["--json", "seat", &seat, "send", "Reply once"][..],
+        ] {
+            let output = command(&root, args).await;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{args:?}: {stderr}");
+            if args[0] == "-p" {
+                assert_eq!(stdout, "local reply\n");
+            } else {
+                let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+                assert_eq!(value["completed"], true, "{stdout}");
+            }
+            assert_eq!(
+                stderr.contains("MCP session shutdown failed"),
+                slow,
+                "{args:?}: {stderr}"
+            );
+            let request = received.try_recv().unwrap().to_string();
+            assert!(request.contains("mcp__fixture__echo"), "{request}");
+            assert!(received.try_recv().is_err(), "{args:?} was sent again");
+        }
+    }
+    let connection = rusqlite::Connection::open(root.path().join("data/hull.sqlite")).unwrap();
+    let completed: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM runs WHERE state='completed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(completed, 4);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn configured_missing_environment_key_never_sends_pipe_request() {
     let (root, _, _, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));

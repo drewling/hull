@@ -1,7 +1,8 @@
 //! One-shot CLI pipe execution, foreground lifecycle, and output formatting.
 
 use super::{
-    CliError, Path, ProjectId, ROSTER_LIMIT, Runtime, SeatId, ShutdownMode, json_error,
+    CliError, Path, ProjectId, ROSTER_LIMIT, Runtime, SeatId, json_error,
+    runtime_setup::shutdown_command_runtime,
     seat_send::{SeatTurnRequest, send_message},
     transcript,
 };
@@ -335,7 +336,7 @@ pub async fn run_foreground(
             Err(error) => break Err(error),
         }
     };
-    let shutdown = runtime.shutdown(ShutdownMode::Drain).await;
+    let shutdown = shutdown_command_runtime(runtime).await;
     run_result?;
     shutdown?;
     Ok(())
