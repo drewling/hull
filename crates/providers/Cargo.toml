@@ -9,6 +9,7 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+bytes = { workspace = true }
 hull-core = { path = "../core" }
 libc = { workspace = true }
 futures-util = { workspace = true }

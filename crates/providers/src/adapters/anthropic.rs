@@ -32,6 +32,8 @@ use stream::AnthropicStreamState;
 /// operation is attempted, rather than panicking during adapter construction.
 pub struct AnthropicAdapter {
     client: Result<Client, ProviderError>,
+    /// Kept to build a second client when an upload gets stuck.
+    timeouts: (Duration, Option<Duration>),
     provider_id: ProviderId,
     base_url: String,
     credentials: AnthropicCredentials,
@@ -108,6 +110,7 @@ impl AnthropicAdapter {
             // Client construction can fail while initializing the TLS backend. Keep adapter
             // creation infallible, then report the redacted failure from provider operations.
             client: super::provider_client(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
+            timeouts: (connect_timeout, idle_timeout),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -195,8 +198,14 @@ impl AnthropicAdapter {
         if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
             return Err(ProviderError::ContextWindowExceeded);
         }
-        let request = request.body(bytes);
-        let response = super::shared::send_cancellable(request, cancellation).await?;
+        let (connect_timeout, idle_timeout) = self.timeouts;
+        let response = super::shared::send_upload(
+            request,
+            bytes.into(),
+            || super::provider_client(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
+            cancellation,
+        )
+        .await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
         Ok((response, oauth, secret))

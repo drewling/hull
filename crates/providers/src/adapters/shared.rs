@@ -2,10 +2,15 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    time::{Instant, SystemTime},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
 };
 
 use base64::Engine as _;
+use bytes::Bytes;
 use futures_util::{
     StreamExt,
     future::{Either, select},
@@ -263,6 +268,87 @@ pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
             "Tool call cancelled; it may have partly run. Inspect state before retrying.".to_owned()
         }
     }
+}
+
+/// How often an unfinished upload is checked, and the least it must move in that time. A healthy
+/// upload moves far more; a stuck one stops, or crawls at a few kilobytes a second.
+const UPLOAD_WINDOW: Duration = Duration::from_secs(5);
+const UPLOAD_WINDOW_BYTES: usize = 256 * 1024;
+const UPLOAD_CHUNK_BYTES: usize = 16 * 1024;
+
+/// Sends a request with a large body, and sends it once more on a new connection if the upload
+/// stops moving. The server cannot have replied to a body it has not fully received, so this
+/// never repeats a reply. The second send is left to finish however slow the line is.
+///
+/// Progress is what the connection has taken from the body, which runs a few hundred kilobytes
+/// ahead of the wire, so a body smaller than that is never resent.
+pub(crate) async fn send_upload(
+    request: RequestBuilder,
+    body: Bytes,
+    fresh_client: impl FnOnce() -> Result<reqwest::Client, ProviderError>,
+    cancellation: &CancellationToken,
+) -> Result<Response, ProviderError> {
+    let resend = request.try_clone().ok_or(ProviderError::InvalidRequest)?;
+    let total = body.len();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&taken);
+    let started_at = Instant::now();
+    let chunks = (0..total).step_by(UPLOAD_CHUNK_BYTES).map({
+        let body = body.clone();
+        move |start| {
+            let end = total.min(start + UPLOAD_CHUNK_BYTES);
+            counter.store(end, Ordering::Relaxed);
+            if end == total {
+                tracing::info!(
+                    upload_bytes = total,
+                    upload_ms = started_at.elapsed().as_millis() as u64,
+                    "provider request body handed to the connection"
+                );
+            }
+            Ok::<_, std::convert::Infallible>(body.slice(start..end))
+        }
+    });
+    let first =
+        request
+            .header(reqwest::header::CONTENT_LENGTH, total)
+            .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+                chunks,
+            )));
+    let stuck = async {
+        let mut before = 0;
+        loop {
+            tokio::time::sleep(UPLOAD_WINDOW).await;
+            let now = taken.load(Ordering::Relaxed);
+            if now == total {
+                return std::future::pending().await;
+            }
+            if now - before < UPLOAD_WINDOW_BYTES {
+                return (now, started_at.elapsed());
+            }
+            before = now;
+        }
+    };
+    {
+        let first = send_cancellable(first, cancellation);
+        pin_mut!(first, stuck);
+        match select(first, stuck).await {
+            Either::Left((response, _)) => return response,
+            Either::Right(((taken, after), _)) => tracing::warn!(
+                upload_bytes = total,
+                taken_bytes = taken,
+                after_ms = after.as_millis() as u64,
+                "provider upload stopped moving; sending again on a new connection"
+            ),
+        }
+    }
+    // The stuck connection stays pooled in the old client, so only a new client avoids it.
+    let request = resend.body(body).build().map_err(map_transport_error)?;
+    let client = fresh_client()?;
+    send_cancellable(
+        reqwest::RequestBuilder::from_parts(client, request),
+        cancellation,
+    )
+    .await
 }
 
 /// Sends a provider request while making cancellation interrupt connection setup and response wait.
