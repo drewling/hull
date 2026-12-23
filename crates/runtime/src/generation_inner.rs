@@ -92,6 +92,7 @@ impl Runtime {
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
+            let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
@@ -132,6 +133,7 @@ impl Runtime {
                     history: mut compaction_history,
                     mut current_transcript_ids,
                     mut last_anchor,
+                    reminder,
                 } = context::prepare_route_context(
                     &prompt_messages,
                     &prior_chat_history,
@@ -143,7 +145,7 @@ impl Runtime {
                 let mut plan_reminders = crate::todo::PlanReminders::new(self, project, owner);
                 let summary_seat = (project, owner);
                 // Kept in model history but never saved, so no summary may end on one.
-                let mut unsaved = std::collections::HashSet::new();
+                let mut unsaved: std::collections::HashSet<_> = reminder.into_iter().collect();
                 // Cleared by each summary until the context is small again, so one that frees
                 // too little is not redone at every step.
                 let mut summarize_early = true;
@@ -217,6 +219,7 @@ impl Runtime {
                             break;
                         }
                     };
+                    claimed_updates |= !incoming.is_empty();
                     let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
                         Err(error) => {
@@ -720,12 +723,9 @@ impl Runtime {
                 outcome = generation_finalization::Outcome::Cancelled;
             }
             let mut joined_tasks = Vec::new();
-            if outcome.state() == RunState::Completed && project.is_some() {
-                match self.store_call(move |store| store.served_tasks(run)).await {
-                    Ok(tasks) => {
-                        joined_tasks = tasks;
-                        joined_tasks.retain(|joined| Some(*joined) != task);
-                    }
+            if outcome.state() == RunState::Completed && claimed_updates {
+                match self.store_call(move |store| store.joined_tasks(run)).await {
+                    Ok(tasks) => joined_tasks = tasks,
                     Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
@@ -767,6 +767,11 @@ impl Runtime {
             };
             match persisted {
                 Ok(released_messages) => {
+                    joined_tasks.retain(|joined| {
+                        !released_messages
+                            .iter()
+                            .any(|message| message.work.is_some_and(|(_, task)| task == *joined))
+                    });
                     for message in released_messages {
                         self.spawn_delivery(message);
                     }

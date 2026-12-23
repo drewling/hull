@@ -1464,12 +1464,16 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the lead's turn before it passes work on and waits. The turn the result
-/// resumes answers both, once.
+/// A second request joins the lead's turn before the lead passes the first on and waits. Each gets
+/// its own result, once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let (counting, counted) = (
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(tokio::sync::Notify::new()),
     );
@@ -1488,7 +1492,8 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
                 "send_message",
                 serde_json::json!({"to": "Counter", "text": "Count the beds", "wait_for_reply": true}),
             ),
-            text_turn("Weeds pulled. Verified: 2 beds"),
+            text_turn("Weeds pulled. The Counter is counting."),
+            text_turn("Verified: 2 beds"),
         ])
         .with_gate_at_call(0, started.clone(), release.clone()),
     );
@@ -1496,7 +1501,10 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         root.path(),
         hull_provider.clone(),
         lead_provider.clone(),
-        Arc::new(ScriptedProvider::new(vec![text_turn("2 beds")])),
+        Arc::new(
+            ScriptedProvider::new(vec![text_turn("2 beds")])
+                .with_gate(counting.clone(), counted.clone()),
+        ),
     )
     .await;
     tell_hull(&garden.runtime, "Count the beds and pull the weeds").await;
@@ -1506,9 +1514,19 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
             tokio::task::yield_now().await;
         }
         release.notify_one();
+        // The weeds do not wait for the count.
+        counting.notified().await;
+        while !hull_provider.requests(|requests| {
+            user_texts(&requests.last().unwrap().messages)
+                .join("\n")
+                .contains("Weeds pulled")
+        }) {
+            tokio::task::yield_now().await;
+        }
+        counted.notify_one();
         while !hull_provider.requests(|requests| {
             let heard = user_texts(&requests.last().unwrap().messages).join("\n");
-            heard.contains("Verified: 2 beds")
+            heard.contains("Verified: 2 beds") && heard.contains("Weeds pulled")
         }) {
             tokio::task::yield_now().await;
         }
@@ -1543,7 +1561,8 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         for once in [
             "\"Count the beds\"",
             "\"Pull the weeds\"",
-            "Weeds pulled. Verified: 2 beds",
+            "Weeds pulled. The Counter is counting.",
+            "Verified: 2 beds",
             "Counting started",
         ] {
             assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");

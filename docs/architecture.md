@@ -82,13 +82,9 @@ has two seconds to finish, then moves to the background and wakes the seat when 
 command that has run for two minutes moves the same way with nothing waiting.
 Stopping the run that was waiting for it still stops it.
 
-A turn that passes work on or leaves a command running keeps everything it owes open: its own work
-and every request that joined it. Hull does not guess which of them the result is for. The result
-resumes the turn's own work, and that turn's final answer goes to all of them. The exception is a
-question asked for the sake of that result, such as one from the helper: it gets a turn of its own,
-or each would wait for the other. If the turn is stopped or fails first, what joined it gets a turn
-of its own, and a result still to come resumes that one. If the result can no longer come, what
-joined gets its own turn then (`served_tasks` and `waits` in `pending_messages.rs`).
+A turn that ends with a question to the user, work passed on or a command still running keeps only
+the request it was started for open, until a later turn has the result. Every request that joined it
+is released to a turn of its own, so no sender waits for work that is not theirs.
 
 A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
 the seat's model gets the plan, the last few messages and what is running, with no tools and one

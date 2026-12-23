@@ -1,4 +1,4 @@
-use crate::{Message, Role, context_compaction, generation_activation};
+use crate::{ContentBlock, Message, Role, context_compaction, generation_activation};
 use std::collections::HashSet;
 
 pub(super) struct RouteContext {
@@ -6,6 +6,8 @@ pub(super) struct RouteContext {
     pub(super) history: Vec<Message>,
     pub(super) current_transcript_ids: HashSet<hull_core::MessageId>,
     pub(super) last_anchor: Option<hull_core::MessageId>,
+    /// The reminder of a request an earlier turn read, which is for this turn only.
+    pub(super) reminder: Option<hull_core::MessageId>,
 }
 
 pub(super) fn prepare_route_context(
@@ -42,19 +44,6 @@ pub(super) fn prepare_route_context(
         })
         .or_else(|| prior.last().map(Message::id))
         .or_else(|| prompt_messages.last().map(Message::id));
-    if messages.iter().any(|message| {
-        message.sender_label().is_some()
-            && prior_chat_history
-                .iter()
-                .any(|prior| prior.id() == message.id())
-    }) {
-        let warning = Message::from_text(
-            Role::User,
-            "Recovered a teammate message from an unfinished turn. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying.",
-        );
-        last_anchor = Some(warning.id());
-        protected.push(warning);
-    }
     protected.extend(
         projected
             .iter()
@@ -63,6 +52,25 @@ pub(super) fn prepare_route_context(
     );
     let current_transcript_ids = raw_transcript.iter().map(Message::id).collect();
     let mut history = prior_chat_history.to_vec();
+    // The request sits above whatever that turn said last. The model must end on what to answer.
+    let reminder = messages
+        .iter()
+        .find(|message| {
+            message.sender_label().is_some()
+                && prior_chat_history
+                    .iter()
+                    .any(|prior| prior.id() == message.id())
+        })
+        .map(|message| {
+            let mut content = vec![ContentBlock::Text {
+                text: "An earlier turn read this message and ended without answering it. Answer it now. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying.".into(),
+            }];
+            content.extend(message.content().iter().cloned());
+            Message::new(hull_core::MessageId::new(), Role::User, content)
+        });
+    let reminder_id = reminder.as_ref().map(Message::id);
+    last_anchor = reminder_id.or(last_anchor);
+    history.extend(reminder);
     history.extend(
         raw_transcript
             .into_iter()
@@ -73,5 +81,6 @@ pub(super) fn prepare_route_context(
         history,
         current_transcript_ids,
         last_anchor,
+        reminder: reminder_id,
     }
 }

@@ -816,12 +816,6 @@ impl Runtime {
             }
         };
         persistence?;
-        if decision.is_none()
-            && let Some(project) = project
-        {
-            // Requests held for this wake's result now get a turn of their own.
-            self.deliver_pending_messages(project);
-        }
         Ok(decision)
     }
 }

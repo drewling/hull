@@ -478,9 +478,8 @@ impl Runtime {
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
     ///
-    /// The message's task serves the work the sender's turn is for, so everything that turn owes
-    /// stays open until the result comes back. An answer resumes the work its reader's request was
-    /// made for.
+    /// The message's task serves the request the sender's turn was started for, which stays open
+    /// until the result comes back. An answer resumes the work its reader's request was made for.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
@@ -687,9 +686,16 @@ impl Runtime {
                     Settle::Request(tasks) => tasks.clone(),
                 };
                 // The sender's own answer does not wait for a message that gets no reply.
-                let origin = match &sender_run {
+                let own = match &sender_run {
                     Some((run, _)) if !no_reply => store.transcript_run_context(*run)?.task(),
                     _ => None,
+                };
+                let origin = match own {
+                    Some(task) => store
+                        .open_request(task, from_seat)?
+                        .filter(|(_, requester, _)| *requester != from_seat)
+                        .map(|(task, ..)| task),
+                    None => None,
                 };
                 let work = work.as_ref().map(|work| (work, origin));
                 let inserted = if let Some((run, expected_name)) = &sender_run {
@@ -1016,6 +1022,8 @@ impl Runtime {
             seat,
         } = answer;
         let hull = self.hull_seat_id();
+        // A command this turn started will wake the seat with its result, which the answer waits for.
+        let waiting = self.inner.shell_tasks.waiting_for(run);
         let read = self
             .store_call(move |store| {
                 let Some(record) = store.run_record(Some(project), run)? else {
@@ -1026,13 +1034,14 @@ impl Runtime {
                     let Some((request, to, text)) = store.open_request(task, seat)? else {
                         continue;
                     };
-                    let mut outcome = store.run_outcome(run, task)?;
+                    let mut outcome = store.run_outcome(run, task, request)?;
                     // The run ended on its question, so why that went away is its answer.
                     if let Some(reason) = outcome.withdrawn.take() {
                         outcome.reply = Some(format!(
                             "I withdrew the question this work was waiting on: {reason}"
                         ));
                     }
+                    outcome.handed_off |= waiting && record.context.task() == Some(task);
                     // A seat's own wake has no one to answer. A seat that passed the work on, or
                     // is waiting for its command, keeps the request open until that result comes
                     // back, and one that asked the user waits for the answer or the withdrawal. Interrupted and

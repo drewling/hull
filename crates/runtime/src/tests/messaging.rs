@@ -3036,15 +3036,35 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
         bravo: SeatId::new(),
         task: TaskId::new(),
     };
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "build",
-            "shell",
-            serde_json::json!({"command":"touch started; while [ ! -f go ]; do sleep 0.02; done"}),
-        ),
-        text_turn("still building"),
-        text_turn("all three are done"),
-    ]));
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new()).with_responder(|call, messages| {
+            if call == 0 {
+                return tool_turn(
+                    "build",
+                    "shell",
+                    serde_json::json!({"command":"touch started; while [ ! -f go ]; do sleep 0.02; done"}),
+                );
+            }
+            let last = messages
+                .iter()
+                .rev()
+                .find(|message| message.role() == Role::User)
+                .map(|message| side_reply::said(std::slice::from_ref(message)))
+                .unwrap_or_default();
+            text_turn(if last.contains("Reply to your message") {
+                "noted"
+            } else if call == 1 {
+                "still building"
+            } else if ["check the logs", "count the beds"]
+                .iter()
+                .any(|asked| last.contains(asked))
+            {
+                "clean logs, nine beds"
+            } else {
+                "the build passed"
+            })
+        }),
+    );
     let runtime = busy_seat_shell_runtime(root.path(), provider.clone(), ids).await;
     let (hull, charlie) = (runtime.hull_seat_id(), SeatId::new());
     runtime
@@ -3117,31 +3137,33 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                 .collect::<Vec<_>>()
         })
     };
-    eventually("the turn leaves the command running", || async {
-        heard(ids.bravo).len() == 2 && runtime.inner.active.lock().unwrap().is_empty()
+    // The command belongs to Alpha's request. Nobody else waits for it, however long it runs.
+    eventually("both teammates are answered", || async {
+        heard(hull).len() == 1 && heard(charlie).len() == 1
     })
     .await;
-    // Hull cannot tell whose request the command serves, so every answer waits for its result.
-    let seats = [ids.alpha, hull, charlie];
-    assert!(seats.iter().all(|seat| heard(*seat).is_empty()));
+    assert!(heard(ids.alpha).is_empty());
     std::fs::write(root.path().join("go"), "").unwrap();
-    eventually("everyone is answered", || async {
-        seats.iter().all(|seat| heard(*seat).len() == 1)
+    eventually("the first request is answered", || async {
+        heard(ids.alpha).len() == 1
     })
     .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let bravo = heard(ids.bravo);
-    assert_eq!(bravo.len(), 3, "the command, all the messages, its result");
     for text in ["check the logs", "count the beds", "update the notes"] {
         assert!(!bravo[0].contains(text));
         assert_eq!(bravo[1].matches(text).count(), 1, "{}", bravo[1]);
     }
     assert!(bravo[1].find("check the logs") < bravo[1].find("count the beds"));
-    for seat in seats {
+    for (seat, answer) in [
+        (ids.alpha, "the build passed"),
+        (hull, "clean logs, nine beds"),
+        (charlie, "clean logs, nine beds"),
+    ] {
         let answers = heard(seat);
         assert_eq!(answers.len(), 1);
-        assert_eq!(answers[0].matches("all three are done").count(), 1);
+        assert_eq!(answers[0].matches(answer).count(), 1, "{}", answers[0]);
         assert!(!answers[0].contains("still building"), "{}", answers[0]);
     }
     let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
@@ -3155,24 +3177,22 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
     );
 }
 
-/// Hull cannot tell which request passed-on work serves, so its result answers every request the
-/// turn still owed, whoever asked first and however the turn ended.
+/// A turn that passes work on keeps only the request it was started for. One that joined it is
+/// answered once, by a turn of its own, before the result is back and even if the turn is stopped.
 #[tokio::test]
-async fn work_passed_on_by_a_shared_turn_answers_everyone_with_its_result() {
+async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Turn {
         ForTheUser,
         ForDora,
         Waiting,
         Cancelled,
-        HelperStopped,
     }
     for case in [
         Turn::ForTheUser,
         Turn::ForDora,
         Turn::Waiting,
         Turn::Cancelled,
-        Turn::HelperStopped,
     ] {
         let root = tempfile::tempdir().unwrap();
         let ids = BusySeat {
@@ -3181,51 +3201,43 @@ async fn work_passed_on_by_a_shared_turn_answers_everyone_with_its_result() {
             bravo: SeatId::new(),
             task: TaskId::new(),
         };
-        let gate = || {
-            (
-                Arc::new(tokio::sync::Notify::new()),
-                Arc::new(tokio::sync::Notify::new()),
-            )
-        };
-        let (first, second, third) = (gate(), gate(), gate());
-        let mut provider = ScriptedProvider::new(Vec::new())
-            .with_responder(move |call, messages| {
-                let latest = messages
-                    .iter()
-                    .filter(|message| message.role() == Role::User)
-                    .flat_map(Message::content)
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => [
-                            "the final count",
-                            "forty beds",
-                            "walk the garden",
-                            "how many beds",
-                        ]
-                        .into_iter()
-                        .find(|marker| text.contains(marker)),
-                        _ => None,
-                    })
-                    .next_back();
-                match (call, latest) {
-                    (0, _) => tool_turn("read", "todo", serde_json::json!({"action":"read"})),
-                    (1, _) => tool_turn(
+        let gates: Vec<_> = (0..3)
+            .map(|_| {
+                (
+                    Arc::new(tokio::sync::Notify::new()),
+                    Arc::new(tokio::sync::Notify::new()),
+                )
+            })
+            .collect();
+        let mut provider =
+            ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| {
+                let last = side_reply::said(&messages[messages.len() - 1..]);
+                if call == 0 {
+                    tool_turn("read", "todo", serde_json::json!({"action":"read"}))
+                } else if call == 1 {
+                    tool_turn(
                         "delegate",
                         "send_message",
                         serde_json::json!({"to":"Charlie", "text":"walk the garden",
-                            "wait_for_reply": case == Turn::Waiting}),
-                    ),
-                    (_, Some("how many beds")) => text_turn("asked Charlie"),
-                    (_, Some("walk the garden")) => text_turn("forty beds"),
-                    (_, Some("forty beds")) => text_turn("the final count is forty"),
-                    _ => text_turn("noted"),
+                        "wait_for_reply": case == Turn::Waiting}),
+                    )
+                } else if messages.last().unwrap().role() == Role::Tool {
+                    text_turn("asked Charlie")
+                } else if last.contains("Reply to your message") && last.contains("roses") {
+                    text_turn("the garden has roses")
+                } else if last.contains("walk the garden") {
+                    text_turn("roses")
+                } else if last.contains("how many beds") && !last.contains("Reply to your message")
+                {
+                    text_turn("five beds")
+                } else {
+                    text_turn("noted")
                 }
-            })
-            .with_gate_at_call(0, first.0.clone(), first.1.clone());
-        let interrupted = matches!(case, Turn::Cancelled | Turn::HelperStopped);
-        if interrupted {
-            provider = provider
-                .with_gate_at_call(2, second.0.clone(), second.1.clone())
-                .with_gate_at_call(3, third.0.clone(), third.1.clone());
+            });
+        for (call, (started, release)) in gates.iter().enumerate() {
+            // The first call, then Charlie's and Bravo's next ones, in either order.
+            let call = if call == 0 { 0 } else { call + 1 };
+            provider = provider.with_gate_at_call(call, started.clone(), release.clone());
         }
         let provider = Arc::new(provider);
         let runtime = busy_seat_runtime_with_tools(
@@ -3246,80 +3258,192 @@ async fn work_passed_on_by_a_shared_turn_answers_everyone_with_its_result() {
             ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await;
         };
         if case == Turn::ForDora {
-            ask(dora, "check the paths").await;
+            ask(dora, "check the garden").await;
         } else {
+            let text = "Where are we?".into();
             drop(
                 runtime
-                    .send_to_seat(user_input(
-                        ids,
-                        vec![ContentBlock::Text {
-                            text: "Where are we?".into(),
-                        }],
-                    ))
+                    .send_to_seat(user_input(ids, vec![ContentBlock::Text { text }]))
                     .await
                     .unwrap(),
             );
         }
-        first.0.notified().await;
+        gates[0].0.notified().await;
         ask(ids.alpha, "how many beds").await;
-        first.1.notify_one();
-        if interrupted {
-            second.0.notified().await;
-            third.0.notified().await;
-            if case == Turn::HelperStopped {
-                runtime.stop_seat(ids.project, charlie).await.unwrap();
-            } else {
-                let run = *runtime
-                    .inner
-                    .active
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .find(|(_, active)| active.owner == ids.bravo)
-                    .unwrap()
-                    .0;
-                runtime.cancel(run).await.unwrap();
-            }
-            second.1.notify_one();
-            third.1.notify_one();
+        gates[0].1.notify_one();
+        gates[1].0.notified().await;
+        gates[2].0.notified().await;
+        if case == Turn::Cancelled {
+            let run = *runtime
+                .inner
+                .active
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(_, active)| active.owner == ids.bravo)
+                .unwrap()
+                .0;
+            runtime.cancel(run).await.unwrap();
         }
-        let answers = |seat: SeatId| {
+        let calls = |seat: SeatId| {
             let seat = seat.to_string();
             provider.requests(|requests| {
                 requests
                     .iter()
-                    .filter(|request| request.cache_key.as_deref() == Some(seat.as_str()))
-                    .map(|request| side_reply::said(&request.messages))
+                    .enumerate()
+                    .filter(|(_, request)| request.cache_key.as_deref() == Some(seat.as_str()))
+                    .map(|(call, request)| (call, side_reply::said(&request.messages)))
                     .collect::<Vec<_>>()
             })
         };
-        let waiting = if case == Turn::ForDora {
-            vec![ids.alpha, dora]
-        } else {
-            vec![ids.alpha]
-        };
+        let helper = calls(charlie)[0].0 - 1;
+        gates[3 - helper].1.notify_one();
+        // Charlie is still working.
+        eventually("Alpha is answered", || async {
+            !calls(ids.alpha).is_empty()
+        })
+        .await;
+        assert!(calls(dora).is_empty(), "{case:?}");
+        gates[helper].1.notify_one();
+        // A stopped turn is only shown the result.
         eventually("the result comes back", || async {
-            waiting.iter().all(|seat| !answers(*seat).is_empty())
+            let heard = calls(ids.bravo)
+                .iter()
+                .any(|(_, said)| said.contains("roses"));
+            let working = runtime
+                .working_seats()
+                .contains(&(Some(ids.project), charlie));
+            !working
+                && (heard || case == Turn::Cancelled)
+                && (case != Turn::ForDora || !calls(dora).is_empty())
+                && runtime
+                    .store_call(|store| store.unanswered_requests())
+                    .await
+                    .unwrap()
+                    .is_empty()
         })
         .await;
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        for seat in waiting {
-            let answers = answers(seat);
-            assert_eq!(answers.len(), 1, "{case:?}: {answers:?}");
-            // With nothing left to wait for, the turn's own answer is the last word.
-            let (said, unsaid) = if case == Turn::HelperStopped {
-                ("asked Charlie", "the final count is forty")
-            } else {
-                ("the final count is forty", "asked Charlie")
-            };
-            assert!(answers[0].contains(said), "{case:?}: {}", answers[0]);
-            assert!(!answers[0].contains(unsaid), "{case:?}: {}", answers[0]);
+        let answered = [(ids.alpha, "five beds"), (dora, "the garden has roses")];
+        for (seat, answer) in &answered[..if case == Turn::ForDora { 2 } else { 1 }] {
+            let heard = calls(*seat);
+            assert_eq!(heard.len(), 1, "{case:?}: {heard:?}");
+            assert!(heard[0].1.contains(answer), "{case:?}: {heard:?}");
+            assert!(!heard[0].1.contains("asked Charlie"), "{case:?}: {heard:?}");
         }
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         assert!(store.unanswered_requests().unwrap().is_empty(), "{case:?}");
         let left = store.pending_messages(Some(ids.project)).unwrap();
         assert!(left.is_empty(), "{case:?}: {left:?}");
     }
+}
+
+/// Two busy seats that ask each other for something both get an answer.
+#[tokio::test]
+async fn two_busy_seats_that_ask_each_other_are_both_answered() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let gates: Vec<_> = (0..6)
+        .map(|_| {
+            (
+                Arc::new(tokio::sync::Notify::new()),
+                Arc::new(tokio::sync::Notify::new()),
+            )
+        })
+        .collect();
+    let mut provider = ScriptedProvider::new(Vec::new()).with_responder(|call, messages| {
+        let alpha = side_reply::said(messages).contains("work for Alpha");
+        match call / 2 {
+            0 | 2 => tool_turn("read", "todo", serde_json::json!({"action":"read"})),
+            1 => tool_turn(
+                "ask",
+                "send_message",
+                serde_json::json!({
+                    "to": if alpha { "Bravo" } else { "Alpha" },
+                    "text": if alpha { "a question from Alpha" } else { "a question from Bravo" },
+                }),
+            ),
+            _ => text_turn(if alpha {
+                "Alpha says yes"
+            } else {
+                "Bravo says yes"
+            }),
+        }
+    });
+    for (call, (started, release)) in gates.iter().enumerate() {
+        provider = provider.with_gate_at_call(call, started.clone(), release.clone());
+    }
+    let provider = Arc::new(provider);
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let task = TaskId::new();
+    runtime
+        .create_work(hull_core::CreateWorkInput {
+            task,
+            scope: Scope::of_project(ids.project),
+            title: "Alpha's work".into(),
+            outcome: "Work".into(),
+            done_condition: Some("Done".into()),
+            owner: ids.alpha,
+            input: vec![Message::from_text(Role::User, "Start")],
+        })
+        .await
+        .unwrap();
+    for (seat, task, text) in [
+        (ids.bravo, ids.task, "work for Bravo"),
+        (ids.alpha, task, "work for Alpha"),
+    ] {
+        let mut input = user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+        input.seat = seat;
+        input.execution.work = Some((Scope::of_project(ids.project), task));
+        drop(runtime.send_to_seat(input).await.unwrap());
+    }
+    // Both turns read, ask and read again together, so each question joins the other's turn.
+    for pair in gates.chunks(2) {
+        pair[0].0.notified().await;
+        pair[1].0.notified().await;
+        pair[0].1.notify_one();
+        pair[1].1.notify_one();
+    }
+    let answers = |seat: SeatId, answer: &str| {
+        let seat = seat.to_string();
+        provider.requests(|requests| {
+            requests
+                .iter()
+                .rev()
+                .find(|request| request.cache_key.as_deref() == Some(seat.as_str()))
+                .map_or(0, |request| {
+                    side_reply::said(&request.messages)
+                        .matches(&format!(":\n\n{answer}"))
+                        .count()
+                })
+        })
+    };
+    eventually("both are answered", || async {
+        answers(ids.alpha, "Bravo says yes") == 1 && answers(ids.bravo, "Alpha says yes") == 1
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(answers(ids.alpha, "Bravo says yes"), 1);
+    assert_eq!(answers(ids.bravo, "Alpha says yes"), 1);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert!(store.unanswered_requests().unwrap().is_empty());
+    assert!(
+        store
+            .pending_messages(Some(ids.project))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// A request whose sender was stopped does not keep the sender's next one, answered by the same
