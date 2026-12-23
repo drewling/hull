@@ -2,12 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.54 (2026-12-23) — Head Start
+
+### Improved
+
+- With Claude subscription sign-in, chats with screenshots answer sooner, most when several seats work at once. Claude keeps attached images and PDFs for a day.
+- With ChatGPT sign-in, a message sent after a pause in a long chat starts answering sooner.
+
+### Fixed
+
+- Team seats no longer add projects to your sidebar. Only Hull chat adds one.
+
 ## v0.1.1-beta.53 (2026-12-23) — Light Load
 
 ### Improved
 
 - Very long replies scroll far more smoothly.
-- With Claude subscription sign-in, chats with screenshots answer sooner, most when several seats work at once. Claude keeps attached images and PDFs for a day.
 
 ### Fixed
 
