@@ -566,6 +566,8 @@ async fn a_stopped_desktop_worker_is_replaced_for_the_next_call() {
         .await
         .unwrap();
     assert_eq!(logged_texts(&log), ["stall", "after"]);
+    // The stopped worker closes in the background, so wait for its server before the test ends.
+    first.close().await.unwrap();
     second.close().await.unwrap();
     catalog.close().await.unwrap();
 }

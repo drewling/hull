@@ -20,3 +20,8 @@ A resize handle's band blocks mouse input to what lies behind it except scrollin
 (`src/resizable/resize_handle.rs`: `block_mouse_except_scroll` instead of `occlude`), so a divider
 inside a scrolling region, such as Hull's tiled team chats, does not stop the region scrolling
 when the pointer rests on it.
+
+A `TextView` that does not scroll itself lays out every top-level block but skips prepaint and paint
+of the blocks clipped out of view (`src/text/document.rs`), so a very long reply costs less per
+frame. Every block is drawn again while a selection involves the view or a reveal is pending, since
+copy reads what blocks painted and a reveal needs its line laid out.

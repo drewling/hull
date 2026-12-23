@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.53 (2026-12-23) — Light Load
+
+### Improved
+
+- Very long replies scroll far more smoothly.
+
+### Fixed
+
+- A command-line run that finished keeps its answer when a connected tool server is slow to close.
+
 ## v0.1.1-beta.52 (2026-12-23) — Second Wind
 
 ### New

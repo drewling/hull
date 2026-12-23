@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_runtime::{Runtime, RuntimeError, ShutdownMode};
 use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
@@ -137,7 +137,9 @@ mod init;
 pub use init::is_init_request;
 mod inbox;
 mod runtime_setup;
-pub use runtime_setup::{default_data_dir, open_command_runtime, open_runtime};
+pub use runtime_setup::{
+    default_data_dir, open_command_runtime, open_runtime, shutdown_command_runtime,
+};
 mod install;
 pub use install::{CliInstall, install_cli, installed_cli};
 mod mcp_server;

@@ -183,7 +183,7 @@ async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String,
         cli::execute(&runtime, project, &artifact_root, &request.command).await
     }
     .map_err(|error| (error.to_string(), json_output));
-    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
+    let shutdown = cli::shutdown_command_runtime(&runtime).await;
     let value = value?;
     shutdown.map_err(|error| (error.to_string(), json_output))?;
     println!(

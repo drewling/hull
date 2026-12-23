@@ -1,5 +1,7 @@
 use gpui::{
-    App, IntoElement, ListState, ParentElement as _, SharedString, Styled as _, Window, div,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, ListState, ParentElement as _, Pixels, SharedString, Styled as _,
+    Window, div, px,
 };
 
 use std::{
@@ -262,6 +264,7 @@ impl ParsedDocument {
     pub(super) fn render_root(
         &self,
         list_state: Option<ListState>,
+        cull: bool,
         node_cx: &NodeContext,
         window: &mut Window,
         cx: &mut App,
@@ -271,7 +274,7 @@ impl ParsedDocument {
             return div().children(self.blocks.iter().enumerate().map(move |(ix, node)| {
                 let is_last = ix + 1 == blocks_len;
                 let (is_first, prev) = flow_position(&self.blocks, ix);
-                node.render_block(
+                let child = node.render_block(
                     NodeRenderOptions {
                         ix,
                         is_last,
@@ -282,7 +285,8 @@ impl ParsedDocument {
                     node_cx,
                     window,
                     cx,
-                )
+                );
+                Block { child, cull }
             }));
         };
 
@@ -321,6 +325,74 @@ impl ParsedDocument {
             })
             .size_full(),
         )
+    }
+}
+
+/// How far outside the clip a block is still drawn.
+const CULL_MARGIN: Pixels = px(200.);
+
+/// A top-level block of a view that does not scroll itself. It always takes
+/// its space, but while `cull` is set and it is clipped away it is neither
+/// prepainted nor painted: that is most of the cost of a very long document.
+struct Block {
+    child: AnyElement,
+    cull: bool,
+}
+
+impl Element for Block {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let clip = window.content_mask().bounds;
+        let shown = !self.cull
+            || (bounds.bottom() >= clip.top() - CULL_MARGIN
+                && bounds.top() <= clip.bottom() + CULL_MARGIN);
+        if shown {
+            self.child.prepaint(window, cx);
+        }
+        shown
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        shown: &mut bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *shown {
+            self.child.paint(window, cx);
+        }
     }
 }
 

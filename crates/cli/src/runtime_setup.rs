@@ -1,6 +1,6 @@
 use super::{
-    CliCommand, CliError, PipeOutputFormat, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE,
-    ShutdownMode,
+    CliCommand, CliError, PipeOutputFormat, ProjectId, Runtime, RuntimeError,
+    STORE_COORDINATOR_BUSY_MESSAGE, ShutdownMode,
     command_project::{ProjectUse, command_project, require_project},
 };
 use std::{
@@ -59,6 +59,23 @@ pub async fn open_command_runtime(
     runtime.shutdown(ShutdownMode::Drain).await?;
     let runtime = Box::pin(open_project_host(data_dir, project)).await?;
     Ok((runtime, Some(project)))
+}
+
+/// Shuts down after a command's work, draining what is still running.
+///
+/// MCP servers close last, after the work is stored, so one that does not close in time is
+/// reported on stderr and leaves the command's result as it was.
+///
+/// # Errors
+/// Returns any other shutdown failure.
+pub async fn shutdown_command_runtime(runtime: &Runtime) -> Result<(), RuntimeError> {
+    match runtime.shutdown(ShutdownMode::Drain).await {
+        Err(error @ RuntimeError::McpShutdown) => {
+            eprintln!("hull: warning: {error}");
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 /// Opens Hull's data as `hull -p` does in the current folder.
