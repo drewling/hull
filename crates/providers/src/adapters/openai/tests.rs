@@ -1044,6 +1044,12 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
                 for event in events {
                     socket.send(Frame::text(event.to_string())).await.unwrap();
                 }
+                // Between turns the connection is still read, or the server would drop it.
+                if frames.len() == 1 {
+                    socket.send(Frame::Ping(Default::default())).await.unwrap();
+                    let answer = tokio::time::timeout(Duration::from_secs(5), socket.next());
+                    assert!(answer.await.unwrap().unwrap().unwrap().is_pong());
+                }
             }
         }
         frames

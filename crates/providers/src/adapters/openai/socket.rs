@@ -21,6 +21,7 @@ use reqwest::{Response, Upgraded};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::oneshot;
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, handshake::client::generate_key, http, protocol::Role},
@@ -41,6 +42,9 @@ type Fingerprint = [u8; 32];
 const MAX_AGE: Duration = Duration::from_secs(55 * 60);
 /// As on HTTP/2: a quiet connection is pinged, and one that stays silent is dead.
 const PING_AFTER: Duration = Duration::from_secs(5);
+/// A connection between turns is read and pinged this often. Unread, it is closed within two
+/// minutes and the next message sends the whole conversation again.
+const IDLE_PING: Duration = Duration::from_secs(20);
 const DEAD_AFTER: Duration = Duration::from_secs(15);
 /// The slowest line waited for while a request drains from the operating system's buffer, which
 /// no ping can get past.
@@ -88,10 +92,35 @@ impl AsyncWrite for Counted {
 pub(super) struct Sockets(Arc<Mutex<HashMap<String, Idle>>>);
 
 struct Idle {
-    socket: Socket,
+    /// Gets the connection back from the task holding it, which returns `None` if it closed.
+    stop: oneshot::Sender<()>,
+    held: tokio::task::JoinHandle<Option<Socket>>,
     opened: Instant,
     account: Option<String>,
     previous: Previous,
+}
+
+/// Answers the server's pings and sends its own until the connection is wanted again.
+async fn hold(
+    mut socket: Socket,
+    opened: Instant,
+    mut stop: oneshot::Receiver<()>,
+) -> Option<Socket> {
+    let expired = tokio::time::sleep(MAX_AGE.saturating_sub(opened.elapsed()));
+    tokio::pin!(expired);
+    let mut ping = tokio::time::interval(IDLE_PING);
+    loop {
+        tokio::select! {
+            _ = &mut stop => return Some(socket),
+            () = &mut expired => return None,
+            message = socket.next() => match message {
+                // Reading a ping queues its pong, which the flush sends.
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => socket.flush().await.ok()?,
+                _ => return None,
+            },
+            _ = ping.tick() => socket.send(Message::Ping(Default::default())).await.ok()?,
+        }
+    }
 }
 
 /// What the connection already holds: the last request and the reply to it.
@@ -213,15 +242,23 @@ pub(super) async fn start(
     };
     let settings = fingerprint(&body);
     body["type"] = json!("response.create");
-    let mut reuse = sockets
+    let mut reuse = None;
+    if let Some(idle) = sockets
         .take(target.key)
-        .filter(|idle| idle.opened.elapsed() < MAX_AGE && idle.account == target.account);
+        .filter(|idle| idle.opened.elapsed() < MAX_AGE && idle.account == target.account)
+    {
+        // Dropping the sender also stops the holder, but this one wants the connection back.
+        let _ = idle.stop.send(());
+        if let Ok(Some(socket)) = idle.held.await {
+            reuse = Some((socket, idle.opened, idle.previous));
+        }
+    }
     let started_at = Instant::now();
     let mut resent = false;
     loop {
         let reused = reuse.is_some();
         let (socket, opened, previous) = match reuse.take() {
-            Some(idle) => (idle.socket, idle.opened, Some(idle.previous)),
+            Some((socket, opened, previous)) => (socket, opened, Some(previous)),
             None => {
                 let socket = cancellation
                     .run_until_cancelled(target.connect())
@@ -415,8 +452,10 @@ impl SocketEvents {
                         calls: std::mem::take(&mut self.calls),
                         text: std::mem::take(&mut self.text),
                     };
+                    let (stop, stopped) = oneshot::channel();
                     let idle = Idle {
-                        socket,
+                        stop,
+                        held: tokio::spawn(hold(socket, self.opened, stopped)),
                         opened: self.opened,
                         account: self.account.take(),
                         previous,
