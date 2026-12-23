@@ -168,17 +168,7 @@ pub(super) async fn send_message(
                 let work = runtime.work_snapshot(project, task, 1).await?;
                 (work.scope, task, steer_busy)
             } else {
-                if !matches!(
-                    runtime
-                        .seat_model_selection(project, seat)
-                        .await?
-                        .current_route,
-                    hull_runtime::SeatModelRouteStatus::Configured { .. }
-                ) {
-                    return Err(CliError(
-                        "the seat's selected route is unavailable; no task was created".into(),
-                    ));
-                }
+                selected_route(runtime, project, seat, "no task was created").await?;
                 let (scope, task) = create_task(runtime, project, seat, text, &message).await?;
                 (scope, task, false)
             };
@@ -205,15 +195,7 @@ pub(super) async fn send_message(
         }
         Some(route)
     } else {
-        let selection = runtime.seat_model_selection(project, seat).await?;
-        if !matches!(
-            selection.current_route,
-            hull_runtime::SeatModelRouteStatus::Configured { .. }
-        ) {
-            return Err(CliError(
-                "the seat's selected route is unavailable; no task was created".into(),
-            ));
-        }
+        selected_route(runtime, project, seat, "no task was created").await?;
         None
     };
     let (scope, task) = create_task(runtime, project, seat, text, &message).await?;
@@ -283,15 +265,8 @@ async fn queue_message(
     steer_busy: bool,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<SentTurn, CliError> {
-    let hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } = runtime
-        .seat_model_selection(scope.project(), seat)
-        .await?
-        .current_route
-    else {
-        return Err(CliError(
-            "the seat's selected route is unavailable; the message was not sent".into(),
-        ));
-    };
+    let route_id =
+        selected_route(runtime, scope.project(), seat, "the message was not sent").await?;
     let run = RunId::new();
     let delivery = runtime
         .send_to_seat_with_cancellation(
@@ -319,6 +294,24 @@ async fn queue_message(
         }
     };
     Ok(SentTurn { seat, task, run })
+}
+
+async fn selected_route(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    consequence: &str,
+) -> Result<hull_runtime::RouteId, CliError> {
+    let hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } = runtime
+        .seat_model_selection(project, seat)
+        .await?
+        .current_route
+    else {
+        return Err(CliError(format!(
+            "the seat's selected route is unavailable; {consequence}"
+        )));
+    };
+    Ok(route_id)
 }
 
 async fn request_defaults(
