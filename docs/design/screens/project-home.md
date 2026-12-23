@@ -9,7 +9,7 @@ Frames: overview `98784255212` / `9972914062104`, result page `9972914305332` / 
 
 - **One row everywhere.** Needs you, Underway, Delivered, Missions, Slices, Files and Links share one bordered list. A row has an optional icon, a title, one muted line and one muted detail on the right. Titles and summaries cut to one line. Hover fills the row and follows the list's rounded corners. Clicking the row is the action.
 - **Hide empty sections**, heading included.
-- **Delivered** rows show the seat's icon, the outcome, one sentence and its age. Clicking opens the result page. Clear (×) shows on hover and keyboard focus. After clearing, the header action becomes "Undo". "Show cleared results" lives in the project menu. There is no Accept button and nothing expands in place.
+- **Delivered** rows show the seat's icon, the outcome, one sentence and its age. Keep the parent folder as a label for relative files (north · stock.csv) so names stay distinct. Clicking opens the result page. Clear (×) shows on hover and keyboard focus. After clearing, the header action becomes "Undo". "Show cleared results" lives in the project menu. There is no Accept button and nothing expands in place.
 - **Result page:** Back, title, "{seat} · {age}", Clear, Follow up, the report, then Files.
 - **Missions** show "{n} waiting on you", "Working" or "Last update {date}". Never call a mission finished unless Hull records that it is.
 - **Mission page** ends with its cost. Leave the line out when there is no cost. Token and cache counts belong in Usage.

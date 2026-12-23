@@ -63,7 +63,7 @@ fn plain_report(markdown: &str) -> String {
         .join("\n")
 }
 
-/// `word` with a file path inside it replaced by the file's name. Web addresses and words such as
+/// Keep the parent label for relative files with common names. Web addresses and words such as
 /// `and/or` stay.
 fn file_name_for_path(word: &str) -> String {
     let path = word
@@ -81,11 +81,17 @@ fn file_name_for_path(word: &str) -> String {
             .any(|start| path.starts_with(start))
             || name.contains('.')
             || path.matches('/').count() > 1);
-    if is_path && !name.is_empty() {
-        word.replacen(path, name, 1)
-    } else {
-        word.to_owned()
+    if !is_path || name.is_empty() {
+        return word.to_owned();
     }
+    if !path.starts_with(['/', '~'])
+        && let Some(parent) = std::path::Path::new(path)
+            .parent()
+            .and_then(|p| p.file_name())
+    {
+        return word.replacen(path, &format!("{} · {name}", parent.display()), 1);
+    }
+    word.replacen(path, name, 1)
 }
 
 /// Lines end sentences, as do `.`, `!` and `?` before a capital or a digit.
@@ -150,6 +156,13 @@ mod tests {
             words("Done. The rest of th", true),
             ("Done".to_owned(), Some("The rest of…".to_owned()))
         );
+        for region in ["north", "south"] {
+            let report = format!("`{region}/stock.csv` — 2 data rows:\n\n- oak: 8 units");
+            assert_eq!(
+                words(&report, false).0,
+                format!("{region} · stock.csv — 2 data rows")
+            );
+        }
         assert_eq!(words("", false), ("Result".to_owned(), None));
     }
 }
