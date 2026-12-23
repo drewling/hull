@@ -102,7 +102,14 @@ impl ModelPicker {
         };
         let connect_only =
             rows.len() == 1 && rows[0].target == Some(ModelChoiceTarget::OpenSettings);
+        let speed = self.saved_speed();
         for row in &mut rows {
+            // Picking the ticked row changes nothing, its speed included.
+            if row.selected
+                && let Some(ModelChoiceTarget::Configured(target)) = &mut row.target
+            {
+                target.speed.clone_from(&speed);
+            }
             row.disabled |= busy && row.is_model();
         }
         // One way to try again: after a failed load of the models or of the saved selection.

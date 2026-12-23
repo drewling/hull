@@ -322,22 +322,37 @@ async fn context_reading_survives_restart_for_selected_model() {
     let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
         root.path(),
-        provider,
+        provider.clone(),
         vec![ToolRegistration::project_glob(project)],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
+    let mut chosen = hull_core::SeatModelRoute::new("scripted-route").unwrap();
     runtime
-        .request_seat_model_change(
-            Some(project),
-            seat,
-            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
-        )
+        .request_seat_model_change(Some(project), seat, chosen.clone())
         .await
         .unwrap();
-    run_task(&runtime, run, project, task, seat, "hello", 16)
+    // The user's speed goes out with every request of the seat's run.
+    chosen.speed = Some("priority".to_owned());
+    runtime
+        .request_seat_model_change(Some(project), seat, chosen.clone())
+        .await
+        .unwrap();
+    runtime
+        .generate_with_seat_model_selection(
+            run,
+            task,
+            hull_core::Scope::of_project(project),
+            seat,
+            vec![hull_core::Message::from_text(
+                hull_core::Role::User,
+                "hello",
+            )],
+            Some(16),
+            None,
+        )
         .await
         .unwrap();
     assert!(
@@ -355,6 +370,25 @@ async fn context_reading_survives_restart_for_selected_model() {
     assert_eq!(restored_run, run);
     assert!(
         matches!(restored, ContextUsageState::Reported(snapshot) if snapshot.tokens.context_total == Some(100))
+    );
+    assert!(provider.requests(|requests| {
+        requests.len() == 2
+            && requests
+                .iter()
+                .all(|request| request.service_tier.as_deref() == Some("priority"))
+    }));
+    // Changing only the speed keeps the context reading.
+    chosen.speed = None;
+    reopened
+        .request_seat_model_change(Some(project), seat, chosen)
+        .await
+        .unwrap();
+    assert!(
+        reopened
+            .restore_context_usage(Some(project), seat)
+            .await
+            .unwrap()
+            .is_some()
     );
     reopened
         .clear_transcript_context(Some(project), seat)

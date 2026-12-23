@@ -33,6 +33,9 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
     if let Some(cache_key) = request.cache_key() {
         body["prompt_cache_key"] = json!(cache_key);
     }
+    if let Some(tier) = &request.route().service_tier {
+        body["service_tier"] = json!(tier);
+    }
     if let Some(effort) = request.effort() {
         body["reasoning"] = json!({ "effort": effort.as_str(), "summary": "auto" });
     }

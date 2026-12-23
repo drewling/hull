@@ -448,6 +448,7 @@ mod tests {
             let discovered = RouteModels {
                 outcome: RouteModelDiscovery::Complete {
                     models: vec![hull_providers::ProviderModel {
+                        speeds: Vec::new(),
                         accepts_images: None,
                         id: model.to_owned(),
                         display_name: None,

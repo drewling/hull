@@ -317,7 +317,8 @@ fn sync_seat_model(
     let current = current
         .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
         .transpose()?;
-    if current.as_ref() == Some(target) {
+    // The definition names only the route, so the user's speed stays while the route does.
+    if current.is_some_and(|current| current.route_id == target.route_id) {
         return Ok(());
     }
     super::seat_model::persist_route(transaction, Some(project), seat.id, target)

@@ -20,7 +20,7 @@ pub use catalog::{
 pub use provider::{
     ImageLimits, ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderModel, ProviderModelList, ProviderModelPricing,
-    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
+    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderSpeed, ProviderStream,
     RateLimitWindowKind,
 };
 pub(crate) use route::parse_retry_after;

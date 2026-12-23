@@ -83,6 +83,7 @@ pub struct RecordedRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSchema>,
     pub effort: Option<ProviderEffort>,
+    pub service_tier: Option<String>,
     pub max_output_tokens: Option<u32>,
     pub images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
 }
@@ -129,6 +130,7 @@ impl ScriptedProvider {
             native_results: None,
             model_list: Ok(ProviderModelList {
                 models: vec![crate::ProviderModel {
+                    speeds: Vec::new(),
                     accepts_images: None,
                     supported_efforts: Vec::new(),
                     id: "scripted-model".to_owned(),
@@ -227,6 +229,7 @@ impl ScriptedProvider {
             models: model_ids
                 .into_iter()
                 .map(|id| crate::ProviderModel {
+                    speeds: Vec::new(),
                     accepts_images: None,
                     supported_efforts: Vec::new(),
                     id,
@@ -325,6 +328,7 @@ impl Provider for ScriptedProvider {
             messages: request.messages().to_vec(),
             tools: request.tools().to_vec(),
             effort: request.effort(),
+            service_tier: request.route().service_tier.clone(),
             max_output_tokens: request.max_output_tokens(),
             images: request.images().to_vec(),
         });

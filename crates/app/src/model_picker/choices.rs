@@ -141,6 +141,7 @@ pub(crate) fn choices(
                 disabled: !route.enabled || signed_out(route),
                 target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
                     route_id: target.id.as_str().to_owned(),
+                    speed: None,
                 })),
                 ..Default::default()
             });

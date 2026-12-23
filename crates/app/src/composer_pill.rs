@@ -14,11 +14,11 @@ use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 mod chips;
 #[cfg(target_os = "macos")]
 pub(crate) mod control_glass;
-mod effort;
 mod focus;
 mod model_chip;
 pub(crate) mod model_menu;
 mod outline;
+mod route_settings;
 mod status;
 mod surface;
 
@@ -70,6 +70,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub open_folder: FocusHandle,
     pub model: FocusHandle,
     pub effort: FocusHandle,
+    pub speed: FocusHandle,
     pub provider_settings: FocusHandle,
     pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
@@ -157,6 +158,7 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
+    SpeedChanged(hull_runtime::RouteId, Option<String>),
     RecoveryAction(usize, Rc<()>),
 }
 
@@ -234,6 +236,10 @@ pub(crate) struct ComposerStatus {
     pub effort_saving: bool,
     /// Effort levels the selected model advertises; the effort control shows only when there are some.
     pub effort_levels: Vec<hull_runtime::ProviderEffort>,
+    /// The seat's saved speed; the control shows only when the model offers a faster one.
+    pub speed: Option<(hull_runtime::RouteId, Option<String>)>,
+    pub speed_saving: bool,
+    pub speeds: Vec<hull_runtime::ProviderSpeed>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
@@ -297,6 +303,7 @@ impl Composer {
             open_folder: cx.focus_handle(),
             model: cx.focus_handle(),
             effort: cx.focus_handle(),
+            speed: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
             voice: cx.focus_handle(),
@@ -348,6 +355,7 @@ impl Composer {
             &focus.open_folder,
             &focus.model,
             &focus.effort,
+            &focus.speed,
             &focus.voice,
             &focus.send,
             &focus.attach_file,

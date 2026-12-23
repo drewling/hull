@@ -1048,6 +1048,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     let discovered = crate::RouteModels {
         outcome: crate::RouteModelDiscovery::Complete {
             models: vec![hull_providers::ProviderModel {
+                speeds: Vec::new(),
                 accepts_images: Some(false),
                 id: run.model.clone(),
                 display_name: None,

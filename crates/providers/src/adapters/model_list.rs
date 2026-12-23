@@ -204,6 +204,24 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
                 .map(str::to_owned)
                 .collect(),
         ),
+        speeds: value
+            .get("service_tiers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|tier| {
+                // The same wire rules as an effort: short, printable and safe to show.
+                let id = tier.get("id")?.as_str().filter(|id| valid_effort(id))?;
+                let name = tier
+                    .get("name")?
+                    .as_str()
+                    .filter(|name| valid_effort(name))?;
+                Some(crate::ProviderSpeed {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                })
+            })
+            .collect(),
     })
 }
 

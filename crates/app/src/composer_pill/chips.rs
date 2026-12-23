@@ -254,6 +254,9 @@ impl Composer {
         if let Some((route, effort)) = &self.status.effort {
             selectors = selectors.child(self.effort_chip(route, effort.clone(), cx));
         }
+        if let Some((route, speed)) = &self.status.speed {
+            selectors = selectors.child(self.speed_chip(route, speed.clone(), cx));
+        }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
         div()

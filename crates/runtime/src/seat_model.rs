@@ -449,6 +449,7 @@ pub(crate) fn resolve_target_route(
     }
     Ok(SeatModelRoute {
         route_id: route_id.to_owned(),
+        speed: target.and_then(|route| route.speed.clone()),
     })
 }
 

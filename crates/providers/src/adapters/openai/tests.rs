@@ -898,7 +898,9 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
         endpoint.clone(),
         Arc::new(FixtureCredentials),
     );
-    let request = request(endpoint, "openai", vec![text(Role::User, "hi")])
+    let mut chosen = route(endpoint, "openai");
+    chosen.service_tier = Some("priority".to_owned());
+    let request = ProviderRequest::new(chosen, vec![text(Role::User, "hi")], Vec::new(), Some(128))
         .with_effort(Some("high".to_owned()));
     let events = adapter
         .stream(request, CancellationToken::new())
@@ -917,6 +919,7 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
     assert_eq!(summary, "Check the parser.\n\nThen the tests.");
     let body = captured_body(&received.recv().expect("request captured"));
     assert_eq!(body["reasoning"], json!({"effort":"high","summary":"auto"}));
+    assert_eq!(body["service_tier"], "priority");
 }
 
 #[tokio::test]

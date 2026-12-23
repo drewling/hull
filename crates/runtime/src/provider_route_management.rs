@@ -231,8 +231,16 @@ impl Runtime {
             .as_ref()
             .and_then(|settings| saved_route_at(settings, route, effort.as_deref()));
         if let Some(saved) = saved {
+            let project = project.into();
+            // The same model on the same account, so the seat keeps its speed.
+            let current = self
+                .load_seat_model(project, seat)
+                .await
+                .map_err(HostProviderConfigError::Runtime)?
+                .current;
             let target = hull_core::SeatModelRoute {
                 route_id: saved.as_str().to_owned(),
+                speed: current.and_then(|current| current.speed),
             };
             self.request_seat_model_change(project, seat, target)
                 .await

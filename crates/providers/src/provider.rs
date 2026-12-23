@@ -27,9 +27,19 @@ pub struct ProviderModel {
     pub pricing: Option<ProviderModelPricing>,
     #[serde(default)]
     pub supported_efforts: Vec<String>,
+    /// Faster service tiers the provider offers this account for the model.
+    #[serde(default)]
+    pub speeds: Vec<ProviderSpeed>,
     /// Whether the model takes image input, when the provider lists its input types.
     #[serde(default)]
     pub accepts_images: Option<bool>,
+}
+
+/// One faster service tier: the wire value and the provider's name for it.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ProviderSpeed {
+    pub id: String,
+    pub name: String,
 }
 
 /// Exact provider-reported USD per-token prices, when available.

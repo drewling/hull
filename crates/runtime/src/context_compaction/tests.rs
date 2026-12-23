@@ -58,6 +58,7 @@ fn listed_model(
     max_output_tokens: Option<u32>,
 ) -> ProviderModel {
     ProviderModel {
+        speeds: Vec::new(),
         id: id.into(),
         display_name: None,
         context_window_tokens,

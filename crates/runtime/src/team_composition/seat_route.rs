@@ -134,6 +134,7 @@ impl Runtime {
             let unlisted;
             if !own_listed {
                 unlisted = hull_providers::ProviderModel {
+                    speeds: Vec::new(),
                     accepts_images: None,
                     id: route.model.clone(),
                     display_name: None,
@@ -387,6 +388,7 @@ impl Runtime {
         };
         Ok(Some(SeatModelRoute {
             route_id: route.as_str().to_owned(),
+            speed: None,
         }))
     }
 }
@@ -443,6 +445,7 @@ fn signed_in_and_resolvable(
 ) -> bool {
     let target = SeatModelRoute {
         route_id: route.id.as_str().to_owned(),
+        speed: None,
     };
     (route.oauth_provider.is_none() || route.has_credential_metadata)
         && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
