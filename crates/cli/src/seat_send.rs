@@ -168,6 +168,17 @@ pub(super) async fn send_message(
                 let work = runtime.work_snapshot(project, task, 1).await?;
                 (work.scope, task, steer_busy)
             } else {
+                if !matches!(
+                    runtime
+                        .seat_model_selection(project, seat)
+                        .await?
+                        .current_route,
+                    hull_runtime::SeatModelRouteStatus::Configured { .. }
+                ) {
+                    return Err(CliError(
+                        "the seat's selected route is unavailable; no task was created".into(),
+                    ));
+                }
                 let (scope, task) = create_task(runtime, project, seat, text, &message).await?;
                 (scope, task, false)
             };
