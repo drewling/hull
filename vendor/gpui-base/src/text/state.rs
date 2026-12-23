@@ -520,7 +520,7 @@ impl TextViewState {
     ///
     /// The range comes from the selection endpoints, which know their block
     /// even after it scrolls out of view; see
-    /// [`ParsedDocument::selected_text`](crate::text::document::ParsedDocument).
+    /// [`ParsedDocument::selected_text_between`](crate::text::document::ParsedDocument).
     pub(super) fn selected_text_in(&self, blocks: Option<RangeInclusive<usize>>) -> String {
         self.selected_text_between(blocks, None)
     }

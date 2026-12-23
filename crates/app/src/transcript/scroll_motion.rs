@@ -32,7 +32,7 @@ impl ScrollMotion {
     ) {
         let list = view.list.clone();
         list.set_follow_mode(FollowMode::Normal);
-        // A newly loaded Find result has not been measured yet. `scroll_to_reveal_item` then
+        // A newly loaded row has not been measured yet. `scroll_to_reveal_item` then
         // cannot derive a pixel offset and leaves the viewport where it was. A logical anchor
         // makes the next layout measure and display the selected row.
         if list.bounds_for_item(index).is_none() {

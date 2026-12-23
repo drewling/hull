@@ -260,7 +260,7 @@ impl ParsedDocument {
 
     /// Synchronously clear the selection stored in every inline state.
     ///
-    /// This mirrors the [`selected_text`](Self::selected_text) traversal so the
+    /// This mirrors the [`selected_text_between`](Self::selected_text_between) traversal so the
     /// stored selection can be cleared without relying on a repaint. Offscreen
     /// (virtualized) views do not repaint, so their `InlineState.selection`
     /// would otherwise retain stale values from the last painted frame.
