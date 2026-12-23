@@ -114,6 +114,9 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     ));
     let saved = runtime.load_transcript_history(run).await.unwrap();
     assert!(saved.last().is_some_and(Message::is_side_reply));
+    // Unread at once, while the turn still works.
+    let unread = runtime.unread_chats().await.unwrap();
+    assert!(matches!(unread[..], [chat] if chat.seat == seat && !chat.done));
     assert!(turn.send(read_todo()).is_ok());
     let (request, turn) = requests.recv().await.unwrap();
     let request = said(&request);

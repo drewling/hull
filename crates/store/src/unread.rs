@@ -81,6 +81,20 @@ impl Store {
         })
     }
 
+    /// Marks a chat answered beside its running turn. An unseen failure still says so.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn mark_side_reply(&self, seat: SeatId) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "UPDATE seats SET unread_reply=COALESCE(unread_reply,'reply') WHERE id=?1",
+                [seat.to_string()],
+            )?;
+            Ok(())
+        })
+    }
+
     /// The user has seen this seat's chat.
     ///
     /// # Errors
