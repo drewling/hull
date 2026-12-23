@@ -132,16 +132,8 @@ impl ParsedDocument {
     /// some block after it are selected — mirroring how an inline image is
     /// emitted when the selection runs into it. (Select-all returns the source
     /// verbatim, so a leading or trailing image is still copied there.)
-    pub(super) fn selected_text(
-        &self,
-        format: SelectionFormat,
-        blocks: Option<RangeInclusive<usize>>,
-    ) -> String {
-        self.selected_text_between(format, blocks, None)
-    }
-
-    /// [`Self::selected_text`], where `ends` names the blocks holding the
-    /// selection's endpoints in a view that laid out every block but only
+    ///
+    /// `ends` names the blocks holding the selection's endpoints in a view that laid out every block but only
     /// drew those and the ones in view. Those two report what is selected in
     /// them; every other block of `blocks` is covered whole, whatever it last
     /// painted.

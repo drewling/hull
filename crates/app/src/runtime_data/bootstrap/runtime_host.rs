@@ -599,5 +599,4 @@ mod tests {
         assert!(status.is_ok(), "the command never stopped");
         host.shutdown_and_join();
     }
-
 }
