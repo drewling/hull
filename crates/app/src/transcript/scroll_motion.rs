@@ -50,6 +50,33 @@ impl ScrollMotion {
         self.animate(view, start, target, Some(index), cx);
     }
 
+    /// Puts a row on screen so the text in it can scroll to its own line. A row that already
+    /// shows stays put: revealing the row would jump a tall one back to its first line.
+    pub(super) fn show_item(
+        &self,
+        view: &mut TranscriptView,
+        index: usize,
+        cx: &mut Context<TranscriptView>,
+    ) {
+        self.cancel();
+        let list = view.list.clone();
+        list.set_follow_mode(FollowMode::Normal);
+        let viewport = list.viewport_bounds();
+        let shows = list
+            .bounds_for_item(index)
+            .is_some_and(|row| row.bottom() > viewport.top() && row.top() < viewport.bottom());
+        if !shows {
+            list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: Pixels::ZERO,
+            });
+            if view.error.is_none() {
+                view.settle_working_set(None, cx);
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn follow_latest(
         &self,
         view: &mut TranscriptView,

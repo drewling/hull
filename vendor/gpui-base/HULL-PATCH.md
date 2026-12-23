@@ -25,3 +25,6 @@ A `TextView` that does not scroll itself lays out every top-level block but skip
 of the blocks clipped out of view (`src/text/document.rs`), so a very long reply costs less per
 frame. Every block is drawn again while a selection involves the view or a reveal is pending, since
 copy reads what blocks painted and a reveal needs its line laid out.
+
+A revealed line (`src/text/inline.rs`) asks the enclosing list for two lines of room on both sides,
+so it does not come to rest under an edge fade.

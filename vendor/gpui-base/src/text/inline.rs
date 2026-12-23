@@ -999,7 +999,8 @@ impl Inline {
                 bounds.top() + line_height * (row + 1) as f32,
             ),
         );
-        window.request_autoscroll(line);
+        // Two lines to spare on both sides, so the line does not rest under an edge fade.
+        window.request_autoscroll(line.dilate(line_height * 2.));
         // A list scrolls the line to its edge, which layout may miss by a
         // fraction of a pixel.
         let visible = window.content_mask().bounds.dilate(px(0.5));

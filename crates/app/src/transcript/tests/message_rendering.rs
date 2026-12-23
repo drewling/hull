@@ -215,3 +215,119 @@ fn a_long_reply_draws_only_what_shows_and_still_copies_and_finds_the_rest(
         assert!(copied.contains(needle), "{needle} missing from {copied:?}");
     }
 }
+
+/// What a drag over the reading area, above the bottom fade, picks up: the text a person can read.
+fn readable_text(
+    view: &gpui::Entity<TranscriptView>,
+    window: &mut gpui::VisualTestContext,
+) -> String {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let viewport = view.read_with(window, |view, _| view.list.viewport_bounds());
+    let start = point(viewport.center().x - px(300.), viewport.top() + px(2.));
+    let end = point(
+        viewport.center().x + px(300.),
+        viewport.bottom() - px(crate::theme::spacing::LG + 2.),
+    );
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let text = window.update(gpui_kit::base::TextSelection::selected_text);
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    window.update(gpui_kit::base::TextSelection::clear);
+    window.run_until_parked();
+    text
+}
+
+fn draw_frames(window: &mut gpui::VisualTestContext) {
+    for _ in 0..4 {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+}
+
+#[gpui::test]
+fn find_shows_a_match_deep_inside_a_very_long_reply(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.update(|cx| cx.set_reduce_motion(true));
+    let root = tempfile::tempdir().unwrap();
+    let rows = |range: std::ops::Range<usize>| {
+        range
+            .map(|row| format!("Row {row:04} has **one bold word** and enough words after it to make a line of about a hundred characters."))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let long = "wrapping words ".repeat(60);
+    let code = (0..80)
+        .map(|line| format!("line_{line:02}();"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let reply = format!(
+        "# Opening heading\n\n{}\n\n{long}wraptarget\n\n{}\n\n```\n{code}\n```\n\n{}\n\n# Closing heading",
+        rows(0..150),
+        rows(150..300),
+        rows(300..400),
+    );
+    let message = Message::from_text(Role::Assistant, reply);
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history_in_root(test_cx, root.path(), vec![message]);
+    window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    draw_frames(window);
+
+    for (query, from_end) in [
+        ("Row 0150", true),
+        ("Row 0250", false),
+        ("wraptarget", true),
+        ("line_40", false),
+        ("Row 0007", true),
+        ("Row 0390", false),
+    ] {
+        view.update(window, |view, _| {
+            if from_end {
+                view.list.scroll_to_end();
+            } else {
+                view.list.scroll_to(gpui::ListOffset::default());
+            }
+        });
+        draw_frames(window);
+        window.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
+        draw_frames(window);
+        window.simulate_input(query);
+        draw_frames(window);
+        for step in ["first search", "Return"] {
+            if step == "Return" {
+                window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
+                draw_frames(window);
+            }
+            if query != "line_40" {
+                let shown = readable_text(&view, window);
+                assert!(shown.contains(query), "{step} for {query}: {shown:?}");
+                continue;
+            }
+            // Code is not selectable text, so place its line from the block's bounds.
+            view.read_with(window, |view, _| {
+                let block = view
+                    .code_scroll_controls
+                    .values()
+                    .next()
+                    .unwrap()
+                    .scroll
+                    .bounds();
+                let inset = gpui::px(crate::theme::spacing::XXS + 1.);
+                let line = (block.size.height - inset * 2.) / 80.;
+                let top = block.top() + inset + line * 40.;
+                let viewport = view.list.viewport_bounds();
+                let fade = gpui::px(crate::theme::spacing::LG);
+                assert!(
+                    top >= viewport.top() && top + line <= viewport.bottom() - fade,
+                    "{step}: line at {top:?} + {line:?} outside {viewport:?}"
+                );
+            });
+        }
+        window.update(|window, cx| view.update(cx, |view, cx| view.close_find(window, cx)));
+    }
+}
