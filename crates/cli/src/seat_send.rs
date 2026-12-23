@@ -84,10 +84,17 @@ pub(super) async fn send(
 
 /// The app's setting for a message sent to a busy seat, on unless the user turned it off.
 fn steers_busy_messages(data_dir: &Path) -> bool {
-    std::fs::read(data_dir.join("preferences.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_none_or(|preferences| preferences["steer_busy_messages"] != false)
+    app_preference(data_dir, "steer_busy_messages") != Some(Value::Bool(false))
+}
+
+/// One value from the app's preferences file, read each time so a change in Settings applies at
+/// once.
+pub(super) fn app_preference(data_dir: &Path, key: &str) -> Option<Value> {
+    let bytes = std::fs::read(data_dir.join("preferences.json")).ok()?;
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()?
+        .get(key)
+        .cloned()
 }
 
 /// A message for one seat, with optional route and request-limit overrides.
@@ -149,13 +156,21 @@ pub(super) async fn send_message(
                 "the seat is busy, so --route, --effort and --max-output-tokens cannot apply; send the message without them or wait for the seat to finish. No task was created".into(),
             ));
         }
-        let current = runtime.seat_view(project, seat).await?.current_task;
-        let (scope, task) = if let Ok(Some(hull_core::SeatTaskSummary { id: task, .. })) = current {
-            let work = runtime.work_snapshot(project, task, 1).await?;
-            (work.scope, task)
-        } else {
-            create_task(runtime, project, seat, text, &message).await?
-        };
+        let current = runtime
+            .seat_view(project, seat)
+            .await?
+            .current_task
+            .map_err(|error| CliError(format!("could not read the seat's task: {error:?}")))?;
+        // A task made here needs a turn of its own: the running turn would read the message and
+        // leave the task with nothing to run it.
+        let (scope, task, steer_busy) =
+            if let Some(hull_core::SeatTaskSummary { id: task, .. }) = current {
+                let work = runtime.work_snapshot(project, task, 1).await?;
+                (work.scope, task, steer_busy)
+            } else {
+                let (scope, task) = create_task(runtime, project, seat, text, &message).await?;
+                (scope, task, false)
+            };
         return queue_message(
             runtime,
             seat,
