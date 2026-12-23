@@ -78,7 +78,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nUse computer tools for UI, and to check or use a web page: launch_app with only urls opens it in the user's default browser, so never script or start another browser. Prefer direct APIs or files for data. Group known actions in run_steps with observe:{} for fresh state. For demos pace clicks in one named session, check effects and cursor visibility, then end_session.");
+            description.push_str("\nUse computer tools for UI, and to check or use a web page: launch_app with only urls opens it in the user's default browser. Work only in pages you opened, close them when done, and never script or start another browser. Prefer direct APIs or files for data. Group known actions in run_steps with observe:{} for fresh state. For demos pace clicks in one named session, check effects and cursor visibility, then end_session.");
         }
     }
     tool_schema(
