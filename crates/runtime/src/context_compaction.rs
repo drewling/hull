@@ -238,14 +238,16 @@ impl RequestParts {
 
     /// The input tokens of the whole request.
     pub(super) fn estimated_tokens(&self) -> u32 {
-        u32::try_from(tool_bytes(&self.tools) / ESTIMATED_BYTES_PER_TOKEN)
-            .unwrap_or(u32::MAX)
-            .saturating_add(self.message_tokens(&self.messages))
+        tool_tokens(&self.tools).saturating_add(self.message_tokens(&self.messages))
     }
 
     /// The last reported size plus an estimate of what has been added since the reply it came
     /// with, or an estimate of everything when nothing was reported.
-    pub(super) fn prompt_tokens(&self, reported: Option<u64>) -> u32 {
+    pub(super) fn prompt_tokens(
+        &self,
+        reported: Option<u64>,
+        reported_tool_tokens: Option<u32>,
+    ) -> u32 {
         let Some(reported) = reported else {
             return self.estimated_tokens();
         };
@@ -261,12 +263,20 @@ impl RequestParts {
         let dropped = u32::try_from(dropped)
             .unwrap_or(u32::MAX)
             .saturating_mul(self.image_limits().image_tokens(1_280, 800));
-        u32::try_from(reported)
+        let reported = u32::try_from(reported)
             .unwrap_or(u32::MAX)
-            .saturating_sub(dropped)
-            .saturating_add(
-                self.message_tokens(&self.messages[reply.map_or(0, |reply| reply + 1)..]),
-            )
+            .saturating_sub(dropped);
+        let reported = match reported_tool_tokens {
+            Some(previous) => reported
+                .saturating_sub(previous)
+                .saturating_add(tool_tokens(&self.tools)),
+            // A reading restored after restart lacks its old schema. Count the full current one
+            // on top of the reading: it may overcount unchanged tools, but never drops history.
+            None => reported.saturating_add(tool_tokens(&self.tools)),
+        };
+        reported.saturating_add(
+            self.message_tokens(&self.messages[reply.map_or(0, |reply| reply + 1)..]),
+        )
     }
 }
 
@@ -291,6 +301,10 @@ fn tool_bytes(tools: &[ToolSchema]) -> usize {
         .iter()
         .map(|tool| tool.name.len() + tool.schema.to_string().len())
         .sum()
+}
+
+pub(super) fn tool_tokens(tools: &[ToolSchema]) -> u32 {
+    u32::try_from(tool_bytes(tools) / ESTIMATED_BYTES_PER_TOKEN).unwrap_or(u32::MAX)
 }
 
 fn message_content_bytes(message: &Message) -> usize {

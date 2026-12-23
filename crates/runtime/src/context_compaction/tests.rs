@@ -6,7 +6,7 @@ use crate::RuntimeError;
 use futures_util::stream;
 use hull_core::{
     ContentBlock, Message, MessageId, MessagePathContext, ProjectFolders, Role, ToolCall,
-    ToolOutcome, ToolResult,
+    ToolOutcome, ToolResult, ToolSchema,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderModel,
@@ -411,9 +411,33 @@ fn a_reported_size_counts_only_what_came_after_the_reply() {
     request.images = vec![(artifact, png.into_inner().into())];
 
     // 40 by 20 patches of 28 pixels, plus one token of text.
-    assert_eq!(request.prompt_tokens(Some(50_000)), 50_801);
+    assert_eq!(request.prompt_tokens(Some(50_000), Some(0)), 50_801);
     // Nothing reported: everything counts.
-    assert_eq!(request.prompt_tokens(None), 1_000 + 1 + 800 + 1);
+    assert_eq!(request.prompt_tokens(None, None), 1_000 + 1 + 800 + 1);
+}
+
+#[test]
+fn changed_tool_schema_is_added_to_a_reported_context() {
+    let old = ToolSchema {
+        name: "old".into(),
+        version: 1,
+        schema_hash: hull_core::ContentHash::sha256(b"old"),
+        schema: serde_json::json!({"type":"object"}),
+    };
+    let current = ToolSchema {
+        name: "current".into(),
+        version: 1,
+        schema_hash: hull_core::ContentHash::sha256(b"current"),
+        schema: serde_json::json!({"type":"object","description":"x".repeat(400)}),
+    };
+    let mut request = parts(vec![Message::from_text(Role::Assistant, "reply")]);
+    request.tools = Arc::from([current]);
+    let old_tokens = super::tool_tokens(&[old]);
+
+    assert_eq!(
+        request.prompt_tokens(Some(900), Some(old_tokens)),
+        900 - old_tokens + super::tool_tokens(&request.tools),
+    );
 }
 
 /// A reading taken while twenty screenshots were in the turn being answered counts ten that the
@@ -438,11 +462,11 @@ fn the_reading_no_longer_counts_images_left_out_since() {
         Message::from_text(Role::Assistant, "seen"),
         asked(Vec::new()),
     ];
-    assert!(parts(history.clone()).prompt_tokens(Some(50_000)) < 40_000);
+    assert!(parts(history.clone()).prompt_tokens(Some(50_000), Some(0)) < 40_000);
     // A reading from a later reply was taken with them already gone.
     let mut later = history;
     later.push(Message::from_text(Role::Assistant, "again"));
-    assert_eq!(parts(later).prompt_tokens(Some(50_000)), 50_000);
+    assert_eq!(parts(later).prompt_tokens(Some(50_000), Some(0)), 50_000);
 }
 
 #[test]

@@ -120,6 +120,9 @@ impl Runtime {
                     }
                     _ => None,
                 };
+                // A restored reading has no matching schema snapshot, so it conservatively adds
+                // the current full schema. A reading made during this run records its schema below.
+                let mut last_context_tool_tokens = None;
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
@@ -375,7 +378,7 @@ impl Runtime {
                     };
                     // Never ask the provider to measure the request first: that uploads it twice.
                     // One it refuses as too long is summarized and sent again.
-                    let prompt_tokens = parts.prompt_tokens(last_context_tokens);
+                    let prompt_tokens = parts.prompt_tokens(last_context_tokens, last_context_tool_tokens);
                     // Unknown limits give nothing to summarize ahead of.
                     context_tokens = compaction_limits.known.then_some(prompt_tokens.into());
                     outbound_request = parts.into_request(Some(owner.to_string()));
@@ -415,6 +418,7 @@ impl Runtime {
                                 plan_reminders.chat_summarized();
                                 (swapped, summarized) = (true, fresh);
                                 last_context_tokens = None;
+                                last_context_tool_tokens = None;
                             } else if fresh {
                                 break 'prepare_compaction;
                             }
@@ -491,6 +495,9 @@ impl Runtime {
                             if let Some(usage) = &turn.tokens {
                                 let input = usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0);
                                 last_context_tokens = usage.context_total.map(|_| input + usage.output);
+                                last_context_tool_tokens = usage
+                                    .context_total
+                                    .map(|_| context_compaction::tool_tokens(&call_tools));
                             }
                             turn
                         }
