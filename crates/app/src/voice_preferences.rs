@@ -6,6 +6,8 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use crate::app_icon::AppIcon;
+
 /// Composer drafts saved here by versions before the Store owned them.
 const DRAFT_KEYS: [&str; 3] = [
     "seat_composer_drafts",
@@ -31,6 +33,7 @@ static FILE_WRITE: Mutex<()> = Mutex::new(());
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub appearance: Option<gpui::WindowAppearance>,
+    pub app_icon: AppIcon,
     /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
     pub keep_awake: bool,
     /// Why the last Keep Mac awake save failed, for every surface that toggles it.
@@ -80,6 +83,11 @@ impl VoicePreferences {
         Self {
             hold_to_talk: flag("hold_to_talk", true),
             appearance,
+            app_icon: preferences
+                .get("app_icon")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|name| AppIcon::ALL.into_iter().find(|icon| icon.name() == name))
+                .unwrap_or_default(),
             keep_awake: flag("keep_awake", false),
             keep_awake_error: None,
             load_error,
@@ -209,6 +217,15 @@ impl VoicePreferences {
             Ok(())
         })?;
         self.appearance = appearance;
+        Ok(())
+    }
+
+    pub(crate) fn set_app_icon(&mut self, icon: AppIcon) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("app_icon".to_owned(), icon.name().into());
+            Ok(())
+        })?;
+        self.app_icon = icon;
         Ok(())
     }
 
@@ -342,8 +359,10 @@ mod tests {
             None,
         ] {
             preferences.set_appearance(appearance).unwrap();
+            preferences.set_app_icon(AppIcon::Ember).unwrap();
             let reopened = VoicePreferences::load(Some(root.path()));
             assert_eq!(reopened.appearance, appearance);
+            assert_eq!(reopened.app_icon, AppIcon::Ember);
             assert!(!reopened.hold_to_talk);
         }
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
