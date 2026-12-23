@@ -17,6 +17,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 ## Providers and auth
 
+- **2026-12-23 Claude attachments are files.** With Claude subscription sign-in (never an API key, whose files are open to its workspace and fall outside zero data retention), images and PDFs are uploaded once to its Files API and named in each request; the uploads expire after a day. Sending them inline on every step stalled and slowed image-heavy chats. API keys and compatible endpoints still get them inline.
 - **2026-12-04 Credentials in a file.** Provider API keys and OAuth tokens live in one 0600 JSON file under the Hull data directory (directory 0700, atomic writes, one lock), as pi and jcode do. No Keychain: its items are tied to the build's code signature and break sign-in across dev rebuilds.
 - **2026-11-10 Claude auth.** Claude supports API key, Console credits, and the user's Claude subscription through Hull's own OAuth; Hull does not import another application's login. For subscription calls, use the Claude Code billing marker as the first system block and the oauth and feature betas; include no identity sentence. OpenAI keeps Sign in with ChatGPT.
 - **2026-10-22 One working provider is enough** to keep moving.

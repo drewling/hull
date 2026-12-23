@@ -20,6 +20,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod files;
 mod model_list;
 mod stream;
 #[cfg(test)]
@@ -35,6 +36,7 @@ pub struct AnthropicAdapter {
     provider_id: ProviderId,
     base_url: String,
     credentials: AnthropicCredentials,
+    files: files::UploadedFiles,
 }
 
 #[derive(Clone)]
@@ -105,6 +107,7 @@ impl AnthropicAdapter {
         idle_timeout: Option<Duration>,
     ) -> Self {
         Self {
+            files: files::UploadedFiles::default(),
             client: super::PooledClient::new(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
@@ -176,6 +179,11 @@ impl AnthropicAdapter {
         if oauth {
             prepend_subscription_billing_header(&mut body);
         }
+        // Claude subscription sign-in only: an API key's files are open to its whole workspace
+        // and fall outside zero data retention.
+        if oauth {
+            self.name_files(&mut body, &secret, cancellation).await?;
+        }
         let request = client
             .post(Self::endpoint_url(&self.base_url, path, oauth))
             .header("anthropic-version", "2023-06-01")
@@ -197,7 +205,9 @@ impl AnthropicAdapter {
             super::shared::send_upload(request.body(bytes), || self.client.renew(), cancellation)
                 .await?;
         let response =
-            super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
+            super::shared::checked_response(response, cancellation, Some(secret.expose()))
+                .await
+                .map_err(|error| self.files.forget_missing(error))?;
         Ok((response, oauth, secret))
     }
 
