@@ -471,20 +471,32 @@ impl SocketEvents {
 
     /// The next event, or `None` once the response has ended or the connection has closed.
     async fn read(&mut self) -> Result<Option<String>, ProviderError> {
+        let limit = self.idle_timeout.unwrap_or(MAX_AGE);
+        let cancellation = self.cancellation.clone();
+        let result = cancellation
+            .run_until_cancelled(tokio::time::timeout(limit, self.read_with_pings()))
+            .await;
+        match result {
+            None => {
+                self.socket = None;
+                Err(ProviderError::Cancelled)
+            }
+            Some(Err(_)) => {
+                self.socket = None;
+                Err(ProviderError::TimedOut { source: None })
+            }
+            Some(Ok(result)) => result,
+        }
+    }
+
+    async fn read_with_pings(&mut self) -> Result<Option<String>, ProviderError> {
         let started_at = tokio::time::Instant::now();
         let mut heard_at = started_at;
         loop {
-            if self.cancellation.is_cancelled() {
-                self.socket = None;
-                return Err(ProviderError::Cancelled);
-            }
             let Some(socket) = self.socket.as_mut() else {
                 return Ok(None);
             };
-            let next = tokio::time::timeout(PING_AFTER, socket.next());
-            let Some(next) = self.cancellation.run_until_cancelled(next).await else {
-                continue;
-            };
+            let next = tokio::time::timeout(PING_AFTER, socket.next()).await;
             match next {
                 Ok(Some(Ok(Message::Text(data)))) => {
                     self.draining = Duration::ZERO;
@@ -503,23 +515,15 @@ impl SocketEvents {
                     return Err(ProviderError::connection_dropped(error));
                 }
                 Err(_) => {
-                    if heard_at.elapsed() >= DEAD_AFTER + self.draining
-                        || socket
-                            .send(Message::Ping(Default::default()))
-                            .await
-                            .is_err()
-                    {
+                    if heard_at.elapsed() >= DEAD_AFTER + self.draining {
                         self.socket = None;
                         return Err(ProviderError::connection_dropped(Closed));
                     }
+                    if let Err(error) = socket.send(Message::Ping(Default::default())).await {
+                        self.socket = None;
+                        return Err(ProviderError::connection_dropped(error));
+                    }
                 }
-            }
-            if self
-                .idle_timeout
-                .is_some_and(|limit| started_at.elapsed() >= limit)
-            {
-                self.socket = None;
-                return Err(ProviderError::TimedOut { source: None });
             }
         }
     }
