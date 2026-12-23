@@ -31,6 +31,8 @@ pub struct OpenAiAdapter {
     /// Set for the `ChatGPT` sign-in, whose conversations stream over a kept WebSocket. API-key
     /// and compatible endpoints stay on HTTP.
     socket: Option<SocketRoute>,
+    /// Connect and idle, for the new client a stuck upload is resent on.
+    timeouts: (Duration, Option<Duration>),
 }
 
 #[derive(Clone)]
@@ -147,6 +149,7 @@ impl OpenAiAdapter {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
             socket: None,
+            timeouts: (connect_timeout, idle_timeout),
         }
     }
 
@@ -425,7 +428,13 @@ impl Provider for OpenAiAdapter {
                 // The request holds the serialized body; the JSON tree is not needed while it
                 // waits.
                 drop(body);
-                let response = super::shared::send_cancellable(request, &cancellation).await?;
+                let (connect_timeout, idle_timeout) = self.timeouts;
+                let response = super::shared::send_upload(
+                    request,
+                    || super::provider_client(connect_timeout, idle_timeout, None),
+                    &cancellation,
+                )
+                .await?;
                 let response =
                     super::shared::checked_response(response, &cancellation, Some(secret.expose()))
                         .await?;

@@ -284,11 +284,19 @@ const UPLOAD_CHUNK_BYTES: usize = 16 * 1024;
 /// ahead of the wire, so a body smaller than that is never resent.
 pub(crate) async fn send_upload(
     request: RequestBuilder,
-    body: Bytes,
     fresh_client: impl FnOnce() -> Result<reqwest::Client, ProviderError>,
     cancellation: &CancellationToken,
 ) -> Result<Response, ProviderError> {
     let resend = request.try_clone().ok_or(ProviderError::InvalidRequest)?;
+    let (client, mut request) = request.build_split();
+    let request = request
+        .as_mut()
+        .map_err(|_| ProviderError::InvalidRequest)?;
+    let body = request
+        .body_mut()
+        .take()
+        .and_then(|body| body.as_bytes().map(Bytes::copy_from_slice))
+        .ok_or(ProviderError::InvalidRequest)?;
     let total = body.len();
     let taken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&taken);
@@ -308,47 +316,53 @@ pub(crate) async fn send_upload(
             Ok::<_, std::convert::Infallible>(body.slice(start..end))
         }
     });
-    let first =
-        request
-            .header(reqwest::header::CONTENT_LENGTH, total)
-            .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
-                chunks,
-            )));
-    let stuck = async {
-        let mut before = 0;
-        loop {
-            tokio::time::sleep(UPLOAD_WINDOW).await;
-            let now = taken.load(Ordering::Relaxed);
-            if now == total {
-                return std::future::pending().await;
-            }
-            if now - before < UPLOAD_WINDOW_BYTES {
-                return (now, started_at.elapsed());
-            }
-            before = now;
-        }
-    };
+    let mut first = request.try_clone().ok_or(ProviderError::InvalidRequest)?;
+    first
+        .headers_mut()
+        .insert(reqwest::header::CONTENT_LENGTH, total.into());
+    *first.body_mut() = Some(reqwest::Body::wrap_stream(futures_util::stream::iter(
+        chunks,
+    )));
+    let first = RequestBuilder::from_parts(client, first);
+    let stuck = upload_stuck(total, || taken.load(Ordering::Relaxed));
     {
         let first = send_cancellable(first, cancellation);
         pin_mut!(first, stuck);
         match select(first, stuck).await {
             Either::Left((response, _)) => return response,
-            Either::Right(((taken, after), _)) => tracing::warn!(
+            Either::Right((taken, _)) => tracing::warn!(
                 upload_bytes = total,
                 taken_bytes = taken,
-                after_ms = after.as_millis() as u64,
+                after_ms = started_at.elapsed().as_millis() as u64,
                 "provider upload stopped moving; sending again on a new connection"
             ),
         }
     }
     // The stuck connection stays pooled in the old client, so only a new client avoids it.
-    let request = resend.body(body).build().map_err(map_transport_error)?;
+    let request = resend.build().map_err(map_transport_error)?;
     let client = fresh_client()?;
     send_cancellable(
         reqwest::RequestBuilder::from_parts(client, request),
         cancellation,
     )
     .await
+}
+
+/// Returns once an upload of `total` bytes stops moving, with how many had gone. Waits for ever
+/// once all of it has.
+pub(crate) async fn upload_stuck(total: usize, taken: impl Fn() -> usize) -> usize {
+    let mut before = 0;
+    loop {
+        tokio::time::sleep(UPLOAD_WINDOW).await;
+        let now = taken();
+        if now >= total {
+            return std::future::pending().await;
+        }
+        if now - before < UPLOAD_WINDOW_BYTES {
+            return now;
+        }
+        before = now;
+    }
 }
 
 /// Sends a provider request while making cancellation interrupt connection setup and response wait.

@@ -6,7 +6,13 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex, PoisonError},
+    io,
+    pin::Pin,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
@@ -14,6 +20,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use reqwest::{Response, Upgraded};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, handshake::client::generate_key, http, protocol::Role},
@@ -27,7 +34,7 @@ use crate::{ProviderError, adapters::shared};
 #[error("the provider closed the connection before replying")]
 struct Closed;
 
-type Socket = WebSocketStream<Upgraded>;
+type Socket = WebSocketStream<Counted>;
 type Fingerprint = [u8; 32];
 
 /// The server ends a connection after an hour, so an older one is not reused.
@@ -35,6 +42,47 @@ const MAX_AGE: Duration = Duration::from_secs(55 * 60);
 /// As on HTTP/2: a quiet connection is pinged, and one that stays silent is dead.
 const PING_AFTER: Duration = Duration::from_secs(5);
 const DEAD_AFTER: Duration = Duration::from_secs(15);
+/// The slowest line waited for while a request drains from the operating system's buffer, which
+/// no ping can get past.
+const SLOWEST_BYTES_PER_SECOND: u64 = 10_000;
+
+/// The connection, counting the bytes it has accepted so a stuck send shows.
+struct Counted {
+    io: Upgraded,
+    written: Arc<AtomicUsize>,
+}
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.io).poll_write(context, buffer);
+        if let Poll::Ready(Ok(count)) = written {
+            self.written.fetch_add(count, Ordering::Relaxed);
+        }
+        written
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(context)
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Sockets(Arc<Mutex<HashMap<String, Idle>>>);
@@ -137,7 +185,11 @@ impl Target<'_> {
             .upgrade()
             .await
             .map_err(shared::map_transport_error)?;
-        Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
+        let io = Counted {
+            io: upgraded,
+            written: Arc::default(),
+        };
+        Ok(WebSocketStream::from_raw_socket(io, Role::Client, None).await)
     }
 }
 
@@ -158,6 +210,7 @@ pub(super) async fn start(
         .take(target.key)
         .filter(|idle| idle.opened.elapsed() < MAX_AGE && idle.account == target.account);
     let started_at = Instant::now();
+    let mut resent = false;
     loop {
         let reused = reuse.is_some();
         let (socket, opened, previous) = match reuse.take() {
@@ -191,11 +244,18 @@ pub(super) async fn start(
             calls: BTreeSet::new(),
             text: String::new(),
             first: None,
+            draining: Duration::ZERO,
             idle_timeout: target.idle_timeout,
             cancellation: cancellation.clone(),
         };
-        let first = match events.send(frame.to_string()).await {
-            Ok(()) => events.read().await,
+        // As on HTTP, a stuck send goes once more on a new connection and is then left to finish.
+        // The server cannot have replied to a request it has not fully received.
+        let first = match events.send(frame.to_string(), !resent).await {
+            Ok(true) => events.read().await,
+            Ok(false) => {
+                resent = true;
+                continue;
+            }
             Err(error) => Err(error),
         };
         match first {
@@ -296,6 +356,9 @@ pub(super) struct SocketEvents {
     calls: BTreeSet<String>,
     text: String,
     first: Option<String>,
+    /// How much longer than usual the server may be quiet because the request is still on its
+    /// way. A pong or an event shows it has arrived.
+    draining: Duration,
     idle_timeout: Option<Duration>,
     cancellation: CancellationToken,
 }
@@ -352,20 +415,49 @@ impl SocketEvents {
         }
     }
 
-    async fn send(&mut self, text: String) -> Result<(), ProviderError> {
+    /// Sends the request, or returns `false` if `check` is set and it stopped moving.
+    async fn send(&mut self, text: String, check: bool) -> Result<bool, ProviderError> {
         let socket = self.socket.as_mut().ok_or(ProviderError::Protocol)?;
         let limit = self.idle_timeout.unwrap_or(MAX_AGE);
+        let total = text.len();
+        self.draining = Duration::from_secs(total as u64 / SLOWEST_BYTES_PER_SECOND);
+        let written = Arc::clone(&socket.get_ref().written);
+        let before = written.load(Ordering::Relaxed);
         let send = tokio::time::timeout(limit, socket.send(Message::text(text)));
-        match self.cancellation.run_until_cancelled(send).await {
+        let stuck = async {
+            if check {
+                shared::upload_stuck(total, || written.load(Ordering::Relaxed) - before).await
+            } else {
+                std::future::pending().await
+            }
+        };
+        let sent = async {
+            tokio::select! {
+                sent = send => Ok(sent),
+                taken = stuck => Err(taken),
+            }
+        };
+        match self.cancellation.run_until_cancelled(sent).await {
             None => Err(ProviderError::Cancelled),
-            Some(Err(_)) => Err(ProviderError::TimedOut { source: None }),
-            Some(Ok(sent)) => sent.map_err(ProviderError::connection_dropped),
+            Some(Err(taken)) => {
+                tracing::warn!(
+                    upload_bytes = total,
+                    taken_bytes = taken,
+                    "provider upload stopped moving; sending again on a new connection"
+                );
+                self.socket = None;
+                Ok(false)
+            }
+            Some(Ok(Err(_))) => Err(ProviderError::TimedOut { source: None }),
+            Some(Ok(Ok(sent))) => sent
+                .map(|()| true)
+                .map_err(ProviderError::connection_dropped),
         }
     }
 
     /// The next event, or `None` once the response has ended or the connection has closed.
     async fn read(&mut self) -> Result<Option<String>, ProviderError> {
-        let started_at = Instant::now();
+        let started_at = tokio::time::Instant::now();
         let mut heard_at = started_at;
         loop {
             if self.cancellation.is_cancelled() {
@@ -380,15 +472,24 @@ impl SocketEvents {
                 continue;
             };
             match next {
-                Ok(Some(Ok(Message::Text(data)))) => return Ok(Some(data.as_str().to_owned())),
+                Ok(Some(Ok(Message::Text(data)))) => {
+                    self.draining = Duration::ZERO;
+                    return Ok(Some(data.as_str().to_owned()));
+                }
                 Ok(None | Some(Ok(Message::Close(_)))) => self.socket = None,
-                Ok(Some(Ok(_))) => heard_at = Instant::now(),
+                Ok(Some(Ok(message))) => {
+                    heard_at = tokio::time::Instant::now();
+                    // Our ping was queued behind the request, so the request has arrived.
+                    if message.is_pong() {
+                        self.draining = Duration::ZERO;
+                    }
+                }
                 Ok(Some(Err(error))) => {
                     self.socket = None;
                     return Err(ProviderError::connection_dropped(error));
                 }
                 Err(_) => {
-                    if heard_at.elapsed() >= DEAD_AFTER
+                    if heard_at.elapsed() >= DEAD_AFTER + self.draining
                         || socket
                             .send(Message::Ping(Default::default()))
                             .await

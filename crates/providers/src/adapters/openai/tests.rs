@@ -1135,3 +1135,99 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
         ]
     );
 }
+
+/// A large request over the socket: one the server stops reading goes again on a new connection,
+/// and one still draining when it has all been handed over is waited for.
+#[tokio::test]
+async fn a_socket_request_is_resent_only_when_it_stops_moving() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as Frame;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    // On its own thread and clock, so the test can jump the client's.
+    let listener = listener.into_std().unwrap();
+    let (held, waiting) = std::sync::mpsc::channel();
+    let (reply, replying) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let mut kept = Vec::new();
+            for connection in 0..3 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                match connection {
+                    // Never reads the request.
+                    0 => {}
+                    // Reads it only when told, as if it were still on its way.
+                    2 => {
+                        held.send(()).unwrap();
+                        replying.recv().unwrap();
+                        let _ = socket.next().await;
+                    }
+                    _ => {
+                        let _ = socket.next().await;
+                    }
+                }
+                if connection > 0 {
+                    let done = json!({"type":"response.completed","response":{"id":"r"}});
+                    socket.send(Frame::text(done.to_string())).await.unwrap();
+                }
+                kept.push(socket);
+            }
+            std::future::pending::<()>().await;
+        });
+    });
+    let mut adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    adapter.socket = Some(super::SocketRoute {
+        client: crate::adapters::upgrade_client(Duration::from_secs(5)),
+        url,
+        idle_timeout: Some(Duration::from_secs(300)),
+        sockets: super::socket::Sockets::default(),
+    });
+    let adapter = Arc::new(adapter);
+    let send = |key: &str, length| {
+        let adapter = Arc::clone(&adapter);
+        let request = ProviderRequest::new(
+            route("https://api.openai.com/v1".to_owned(), "openai"),
+            vec![text(Role::User, &"x".repeat(length))],
+            vec![],
+            None,
+        )
+        .with_cache_key(key);
+        tokio::spawn(async move {
+            adapter
+                .stream(request, CancellationToken::new())
+                .await
+                .map(drop)
+        })
+    };
+
+    send("stuck", 8 * 1024 * 1024).await.unwrap().unwrap();
+
+    let slow = send("slow", 200 * 1024);
+    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::pause();
+    for _ in 0..30 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        // A pending blocking task also stops the clock from jumping by itself.
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
+            .await
+            .unwrap();
+    }
+    assert!(!slow.is_finished(), "the draining request was cut off");
+    tokio::time::resume();
+    reply.send(()).unwrap();
+    slow.await.unwrap().unwrap();
+}

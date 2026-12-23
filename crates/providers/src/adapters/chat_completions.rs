@@ -5,8 +5,8 @@
 use super::{
     CredentialSource,
     shared::{
-        self, SseResponseStream, WireToolNames, checked_response, send_cancellable,
-        tool_description, tool_parameters, tool_result_images, tool_result_text,
+        self, SseResponseStream, WireToolNames, checked_response, send_upload, tool_description,
+        tool_parameters, tool_result_images, tool_result_text,
     },
 };
 use crate::{
@@ -77,6 +77,8 @@ pub struct ChatCompletionsAdapter {
     provider_id: ProviderId,
     base_url: String,
     credentials: Option<Arc<dyn CredentialSource>>,
+    /// Connect and idle, for the new client a stuck upload is resent on.
+    timeouts: (Duration, Option<Duration>),
 }
 
 impl ChatCompletionsAdapter {
@@ -94,6 +96,7 @@ impl ChatCompletionsAdapter {
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
+            timeouts: (connect_timeout, idle_timeout),
         }
     }
 }
@@ -157,6 +160,7 @@ impl Provider for ChatCompletionsAdapter {
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
+        let (connect_timeout, idle_timeout) = self.timeouts;
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
@@ -191,7 +195,12 @@ impl Provider for ChatCompletionsAdapter {
             if let Some(secret) = &secret {
                 builder = builder.bearer_auth(secret.expose());
             }
-            let response = send_cancellable(builder, &cancellation).await?;
+            let response = send_upload(
+                builder,
+                || super::provider_client(connect_timeout, idle_timeout, None),
+                &cancellation,
+            )
+            .await?;
             let response = checked_response(
                 response,
                 &cancellation,

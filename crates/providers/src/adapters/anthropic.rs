@@ -200,8 +200,7 @@ impl AnthropicAdapter {
         }
         let (connect_timeout, idle_timeout) = self.timeouts;
         let response = super::shared::send_upload(
-            request,
-            bytes.into(),
+            request.body(bytes),
             || super::provider_client(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
             cancellation,
         )

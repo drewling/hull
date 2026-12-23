@@ -65,14 +65,16 @@ fn server(bytes_per_second: Option<usize>, window: u32) -> Server {
                             let mut length = 0;
                             while let Some(Ok(chunk)) = body.data().await {
                                 length += chunk.len();
-                                let _ = body.flow_control().release_capacity(chunk.len());
+                                body.flow_control()
+                                    .release_capacity(chunk.len())
+                                    .expect("release");
                             }
                             if !body.is_end_stream() {
                                 return;
                             }
-                            let _ = read.send(length);
+                            read.send(length).expect("told");
                             replies.lock().await.recv().await;
-                            let _ = respond.send_response(http::Response::new(()), true);
+                            respond.send_response(http::Response::new(()), true).ok();
                         });
                     }
                 });
@@ -134,11 +136,11 @@ fn upload(
 ) -> tokio::task::JoinHandle<Result<reqwest::Response, crate::ProviderError>> {
     let request = client()
         .expect("client")
-        .post(format!("http://{}", server.address));
-    tokio::spawn(async move {
-        let body = vec![b'x'; length].into();
-        shared::send_upload(request, body, client, &CancellationToken::new()).await
-    })
+        .post(format!("http://{}", server.address))
+        .body(vec![b'x'; length]);
+    tokio::spawn(
+        async move { shared::send_upload(request, client, &CancellationToken::new()).await },
+    )
 }
 
 // Slower lines were measured on this server with 3 MB: 10 KB/s gets through, 8 KB/s is cut.
