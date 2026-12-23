@@ -93,10 +93,13 @@ pub async fn run_pipe_prompt(
             effort: None,
             max_output_tokens: None,
         },
+        // A one-shot prompt needs a reply of its own.
+        false,
         cancellation,
     ))
     .await?
-    .run;
+    .run
+    .ok_or_else(|| CliError("the prompt joined another turn and has no reply of its own".into()))?;
     let runs = runtime
         .wait_for_task_reply(project, run, cancellation)
         .await?;

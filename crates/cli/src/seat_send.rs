@@ -66,8 +66,28 @@ pub(super) async fn send(
     if let Some(compact) = compact {
         return compact_seat(runtime, project, artifact_root, &request, compact).await;
     }
-    let turn = send_message(runtime, project, &request, cancellation).await?;
-    Ok(json!({ "seat": turn.seat, "task": turn.task, "run": turn.run, "completed": true }))
+    let steer_busy = steers_busy_messages(data_dir(artifact_root)?);
+    let turn = send_message(runtime, project, &request, steer_busy, cancellation).await?;
+    Ok(match turn.run {
+        Some(run) => {
+            json!({ "seat": turn.seat, "task": turn.task, "run": run, "completed": true })
+        }
+        None => json!({
+            "seat": turn.seat,
+            "task": turn.task,
+            "steered": true,
+            "completed": false,
+            "message": "The busy seat read the message in its running turn, which is still going.",
+        }),
+    })
+}
+
+/// The app's setting for a message sent to a busy seat, on unless the user turned it off.
+fn steers_busy_messages(data_dir: &Path) -> bool {
+    std::fs::read(data_dir.join("preferences.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_none_or(|preferences| preferences["steer_busy_messages"] != false)
 }
 
 /// A message for one seat, with optional route and request-limit overrides.
@@ -79,11 +99,12 @@ pub(super) struct SeatTurnRequest<'a> {
     pub(super) max_output_tokens: Option<u32>,
 }
 
-/// The task and run a seat message started.
+/// Where a seat message went.
 pub(super) struct SentTurn {
     pub(super) seat: SeatId,
     pub(super) task: TaskId,
-    pub(super) run: RunId,
+    /// The message's own run, or `None` when the seat's running turn read it.
+    pub(super) run: Option<RunId>,
 }
 
 async fn require_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) -> Result<(), CliError> {
@@ -102,11 +123,14 @@ fn data_dir(artifact_root: &Path) -> Result<&Path, CliError> {
         .ok_or_else(|| CliError("artifact directory has no data directory".into()))
 }
 
-/// Starts a task for the message on the seat and returns after its run finishes.
+/// Starts a task for the message on the seat and returns after its run finishes. A busy seat
+/// gets it the way the app sends it: into the running turn when `steer_busy`, else in a turn of
+/// its own.
 pub(super) async fn send_message(
     runtime: &Runtime,
     project: ProjectId,
     request: &SeatTurnRequest<'_>,
+    steer_busy: bool,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<SentTurn, CliError> {
     let SeatTurnRequest {
@@ -119,6 +143,29 @@ pub(super) async fn send_message(
     let (seat, text) = (*seat, *text);
     let message = message_for_send(runtime, project, text).await?;
     require_seat(runtime, project, seat).await?;
+    if runtime.seat_is_busy((Some(project), seat))? {
+        if route.is_some() || effort.is_some() || max_output_tokens.is_some() {
+            return Err(CliError(
+                "the seat is busy, so --route, --effort and --max-output-tokens cannot apply; send the message without them or wait for the seat to finish. No task was created".into(),
+            ));
+        }
+        let current = runtime.seat_view(project, seat).await?.current_task;
+        let (scope, task) = if let Ok(Some(hull_core::SeatTaskSummary { id: task, .. })) = current {
+            let work = runtime.work_snapshot(project, task, 1).await?;
+            (work.scope, task)
+        } else {
+            create_task(runtime, project, seat, text, &message).await?
+        };
+        return queue_message(
+            runtime,
+            seat,
+            (scope, task),
+            message,
+            steer_busy,
+            cancellation,
+        )
+        .await;
+    }
     let route = if let Some(route) = route {
         let route = hull_runtime::RouteId::from(*route);
         if !runtime
@@ -143,32 +190,14 @@ pub(super) async fn send_message(
         }
         None
     };
-    let task = TaskId::new();
+    let (scope, task) = create_task(runtime, project, seat, text, &message).await?;
     let run = RunId::new();
-    if let Err(error) = runtime
-        .create_task_with_input(
-            project,
-            task,
-            text.lines()
-                .next()
-                .unwrap_or("CLI request")
-                .chars()
-                .take(160)
-                .collect(),
-            seat,
-            vec![message.clone()],
-        )
-        .await
-    {
-        return Err(CliError(format!("could not create task {task}: {error}")));
-    }
-    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let progress = skill_install_progress(runtime, run)?;
     let generation = runtime.run_work_turn(hull_runtime::WorkTurn {
         run,
         work: (scope, task),
         owner: seat,
-        message,
+        message: message.clone(),
         route,
         effort: effort.clone(),
         max_output_tokens: *max_output_tokens,
@@ -180,7 +209,89 @@ pub(super) async fn send_message(
         () = stop_run_when_cancelled(runtime, run, cancellation) => generation.await,
     };
     progress.abort();
-    result.map_err(|error| generation_cli_error(error, task, seat))?;
+    match result {
+        Ok(()) => Ok(SentTurn {
+            seat,
+            task,
+            run: Some(run),
+        }),
+        // Another turn took the seat after the check above, so the new task waits for it.
+        Err(error)
+            if error.store_error_kind() == Some(hull_runtime::RuntimeStoreErrorKind::OwnerBusy) =>
+        {
+            queue_message(runtime, seat, (scope, task), message, false, cancellation).await
+        }
+        Err(error) => Err(generation_cli_error(error, task, seat)),
+    }
+}
+
+async fn create_task(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    text: &str,
+    message: &Message,
+) -> Result<(Scope, TaskId), CliError> {
+    let task = TaskId::new();
+    let title = text
+        .lines()
+        .next()
+        .unwrap_or("CLI request")
+        .chars()
+        .take(160)
+        .collect();
+    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
+    runtime
+        .create_task_with_input(project, task, title, seat, vec![message.clone()])
+        .await
+        .map_err(|error| CliError(format!("could not create task {task}: {error}")))?;
+    Ok((scope, task))
+}
+
+/// Hands a message for a busy seat to the queue the app uses, and waits until it is read.
+async fn queue_message(
+    runtime: &Runtime,
+    seat: SeatId,
+    (scope, task): (Scope, TaskId),
+    message: Message,
+    steer_busy: bool,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> Result<SentTurn, CliError> {
+    let hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } = runtime
+        .seat_model_selection(scope.project(), seat)
+        .await?
+        .current_route
+    else {
+        return Err(CliError(
+            "the seat's selected route is unavailable; the message was not sent".into(),
+        ));
+    };
+    let run = RunId::new();
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                seat,
+                message,
+                execution: hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route: route_id,
+                    max_output_tokens: None,
+                },
+                steer_busy,
+            },
+            cancellation.clone(),
+        )
+        .await?;
+    let run = match delivery.wait_for_completion().await {
+        Ok(()) => Some(run),
+        Err(hull_runtime::RuntimeError::RunSteered) => None,
+        Err(error) => {
+            return Err(CliError(format!(
+                "the message to the busy seat did not complete: {error}"
+            )));
+        }
+    };
     Ok(SentTurn { seat, task, run })
 }
 

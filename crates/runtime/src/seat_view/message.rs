@@ -753,7 +753,12 @@ impl Runtime {
         Ok(delivery)
     }
 
-    pub(crate) fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
+    /// Whether a message sent to the seat now waits for its turn: it is running, compacting or
+    /// already has messages waiting.
+    ///
+    /// # Errors
+    /// Returns an error if queue bookkeeping fails.
+    pub fn seat_is_busy(&self, key: (Option<ProjectId>, SeatId)) -> Result<bool, RuntimeError> {
         if self.compaction(key.1) == Some(crate::CompactionKind::Manual) {
             return Ok(true);
         }

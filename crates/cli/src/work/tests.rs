@@ -231,6 +231,7 @@ async fn cli_work_and_seat_messages_stay_on_the_selected_route() {
             &runtime,
             project,
             &request,
+            true,
             &tokio_util::sync::CancellationToken::new(),
         )
         .await
