@@ -6,8 +6,10 @@
 //! Drop that fallback if upstream splits capture from recognition.
 
 use std::{
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
@@ -16,7 +18,9 @@ use gpui::{App, Context};
 use gpui_component::speech::{
     RecognitionSession, SpeechError, SpeechRecognizer, SpeechSink, SpeechState,
 };
-use hull_voice::{ParakeetTranscriber, VoiceError, take_piece, transcribe};
+use hull_voice::{
+    ParakeetTranscriber, SAMPLE_RATE, VoiceError, take_draft_piece, take_piece, transcribe,
+};
 use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinHandle, time::Instant};
 
 /// Earlier minutes are decoded while recording, so stopping waits for at most the last minute or
@@ -165,6 +169,7 @@ impl SpeechRecognizer for Parakeet {
             .spawn(Arc::clone(&self.model).preload(self.root.clone()));
         Ok(Box::new(Session {
             preload: Some(preload),
+            draft: Draft::default(),
             samples: Vec::new(),
             pieces: Vec::new(),
             sink,
@@ -175,7 +180,22 @@ impl SpeechRecognizer for Parakeet {
     }
 }
 
+/// The words so far, shown while recording. It decodes its own copy of the audio, so the final
+/// transcript is the same with or without it.
+#[derive(Default)]
+struct Draft {
+    /// Audio after the settled words.
+    heard: Vec<i16>,
+    /// Words of earlier pieces, which are not decoded again.
+    settled: Rc<RefCell<String>>,
+    /// Audio that arrived since the last decode started.
+    unread: usize,
+    /// One decode at a time: a slow Mac shows the words later instead of queueing work.
+    decoding: Rc<Cell<bool>>,
+}
+
 struct Session {
+    draft: Draft,
     /// The model load started with this recording, until the recording is finished.
     preload: Option<JoinHandle<Option<Instant>>>,
     /// Audio not yet sent for recognition.
@@ -195,6 +215,41 @@ impl Session {
         let (root, model) = (self.root.clone(), Arc::clone(&self.model));
         self.executor
             .spawn(async move { model.transcribe(&root, samples).await })
+    }
+}
+
+impl Session {
+    /// Decodes the latest words once a second of new audio is in.
+    fn update_draft(&mut self, samples: &[i16], cx: &mut App) {
+        self.draft.heard.extend_from_slice(samples);
+        self.draft.unread += samples.len();
+        if self.draft.unread < SAMPLE_RATE as usize || self.draft.decoding.get() {
+            return;
+        }
+        self.draft.unread = 0;
+        self.draft.decoding.set(true);
+        let piece = take_draft_piece(&mut self.draft.heard);
+        let settles = piece.is_some();
+        let job = self.transcribe(piece.unwrap_or_else(|| self.draft.heard.clone()));
+        let settled = Rc::clone(&self.draft.settled);
+        let decoding = Rc::clone(&self.draft.decoding);
+        let sink = self.sink.clone();
+        cx.spawn(async move |cx| {
+            // A failure here only costs the preview: the final decode reports its own.
+            match job.await {
+                Ok(Ok(text)) => {
+                    let words = format!("{} {text}", settled.borrow()).trim().to_owned();
+                    if settles {
+                        settled.borrow_mut().clone_from(&words);
+                    }
+                    cx.update(|cx| sink.hypothesis(words, cx));
+                }
+                Ok(Err(error)) => tracing::warn!(%error, "could not draft the words so far"),
+                Err(error) => tracing::warn!(%error, "could not draft the words so far"),
+            }
+            decoding.set(false);
+        })
+        .detach();
     }
 }
 
@@ -218,6 +273,7 @@ impl RecognitionSession for Session {
             let job = self.transcribe(piece);
             self.pieces.push(job);
         }
+        self.update_draft(samples, cx);
     }
 
     fn finish(&mut self, cx: &mut App) {

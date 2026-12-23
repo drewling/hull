@@ -24,14 +24,28 @@ const PIECE: usize = 60 * SAMPLES_PER_SECOND;
 /// The cut falls at the quietest 20 ms in a piece's last 10 s, so it rarely splits a word.
 const CUT_SEARCH: usize = 10 * SAMPLES_PER_SECOND;
 const CUT_FRAME: usize = SAMPLES_PER_SECOND / 50;
+/// The live draft decodes the recording's latest words again about once a second, so its pieces
+/// stay short enough to keep that cheap. They never reach the final transcript.
+const DRAFT_PIECE: usize = 6 * SAMPLES_PER_SECOND;
+const DRAFT_CUT_SEARCH: usize = 2 * SAMPLES_PER_SECOND;
 
 /// Splits off the recording's first piece once a full one has arrived.
 #[must_use]
 pub fn take_piece(samples: &mut Vec<i16>) -> Option<Vec<i16>> {
-    if samples.len() < PIECE {
+    split_at_quietest(samples, PIECE, CUT_SEARCH)
+}
+
+/// Like [`take_piece`], for the shorter pieces of the live draft.
+#[must_use]
+pub fn take_draft_piece(samples: &mut Vec<i16>) -> Option<Vec<i16>> {
+    split_at_quietest(samples, DRAFT_PIECE, DRAFT_CUT_SEARCH)
+}
+
+fn split_at_quietest(samples: &mut Vec<i16>, length: usize, search: usize) -> Option<Vec<i16>> {
+    if samples.len() < length {
         return None;
     }
-    let cut = (PIECE - CUT_SEARCH..PIECE)
+    let cut = (length - search..length)
         .step_by(CUT_FRAME)
         .min_by_key(|&at| {
             samples[at..at + CUT_FRAME]
@@ -39,7 +53,7 @@ pub fn take_piece(samples: &mut Vec<i16>) -> Option<Vec<i16>> {
                 .map(|sample| u64::from(sample.unsigned_abs()))
                 .sum::<u64>()
         })
-        .map_or(PIECE, |at| at + CUT_FRAME / 2);
+        .map_or(length, |at| at + CUT_FRAME / 2);
     let rest = samples.split_off(cut);
     Some(std::mem::replace(samples, rest))
 }

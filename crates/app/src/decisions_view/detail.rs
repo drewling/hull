@@ -652,6 +652,11 @@ impl DecisionsView {
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                     ),
             )
+            .children(self.dictation.read(cx).draft_words(cx).map(|words| {
+                crate::voice_controls::draft_words(words, cx)
+                    .px(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+            }))
             .child(
                 div()
                     .w_full()
