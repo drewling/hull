@@ -23,8 +23,11 @@ when the pointer rests on it.
 
 A `TextView` that does not scroll itself lays out every top-level block but skips prepaint and paint
 of the blocks clipped out of view (`src/text/document.rs`), so a very long reply costs less per
-frame. Every block is drawn again while a selection involves the view or a reveal is pending, since
-copy reads what blocks painted and a reveal needs its line laid out.
+frame. While a selection involves the view, the blocks holding its two ends are drawn too and
+report what is selected in them; the blocks between are copied whole. Such a view resolves a
+selection endpoint to its block from the block bounds of the last layout (`src/text/state.rs`,
+`src/text/selection_adapter.rs`). Every block is drawn while a reveal is pending, since a reveal
+needs its line laid out.
 
 A revealed line (`src/text/inline.rs`) asks the enclosing list for two lines of room on both sides,
 so it does not come to rest under an edge fade.

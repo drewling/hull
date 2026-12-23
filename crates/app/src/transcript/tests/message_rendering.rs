@@ -214,6 +214,12 @@ fn a_long_reply_draws_only_what_shows_and_still_copies_and_finds_the_rest(
     ] {
         assert!(copied.contains(needle), "{needle} missing from {copied:?}");
     }
+
+    // A selection does not bring the off-screen blocks back. Away from both code blocks, only
+    // the last one is still drawn, because the selection ends in it.
+    scroll.set_offset(point(px(0.), -scroll.max_offset().y / 2.));
+    draw(cx);
+    assert_eq!(draw(cx), ["last"]);
 }
 
 /// What a drag over the reading area, above the bottom fade, picks up: the text a person can read.
@@ -329,5 +335,122 @@ fn find_shows_a_match_deep_inside_a_very_long_reply(test_cx: &mut gpui::TestAppC
             });
         }
         window.update(|window, cx| view.update(cx, |view, cx| view.close_find(window, cx)));
+    }
+}
+
+/// Off-screen blocks are not drawn while text is selected, so a selection made by scrolling has
+/// to copy exactly what the same selection copies when the whole reply is on screen.
+#[gpui::test]
+fn a_selection_copies_the_same_text_whether_or_not_it_scrolled_off_screen(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton, point, px, size};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let reply = (0..10)
+        .map(|row| {
+            format!(
+                "## Part {row}\n\nRow {row:04} has **one bold word** and a [link](https://example.com) in it.\n\n- first {row}\n- second {row}\n\n> quoted {row}\n\n| a | b |\n| - | - |\n| {row} | cell |"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let message = Message::from_text(Role::Assistant, reply);
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history_in_root(test_cx, root.path(), vec![message]);
+    let resize = |window: &mut gpui::VisualTestContext, height: f32| {
+        window.simulate_resize(size(px(900.), px(height)));
+        view.update(window, |view, _| {
+            view.list.scroll_to(gpui::ListOffset::default())
+        });
+        draw_frames(window);
+    };
+    resize(window, 600.);
+    let height = view.read_with(window, |view, _| {
+        view.list.bounds_for_item(0).unwrap().size.height.as_f32()
+    });
+    assert!(height > 1800., "the reply is many screens long: {height}");
+
+    // Each gesture is a press and then drags, as points in the reply's own coordinates.
+    let gestures: [&[(f32, f32)]; 4] = [
+        // Down the whole reply, from the middle of a line.
+        &[(130., 90.), (400., height - 200.)],
+        // Up it, so the press scrolls off below.
+        &[(200., height - 500.), (300., 120.)],
+        // Down past the press and then back above it.
+        &[
+            (130., height / 2.),
+            (400., height / 2. + 300.),
+            (250., 200.),
+        ],
+        // Far down and most of the way back.
+        &[(150., 130.), (400., height - 100.), (350., 420.)],
+    ];
+    // A press between two blocks starts no selection, so each gesture begins on the first
+    // line of text at or below its starting point.
+    resize(window, height + 400.);
+    let top = view.read_with(window, |view, _| view.list.viewport_bounds().top());
+    let on_text = |window: &mut gpui::VisualTestContext, x: f32, y: f32| {
+        (0..10)
+            .map(|step| y + step as f32 * 6.)
+            .find(|y| {
+                let at = point(px(x), top + px(*y));
+                window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+                window.simulate_mouse_move(
+                    point(px(400.), at.y + px(150.)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                window.update(|window, cx| window.draw(cx).clear(cx));
+                let hit = window.update(gpui_kit::base::TextSelection::has_selection);
+                window.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+                window.update(gpui_kit::base::TextSelection::clear);
+                draw_frames(window);
+                hit
+            })
+            .unwrap_or_else(|| panic!("no text to press on at {x} {y} of {height}"))
+    };
+    let gestures = gestures.map(|gesture| {
+        resize(window, height + 400.);
+        let mut gesture = gesture.to_vec();
+        gesture[0].1 = on_text(window, gesture[0].0, gesture[0].1);
+        gesture
+    });
+    for gesture in &gestures {
+        let mut copies = Vec::new();
+        for window_height in [height + 400., 600.] {
+            resize(window, window_height);
+            let top = view.read_with(window, |view, _| view.list.viewport_bounds().top());
+            let mut scrolled = 0.;
+            for (step, &(x, y)) in gesture.iter().enumerate() {
+                if window_height < height {
+                    let wanted = (y - 300.).max(0.);
+                    view.update(window, |view, _| view.list.scroll_by(px(wanted - scrolled)));
+                    draw_frames(window);
+                    // The list stops at its end.
+                    scrolled = view.read_with(window, |view, _| {
+                        view.list.logical_scroll_top().offset_in_item.as_f32()
+                    });
+                }
+                let at = point(px(x), top + px(y - scrolled));
+                if step == 0 {
+                    window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+                } else {
+                    window.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+                }
+                draw_frames(window);
+            }
+            copies.push(window.update(gpui_kit::base::TextSelection::selected_text));
+            let at = point(px(10.), top + px(10.));
+            window.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            window.update(gpui_kit::base::TextSelection::clear);
+            draw_frames(window);
+        }
+        assert!(copies[0].len() > 100, "{gesture:?}: {:?}", copies[0]);
+        assert!(copies[0].len() > 100, "{gesture:?}: {:?}", copies[0]);
+        assert_eq!(copies[1], copies[0], "{gesture:?}");
     }
 }
