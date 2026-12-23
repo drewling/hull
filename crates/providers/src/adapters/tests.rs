@@ -1,5 +1,6 @@
 mod request_errors;
 mod streaming;
+mod upload;
 
 use super::{AnthropicAdapter, AuthError, CredentialSource, Secret};
 use crate::{Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId};

@@ -32,6 +32,9 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# A server whose flow control and pace the upload tests set, as the real ones do.
+h2 = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 
 [lints]
