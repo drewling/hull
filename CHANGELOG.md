@@ -9,11 +9,13 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - With Claude subscription sign-in, chats with screenshots answer sooner, most when several seats work at once. Claude keeps attached images and PDFs for a day.
 - With ChatGPT sign-in, a message sent after a pause in a long chat starts answering sooner.
 - Claude receives long chats in about a fifth of the data, so replies start sooner.
+- Selecting text in a very long reply stays smooth.
 
 ### Fixed
 
 - Team seats no longer add projects to your sidebar. Only Hull chat adds one.
 - Commands agents run stop when asked, so scripts no longer hang after their work is done.
+- Find shows the match inside a very long reply instead of jumping to its start.
 
 ## v0.1.1-beta.53 (2026-12-23) — Light Load
 
