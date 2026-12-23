@@ -35,7 +35,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-10-21 Scheduling.** Runs while Hull is running and the Mac is awake. Launch reconciles missed runs into one catch-up within 24 hours. Revisit if unattended wake is needed.
 - **2026-10-22 Routines.** Jiff with bundled tz database; fold picks earlier instant, a real gap is a visible skip, anything else is a visible error.
 - **2026-11-23 Work acceptance.** Only an explicit action by the user or an agent accepts work; agent-to-agent acceptance does not require a manual user action.
-- **2026-10-22 Decisions and notifications.** Urgency is Normal or Urgent, set by the asker. Notify only for newly actionable items, with generic previews by default.
+- **2026-10-22 Decisions and notifications** (updated 2026-12-22 to include finished work). Urgency is Normal or Urgent, set by the asker. Notify, with generic previews by default, for newly actionable items and for work the user asked for that finishes or fails while Hull is not in front: once per chat when its whole request is done, never for stopped work, never beside a question's own notification and not while Away. Clicking opens the chat; seeing the chat removes it.
 - **2026-10-21 Native dependencies.** SQLite, AWS-LC and sherpa-onnx are fine behind Rust boundaries. Hull's own code is Rust.
 
 ## User model and autonomy

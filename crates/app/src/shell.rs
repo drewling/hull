@@ -46,6 +46,7 @@ use seat_selection::HandoffReturn;
 mod sidebar_events;
 mod startup_error;
 mod stop_team;
+mod unread;
 mod zoom;
 pub(crate) use stop_team::STOP_TEAM_TOOLTIP;
 #[cfg(test)]
@@ -125,7 +126,6 @@ pub struct AppShell {
     routines_view: Option<gpui::Entity<RoutinesView>>,
     routines_subscription: Option<gpui::Subscription>,
     hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
-    hull_conversation_subscription: Option<Subscription>,
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
@@ -217,6 +217,7 @@ pub struct AppShell {
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
     run_change_task: Option<Task<()>>,
+    unread: unread::UnreadState,
     actionable_decisions:
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     _appearance_subscription: Subscription,
@@ -495,12 +496,15 @@ impl AppShell {
             }
         })
         .detach();
+        // Coming back to Hull counts as seeing the open chat.
+        cx.observe_window_activation(window, |shell, window, cx| shell.see_open_chat(window, cx))
+            .detach();
         let appearance_subscription =
             cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
-        Self::install_decision_notification_response(window, cx);
+        Self::install_notification_response(window, cx);
         zoom::restore_zoom(window, cx);
         let increase_contrast = current_increase_contrast(cx);
         let appearance_override = cx
@@ -575,7 +579,6 @@ impl AppShell {
             routines_view: None,
             routines_subscription: None,
             hull_conversation: None,
-            hull_conversation_subscription: None,
             settings_view: None,
             settings_subscription: None,
             new_work_notice: None,
@@ -657,6 +660,7 @@ impl AppShell {
             project_root_recovery_task: None,
             run_change_task: None,
             actionable_decisions: None,
+            unread: Default::default(),
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,
             _contrast_observer: contrast_observer,
@@ -698,6 +702,7 @@ impl AppShell {
             if window.window_title() != title {
                 window.set_window_title(title);
             }
+            shell.see_open_chat(window, cx);
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
             if let Some(view) = &shell.seat_view {
@@ -725,15 +730,15 @@ impl AppShell {
         shell
     }
 
-    fn install_decision_notification_response(window: &mut Window, cx: &mut Context<Self>) {
+    fn install_notification_response(window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
         let window_handle = window.window_handle();
         cx.on_system_notification_response(move |response, cx| {
-            let Some((project, decision)) =
-                project_events::parse_decision_notification_tag(&response.tag)
-            else {
+            let decision = project_events::parse_decision_notification_tag(&response.tag);
+            let chat = unread::parse_chat_notification_tag(&response.tag);
+            if decision.is_none() && chat.is_none() {
                 return;
-            };
+            }
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, window, cx| {
@@ -741,7 +746,12 @@ impl AppShell {
                     // The view or window may already be closed.
                     shell
                         .update(cx, |shell, cx| {
-                            shell.open_notified_decision(project, decision, window, cx);
+                            if let Some((project, decision)) = decision {
+                                shell.open_notified_decision(project, decision, window, cx);
+                            } else if let Some((project, seat)) = chat {
+                                let link = seat_selection::SeatLink::Inbox;
+                                shell.open_seat_link(project, seat, link, window, cx);
+                            }
                         })
                         .ok();
                 })

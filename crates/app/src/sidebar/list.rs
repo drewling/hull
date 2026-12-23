@@ -1,4 +1,4 @@
-use crate::view_model::app_seat_status_for_view;
+use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, WeakEntity,
@@ -275,10 +275,17 @@ impl Sidebar {
         let current = active && props.selected_project == Some(id);
         let selected = current && props.active == Active::Project;
         let working = active && !current && project.running;
+        // An open project shows the dot on the seat instead.
+        let unread = active && !current && !working && props.unread_projects.contains(&id);
         let label = if working {
             format!("Project {}. Working", project.name)
         } else if active {
-            accessibility_label(&project.name, props.root_issue.filter(|_| current))
+            let label = accessibility_label(&project.name, props.root_issue.filter(|_| current));
+            if unread {
+                format!("{label}. Unread reply")
+            } else {
+                label
+            }
         } else {
             format!("Project {}. Archived", project.name)
         };
@@ -356,6 +363,7 @@ impl Sidebar {
                                 .child(project.name.clone())
                                 .when(!active, |name| name.text_color(theme.text_muted)),
                         )
+                        .when(unread, |row| row.child(super::rows::unread_dot(cx)))
                         .when_some(status, |row, status| {
                             row.child(
                                 div()
@@ -531,8 +539,12 @@ fn project_tree(
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
-                let content =
-                    div().child(seat_row(seat, selected, focused, handle, icons, weak, cx));
+                let state = SeatRowState {
+                    selected,
+                    keyboard_focused: focused,
+                    unread: props.unread_seats.contains(&seat.seat),
+                };
+                let content = div().child(seat_row(seat, state, handle, icons, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
@@ -564,10 +576,15 @@ fn seat_entrance(row: gpui::Div, seat: hull_core::SeatId, cx: &gpui::App) -> Any
         .into_any_element()
 }
 
-fn seat_row(
-    seat: &SeatView,
+struct SeatRowState {
     selected: bool,
     keyboard_focused: bool,
+    unread: bool,
+}
+
+fn seat_row(
+    seat: &SeatView,
+    state: SeatRowState,
     focus: Option<&FocusHandle>,
     icons: &SeatIcons,
     weak: &WeakEntity<Sidebar>,
@@ -582,16 +599,17 @@ fn seat_row(
         crate::view_model::format_last_activity(seat.last_activity, hull_core::Timestamp::now());
     let mut label = vec![seat.display_name.as_str()];
     label.extend(task);
-    label.extend([
-        app_seat_status_for_view(seat).label(),
-        activity_detail.as_str(),
-    ]);
+    let status = app_seat_status_for_view(seat);
+    // Working wins while the seat is working.
+    let unread = state.unread && status != AppSeatStatus::Running;
+    label.extend([status.label(), activity_detail.as_str()]);
+    label.extend(unread.then_some("Unread reply"));
     let label = label.join(", ");
     let open = weak.clone();
     let seat_id = seat.seat;
     let mut row = HullRow::new(format!("seat-row-{seat_id}"))
-        .selected(selected)
-        .keyboard_focused(keyboard_focused)
+        .selected(state.selected)
+        .keyboard_focused(state.keyboard_focused)
         .accessibility_label(label.clone())
         .tooltip(label)
         .h(px(SIDEBAR_DETAIL_ROW_HEIGHT))
@@ -627,6 +645,9 @@ fn seat_row(
                             .text_color(theme.text_muted)
                             .child(task.to_owned()),
                     )
+                })
+                .when(unread, |line| {
+                    line.child(super::rows::unread_dot(cx).ml_auto())
                 }),
         )
         .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx));

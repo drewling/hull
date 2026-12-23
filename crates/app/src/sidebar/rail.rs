@@ -167,6 +167,7 @@ pub(super) fn seat_list(
                 selected,
                 keyboard_focused: focused,
                 focus,
+                unread: props.unread_seats.contains(&seat.seat),
             };
             let row = div()
                 .id(format!("rail-seat-wrapper-{index}"))
@@ -240,6 +241,7 @@ struct RailSeatRowState {
     selected: bool,
     keyboard_focused: bool,
     focus: FocusHandle,
+    unread: bool,
 }
 
 fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
@@ -258,7 +260,12 @@ fn rail_seat_row(
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
     let seat_id = seat.seat;
-    let (label, tooltip) = seat_rail_labels(seat);
+    let (mut label, mut tooltip) = seat_rail_labels(seat);
+    let unread = state.unread && app_seat_status_for_view(seat) != AppSeatStatus::Running;
+    if unread {
+        label.push_str(", unread reply");
+        tooltip.push_str(" · Unread reply");
+    }
     let open = cx.weak_entity();
     rail_item(
         format!("seat-rail-{seat_id}"),
@@ -267,6 +274,15 @@ fn rail_seat_row(
         state.keyboard_focused,
         icons.slot(seat, SIDEBAR_RAIL_AVATAR_SIZE, cx),
     )
+    .relative()
+    .when(unread, |row| {
+        row.child(
+            super::rows::unread_dot(cx)
+                .absolute()
+                .top(px(spacing::XXS))
+                .right(px(spacing::XXS)),
+        )
+    })
     .track_focus(&state.focus)
     .tooltip(tooltip)
     .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))

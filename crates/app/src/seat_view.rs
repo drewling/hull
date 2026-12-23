@@ -244,7 +244,6 @@ pub(crate) struct SeatView {
     pull_request: Option<hull_runtime::PullRequestLookup>,
     pull_request_task: Option<Task<()>>,
     active: bool,
-    unread: bool,
 }
 
 impl SeatView {
@@ -805,7 +804,6 @@ impl SeatView {
             pull_request: None,
             pull_request_task: None,
             active: true,
-            unread: false,
         };
         #[cfg(feature = "offscreen-capture")]
         if target.project.is_some()
@@ -1192,7 +1190,6 @@ impl SeatView {
             }
         });
         if active {
-            self.unread = false;
             self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
@@ -1236,10 +1233,6 @@ impl SeatView {
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.transcript
             .update(cx, |transcript, cx| transcript.open_find(window, cx));
-    }
-
-    pub(crate) fn has_unread(&self) -> bool {
-        self.unread
     }
 
     fn current_draft(&self, text: &str, cx: &Context<Self>) -> ComposerDraft {
@@ -1521,9 +1514,6 @@ impl SeatView {
                             .retain(|pending| pending.run != run);
                     }
                     if succeeded {
-                        if !this.active {
-                            this.unread = true;
-                        }
                         this.apply_run_transition(target, run, RunState::Completed, cx);
                     }
                     this.refresh_run_state(cx);

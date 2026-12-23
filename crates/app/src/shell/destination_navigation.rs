@@ -215,12 +215,6 @@ impl AppShell {
         if !active && let Some(focus) = previous_focus {
             focus.focus(window, cx);
         }
-        self.hull_conversation_subscription = Some(cx.observe(&view, |shell, view, cx| {
-            let unread = view.read(cx).has_unread();
-            if shell.sidebar.read(cx).projected_hull_unread() != unread {
-                cx.notify();
-            }
-        }));
         self.hull_conversation = Some(view);
         cx.notify();
     }
