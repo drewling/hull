@@ -300,6 +300,44 @@ async fn generate_todo_run_with_message(
         .await
 }
 
+#[tokio::test]
+async fn a_later_run_replaces_its_plan_without_reading_it_first() {
+    let root = tempfile::tempdir().unwrap();
+    let outcomes = Arc::new(Mutex::new(Vec::new()));
+    let item = TodoItem {
+        id: TodoItemId::new(),
+        title: "Ship it".into(),
+        status: TodoStatus::Pending,
+        blocked_reason: None,
+    };
+    let mut provider = todo_provider(
+        vec![item],
+        outcomes.clone(),
+        ObservedRequests::default(),
+        None,
+    );
+    // The third model call, the second run's first, saves the plan as completed.
+    Arc::get_mut(&mut provider).unwrap().finish_on_call = Some(2);
+    let (runtime, route) = todo_runtime(root.path(), provider);
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    let (first, second) = (TaskId::new(), TaskId::new());
+    create_todo_work(&runtime, project, seat, first).await;
+    generate_todo_run(&runtime, route.clone(), project, seat, first, RunId::new())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, second, "Another request".into(), seat)
+        .await
+        .unwrap();
+    generate_todo_run(&runtime, route, project, seat, second, RunId::new())
+        .await
+        .unwrap();
+
+    let saved = format!("{:?}", outcomes.lock().unwrap().last().unwrap());
+    assert!(saved.contains(r#"\"revision\":2"#), "{saved}");
+    assert!(saved.contains("item_ids"), "{saved}");
+}
+
 async fn assert_host_read_is_project_scoped(
     runtime: &Runtime,
     project: ProjectId,
