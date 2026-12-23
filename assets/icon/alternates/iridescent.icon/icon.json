@@ -101,21 +101,7 @@
               0
             ]
           }
-        }
-      ],
-      "lighting": "individual",
-      "specular": true,
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.5
-      }
-    },
-    {
-      "layers": [
+        },
         {
           "name": "band2",
           "image-name": "band2.svg",
