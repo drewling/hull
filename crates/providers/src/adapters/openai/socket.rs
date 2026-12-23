@@ -109,17 +109,21 @@ async fn hold(
     let expired = tokio::time::sleep(MAX_AGE.saturating_sub(opened.elapsed()));
     tokio::pin!(expired);
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + IDLE_PING, IDLE_PING);
-    loop {
-        tokio::select! {
-            _ = &mut stop => return Some(socket),
-            () = &mut expired => return None,
-            message = socket.next() => match message {
-                // Reading a ping queues its pong, which the flush sends.
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => socket.flush().await.ok()?,
-                _ => return None,
-            },
-            _ = ping.tick() => socket.send(Message::Ping(Default::default())).await.ok()?,
-        }
+    tokio::select! {
+        _ = &mut stop => Some(socket),
+        () = &mut expired => None,
+        result = async {
+            loop {
+                tokio::select! {
+                    message = socket.next() => match message {
+                        // Reading a ping queues its pong, which the flush sends.
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => socket.flush().await.ok()?,
+                        _ => return None,
+                    },
+                    _ = ping.tick() => socket.send(Message::Ping(Default::default())).await.ok()?,
+                }
+            }
+        } => result,
     }
 }
 
