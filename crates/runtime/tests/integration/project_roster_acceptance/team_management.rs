@@ -208,9 +208,9 @@ async fn staffing_flags_existing_seats_without_standing_instructions() {
     };
     let provider = Arc::new(ScriptedProvider::new(vec![
         create("Reviewer"),
-        text_turn("done"),
+        with_usage(text_turn("done"), 1_200, 5),
         create("Editor"),
-        text_turn("done"),
+        with_usage(text_turn("done"), 1_300, 5),
     ]));
     let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
     let save = async |seat, text: &str| {
@@ -219,6 +219,10 @@ async fn staffing_flags_existing_seats_without_standing_instructions() {
             .await
             .unwrap();
     };
+    runtime
+        .request_seat_model_change(project, lead, SeatModelRoute::new("cheap").unwrap())
+        .await
+        .unwrap();
     save(scout, "Keep this").await;
     run_team_request(&runtime, project, lead, &RouteId::from("cheap")).await;
     save(lead, "Lead well").await;
@@ -246,6 +250,20 @@ async fn staffing_flags_existing_seats_without_standing_instructions() {
             let (row, _) = row.split_once('}').unwrap();
             let flag = format!(r#""has_role_prompt":{lead_has_one}"#);
             assert!(row.contains(&flag), "{flag}: {row}");
+            // By its second turn the lead has reported its context; a seat just added has
+            // neither.
+            assert_eq!(
+                row.contains(r#""context_tokens":1200"#),
+                request == 3,
+                "{row}"
+            );
+            assert!(row.contains(r#""last_worked":"#), "{row}");
+            let (_, added) = results.rsplit_once(r#""name":"Reviewer""#).unwrap();
+            let (added, _) = added.split_once('}').unwrap();
+            assert!(
+                !added.contains("context_tokens") && !added.contains("last_worked"),
+                "{added}"
+            );
         }
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

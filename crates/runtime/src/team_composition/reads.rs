@@ -178,14 +178,28 @@ async fn seat_page_outcome(
             "the model settings are unavailable",
         );
     };
-    let seats = page
-        .seats
-        .into_iter()
-        .map(|(seat, saved, has_role_prompt)| {
-            let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
-            serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort, "has_role_prompt": has_role_prompt})
-        })
-        .collect::<Vec<_>>();
+    let mut seats = Vec::with_capacity(page.seats.len());
+    for (seat, saved, has_role_prompt, last_worked) in page.seats {
+        let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
+        let mut row = serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort, "has_role_prompt": has_role_prompt});
+        if let Some(last_worked) = last_worked {
+            row["last_worked"] = last_worked.into();
+        }
+        // The context meter's reading; left out when unknown.
+        match runtime.restore_context_usage(Some(project), seat.id).await {
+            Ok(Some((_, crate::ContextUsageState::Reported(usage)))) => {
+                if let Some(tokens) = usage.tokens.context_total {
+                    row["context_tokens"] = tokens.into();
+                    if let Some(window) = usage.context_window_tokens {
+                        row["context_window"] = window.into();
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "a seat's context use could not be read"),
+        }
+        seats.push(row);
+    }
     let mut result = serde_json::json!({
         "seats": seats,
         "truncated": truncated,
