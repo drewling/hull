@@ -462,6 +462,7 @@ impl TranscriptView {
         let message_images = self.message_images.clone();
         let expanded_relayed_messages = self.expanded_relayed_messages.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
+        let tool_details = self.tool_details.clone();
         let tool_pairs = self.tool_pairs.clone();
         let tool_groups = self.tool_groups.clone();
         let expanded_tool_groups = self.expanded_tool_groups.clone();
@@ -585,6 +586,7 @@ impl TranscriptView {
                                 message_images: &message_images,
                                 expanded_relayed_messages: &expanded_relayed_messages,
                                 expanded_tool_calls: &expanded_tool_calls,
+                                tool_details: &tool_details,
                                 tool_pairs: &tool_pairs,
                                 tool_groups: &tool_groups,
                                 expanded_tool_groups: &expanded_tool_groups,

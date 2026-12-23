@@ -52,6 +52,11 @@ pub(crate) fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
 
+type ToolDetails = HashMap<
+    (TranscriptMessageKey, ToolCallId),
+    Rc<std::cell::OnceCell<(bool, gpui::SharedString)>>,
+>;
+
 /// The shortest gap between two redraws of a live reply.
 const LIVE_REPLY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
@@ -120,6 +125,9 @@ pub(crate) struct TranscriptView {
     /// Relayed seat messages use a separate disclosure from tool-result details.
     expanded_relayed_messages: Disclosures<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    /// What each opened tool card shows, filled on first draw: cleaning a large result is too
+    /// slow to repeat every frame.
+    tool_details: ToolDetails,
     /// Tool-call groups, by the row that starts the group.
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
     /// Live output belongs to the commands, which can outlast their turn.
@@ -840,6 +848,7 @@ impl TranscriptView {
             rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
+            tool_details: ToolDetails::default(),
             expanded_tool_groups: Disclosures::default(),
             live_shell_task: None,
             live_shell: Rc::default(),
@@ -950,6 +959,7 @@ impl TranscriptView {
         self.expanded_message_details.clear();
         self.expanded_relayed_messages.clear();
         self.expanded_tool_calls.clear();
+        self.tool_details.clear();
         self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.run_descriptors.clear();
