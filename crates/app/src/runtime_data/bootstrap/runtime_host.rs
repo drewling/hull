@@ -167,6 +167,8 @@ impl RuntimeHost {
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
+                // Before any other thread exists, so all of them and every command inherit it.
+                unblock_signals();
                 let Ok(tokio) = tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(2)
                     .enable_all()
@@ -474,6 +476,17 @@ fn app_data_dir() -> Result<PathBuf, HostStartupError> {
     Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }
 
+/// Dispatch threads block `SIGTERM`, `SIGINT` and `SIGHUP`. A thread inherits its creator's
+/// mask and a process its starting thread's, so without this no command can be asked to stop.
+fn unblock_signals() {
+    // SAFETY: the set is initialized before use and only this thread's mask changes.
+    unsafe {
+        let mut none: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut none);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,4 +563,41 @@ mod tests {
         assert!(captured().is_some());
         host.shutdown_and_join();
     }
+
+    /// The app starts its host from a dispatch thread, which blocks the signals that ask a
+    /// process to stop. Commands must not inherit that.
+    #[test]
+    fn a_command_can_be_asked_to_stop_when_the_host_starts_with_signals_blocked() {
+        let directory = tempfile::tempdir().unwrap();
+        // SAFETY: changes only this test thread's own signal mask.
+        unsafe {
+            let mut blocked: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut blocked);
+            for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                libc::sigaddset(&mut blocked, signal);
+            }
+            libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut());
+        }
+        let mut host = RuntimeHost::start_at(
+            directory.path().join("data"),
+            "/bin/sh".into(),
+            vec![("HOME".into(), directory.path().as_os_str().to_owned())],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .unwrap();
+        // Spawned from a runtime thread, as commands are, not from this blocked one.
+        let executor = host.data().executor;
+        let command = executor.spawn(async {
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", "sleep 30 & kill $!; wait $!; true"])
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await
+        });
+        let status = executor.block_on(command).unwrap();
+        assert!(status.is_ok(), "the command never stopped");
+        host.shutdown_and_join();
+    }
+
 }

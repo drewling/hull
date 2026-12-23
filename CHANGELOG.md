@@ -13,6 +13,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Fixed
 
 - Team seats no longer add projects to your sidebar. Only Hull chat adds one.
+- Commands agents run stop when asked, so scripts no longer hang after their work is done.
 
 ## v0.1.1-beta.53 (2026-12-23) — Light Load
 
