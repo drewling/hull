@@ -49,7 +49,8 @@ pub(super) struct FindResults {
     segments: HashMap<SegmentKey, FindSegment>,
     pub(super) matches: Vec<FindMatch>,
     pub(super) selected: usize,
-    pending_query_reveal: HashSet<gpui::EntityId>,
+    /// The query changed, but a message before its first match is still parsing.
+    reveal_pending: bool,
 }
 
 #[derive(Clone)]
@@ -61,11 +62,11 @@ struct FindSegment {
 }
 
 impl FindSegment {
-    /// The rich view still shows an older parse than the text it was given.
+    /// The rich view has not parsed its text yet.
     fn is_parsing(&self, cx: &gpui::App) -> bool {
         self.rich
             .as_ref()
-            .is_some_and(|rich| rich.read(cx).rendered_text().source() != self.text)
+            .is_some_and(|rich| rich.read(cx).rendered_text().source().is_empty())
     }
 
     /// This segment's matches, in the rendered text when it has a Markdown view.
@@ -100,7 +101,7 @@ impl TranscriptView {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
                 InputEvent::Change => {
-                    this.build_find_segments(cx);
+                    this.build_find_segments(true, cx);
                     this.refresh_find_matches(true, true, None, cx);
                     this.reset_older_matches(cx);
                 }
@@ -139,7 +140,7 @@ impl TranscriptView {
         if self.find.is_none() {
             return;
         }
-        self.build_find_segments(cx);
+        self.build_find_segments(false, cx);
         self.refresh_find_matches(false, true, None, cx);
         self.settle_older_matches();
         self.advance_jump(cx);
@@ -147,14 +148,14 @@ impl TranscriptView {
 
     /// Collects the loaded text segments that can hold the query. Only those get a Markdown view
     /// to search and highlight; a view whose text is unchanged is kept, so typing does not parse
-    /// it again.
-    fn build_find_segments(&mut self, cx: &mut Context<Self>) {
+    /// it again. While typing, new views parse in the background: a letter in every message of a
+    /// long chat would otherwise parse them all before the next keystroke.
+    fn build_find_segments(&mut self, typing: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value().to_string();
         let words = query_words(&query);
         let results = Rc::make_mut(&mut find.results);
         let mut previous = std::mem::take(&mut results.segments);
-        results.pending_query_reveal.clear();
         let mut segments = HashMap::new();
         let mut subscriptions = Vec::new();
         let rows: &[super::TranscriptRow] = if query.trim().is_empty() {
@@ -205,11 +206,15 @@ impl TranscriptView {
                     .and_then(|segment| segment.rich);
                 let rich = markdown.then(|| {
                     kept.unwrap_or_else(|| {
+                        let source = super::links::linkify_paths(&text, &file_names);
                         cx.new(|cx| {
-                            TextViewState::markdown(
-                                &super::links::linkify_paths(&text, &file_names),
-                                cx,
-                            )
+                            if !typing {
+                                return TextViewState::markdown(&source, cx);
+                            }
+                            // Appended text is always parsed off the main thread.
+                            let mut view = TextViewState::markdown("", cx);
+                            view.push_str(&source, cx);
+                            view
                         })
                     })
                 });
@@ -467,9 +472,9 @@ impl TranscriptView {
             let span = find.results.span(segment.row, key.1);
             (*key, span, segment.matches(*key, &needle, cx))
         });
-        if let (Some((_, span, fresh)), Some(id)) = (&changed, changed_rich)
+        if let Some((_, span, fresh)) = &changed
             && find.results.matches[span.clone()] == fresh[..]
-            && !find.results.pending_query_reveal.contains(&id)
+            && !find.results.reveal_pending
         {
             return;
         }
@@ -493,47 +498,25 @@ impl TranscriptView {
                 (matches, None, unchanged)
             }
         };
-        if query_changed {
-            results.pending_query_reveal.clear();
-            if !needle.is_empty() && matches.is_empty() {
-                results
-                    .pending_query_reveal
-                    .extend(results.segments.values().filter_map(|segment| {
-                        let rich = segment.rich.as_ref()?;
-                        segment.is_parsing(cx).then(|| rich.entity_id())
-                    }));
-            }
-        }
-        let pending_match = changed_rich
-            .filter(|id| results.pending_query_reveal.contains(id))
-            .and_then(|id| {
-                matches.iter().position(|item| {
-                    results
-                        .segments
-                        .get(&item.segment)
-                        .and_then(|segment| segment.rich.as_ref())
-                        .is_some_and(|rich| rich.entity_id() == id)
-                })
+        let seeking = query_changed || results.reveal_pending;
+        // The first match in reading order is known once nothing before it is still parsing.
+        let waiting = seeking
+            && !needle.is_empty()
+            && results.segments.iter().any(|(key, segment)| {
+                matches
+                    .first()
+                    .is_none_or(|first| (segment.row, key.1) < (first.row, first.segment.1))
+                    && segment.is_parsing(cx)
             });
-        if let Some(id) = changed_rich
-            && results.segments.values().any(|segment| {
-                segment
-                    .rich
-                    .as_ref()
-                    .is_some_and(|rich| rich.entity_id() == id)
-                    && !segment.is_parsing(cx)
-            })
-        {
-            results.pending_query_reveal.remove(&id);
-        }
-        if unchanged && !rebuilt && pending_match.is_none() {
+        let reveal = seeking && !waiting;
+        let settles = results.reveal_pending && reveal;
+        results.reveal_pending = waiting;
+        if unchanged && !rebuilt && !settles {
             results.matches = matches;
             return;
         }
-        let selected = if query_changed {
+        let selected = if seeking {
             0
-        } else if let Some(index) = pending_match {
-            index
         } else {
             previous
                 .as_ref()
@@ -544,10 +527,6 @@ impl TranscriptView {
                 })
                 .unwrap_or(0)
         };
-        let reveal = query_changed || pending_match.is_some();
-        if reveal && !matches.is_empty() {
-            results.pending_query_reveal.clear();
-        }
         results.matches = matches;
         results.selected = selected;
         match changed {
@@ -570,7 +549,7 @@ impl TranscriptView {
 
     pub(super) fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
-        Rc::make_mut(&mut find.results).pending_query_reveal.clear();
+        Rc::make_mut(&mut find.results).reveal_pending = false;
         let count = find.results.matches.len();
         if (count == 0 || (previous && find.results.selected == 0)) && self.jump_to_older_match(cx)
         {
@@ -759,6 +738,17 @@ impl FindResults {
             .and_then(|segment| segment.rich.as_ref())
     }
 
+    /// `rich`, once it has something to show.
+    pub(super) fn parsed_rich(
+        &self,
+        key: TranscriptMessageKey,
+        segment: usize,
+        cx: &gpui::App,
+    ) -> Option<&Entity<TextViewState>> {
+        let segment = self.segments.get(&(key, segment))?;
+        segment.rich.as_ref().filter(|_| !segment.is_parsing(cx))
+    }
+
     pub(super) fn code_ranges(
         &self,
         key: TranscriptMessageKey,
@@ -824,46 +814,46 @@ fn query_words(query: &str) -> Vec<String> {
         .collect()
 }
 
+fn folded(text: &str) -> String {
+    // Same result, many times faster for the usual ASCII message.
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.chars().flat_map(char::to_lowercase).collect()
+    }
+}
+
 fn may_hold(text: &str, words: &[String], query: &str) -> bool {
-    let folded: String = text.chars().flat_map(char::to_lowercase).collect();
+    let folded = folded(text);
     if words.is_empty() {
-        let query: String = query.trim().chars().flat_map(char::to_lowercase).collect();
-        return folded.contains(&query);
+        return folded.contains(&self::folded(query.trim()));
     }
     words.iter().all(|word| folded.contains(word.as_str()))
 }
 
 fn find_ranges(text: &str, needle: &[char]) -> Vec<Range<usize>> {
+    let mut matches: Vec<Range<usize>> = Vec::new();
     if needle.is_empty() {
-        return Vec::new();
+        return matches;
     }
-    let folded: Vec<_> = text
-        .char_indices()
-        .flat_map(|(start, character)| {
-            let end = start + character.len_utf8();
-            character
-                .to_lowercase()
-                .map(move |scalar| (scalar, start, end))
-        })
-        .collect();
-    let mut matches = Vec::new();
-    let mut next_scalar = 0;
-    let mut previous_end = 0;
-    for (index, window) in folded.windows(needle.len()).enumerate() {
-        if index < next_scalar
-            || !window
-                .iter()
-                .map(|(scalar, _, _)| *scalar)
-                .eq(needle.iter().copied())
-        {
+    for (start, _) in text.char_indices() {
+        if matches.last().is_some_and(|last| start < last.end) {
             continue;
         }
-        if let (Some(first), Some(last)) = (window.first(), window.last())
-            && first.1 >= previous_end
-        {
-            previous_end = last.2;
-            matches.push(first.1..last.2);
-            next_scalar = index + needle.len();
+        let mut scalars = text[start..]
+            .char_indices()
+            .flat_map(|(offset, character)| {
+                let end = start + offset + character.len_utf8();
+                character.to_lowercase().map(move |scalar| (scalar, end))
+            });
+        let mut end = start;
+        if needle.iter().all(|expected| {
+            scalars.next().is_some_and(|(scalar, next)| {
+                end = next;
+                scalar == *expected
+            })
+        }) {
+            matches.push(start..end);
         }
     }
     matches

@@ -833,7 +833,7 @@ impl TranscriptView {
                 let controls = Rc::make_mut(&mut self.code_scroll_controls);
                 if let Some(control) = controls.get_mut(&target) {
                     control.block = block;
-                    control.syntax.take();
+                    control.syntax = Default::default();
                     control.line_numbers = numbers.into();
                     control.large = large;
                 } else {
