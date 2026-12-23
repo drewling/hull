@@ -17,7 +17,7 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 
 Describe the task in one sentence, then inspect the closest working interaction in Hull, its FigCraft source and the code that owns its behavior. Start from that. If it falls short, name the gap and change the shared behavior where it belongs. Keep genuinely different layouts local.
 
-When you notice a bug or slowness in Hull, look for overengineering first.
+When you notice any issue in Hull, look for overengineering first.
 
 **Fix the owner, not the case.** Before changing a flow, list every way it starts and ends: the user, Hull chat, a lead, a seat, a routine, a wake and a restart, then finished, failed, stopped and waiting on a question. Check the change against each one. If the same decision is already made in several places, or the fix adds one more exception to it, move the decision to one place instead.
 
