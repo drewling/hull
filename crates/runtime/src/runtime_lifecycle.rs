@@ -173,47 +173,25 @@ impl Runtime {
         Ok(Some(readings.entry(seat).or_insert(reading).clone()))
     }
 
-    /// Subscribes one observer to changes in an active run's live response.
-    /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
+    /// Watches an active run's live response. Read `live_response` after subscribing and on each
+    /// change; changes coalesce, so a slow reader never holds up the provider. The value counts
+    /// the replies the run has saved.
     ///
     /// # Errors
-    /// Returns an error if the run is no longer active or already has a response observer.
+    /// Returns an error if the run is no longer active.
     pub fn observe_live_response(
         &self,
         run: RunId,
-    ) -> Result<tokio::sync::mpsc::Receiver<()>, RuntimeError> {
-        let active = self
+    ) -> Result<tokio::sync::watch::Receiver<u64>, RuntimeError> {
+        Ok(self
             .inner
             .active
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .get(&run)
-            .cloned()
-            .ok_or(RuntimeError::RunNotActive)?;
-        let mut observer = active
-            .response_wakeup
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if observer.as_ref().is_some_and(|sender| !sender.is_closed()) {
-            return Err(RuntimeError::RunOutputAlreadyObserved);
-        }
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
-        *observer = Some(sender);
-        Ok(receiver)
-    }
-
-    /// Takes the coalesced durable-response notification for the active run.
-    pub fn take_response_commit(&self, run: RunId) -> bool {
-        self.inner
-            .active
-            .lock()
-            .ok()
-            .and_then(|active| active.get(&run).cloned())
-            .is_some_and(|active| {
-                active
-                    .response_committed
-                    .swap(false, std::sync::atomic::Ordering::AcqRel)
-            })
+            .ok_or(RuntimeError::RunNotActive)?
+            .response_changed
+            .subscribe())
     }
 
     /// Prepares an authoritative, redacted activity watch before a generation is submitted.

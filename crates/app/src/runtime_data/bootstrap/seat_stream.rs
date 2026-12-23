@@ -1,4 +1,4 @@
-use super::{ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun};
+use super::{ProjectLoadError, RuntimeHostData, StartedRun};
 use hull_core::RunId;
 use hull_runtime::{RunAdmitted, RuntimeError};
 use tokio::sync::{broadcast, oneshot};
@@ -49,7 +49,7 @@ impl RuntimeHostData {
         admitted: RunAdmitted,
     ) -> Result<StartedRun, RuntimeError> {
         let mut activity = self.runtime.prepare_tool_activity(admitted.run)?;
-        let provisional = self.runtime.observe_live_response(admitted.run)?;
+        let live_changes = self.runtime.observe_live_response(admitted.run)?;
         let changed = activity.receiver_mut().clone();
         let runtime = self.runtime.clone();
         let (sender, completion) = oneshot::channel();
@@ -73,7 +73,7 @@ impl RuntimeHostData {
             run: admitted.run,
             attempt: admitted.attempt,
             tool_activity: Some(activity),
-            provisional: RunProvisionalReceiver::Snapshot(provisional),
+            live_changes: Some(live_changes),
             completion,
         })
     }

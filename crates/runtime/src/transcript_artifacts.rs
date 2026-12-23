@@ -315,10 +315,7 @@ impl Runtime {
                 if let Ok(mut response) = active.live_response.lock() {
                     *response = None;
                 }
-                active
-                    .response_committed
-                    .store(true, std::sync::atomic::Ordering::Release);
-                active.wake_response_observer();
+                active.response_changed.send_modify(|saved| *saved += 1);
             }
             // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
             drop(

@@ -5,9 +5,8 @@ use super::presentation::{
     tool_name_display, tool_result_details_text, transcript_display_message, transcript_segments,
 };
 use super::{
-    ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
-    TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView,
-    append_provisional_output, apply_activity_attempt_change, merge_run_descriptor,
+    TranscriptHistoryLoadState, TranscriptMessageKey, TranscriptPageLoadState, TranscriptRow,
+    TranscriptRowKind, TranscriptView, apply_activity_attempt_change, merge_run_descriptor,
     transcript_message_for_display, transcript_message_without_paired_results,
     transcript_tool_pairs,
 };

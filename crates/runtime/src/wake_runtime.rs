@@ -229,7 +229,6 @@ fn chat_generation_input(
         pending_message: None,
         admission_receipt: None,
         submission_receipt: None,
-        provisional_events: None,
     })
 }
 
@@ -499,7 +498,6 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
-            provisional_events: None,
         };
         self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation, reply)
             .await

@@ -429,7 +429,7 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let run = RunId::new();
 
-    let mut handle = runtime
+    let handle = runtime
         .send_to_seat_with_cancellation(
             message(runtime.hull_seat_id(), run),
             tokio_util::sync::CancellationToken::new(),
@@ -469,28 +469,24 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     )
     .await
     .unwrap();
-    let context_reset =
-        tokio::time::timeout(std::time::Duration::from_secs(10), handle.deltas.recv())
-            .await
-            .unwrap()
-            .unwrap();
-    assert_eq!(context_reset.run, run);
-    assert_eq!(
-        context_reset.context_usage,
-        Some(hull_runtime::ContextUsageState::Unknown)
-    );
-    let delta = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    let mut changes = runtime.observe_live_response(run).unwrap();
+    let live = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let delta = handle.deltas.recv().await.unwrap();
-            if !delta.text.is_empty() {
-                break delta;
+            if let Some(live) = runtime.live_response(run)
+                && !live.text.is_empty()
+            {
+                break live;
             }
+            changes.changed().await.unwrap();
         }
     })
     .await
     .unwrap();
-    assert_eq!(delta.run, run);
-    assert_eq!(delta.text, "partial answer");
+    assert_eq!(live.text, "partial answer");
+    assert_eq!(
+        live.context_usage,
+        Some(hull_runtime::ContextUsageState::Unknown)
+    );
     assert!(matches!(
         completion.try_recv(),
         Err(tokio::sync::oneshot::error::TryRecvError::Empty)
@@ -505,17 +501,11 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
             .unwrap()
             .is_none()
     );
-    let context_completion =
-        tokio::time::timeout(std::time::Duration::from_secs(10), handle.deltas.recv())
-            .await
-            .unwrap()
-            .unwrap();
-    assert_eq!(context_completion.run, run);
-    assert_eq!(
-        context_completion.context_usage,
-        Some(hull_runtime::ContextUsageState::Unknown)
-    );
-    assert_eq!(handle.deltas.recv().await, None);
+    assert_eq!(runtime.live_response(run), None);
+    assert!(matches!(
+        runtime.observe_live_response(run),
+        Err(hull_runtime::RuntimeError::RunNotActive)
+    ));
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -622,11 +612,10 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
     let prompt = Message::from_text(Role::User, "Go");
     let work = (hull_core::Scope::of_project(project), task);
     let delivery = runtime
-        .generate_prepared_work_with_stream(run, work, lead, vec![prompt])
+        .generate_prepared_work_delivery(run, work, lead, vec![prompt])
         .unwrap();
     let admitted = delivery.admitted;
     let completion = delivery.completion;
-    let _handle = delivery.handle;
     let shutdown = runtime.shutdown(ShutdownMode::CancelActive);
     tokio::pin!(shutdown);
     // Current-thread scheduling leaves the prepared operation unpolled through this first snapshot.
