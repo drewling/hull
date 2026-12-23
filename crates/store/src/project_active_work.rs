@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 pub struct ProjectToolActiveWorkPage {
     pub work: ProjectActiveWorkPage,
     /// Sort key, title-truncation flag and recipient of the caller’s own assignment, in the same order as `work.items`.
-    pub item_metadata: Vec<(bool, bool, Option<SeatId>)>,
+    pub item_metadata: Vec<(bool, bool)>,
     pub next_after: Option<(bool, TaskId)>,
 }
 
@@ -55,7 +55,6 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "WITH candidates AS (
                         SELECT t.rowid AS row_id,t.id,octet_length(t.title) AS title_bytes,
-                            CASE WHEN t.requester_seat=?6 AND octet_length(t.owner)<=64 THEN t.owner END AS sent_to,
                             EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS running,
                             (octet_length(t.id) > 64
                              OR COALESCE(octet_length(t.owner),0) > 64
@@ -73,18 +72,18 @@ impl Store {
                                OR (t.owner IS NOT NULL AND t.state='pending'
                                    AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
                                OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
-                    ) SELECT row_id,CASE WHEN octet_length(id) <= 64 THEN id END,title_bytes,running,oversized,sent_to FROM candidates
+                    ) SELECT row_id,CASE WHEN octet_length(id) <= 64 THEN id END,title_bytes,running,oversized FROM candidates
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
                     ORDER BY running DESC,id ASC LIMIT ?4"
                 )?;
-                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?, i64::try_from(crate::work_snapshot::MAX_SNAPSHOT_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?, caller.1.to_string()], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, i64>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, Option<String>>(5)?))
+                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?, i64::try_from(crate::work_snapshot::MAX_SNAPSHOT_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, i64>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?))
                 })?.collect::<Result<Vec<_>, _>>()?
             };
             let has_more = rows.len() > limit;
             let mut items = Vec::new();
             let mut item_metadata = Vec::new();
-            for (row_id, id, title_bytes, running, oversized, sent_to) in rows.into_iter().take(limit) {
+            for (row_id, id, title_bytes, running, oversized) in rows.into_iter().take(limit) {
                 if oversized { return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)); }
                 let task = parse_id::<TaskId>(&id.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?)?;
                 let (title, title_truncated) = crate::project_completed_work::read_preview(&transaction, row_id, "title", title_bytes, 256)?;
@@ -94,9 +93,9 @@ impl Store {
                     cancellation: load_cancellation(&transaction, task)?,
                     pending_obligations: Ok(load_pending_obligations(&transaction, task)?),
                 });
-                item_metadata.push((running, title_truncated, sent_to.as_deref().map(parse_id).transpose()?));
+                item_metadata.push((running, title_truncated));
             }
-            let next_after = if has_more { items.last().zip(item_metadata.last()).map(|(item, (running, ..))| (*running, item.task)) } else { None };
+            let next_after = if has_more { items.last().zip(item_metadata.last()).map(|(item, (running, _))| (*running, item.task)) } else { None };
             transaction.commit()?;
             Ok(ProjectToolActiveWorkPage { work: ProjectActiveWorkPage { project, items, has_more }, item_metadata, next_after })
         })
