@@ -68,20 +68,17 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
     .await;
 
     let hull = runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, MESSAGE),
-                execution: crate::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("scripted-route"),
-                    max_output_tokens: Some(64),
-                },
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, MESSAGE),
+            execution: crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
             },
-            CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     hull.admitted.await.unwrap().unwrap();
@@ -193,20 +190,17 @@ async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
     .await;
 
     let hull = runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "Please run /private"),
-                execution: crate::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("scripted-route"),
-                    max_output_tokens: Some(64),
-                },
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, "Please run /private"),
+            execution: crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
             },
-            CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     hull.admitted.await.unwrap().unwrap();
@@ -264,20 +258,17 @@ async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
     .await;
     let run = RunId::new();
     let hull = runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, MESSAGE),
-                execution: crate::SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("scripted-route"),
-                    max_output_tokens: Some(64),
-                },
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, MESSAGE),
+            execution: crate::SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
             },
-            CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     hull.admitted.await.unwrap().unwrap();

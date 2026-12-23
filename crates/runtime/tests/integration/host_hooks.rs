@@ -96,20 +96,17 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
         .unwrap();
     let runtime = opened.runtime;
     let result = match runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "List projects"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("local"),
-                    max_output_tokens: Some(64),
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, "List projects"),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("local"),
+                max_output_tokens: Some(64),
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
     {
         Ok(delivery) => delivery.wait_for_completion().await,
@@ -265,20 +262,17 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
     let sending = runtime.clone();
     let task = tokio::spawn(async move {
         let delivery = sending
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat: sending.hull_seat_id(),
-                    message: Message::from_text(Role::User, "List projects"),
-                    execution: SeatMessageExecution {
-                        run,
-                        work: None,
-                        route: RouteId::from("local"),
-                        max_output_tokens: Some(64),
-                    },
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: sending.hull_seat_id(),
+                message: Message::from_text(Role::User, "List projects"),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("local"),
+                    max_output_tokens: Some(64),
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await?;
         delivery.wait_for_completion().await
     });

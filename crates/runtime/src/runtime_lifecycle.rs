@@ -11,8 +11,8 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 /// Shutdown behavior for active provider streams.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShutdownMode {
-    /// Persist cancellation for every active run, signal tokens only after commit, and wait for
-    /// accepted work to terminate before returning.
+    /// Cancel every active run, wait for accepted work to end, and leave waiting messages saved
+    /// for the next launch.
     CancelActive,
     /// Stop accepting new commands and wait for accepted work to finish before returning.
     Drain,
@@ -225,7 +225,7 @@ impl Runtime {
             .inner
             .shutting_down
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = true;
+            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
         self.stop_routine_scheduler().await?;
         self.inner.operations.close();
         let finished = self.inner.operations.wait();
@@ -405,13 +405,23 @@ impl Runtime {
         }
     }
 
+    /// Whether active turns are being cancelled, so nothing that waits may start.
+    pub(super) fn is_quitting(&self) -> bool {
+        *self
+            .inner
+            .shutting_down
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            == Some(ShutdownMode::CancelActive)
+    }
+
     pub(super) fn begin_public_operation(&self) -> Result<TaskTrackerToken, RuntimeError> {
         let shutting_down = self
             .inner
             .shutting_down
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if *shutting_down {
+        if shutting_down.is_some() {
             return Err(RuntimeError::ShuttingDown);
         }
         Ok(self.inner.operations.token())

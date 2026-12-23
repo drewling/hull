@@ -61,20 +61,17 @@ async fn host_and_project_reject_each_others_task_result_cursors() {
 
 async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("fixture"),
-                    max_output_tokens: None,
-                },
-                message: Message::from_text(Role::User, text),
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("fixture"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+            message: Message::from_text(Role::User, text),
+        })
         .await
         .unwrap()
         .wait_for_completion()

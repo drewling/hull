@@ -89,10 +89,7 @@ pub(crate) async fn tell_seat(
     text: &str,
 ) {
     runtime
-        .send_to_seat_with_cancellation(
-            chat_input(seat, route, run, text),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(chat_input(seat, route, run, text))
         .await
         .unwrap()
         .wait_for_completion()

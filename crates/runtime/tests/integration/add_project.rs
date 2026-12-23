@@ -140,20 +140,17 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
             .await
             .unwrap();
         runtime
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat,
-                    message,
-                    execution: SeatMessageExecution {
-                        run: RunId::new(),
-                        work: Some((Scope::of_project(project), task)),
-                        route: RouteId::from("hull-route"),
-                        max_output_tokens: None,
-                    },
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat,
+                message,
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("hull-route"),
+                    max_output_tokens: None,
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await
             .unwrap()
             .wait_for_completion()
@@ -231,20 +228,17 @@ async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
         .await
         .unwrap();
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: lead,
-                message,
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: lead,
+            message,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

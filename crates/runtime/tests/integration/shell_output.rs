@@ -187,10 +187,7 @@ async fn submit_project_shell_run(
     run: RunId,
 ) -> hull_runtime::RunHandle {
     runtime
-        .send_to_seat_with_cancellation(
-            project_shell_message(seat, project, task, run),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(project_shell_message(seat, project, task, run))
         .await
         .unwrap()
 }
@@ -360,10 +357,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
@@ -500,10 +494,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
     let run = RunId::new();
     let completed = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -573,10 +564,7 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         .unwrap();
     let run = RunId::new();
     let result = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "local"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "local"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -1173,10 +1161,7 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
         .unwrap();
 
     runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, RunId::new(), "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, RunId::new(), "scripted"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -1293,12 +1278,7 @@ async fn leftover_child(child: &str, cancel: bool, in_group: bool) {
     for text in sent {
         let mut input = project_shell_message(seat, project, task, RunId::new());
         input.message = Message::from_text(Role::User, text);
-        followups.push(
-            runtime
-                .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
-                .await
-                .unwrap(),
-        );
+        followups.push(runtime.send_to_seat(input).await.unwrap());
     }
     if cancel {
         runtime.cancel(run).await.unwrap();
@@ -1411,13 +1391,7 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
             let mut correction = project_shell_message(seat, project, task, RunId::new());
             correction.message = Message::from_text(Role::User, "also check the logs");
             let queued = correction.execution.run;
-            let _correction = runtime
-                .send_to_seat_with_cancellation(
-                    correction,
-                    tokio_util::sync::CancellationToken::new(),
-                )
-                .await
-                .unwrap();
+            let _correction = runtime.send_to_seat(correction).await.unwrap();
             assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
         } else {
             crate::code_mode_cancel::skip(Duration::from_secs(120)).await;

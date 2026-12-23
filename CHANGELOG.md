@@ -16,6 +16,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
+- Quitting or updating Hull keeps the messages waiting for a busy seat, with their files. The seat reads them in order when Hull opens again.
 - Team seats no longer add projects to your sidebar. Only Hull chat adds one.
 - Commands agents run stop when asked, so scripts no longer hang after their work is done.
 - Find shows the match inside a very long reply instead of jumping to its start.

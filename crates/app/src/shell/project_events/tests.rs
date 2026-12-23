@@ -710,20 +710,17 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
             .await
             .unwrap();
         runtime
-            .send_to_seat_with_cancellation(
-                hull_runtime::DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat,
-                    message: Message::from_text(Role::User, "Check the instructions"),
-                    execution: hull_runtime::SeatMessageExecution {
-                        run: RunId::new(),
-                        work: Some((Scope::of_project(project), task)),
-                        route: route.clone(),
-                        max_output_tokens: None,
-                    },
+            .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+                steer_busy: false,
+                seat,
+                message: Message::from_text(Role::User, "Check the instructions"),
+                execution: hull_runtime::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: route.clone(),
+                    max_output_tokens: None,
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await
             .unwrap()
             .wait_for_completion()

@@ -301,16 +301,6 @@ pub fn foreground_read_count(tracker: &ReadTracker) -> usize {
         .foreground
 }
 
-#[cfg(feature = "test-support")]
-pub fn has_cancellable_operations(tracker: &ReadTracker) -> bool {
-    !tracker
-        .reads
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .cancellable
-        .is_empty()
-}
-
 pub struct ReadGuard {
     tracker: Arc<ReadTracker>,
     foreground: bool,

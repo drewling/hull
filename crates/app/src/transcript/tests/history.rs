@@ -427,20 +427,17 @@ fn send_host_history_with_provider(
         .await;
         for &(run, prompt) in turns {
             let handle = runtime
-                .send_to_seat_with_cancellation(
-                    DeliverSeatMessageInput {
-                        steer_busy: false,
-                        seat: runtime.hull_seat_id(),
-                        message: Message::from_text(Role::User, prompt),
-                        execution: SeatMessageExecution {
-                            run,
-                            work: None,
-                            route: RouteId::from("host-wake-test"),
-                            max_output_tokens: None,
-                        },
+                .send_to_seat(DeliverSeatMessageInput {
+                    steer_busy: false,
+                    seat: runtime.hull_seat_id(),
+                    message: Message::from_text(Role::User, prompt),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: RouteId::from("host-wake-test"),
+                        max_output_tokens: None,
                     },
-                    tokio_util::sync::CancellationToken::new(),
-                )
+                })
                 .await
                 .unwrap();
             handle.completion.await.unwrap().unwrap();
@@ -1253,20 +1250,17 @@ async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppCon
         )
         .await;
         let handle = runtime
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat: runtime.hull_seat_id(),
-                    message: Message::from_text(Role::User, "Fail this run"),
-                    execution: SeatMessageExecution {
-                        run,
-                        work: None,
-                        route: RouteId::from("host-wake-test"),
-                        max_output_tokens: None,
-                    },
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "Fail this run"),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await
             .unwrap();
         assert!(handle.completion.await.unwrap().is_err());

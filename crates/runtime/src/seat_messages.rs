@@ -1,14 +1,12 @@
 use crate::{DeliverSeatMessageInput, ProjectId, RunAdmitted, RuntimeError, RuntimeInner, SeatId};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Notify, oneshot};
-use tokio_util::sync::DropGuard;
 
 pub(super) struct QueuedSeatMessage {
     pub(super) input: DeliverSeatMessageInput,
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     pub(super) completion: oneshot::Sender<Result<(), RuntimeError>>,
-    pub(super) cancellation_finished: Option<DropGuard>,
     /// Being answered beside the running turn, which does not read it until then.
     pub(super) replying: bool,
     /// A teammate's interrupt, which even the user's next message waits behind.

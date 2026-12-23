@@ -145,8 +145,14 @@ async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
         .await
         .unwrap();
     let artifacts = data.join("artifacts");
+    let left = CancellationToken::new();
     let send = |text: &str| {
         let (runtime, artifacts) = (runtime.clone(), artifacts.clone());
+        let cancellation = if text == "left" {
+            left.clone()
+        } else {
+            CancellationToken::new()
+        };
         let command = CliCommand::SeatSend {
             seat: seat.to_string(),
             text: text.into(),
@@ -155,14 +161,7 @@ async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
             max_output_tokens: None,
         };
         tokio::spawn(async move {
-            seat_send::send(
-                &runtime,
-                project,
-                &artifacts,
-                &command,
-                &CancellationToken::new(),
-            )
-            .await
+            seat_send::send(&runtime, project, &artifacts, &command, &cancellation).await
         })
     };
     let waiting = || async {
@@ -194,6 +193,11 @@ async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
     .unwrap();
     let second = send("second request");
     later_started.notified().await;
+    // A caller that leaves takes its waiting message with it.
+    let abandoned = send("left");
+    waiting().await;
+    left.cancel();
+    assert!(abandoned.await.unwrap().is_err());
     let queued = send("queued follow-up");
     waiting().await;
     later_release.notify_one();

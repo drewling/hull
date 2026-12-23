@@ -8,20 +8,17 @@ async fn start_worker(runtime: &Runtime, project: ProjectId, sender: SeatId) -> 
         .unwrap();
     let run = RunId::new();
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: sender,
-                message: Message::from_text(Role::User, "Report to Hull"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: Some((hull_core::Scope::of_project(project), task)),
-                    route: RouteId::from("lead-route"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: sender,
+            message: Message::from_text(Role::User, "Report to Hull"),
+            execution: SeatMessageExecution {
+                run,
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

@@ -4,7 +4,6 @@ use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, Ta
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::oneshot;
-use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// Execution settings used by a user-initiated seat message.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,43 +63,24 @@ struct SeatMessageRun {
     started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
     submission: Option<oneshot::Sender<Result<(), RuntimeError>>>,
-    cancellation_finished: Option<DropGuard>,
-}
-
-pub(crate) struct SeatMessageCancellation {
-    cancellation: CancellationToken,
-    finished: CancellationToken,
 }
 
 impl Runtime {
-    /// Sends a seat message whose cancellation is owned by the Runtime after registration.
-    ///
-    /// The handle's admission and completion receipts remain authoritative; cancellation never
-    /// replays the request. The caller token only requests cancellation of this run.
+    /// Sends a user's message to a seat. A busy seat's message is saved and waits.
     ///
     /// # Errors
-    /// Returns an error if input is invalid, Runtime is shutting down, or cancellation happens
-    /// before the request is registered.
-    pub async fn send_to_seat_with_cancellation(
+    /// Returns an error if input is invalid or Runtime is shutting down.
+    pub async fn send_to_seat(
         &self,
         input: DeliverSeatMessageInput,
-        cancellation: CancellationToken,
     ) -> Result<RunHandle, RuntimeError> {
-        if cancellation.is_cancelled() {
-            return Err(hull_providers::ProviderError::Cancelled.into());
-        }
-        let watch = SeatMessageCancellation {
-            cancellation,
-            finished: CancellationToken::new(),
-        };
-        self.send_to_seat(input, None, Some(watch)).await
+        self.send_saved_message(input, None).await
     }
 
-    pub(crate) async fn send_to_seat(
+    pub(crate) async fn send_saved_message(
         &self,
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
-        cancellation: Option<SeatMessageCancellation>,
     ) -> Result<RunHandle, RuntimeError> {
         let project = input.project();
         if project.is_none() != (input.seat == self.hull_seat_id())
@@ -121,19 +101,13 @@ impl Runtime {
         } else if let Some(project) = project {
             self.prepare_seat_project(project).await?;
         }
-        if cancellation
-            .as_ref()
-            .is_some_and(|watch| watch.cancellation.is_cancelled())
-        {
-            return Err(hull_providers::ProviderError::Cancelled.into());
-        }
         // A saved message keeps the context it was saved with; one from before contexts has none.
         if pending_message.is_none()
             && let Some(context) = self.message_path_context(project, input.seat).await
         {
             input.message = input.message.with_path_context(context);
         }
-        self.deliver_seat_message_inner(input, pending_message.clone(), cancellation)
+        self.deliver_seat_message_inner(input, pending_message)
             .await
     }
 
@@ -601,7 +575,6 @@ impl Runtime {
         &self,
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
-        cancellation: Option<SeatMessageCancellation>,
     ) -> Result<RunHandle, RuntimeError> {
         let operation = self.begin_public_operation()?;
         let _submission = self.inner.seat_submission_gate.lock().await;
@@ -641,31 +614,18 @@ impl Runtime {
             saved => saved,
         };
         let mut input = Some(input);
-        let mut cancellation = cancellation;
-        if let Some(queued) = self.queue_seat_message_if_busy(
-            &mut input,
-            &mut pending_message,
-            &mut cancellation,
-            &operation,
-        )? {
+        if let Some(queued) =
+            self.queue_seat_message_if_busy(&mut input, &mut pending_message, &operation)?
+        {
             self.start_side_reply(run);
             return Ok(queued);
         }
-        let cancellation_finished = cancellation
-            .as_ref()
-            .map(|watch| watch.finished.clone().drop_guard());
-        let delivery = self
-            .submit_seat_message(
-                input.ok_or(RuntimeError::StoreWorkerFailed)?,
-                pending_message,
-                cancellation_finished,
-                operation,
-            )
-            .await?;
-        if let Some(watch) = cancellation {
-            self.start_seat_message_cancellation_watch(run, watch);
-        }
-        Ok(delivery)
+        self.submit_seat_message(
+            input.ok_or(RuntimeError::StoreWorkerFailed)?,
+            pending_message,
+            operation,
+        )
+        .await
     }
 
     /// Whether a message sent to the seat now waits for its turn: it is running, compacting or
@@ -733,7 +693,6 @@ impl Runtime {
         &self,
         input: &mut Option<DeliverSeatMessageInput>,
         pending_message: &mut Option<hull_store::PendingMessage>,
-        cancellation: &mut Option<SeatMessageCancellation>,
         operation: &tokio_util::task::task_tracker::TaskTrackerToken,
     ) -> Result<Option<RunHandle>, RuntimeError> {
         let input_ref = input.as_ref().ok_or(RuntimeError::StoreWorkerFailed)?;
@@ -766,15 +725,11 @@ impl Runtime {
                 worker_running: false,
                 changed: Arc::new(tokio::sync::Notify::new()),
             });
-        let cancellation_finished = cancellation
-            .as_ref()
-            .map(|watch| watch.finished.clone().drop_guard());
         let queued = crate::QueuedSeatMessage {
             input: input.take().ok_or(RuntimeError::StoreWorkerFailed)?,
             pending_message: pending_message.take(),
             started,
             completion,
-            cancellation_finished,
             replying: false,
             urgent: false,
         };
@@ -793,9 +748,6 @@ impl Runtime {
         drop(queues);
         drop(active);
         self.seat_queue_changed(key, run);
-        if let Some(watch) = cancellation.take() {
-            self.start_seat_message_cancellation_watch(run, watch);
-        }
         if start_worker {
             let runtime = self.clone();
             let operation = operation.clone();
@@ -817,7 +769,6 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
-        cancellation_finished: Option<DropGuard>,
         operation: tokio_util::task::task_tracker::TaskTrackerToken,
     ) -> Result<RunHandle, RuntimeError> {
         let (started, started_receiver) = oneshot::channel();
@@ -833,7 +784,6 @@ impl Runtime {
                     started,
                     completion,
                     submission: Some(submission),
-                    cancellation_finished,
                 })
                 .await;
         });
@@ -885,6 +835,10 @@ impl Runtime {
             }
 
             let _submission = self.inner.seat_submission_gate.lock().await;
+            // Waiting messages are saved, so the next launch reads them.
+            if self.is_quitting() {
+                return;
+            }
             let queued = match self.inner.queued_seat_messages.lock() {
                 Ok(mut queues) => {
                     let Some(queue) = queues.get_mut(&key) else {
@@ -920,7 +874,6 @@ impl Runtime {
             pending_message,
             started,
             completion,
-            cancellation_finished,
             replying: _,
             urgent: _,
         } = queued;
@@ -931,7 +884,6 @@ impl Runtime {
             started,
             completion,
             submission: Some(submission),
-            cancellation_finished,
         }));
         tokio::select! {
             _ = &mut run => {}
@@ -951,9 +903,7 @@ impl Runtime {
             started,
             completion,
             submission,
-            cancellation_finished,
         } = request;
-        let _cancellation_finished = cancellation_finished;
         let (admission_sender, mut admission) = oneshot::channel();
         if input.seat == self.hull_seat_id()
             && pending_message
@@ -1040,41 +990,5 @@ impl Runtime {
         }
         // Dropped receipt receivers do not cancel generation or its cleanup.
         drop(completion.send(result));
-    }
-
-    fn start_seat_message_cancellation_watch(&self, run: RunId, watch: SeatMessageCancellation) {
-        let runtime = self.clone();
-        let operation = self.inner.operations.token();
-        tokio::spawn(async move {
-            let _operation = operation;
-            runtime.watch_seat_message_cancellation(run, watch).await;
-        });
-    }
-
-    async fn watch_seat_message_cancellation(&self, run: RunId, watch: SeatMessageCancellation) {
-        tokio::select! {
-            () = watch.finished.cancelled() => return,
-            () = watch.cancellation.cancelled() => {},
-        }
-        loop {
-            let registered = self.inner.run_registered.notified();
-            tokio::pin!(registered);
-            registered.as_mut().enable();
-            if watch.finished.is_cancelled() {
-                return;
-            }
-            match self.cancel_seat_message(run).await {
-                Ok(true) => return,
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(%error, %run, "Could not cancel seat message during shutdown");
-                    return;
-                }
-            }
-            tokio::select! {
-                () = watch.finished.cancelled() => return,
-                () = &mut registered => {}
-            }
-        }
     }
 }

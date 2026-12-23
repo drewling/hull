@@ -50,20 +50,17 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
     let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
     let run = RunId::new();
     let delivery = executor
-        .block_on(runtime.send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: SeatId::HULL_LEAD,
-                message: Message::from_text(Role::User, "Choose a direction"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
+        .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: SeatId::HULL_LEAD,
+            message: Message::from_text(Role::User, "Choose a direction"),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        ))
+        }))
         .unwrap();
     executor.block_on(delivery.wait_for_completion()).unwrap();
     let page = executor

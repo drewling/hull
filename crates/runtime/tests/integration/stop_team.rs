@@ -31,20 +31,17 @@ async fn send(
         task
     };
     let handle = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message: Message::from_text(Role::User, text),
-                execution: SeatMessageExecution {
-                    run,
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from(route),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::from_text(Role::User, text),
+            execution: SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from(route),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     (run, handle, task)

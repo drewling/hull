@@ -1074,7 +1074,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
     let text = |text: &str| vec![ContentBlock::Text { text: text.into() }];
     let first = runtime
-        .send_to_seat_with_cancellation(user_input(ids, text("first")), CancellationToken::new())
+        .send_to_seat(user_input(ids, text("first")))
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
@@ -1098,10 +1098,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         .message
         .with_display_text("/staging-database".into());
     let correction_run = correction.execution.run;
-    runtime
-        .send_to_seat_with_cancellation(correction, CancellationToken::new())
-        .await
-        .unwrap();
+    runtime.send_to_seat(correction).await.unwrap();
     runtime
         .queue_seat_message(
             (Some(ids.project), ids.bravo),
@@ -1186,15 +1183,11 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     assert_eq!(saved.len(), 1, "only the teammate's request stays saved");
     assert_eq!(saved[0].from_seat, ids.alpha);
 
-    let cancellation = CancellationToken::new();
     let cancellation_run = RunId::new();
     let mut cancellation_input = user_input(ids, text("cancel this correction"));
     cancellation_input.execution.run = cancellation_run;
-    let cancelled = runtime
-        .send_to_seat_with_cancellation(cancellation_input, cancellation.clone())
-        .await
-        .unwrap();
-    cancellation.cancel();
+    let cancelled = runtime.send_to_seat(cancellation_input).await.unwrap();
+    assert!(runtime.cancel_seat_message(cancellation_run).await.unwrap());
     assert!(matches!(
         tokio::time::timeout(std::time::Duration::from_secs(10), cancelled.admitted)
             .await
@@ -1255,15 +1248,12 @@ async fn busy_delivery_preference_is_saved_when_the_message_is_queued() {
     };
     let runtime = busy_seat_runtime(root.path(), provider, ids).await;
     let first = runtime
-        .send_to_seat_with_cancellation(
-            user_input(
-                ids,
-                vec![ContentBlock::Text {
-                    text: "first".into(),
-                }],
-            ),
-            CancellationToken::new(),
-        )
+        .send_to_seat(user_input(
+            ids,
+            vec![ContentBlock::Text {
+                text: "first".into(),
+            }],
+        ))
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
@@ -1271,18 +1261,15 @@ async fn busy_delivery_preference_is_saved_when_the_message_is_queued() {
         .unwrap();
 
     let queued = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: true,
-                ..user_input(
-                    ids,
-                    vec![ContentBlock::Text {
-                        text: "correct the count".into(),
-                    }],
-                )
-            },
-            CancellationToken::new(),
-        )
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: true,
+            ..user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "correct the count".into(),
+                }],
+            )
+        })
         .await
         .unwrap();
     until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
@@ -1350,17 +1337,11 @@ async fn steering_delivers_each_correction_once_even_across_cancellation() {
             };
             let first = input("prepare the release");
             let run = first.execution.run;
-            let first = runtime
-                .send_to_seat_with_cancellation(first, CancellationToken::new())
-                .await
-                .unwrap();
+            let first = runtime.send_to_seat(first).await.unwrap();
             started.notified().await;
             let correction = input("keep the changelog concise");
             let queued = correction.execution.run;
-            let correction = runtime
-                .send_to_seat_with_cancellation(correction, CancellationToken::new())
-                .await
-                .unwrap();
+            let correction = runtime.send_to_seat(correction).await.unwrap();
             until_queued(&runtime, project, seat, 1).await;
             assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
 
@@ -1448,14 +1429,10 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         },
     };
     let first = runtime
-        .send_to_seat(
-            input(saved_input(
-                MessageId::new(),
-                ("Team", "Team", "both results"),
-            )),
-            None,
-            None,
-        )
+        .send_to_seat(input(saved_input(
+            MessageId::new(),
+            ("Team", "Team", "both results"),
+        )))
         .await
         .unwrap();
     started.notified().await;
@@ -1478,7 +1455,7 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         .await
         .unwrap();
     let receipt = runtime
-        .send_to_seat(queued, Some(reply), None)
+        .send_saved_message(queued, Some(reply))
         .await
         .unwrap();
     assert_eq!(runtime.queued_seat_messages(None, hull).unwrap().len(), 1);
@@ -1513,7 +1490,13 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
 /// The user's waiting messages and their files are saved when they queue, and a relaunch reads
 /// them to the seat in the order they were sent.
 #[tokio::test]
-async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash() {
+async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash_or_a_quit() {
+    for quit in [false, true] {
+        queued_user_messages_survive_a_relaunch(quit).await;
+    }
+}
+
+async fn queued_user_messages_survive_a_relaunch(quit: bool) {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
@@ -1534,15 +1517,12 @@ async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash() {
     };
     let runtime = busy_seat_runtime(root.path(), provider, ids).await;
     runtime
-        .send_to_seat_with_cancellation(
-            user_input(
-                ids,
-                vec![ContentBlock::Text {
-                    text: "first".into(),
-                }],
-            ),
-            CancellationToken::new(),
-        )
+        .send_to_seat(user_input(
+            ids,
+            vec![ContentBlock::Text {
+                text: "first".into(),
+            }],
+        ))
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
@@ -1554,19 +1534,16 @@ async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash() {
         .unwrap();
     for text in ["second", "third"] {
         runtime
-            .send_to_seat_with_cancellation(
-                user_input(
-                    ids,
-                    vec![
-                        ContentBlock::Text { text: text.into() },
-                        ContentBlock::File {
-                            artifact: file.clone(),
-                            name: format!("{text}.txt"),
-                        },
-                    ],
-                ),
-                CancellationToken::new(),
-            )
+            .send_to_seat(user_input(
+                ids,
+                vec![
+                    ContentBlock::Text { text: text.into() },
+                    ContentBlock::File {
+                        artifact: file.clone(),
+                        name: format!("{text}.txt"),
+                    },
+                ],
+            ))
             .await
             .unwrap();
     }
@@ -1589,23 +1566,30 @@ async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash() {
         "what is saved is exactly what waits, in order"
     );
 
-    // The crash: nothing after this point of the first launch survives but its saved rows.
-    let artifacts = root.path().join("artifacts");
     let relaunch = tempfile::tempdir().unwrap();
-    copy_dir(&artifacts, &relaunch.path().join("artifacts"));
     let provider = Arc::new(ScriptedProvider::new(vec![
         text_turn("two"),
         text_turn("three"),
     ]));
-    let runtime = busy_seat_runtime(relaunch.path(), provider.clone(), ids).await;
-    for row in saved {
-        runtime
-            .store_call(move |store| store.insert_pending_message(&row, None))
-            .await
-            .unwrap();
-    }
+    let (runtime, root) = if quit {
+        runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+        let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+        (runtime, root.path())
+    } else {
+        // The crash: nothing after this point of the first launch survives but its saved rows.
+        let artifacts = root.path().join("artifacts");
+        copy_dir(&artifacts, &relaunch.path().join("artifacts"));
+        let runtime = busy_seat_runtime(relaunch.path(), provider.clone(), ids).await;
+        for row in saved {
+            runtime
+                .store_call(move |store| store.insert_pending_message(&row, None))
+                .await
+                .unwrap();
+        }
+        (runtime, relaunch.path())
+    };
     runtime
-        .open_projects_with_pending_messages(relaunch.path())
+        .open_projects_with_pending_messages(root)
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -1630,7 +1614,7 @@ async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash() {
         seen[1].contains("third") && seen[1].contains("third.txt"),
         "{seen:?}"
     );
-    let store = Store::open(relaunch.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.join("store.sqlite")).unwrap();
     assert!(
         store
             .pending_messages(Some(ids.project))
@@ -2261,10 +2245,7 @@ async fn teammate_updates_join_the_turn_answering_the_user() {
                 max_output_tokens: None,
             },
         };
-        let first = runtime
-            .send_to_seat(ask("Where are we?"), None, None)
-            .await
-            .unwrap();
+        let first = runtime.send_to_seat(ask("Where are we?")).await.unwrap();
         started.notified().await;
         runtime
             .queue_seat_message(
@@ -2282,10 +2263,7 @@ async fn teammate_updates_join_the_turn_answering_the_user() {
             .await
             .unwrap();
         until_queued(&runtime, project, seat, 1).await;
-        let second = runtime
-            .send_to_seat(ask("And the paths?"), None, None)
-            .await
-            .unwrap();
+        let second = runtime.send_to_seat(ask("And the paths?")).await.unwrap();
         let waiting = runtime.queued_seat_messages(project, seat).unwrap();
         assert_eq!(
             waiting
@@ -2333,16 +2311,12 @@ async fn a_notice_reaches_the_turn_answering_the_user() {
     );
     let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
     let turn = runtime
-        .send_to_seat(
-            user_input(
-                ids,
-                vec![ContentBlock::Text {
-                    text: "Where are we?".into(),
-                }],
-            ),
-            None,
-            None,
-        )
+        .send_to_seat(user_input(
+            ids,
+            vec![ContentBlock::Text {
+                text: "Where are we?".into(),
+            }],
+        ))
         .await
         .unwrap();
     started.notified().await;
@@ -2917,15 +2891,12 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             Some(Some(ids.bravo))
         );
         let running = runtime
-            .send_to_seat_with_cancellation(
-                user_input(
-                    ids,
-                    vec![ContentBlock::Text {
-                        text: "prepare the release".into(),
-                    }],
-                ),
-                CancellationToken::new(),
-            )
+            .send_to_seat(user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "prepare the release".into(),
+                }],
+            ))
             .await
             .unwrap();
         started.notified().await;
@@ -3074,22 +3045,13 @@ async fn a_steered_message_joins_the_next_turn_when_its_own_ends_first() {
     let input = |text: &str| user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
     let first = input("prepare the release");
     let run = first.execution.run;
-    let first = runtime
-        .send_to_seat_with_cancellation(first, CancellationToken::new())
-        .await
-        .unwrap();
+    let first = runtime.send_to_seat(first).await.unwrap();
     started.notified().await;
-    let _next = runtime
-        .send_to_seat(input("check the logs"), None, None)
-        .await
-        .unwrap();
+    let _next = runtime.send_to_seat(input("check the logs")).await.unwrap();
     until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
     let correction = input("keep the changelog concise");
     let queued = correction.execution.run;
-    let correction = runtime
-        .send_to_seat_with_cancellation(correction, CancellationToken::new())
-        .await
-        .unwrap();
+    let correction = runtime.send_to_seat(correction).await.unwrap();
     assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
     assert!(runtime.cancel_seat_message(run).await.unwrap());
     assert!(first.wait_for_completion().await.is_err());
@@ -3126,17 +3088,11 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
     };
     let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
     let input = |text: &str| user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
-    let running = runtime
-        .send_to_seat_with_cancellation(input("keep editing"), CancellationToken::new())
-        .await
-        .unwrap();
+    let running = runtime.send_to_seat(input("keep editing")).await.unwrap();
     started.notified().await;
     let later = input("review next week");
     let later_id = later.message.id();
-    let waiting = runtime
-        .send_to_seat_with_cancellation(later, CancellationToken::new())
-        .await
-        .unwrap();
+    let waiting = runtime.send_to_seat(later).await.unwrap();
     runtime
         .queue_seat_message(
             (Some(ids.project), ids.bravo),

@@ -751,20 +751,17 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
     };
     let source = RunId::new();
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: chat_seat,
-                message: Message::from_text(Role::User, "Choose a direction"),
-                execution: SeatMessageExecution {
-                    run: source,
-                    work,
-                    route: RouteId::from("route-b"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: chat_seat,
+            message: Message::from_text(Role::User, "Choose a direction"),
+            execution: SeatMessageExecution {
+                run: source,
+                work,
+                route: RouteId::from("route-b"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

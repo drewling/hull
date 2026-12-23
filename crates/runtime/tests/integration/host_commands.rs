@@ -61,10 +61,7 @@ async fn host_command_file_reference_is_rejected_without_project_and_does_not_di
     let (runtime, provider) = setup(root.path()).await;
     assert!(
         runtime
-            .send_to_seat_with_cancellation(
-                input(&runtime, "/review", RunId::new()),
-                tokio_util::sync::CancellationToken::new()
-            )
+            .send_to_seat(input(&runtime, "/review", RunId::new()))
             .await
             .is_err()
     );

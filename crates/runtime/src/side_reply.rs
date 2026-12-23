@@ -355,7 +355,7 @@ impl Runtime {
             steer_busy: false,
         };
         // The turn reports its own end; only a start that never happens is logged here.
-        if let Err(error) = self.send_to_seat(input, None, None).await {
+        if let Err(error) = self.send_to_seat(input).await {
             tracing::warn!(%error, "an answered message was not handed back");
         }
     }

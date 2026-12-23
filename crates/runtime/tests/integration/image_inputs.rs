@@ -72,7 +72,7 @@ async fn send(
     let mut input = crate::chat_input(seat, route, RunId::new(), "");
     input.message = Message::new(MessageId::new(), Role::User, blocks);
     runtime
-        .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+        .send_to_seat(input)
         .await?
         .wait_for_completion()
         .await

@@ -868,20 +868,17 @@ async fn read_image_turn(
         work = Some((Scope::of_project(project), task));
     }
     runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message: Message::new(MessageId::new(), Role::User, content),
-                execution: crate::SeatMessageExecution {
-                    run,
-                    work,
-                    route: RouteId::from("local"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::new(MessageId::new(), Role::User, content),
+            execution: crate::SeatMessageExecution {
+                run,
+                work,
+                route: RouteId::from("local"),
+                max_output_tokens: None,
             },
-            CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -1085,31 +1082,28 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         .await
         .unwrap();
     let error = runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: teammate,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![
-                        ContentBlock::Text {
-                            text: "Look at this".into(),
-                        },
-                        ContentBlock::Image {
-                            artifact: small.clone(),
-                        },
-                    ],
-                ),
-                execution: crate::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    route,
-                    max_output_tokens: None,
-                },
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: teammate,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![
+                    ContentBlock::Text {
+                        text: "Look at this".into(),
+                    },
+                    ContentBlock::Image {
+                        artifact: small.clone(),
+                    },
+                ],
+            ),
+            execution: crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: None,
             },
-            CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

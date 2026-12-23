@@ -87,10 +87,7 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
         };
         async move {
             let run = input.execution.run;
-            let handle = runtime
-                .send_to_seat_with_cancellation(input, CancellationToken::new())
-                .await
-                .unwrap();
+            let handle = runtime.send_to_seat(input).await.unwrap();
             (run, handle)
         }
     };

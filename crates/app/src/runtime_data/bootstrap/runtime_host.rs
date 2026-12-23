@@ -356,7 +356,7 @@ async fn stop_cli_server(
 
 impl Drop for RuntimeHost {
     fn drop(&mut self) {
-        self.request_stop(ShutdownMode::Drain);
+        self.request_stop(ShutdownMode::CancelActive);
         if let Some(driver) = self.driver.take()
             && thread::Builder::new()
                 .name("hull-runtime-reaper".to_owned())

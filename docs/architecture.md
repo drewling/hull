@@ -25,7 +25,8 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
   step by step after copying it, refuses one from a newer Hull, and moves aside one from before
   the baseline; anything unidentified is moved aside too. See RUST.md invariant 9.
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
-  `hull-runtime`. A crash loses at most the in-flight turn.
+  `hull-runtime`. A crash, a quit or an update loses at most the in-flight turn: messages waiting
+  for a busy seat are saved, and the next launch delivers them in order.
 
 ## Model capacity
 

@@ -1054,7 +1054,7 @@ impl Runtime {
                     seat,
                 });
             let handle = self
-                .send_to_seat(
+                .send_saved_message(
                     DeliverSeatMessageInput {
                         steer_busy: false,
                         seat,
@@ -1062,7 +1062,6 @@ impl Runtime {
                         execution,
                     },
                     Some(message),
-                    None,
                 )
                 .await?;
             Ok(StartedDelivery { handle, answer })
