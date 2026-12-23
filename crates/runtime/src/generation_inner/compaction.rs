@@ -4,7 +4,7 @@
 use crate::{
     Runtime, RuntimeError,
     context_compaction::{
-        CompactionLimits, CountRequest, SplitRequest, SummaryRequest, covered_summary_projection,
+        CompactionLimits, RequestParts, SplitRequest, SummaryRequest, covered_summary_projection,
         covered_through, split_for_compaction,
     },
     hook_runtime::AutomaticCompactionHooks,
@@ -51,7 +51,7 @@ pub(super) struct SummaryStart<'a> {
     /// The messages the seat is working on.
     pub(super) request: Vec<Message>,
     /// The request being sent, without its messages.
-    pub(super) count: CountRequest,
+    pub(super) parts: RequestParts,
     pub(super) limits: CompactionLimits,
     pub(super) target: u32,
     pub(super) provider: String,
@@ -117,13 +117,13 @@ async fn write_summary(
         scope,
     } = job;
     let (adapter, route, effort) = (
-        split.count.adapter.clone(),
-        split.count.route.clone(),
-        split.count.effort.clone(),
+        split.parts.adapter.clone(),
+        split.parts.route.clone(),
+        split.parts.effort.clone(),
     );
     let model = route.model.clone();
     let started = std::time::Instant::now();
-    let (older, _) = split_for_compaction(split, cancellation.clone()).await?;
+    let (older, _) = split_for_compaction(split);
     tracing::info!(name: "hull.timing.compaction_split_finished",
         stage = "compaction_split",
         elapsed_ms = started.elapsed().as_millis(),
@@ -205,7 +205,7 @@ impl Runtime {
             provider: start.provider,
             scope: start.scope,
             split: SplitRequest {
-                count: start.count,
+                parts: start.parts,
                 protected_context: start.fixed_context,
                 history,
                 recent_token_target: start.limits.recent_target,

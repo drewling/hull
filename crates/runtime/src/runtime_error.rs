@@ -234,25 +234,17 @@ pub enum RuntimeError {
     #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
     HookFailed(String),
     #[error(
-        "Instruction files alone use {estimate}{tokens} tokens, over the model’s {budget}-token input budget. Shorten {files}."
+        "Instruction files alone use about {tokens} tokens, over the model’s {budget}-token input budget. Shorten {files}."
     )]
     InstructionsExceedBudget {
         files: String,
         budget: u32,
         tokens: u32,
-        estimate: &'static str,
     },
     #[error("Instructions are too long for this provider. Shorten {files}.")]
     SystemInstructionsExceedLimit { files: String },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
-    #[error(
-        "the prompt is {prompt_tokens} tokens and the selected model's input budget is {budget_tokens} after compaction"
-    )]
-    PromptExceedsBudget {
-        prompt_tokens: u32,
-        budget_tokens: u32,
-    },
     #[error("context compaction is unavailable for this provider request")]
     ContextCompactionUnavailable,
     #[error("Nothing to compact yet.")]
@@ -358,7 +350,7 @@ pub enum RuntimeError {
 impl RuntimeError {
     pub(crate) fn is_context_limit(&self) -> bool {
         match self {
-            Self::ContextWindowExceeded | Self::PromptExceedsBudget { .. } => true,
+            Self::ContextWindowExceeded => true,
             Self::Provider(error) => {
                 error.failure_kind() == hull_providers::FailureKind::ContextWindowExceeded
             }

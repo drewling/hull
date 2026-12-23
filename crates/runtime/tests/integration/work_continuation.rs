@@ -140,17 +140,14 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
     for item in items.iter_mut().take(3) {
         item.blocked_reason = Some("Waiting".into());
     }
-    let save_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "replace",
-                "todo",
-                serde_json::json!({"action":"replace","items":new_todo_item_arguments(&items)}),
-            ),
-            text_turn("saved"),
-        ])
-        .with_input_tokens(1),
-    );
+    let save_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "replace",
+            "todo",
+            serde_json::json!({"action":"replace","items":new_todo_item_arguments(&items)}),
+        ),
+        text_turn("saved"),
+    ]));
     let save_runtime = runtime(root.path(), save_provider.clone(), Vec::new()).await;
     create_project_and_task(&save_runtime, root.path(), project, seat, task).await;
     save_runtime.pin_project_roots().await.unwrap();
@@ -183,33 +180,30 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
 
     let mut invalid_cursor = cursor.clone();
     invalid_cursor.offset = 0;
-    let read_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn("first-page", "todo", serde_json::json!({"action":"read"})),
-            tool_turn(
-                "next-page",
-                "todo",
-                serde_json::json!({"action":"read","cursor":cursor.clone()}),
-            ),
-            tool_turn(
-                "invalid-page",
-                "todo",
-                serde_json::json!({"action":"read","cursor":invalid_cursor}),
-            ),
-            tool_turn(
-                "update",
-                "todo",
-                serde_json::json!({"action":"update","items":[
-                    {"id":first_page.items[0].id,"status":"completed"},
-                    {"id":first_page.items[1].id,"blocked_reason":null},
-                    {"id":first_page.items[2].id,"title":"Renamed"},
-                    {"title":"Last step","status":"pending"}
-                ]}),
-            ),
-            text_turn("read complete"),
-        ])
-        .with_input_tokens(1),
-    );
+    let read_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("first-page", "todo", serde_json::json!({"action":"read"})),
+        tool_turn(
+            "next-page",
+            "todo",
+            serde_json::json!({"action":"read","cursor":cursor.clone()}),
+        ),
+        tool_turn(
+            "invalid-page",
+            "todo",
+            serde_json::json!({"action":"read","cursor":invalid_cursor}),
+        ),
+        tool_turn(
+            "update",
+            "todo",
+            serde_json::json!({"action":"update","items":[
+                {"id":first_page.items[0].id,"status":"completed"},
+                {"id":first_page.items[1].id,"blocked_reason":null},
+                {"id":first_page.items[2].id,"title":"Renamed"},
+                {"title":"Last step","status":"pending"}
+            ]}),
+        ),
+        text_turn("read complete"),
+    ]));
     let read_runtime = runtime(root.path(), read_provider.clone(), Vec::new()).await;
     read_runtime.pin_project_roots().await.unwrap();
     send(&read_runtime, project, seat, task, "Read the rest").await;
@@ -253,17 +247,14 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
 
     let mut revised_items = items;
     revised_items.first_mut().expect("first todo item").title = "Step 0 revised".into();
-    let revise_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "revise",
-                "todo",
-                serde_json::json!({"action":"replace","items":new_todo_item_arguments(&revised_items)}),
-            ),
-            text_turn("revised"),
-        ])
-        .with_input_tokens(1),
-    );
+    let revise_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "revise",
+            "todo",
+            serde_json::json!({"action":"replace","items":new_todo_item_arguments(&revised_items)}),
+        ),
+        text_turn("revised"),
+    ]));
     let revise_runtime = runtime(root.path(), revise_provider, Vec::new()).await;
     revise_runtime.pin_project_roots().await.unwrap();
     send(&revise_runtime, project, seat, task, "Update my plan").await;
@@ -416,32 +407,29 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             .is_err()
     );
     drop(store);
-    let read_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "first-page",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task}),
-            ),
-            tool_turn(
-                "next-page",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task,"cursor":cursor}),
-            ),
-            tool_turn(
-                "invalid-offsets",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task,"cursor":invalid_offsets}),
-            ),
-            tool_turn(
-                "wrong-project",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task,"cursor":forged}),
-            ),
-            text_turn("read complete"),
-        ])
-        .with_input_tokens(1),
-    );
+    let read_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "first-page",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task}),
+        ),
+        tool_turn(
+            "next-page",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task,"cursor":cursor}),
+        ),
+        tool_turn(
+            "invalid-offsets",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task,"cursor":invalid_offsets}),
+        ),
+        tool_turn(
+            "wrong-project",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task,"cursor":forged}),
+        ),
+        text_turn("read complete"),
+    ]));
     let read_runtime = runtime(
         root.path(),
         read_provider.clone(),

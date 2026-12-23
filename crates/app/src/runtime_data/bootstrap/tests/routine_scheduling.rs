@@ -96,14 +96,11 @@ fn scripted_provider(target: SeatId, scheduled_at: Timestamp) -> Arc<ScriptedPro
         "schedule_kind": "one_off",
         "at": rendered_at,
     });
-    Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(&call_id, "project.create_routine", arguments),
-            text_turn("Routine saved."),
-            text_turn("Scheduled work completed."),
-        ])
-        .with_input_tokens(1),
-    )
+    Arc::new(ScriptedProvider::new(vec![
+        tool_turn(&call_id, "project.create_routine", arguments),
+        text_turn("Routine saved."),
+        text_turn("Scheduled work completed."),
+    ]))
 }
 
 async fn runtime_with_routine_tool(

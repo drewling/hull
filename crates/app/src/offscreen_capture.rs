@@ -43,8 +43,7 @@ pub(crate) fn failed_image_runtime(
     let provider = ProviderId::from("capture-image-provider");
     let adapter = ScriptedProvider::new(vec![vec![Err(
         hull_runtime::ProviderError::UnsupportedCapability,
-    )]])
-    .with_input_tokens(1024);
+    )]]);
     let runtime = tokio
         .block_on(Runtime::open_with_providers(
             root,

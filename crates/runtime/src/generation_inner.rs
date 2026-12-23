@@ -97,7 +97,6 @@ impl Runtime {
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
             let mut final_landing = false;
-            let mut previous_input = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
             let mut answer_requested = false;
@@ -111,8 +110,7 @@ impl Runtime {
                 // Subscribe first, so a tool change during preparation still reaches the next round.
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
                 let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
-                // A saved full-context report belongs to this selected route and model.  It avoids a
-                // serial provider count for a fresh turn that is safely far from compaction.
+                // The last reported size, kept across restarts, for this selected route and model.
                 let mut last_context_tokens = match self.restore_context_usage(project, owner).await? {
                     Some((_, crate::ContextUsageState::Reported(reading)))
                         if reading.route == route.id && reading.model == route.model =>
@@ -121,19 +119,11 @@ impl Runtime {
                     }
                     _ => None,
                 };
-                let mut reported_request = self
-                    .inner
-                    .reported_requests
-                    .lock()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                    .get(&owner)
-                    .filter(|reported| reported.context_total == last_context_tokens)
-                    .cloned()
-                    .unwrap_or_default();
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
-                let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
+                let mut loaded = self.load_history_attachments(&mut prior_chat_history).await?;
+                let mut images;
                 let context::RouteContext {
                     protected: mut protected_context,
                     history: mut compaction_history,
@@ -295,21 +285,18 @@ impl Runtime {
                             }
                         }
                         if swapped {
-                            (last_context_tokens, previous_input) = (None, None);
+                            last_context_tokens = None;
                             plan_reminders.chat_summarized();
                         }
                     }
                     let context_window_retry_pending = context_recovery.as_ref().is_some_and(|recovery| !recovery.compacted);
                     let mut outbound_request;
-                    let mut estimated_input;
-                    let mut projected_request;
-                    let mut context_tokens = None;
+                    let mut context_tokens;
                     // This step waited for a summary of its own history, so it will not get smaller.
                     let mut summarized = false;
                     let compaction_limits = self.compaction_limits(&route, &*provider.adapter, max_output_tokens).await;
                     let target = compaction_limits.compaction_target(self.auto_compact_percent());
-                    // Counting and dispatch share these validated bytes; later rounds reuse what an
-                    // earlier round already read and re-read only newly added attachments.
+                    // Later rounds reuse what an earlier round already read.
                     // What a summary of the history as it now stands is written from.
                     macro_rules! summary_start {
                         ($fixed_context:expr) => {
@@ -320,7 +307,7 @@ impl Runtime {
                                 unsaved: unsaved.clone(),
                                 fixed_context: $fixed_context,
                                 request: messages.clone(),
-                                count: context_compaction::CountRequest {
+                                parts: context_compaction::RequestParts {
                                     adapter: provider.adapter.clone(),
                                     route: route.clone(),
                                     messages: Vec::new(),
@@ -338,7 +325,6 @@ impl Runtime {
                         };
                     }
                     'prepare_compaction: loop {
-                    estimated_input = None;
                     if !final_landing_turn && !cancellation.is_cancelled() {
                         plan_reminders.refresh(self, run, attempt, owner).await;
                     }
@@ -358,14 +344,6 @@ impl Runtime {
                     );
                     plan_reminders.placed(&full_projection);
                     last_anchor = full_projection.last().map(hull_core::Message::id);
-                    let new_input_upper_bound = context_compaction::new_input_upper_bound(
-                        &full_projection, &call_tools, &reported_request,
-                    );
-                    projected_request = context_compaction::ReportedRequest {
-                        messages: full_projection.iter().map(Message::id).collect(),
-                        tools: call_tools.clone(),
-                        context_total: None,
-                    };
                     let mut outbound_messages = crate::provider_dispatch::prepare_dispatch(
                         self, full_projection, true,
                     ).await?;
@@ -381,11 +359,11 @@ impl Runtime {
                             &*provider.adapter,
                             &route,
                             &mut outbound_messages,
-                            &images,
+                            &mut loaded,
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;
-                    let count = context_compaction::CountRequest {
+                    let parts = context_compaction::RequestParts {
                         adapter: provider.adapter.clone(),
                         route: route.clone(),
                         messages: outbound_messages,
@@ -394,62 +372,21 @@ impl Runtime {
                         effort: effort.clone(),
                         images: images.clone(),
                     };
-                    // A recent provider-reported size far below the limit makes the count request
-                    // pure latency; a context-window failure still forces a compaction.
-                    let (count_adapter, request, estimate) =
-                        context_compaction::prepare_outbound_request(
-                            count,
-                            Some(owner.to_string()),
-                        );
-                    if !context_window_retry_pending
-                        && (last_context_tokens.is_some() || images.is_empty())
-                        && context_compaction::has_ample_room(
-                            last_context_tokens,
-                            estimate,
-                            request.messages().len(),
-                            new_input_upper_bound,
-                            target,
-                        )
+                    // Never ask the provider to measure the request first: that uploads it twice.
+                    // One it refuses as too long is summarized and sent again.
+                    let prompt_tokens = parts.prompt_tokens(last_context_tokens);
+                    // Unknown limits give nothing to summarize ahead of.
+                    context_tokens = compaction_limits.known.then_some(prompt_tokens.into());
+                    outbound_request = parts.into_request(Some(owner.to_string()));
+                    // With an unknown limit, let the request report its own outcome.
+                    if summarized
+                        || !compaction_limits.known && !context_window_retry_pending
+                        || prompt_tokens < target && (!context_window_retry_pending || swapped)
                     {
-                        outbound_request = request;
-                        // Keep the baseline for the first round that needs a count.
-                        estimated_input = Some(estimate);
-                        context_tokens = Some(last_context_tokens.unwrap_or(estimate.into()));
-                        break 'prepare_compaction;
-                    }
-                    let (size, request) = context_compaction::count_prepared_outbound_request(
-                        count_adapter,
-                        request,
-                        estimate,
-                        cancellation.clone(),
-                    )
-                    .await?;
-                    outbound_request = request;
-                    if !size.counted && !compaction_limits.known && !context_window_retry_pending {
-                        // Neither the size nor the limit is known: let the request report its outcome.
-                        break 'prepare_compaction;
-                    }
-                    estimated_input = (!size.counted).then_some(size.tokens);
-                    let prompt_tokens = size.prompt_tokens(previous_input);
-                    context_tokens = Some(prompt_tokens.into());
-                    if summarized {
-                        if size.counted && compaction_limits.budget(size.tokens).needs_compaction {
-                            provider_error = Some(context_recovery.take().map_or(
-                                RuntimeError::PromptExceedsBudget {
-                                    prompt_tokens: size.tokens,
-                                    budget_tokens: compaction_limits.input_limit(),
-                                },
-                                |recovery| recovery.error,
-                            ));
-                            break 'generation_turns;
-                        }
-                        break 'prepare_compaction;
-                    }
-                    if prompt_tokens < target && (!context_window_retry_pending || swapped) {
                         break 'prepare_compaction;
                     }
                     tracing::info!(
-                        trigger = if context_window_retry_pending { "provider_rejection" } else if size.counted { "count" } else { "estimate" },
+                        trigger = if context_window_retry_pending { "provider_rejection" } else { "size" },
                         window = compaction_limits.context_window,
                         target, prompt_tokens, last_context_tokens,
                         content_bytes = ?model_call::context_sizes(outbound_request.messages()).ok(),
@@ -476,21 +413,13 @@ impl Runtime {
                             if self.save_summary(run, attempt, owner, summary, &mut compaction_history).await? {
                                 plan_reminders.chat_summarized();
                                 (swapped, summarized) = (true, fresh);
-                                (last_context_tokens, previous_input) = (None, None);
+                                last_context_tokens = None;
                             } else if fresh {
                                 break 'prepare_compaction;
                             }
                         }
-                        Ok(None) if fresh => {
-                            if !size.counted || context_window_retry_pending || !compaction_limits.budget(prompt_tokens).needs_compaction {
-                                break 'prepare_compaction;
-                            }
-                            provider_error = Some(RuntimeError::PromptExceedsBudget {
-                                prompt_tokens,
-                                budget_tokens: compaction_limits.input_limit(),
-                            });
-                            break 'generation_turns;
-                        }
+                        // Nothing to summarize: send it, and let the provider decide.
+                        Ok(None) if fresh => break 'prepare_compaction,
                         Err(error) if fresh || cancellation.is_cancelled() => {
                             let retry_original = matches!(
                                 &error,
@@ -510,7 +439,7 @@ impl Runtime {
                     }
                     }
                     let early = u64::from(compaction::early_target(target));
-                    if context_tokens.is_some_and(|tokens| tokens < early) {
+                    if context_tokens.is_some_and(|tokens: u64| tokens < early) {
                         summarize_early = true;
                     } else if context_tokens.is_some()
                         && !final_landing_turn
@@ -558,20 +487,9 @@ impl Runtime {
                         model_call::ProviderCallOutcome::Turn(turn) => {
                             recovery.reset();
                             context_recovery = None;
-                            previous_input = None;
                             if let Some(usage) = &turn.tokens {
                                 let input = usage.input + usage.cache_read.unwrap_or(0) + usage.cache_write.unwrap_or(0);
                                 last_context_tokens = usage.context_total.map(|_| input + usage.output);
-                                reported_request = context_compaction::ReportedRequest {
-                                    context_total: usage.context_total,
-                                    ..projected_request
-                                };
-                                self.inner
-                                    .reported_requests
-                                    .lock()
-                                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                                    .insert(owner, reported_request.clone());
-                                previous_input = estimated_input.zip(u32::try_from(input).ok());
                             }
                             turn
                         }
@@ -731,24 +649,20 @@ impl Runtime {
                 let limits = self
                     .compaction_limits(&route, &*provider.adapter, max_output_tokens)
                     .await;
-                let max_output_tokens = limits.request_output;
-                let count = context_compaction::CountRequest {
+                let parts = context_compaction::RequestParts {
                     adapter: provider.adapter.clone(),
                     route: route.clone(),
                     messages: Vec::new(),
                     tools: Default::default(),
-                    max_output_tokens,
+                    max_output_tokens: limits.request_output,
                     effort: effort.clone(),
                     images: Vec::new(),
                 };
                 if let Some(error) = prompt_context::instruction_budget_error(
                     prompt_layers,
-                    count,
+                    &parts,
                     limits.input_limit(),
-                    cancellation.clone(),
-                )
-                .await
-                {
+                ) {
                     provider_error = Some(error);
                 }
             }

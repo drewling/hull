@@ -986,10 +986,13 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
             panic!("expected one image")
         };
         assert_eq!(sent, artifact);
-        assert!(**bytes == original);
+        // A smaller WebP copy of the same picture is sent.
+        assert!(bytes.len() <= original.len());
+        let copy = image::load_from_memory(bytes).unwrap();
+        assert_eq!((copy.width(), copy.height()), (3_200, 400));
     }
 
-    // The image the tool returned counts toward the many-image limit with twenty from the user.
+    // Twenty newer images push the earlier one out of the request.
     let mut small = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(8, 8)
         .write_to(&mut small, image::ImageFormat::Png)
@@ -1010,11 +1013,13 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         matches!(&outcome, ToolOutcome::Error { code, .. } if code == "image_read_failed"),
         "{outcome:?}"
     );
-    let widths = images.iter().map(|(_, bytes)| {
-        let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png);
-        image.unwrap().width()
+    let [(_, sent)] = images.as_slice() else {
+        panic!("only the newer picture is sent")
+    };
+    assert_eq!(image::load_from_memory(sent).unwrap().width(), 8);
+    provider.requests(|requests| {
+        assert!(format!("{:?}", requests.last().unwrap().messages).contains("left out"));
     });
-    assert_eq!(widths.max(), Some(3_000));
     assert!(fs::read(&path).unwrap() == original);
 
     // A text-only route retains history but does not send its old images.

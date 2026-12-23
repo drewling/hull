@@ -50,7 +50,6 @@ pub struct ModelInfo {
     pub context_window_tokens: u32,
     pub max_output_tokens: u32,
     pub rates: Option<Rates>,
-    pub exact_token_count: bool,
 }
 
 const ANTHROPIC_CONTEXT: u32 = 1_000_000;
@@ -72,7 +71,6 @@ const MODELS: &[ModelInfo] = &[
             output: 5_000,            // $0.50 / MTok
             max_input_tokens: Some(100_000),
         }),
-        exact_token_count: true,
     },
     ModelInfo {
         id: "claude-sonnet-5-5",
@@ -87,7 +85,6 @@ const MODELS: &[ModelInfo] = &[
             output: 100_000,           // $10.00 / MTok
             max_input_tokens: None,
         }),
-        exact_token_count: true,
     },
     ModelInfo {
         id: "claude-opus-5-5",
@@ -102,7 +99,6 @@ const MODELS: &[ModelInfo] = &[
             output: 200_000,           // $20.00 / MTok
             max_input_tokens: None,
         }),
-        exact_token_count: true,
     },
     ModelInfo {
         id: DEFAULT_OPENAI_MODEL,
@@ -117,7 +113,6 @@ const MODELS: &[ModelInfo] = &[
             output: 5_000,            // $0.50 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: true,
     },
     ModelInfo {
         id: "gpt-6-astra",
@@ -132,7 +127,6 @@ const MODELS: &[ModelInfo] = &[
             output: 500_000,            // $50.00 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: false,
     },
     ModelInfo {
         id: "gpt-6.1-sol",
@@ -147,7 +141,6 @@ const MODELS: &[ModelInfo] = &[
             output: 100_000,           // $10.00 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: false,
     },
     ModelInfo {
         id: "gpt-6.1-terra",
@@ -162,7 +155,6 @@ const MODELS: &[ModelInfo] = &[
             output: 50_000,            // $5 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: false,
     },
     ModelInfo {
         id: "gpt-6.2-sol",
@@ -177,7 +169,6 @@ const MODELS: &[ModelInfo] = &[
             output: 100_000,           // $10 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: false,
     },
     ModelInfo {
         id: "gpt-6.2-astra",
@@ -192,7 +183,6 @@ const MODELS: &[ModelInfo] = &[
             output: 400_000,            // $40 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: false,
     },
     ModelInfo {
         id: "gpt-6.3-astra",
@@ -207,7 +197,6 @@ const MODELS: &[ModelInfo] = &[
             output: 400_000,            // $40 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        exact_token_count: false,
     },
 ];
 

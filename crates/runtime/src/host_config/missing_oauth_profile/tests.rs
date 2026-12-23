@@ -61,13 +61,6 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
                 .unwrap(),
             ProviderError::InvalidRequest
         ));
-        assert!(matches!(
-            adapter
-                .count_input_tokens(request(), CancellationToken::new())
-                .await
-                .unwrap_err(),
-            ProviderError::MissingOAuthProfile
-        ));
         let cancellation = CancellationToken::new();
         cancellation.cancel();
         assert!(matches!(

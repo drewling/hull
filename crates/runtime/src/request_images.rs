@@ -1,19 +1,31 @@
-//! Fits the images of one provider request to that provider's limits. Only the outbound copy
-//! changes; stored attachments keep their original bytes.
+//! Prepares the images of one provider request: older ones give way to a line saying how to open
+//! them, and the rest are made smaller and fitted to the provider's limits. Only the outbound
+//! copy changes; stored attachments keep their original bytes.
 
 use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
 use futures_util::{StreamExt, TryStreamExt};
-use hull_core::{ContentBlock, ContentHash, Message, MessageId, ToolOutcome};
+use hull_core::{ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ToolOutcome};
 use hull_providers::{ImageLimits, Provider, Route, RouteId};
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
+use image::{
+    DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, ImageResult, Limits,
+    error::EncodingError,
+};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io::Cursor,
+    path::PathBuf,
     sync::{Arc, PoisonError},
 };
 
 /// Images resized at once. A decoded screenshot can take 60 MB.
 const PARALLEL_RESIZES: usize = 4;
+/// Older images leave a request this many at a time, so its start stays the same between steps
+/// and the provider's prompt cache keeps working. At least this many are always sent.
+const IMAGE_STEP: usize = 10;
+/// Keeps interface text readable.
+const WEBP_QUALITY: f32 = 85.0;
+/// The longest side a WebP image can have.
+const WEBP_MAX_SIDE: u32 = 16_383;
 /// Most resized bytes kept for later turns, about three full Claude requests.
 const RESIZED_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -61,19 +73,34 @@ pub(crate) enum KeepAttachments<'a> {
     None,
 }
 
+impl<'a> KeepAttachments<'a> {
+    /// Whether a message belongs to the turn being answered.
+    fn current(&self) -> &'a (dyn Fn(MessageId) -> bool + Sync) {
+        match *self {
+            Self::Turn(current) => current,
+            Self::None => &|_| false,
+        }
+    }
+}
+
 impl Runtime {
     /// Projects and loads what the messages cite, as this route's provider accepts it. Every
-    /// request and token count goes through here. Resized copies are reused across turns.
+    /// request goes through here. `loaded` holds the stored bytes read so far, so later steps
+    /// read only what is new. Smaller copies are reused across turns.
     pub(super) async fn load_request_attachments(
         &self,
         adapter: &dyn Provider,
         route: &Route,
         messages: &mut [Message],
-        loaded: &[LoadedAttachment],
+        loaded: &mut Vec<LoadedAttachment>,
         keep: KeepAttachments<'_>,
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
         self.project_request_attachments(route, messages).await;
-        let attachments = self.load_image_attachments(messages, loaded).await?;
+        leave_out_old_images(messages, keep.current(), |artifact| {
+            self.attachment_path(artifact)
+        });
+        *loaded = self.load_image_attachments(messages, loaded).await?;
+        let attachments = loaded.clone();
         let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
             return Ok(attachments);
         };
@@ -82,9 +109,9 @@ impl Runtime {
                 let model = route.model.clone();
                 let resized_images = self.inner.resized_images.clone();
                 self.blocking_call(move || {
-                    let Some(format) = image_format(artifact.media_type.as_deref()) else {
+                    if !is_image(artifact.media_type.as_deref()) {
                         return Ok((artifact, bytes));
-                    };
+                    }
                     let key = (
                         artifact.content_hash.clone(),
                         limits.max_side,
@@ -98,27 +125,21 @@ impl Runtime {
                     if let Some(copy) = cache().get(&key) {
                         return Ok((artifact, copy));
                     }
-                    let resized = fit(&bytes, format, limits).map_err(|error| {
-                        RuntimeError::ImagePreparation {
+                    let copy =
+                        fit(&bytes, limits).map_err(|error| RuntimeError::ImagePreparation {
                             model,
                             reason: error.to_string(),
-                        }
-                    })?;
-                    if let Some(copy) = &resized {
-                        cache().insert(key, copy.clone());
-                    }
-                    Ok((artifact, resized.unwrap_or(bytes)))
+                        })?;
+                    let copy = copy.unwrap_or(bytes);
+                    cache().insert(key, copy.clone());
+                    Ok((artifact, copy))
                 })
             })
             .buffered(PARALLEL_RESIZES)
             .try_collect()
             .await?;
-        let current: &dyn Fn(MessageId) -> bool = match keep {
-            KeepAttachments::Turn(current) => current,
-            KeepAttachments::None => &|_| false,
-        };
         if let Some(budget) = limits.attachment_budget {
-            fit_attachments(messages, &attachments, budget, current).map_err(|names| {
+            fit_attachments(messages, &attachments, budget, keep.current()).map_err(|names| {
                 RuntimeError::AttachmentsTooLarge {
                     model: route.model.clone(),
                     names: names.join(", "),
@@ -147,6 +168,55 @@ impl Runtime {
                 _ => None,
             });
         }
+    }
+}
+
+/// Replaces the oldest images outside the turn being answered, `IMAGE_STEP` at a time, with a line
+/// that says how to open each again.
+fn leave_out_old_images(
+    messages: &mut [Message],
+    current: &dyn Fn(MessageId) -> bool,
+    path: impl Fn(&ArtifactRef) -> PathBuf,
+) {
+    let mut left_out = (image_count(messages) / IMAGE_STEP).saturating_sub(1) * IMAGE_STEP;
+    if left_out == 0 {
+        return;
+    }
+    let mut calls = HashMap::new();
+    let mut tools = HashMap::new();
+    for block in messages.iter().flat_map(Message::content) {
+        match block {
+            ContentBlock::ToolCall(call) => {
+                calls.insert(call.id(), call.name().to_owned());
+            }
+            ContentBlock::ToolResult(result) => {
+                if let ToolOutcome::Success { content } = result.outcome()
+                    && let Some(tool) = calls.get(&result.call_id())
+                {
+                    for block in content {
+                        if let ContentBlock::Image { artifact } = block {
+                            tools.insert(artifact.path.as_str().to_owned(), tool.clone());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for message in messages.iter_mut().filter(|message| !current(message.id())) {
+        message.project_attachments(|block| {
+            let ContentBlock::Image { artifact } = block else {
+                return None;
+            };
+            left_out = left_out.checked_sub(1)?;
+            let source = tools
+                .get(artifact.path.as_str())
+                .map_or("attached to a message", String::as_str);
+            let path = path(artifact);
+            Some(format!(
+                "[Earlier image ({source}) left out. Do not guess what it showed: to see it, open {path:?} with project.read_file.]"
+            ))
+        });
     }
 }
 
@@ -220,12 +290,18 @@ pub(crate) fn image_count(messages: &[Message]) -> usize {
         .sum()
 }
 
-fn image_format(media_type: Option<&str>) -> Option<ImageFormat> {
-    match media_type? {
-        "image/png" => Some(ImageFormat::Png),
-        "image/jpeg" => Some(ImageFormat::Jpeg),
-        _ => None,
-    }
+fn is_image(media_type: Option<&str>) -> bool {
+    matches!(media_type, Some("image/png" | "image/jpeg"))
+}
+
+/// Reads the format from the bytes, which may be a copy made earlier.
+fn image_reader(bytes: &[u8]) -> ImageResult<ImageReader<Cursor<&[u8]>>> {
+    Ok(ImageReader::new(Cursor::new(bytes)).with_guessed_format()?)
+}
+
+/// The width and height the image's header gives.
+pub(crate) fn dimensions(bytes: &[u8]) -> ImageResult<(u32, u32)> {
+    image_reader(bytes)?.into_dimensions()
 }
 
 /// Decodes the whole image to prove a provider can, and returns its width and height.
@@ -234,26 +310,49 @@ pub(crate) fn decoded_size(bytes: &[u8], format: ImageFormat) -> ImageResult<(u3
     Ok((image.width(), image.height()))
 }
 
-/// A copy within the limits, or `None` when the image already fits, which reads only its header.
-fn fit(bytes: &[u8], format: ImageFormat, limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
-    let decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
+/// A smaller WebP copy, within the limits, or `None` when the image already fits and WebP would
+/// not shrink it.
+fn fit(bytes: &[u8], limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
+    let decoder = image_reader(bytes)?.into_decoder()?;
     let (width, height) = decoder.dimensions();
-    if width.max(height) <= limits.max_side && bytes.len() <= limits.max_bytes {
+    let fits = width.max(height) <= limits.max_side && bytes.len() <= limits.max_bytes;
+    if fits && (bytes.starts_with(b"RIFF") || width.max(height) > WEBP_MAX_SIDE) {
         return Ok(None);
     }
     let image = decode(decoder)?;
-    let mut side = width.max(height).min(limits.max_side);
+    if fits {
+        let copy = webp(&image)?;
+        return Ok((copy.len() < bytes.len()).then(|| copy.into()));
+    }
+    let mut side = width.max(height).min(limits.max_side).min(WEBP_MAX_SIDE);
     loop {
-        let mut resized = Vec::new();
-        image
-            .resize(side, side, image::imageops::FilterType::Triangle)
-            .write_to(&mut Cursor::new(&mut resized), format)?;
+        let resized = webp(&image.resize(side, side, image::imageops::FilterType::Triangle))?;
         if resized.len() <= limits.max_bytes {
             return Ok(Some(resized.into()));
         }
-        // A resized PNG can take more bytes than its source.
         side = side * 3 / 4;
     }
+}
+
+fn webp(image: &DynamicImage) -> ImageResult<Vec<u8>> {
+    let failed = |reason: String| {
+        let format = ImageFormat::WebP.into();
+        ImageError::Encoding(EncodingError::new(format, reason))
+    };
+    let mut config =
+        webp::WebPConfig::new().map_err(|()| failed("WebP is unavailable".to_owned()))?;
+    config.quality = WEBP_QUALITY;
+    // Nearly as small as the default effort, in about half the time.
+    config.method = 2;
+    let (width, height) = (image.width(), image.height());
+    let encoded = if image.color().has_alpha() {
+        webp::Encoder::from_rgba(&image.to_rgba8(), width, height).encode_advanced(&config)
+    } else {
+        webp::Encoder::from_rgb(&image.to_rgb8(), width, height).encode_advanced(&config)
+    };
+    encoded
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| failed(format!("{error:?}")))
 }
 
 /// Decodes the pixels the way up a viewer shows them, refusing images too large for memory.
@@ -268,7 +367,7 @@ fn decode(mut decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, Role};
+    use hull_core::{ContentHash, ProjectRelativePath, Role, ToolCall, ToolCallId, ToolResult};
 
     fn attachment(path: &str) -> ArtifactRef {
         ArtifactRef {
@@ -320,5 +419,71 @@ mod tests {
         fit_attachments(&mut messages, &attachments, 4, &|id| id == current).unwrap();
         assert!(matches!(messages[0].content(), [ContentBlock::Text { .. }]));
         assert_eq!(messages[1].content(), &[file]);
+    }
+
+    #[test]
+    fn older_images_leave_in_steps_so_the_start_of_the_chat_stays_the_same() {
+        let screenshot = |index: usize| {
+            let call = ToolCall::new(ToolCallId::new(), "cua.screenshot", serde_json::json!({}));
+            let call = call.unwrap();
+            let id = call.id();
+            let artifact = attachment(&format!("attachments/{index}"));
+            [
+                Message::new(
+                    MessageId::new(),
+                    Role::Assistant,
+                    vec![ContentBlock::ToolCall(call)],
+                ),
+                Message::new(
+                    MessageId::new(),
+                    Role::Tool,
+                    vec![ContentBlock::ToolResult(ToolResult::new(
+                        id,
+                        ToolOutcome::Success {
+                            content: vec![ContentBlock::Image { artifact }],
+                        },
+                    ))],
+                ),
+            ]
+        };
+        let history: Vec<Message> = (0..45).flat_map(screenshot).collect();
+        let path = |artifact: &ArtifactRef| PathBuf::from("/data").join(artifact.path.as_str());
+        let sent = |screenshots: usize, answering: usize| {
+            let mut messages = history[..screenshots * 2].to_vec();
+            let turn: Vec<_> = messages[(screenshots - answering) * 2..]
+                .iter()
+                .map(Message::id)
+                .collect();
+            leave_out_old_images(&mut messages, &|id| turn.contains(&id), path);
+            messages
+        };
+
+        let mut moves = 0;
+        for screenshots in 20..40 {
+            let (before, after) = (sent(screenshots, 1), sent(screenshots + 1, 1));
+            moves += usize::from(after[..before.len()] != before[..]);
+            assert!((10..20).contains(&image_count(&after)), "{screenshots}");
+        }
+        assert_eq!(
+            moves, 2,
+            "the start changes only once every ten screenshots"
+        );
+
+        // The turn being answered keeps all of its images.
+        assert_eq!(image_count(&sent(45, 30)), 30);
+
+        let messages = sent(20, 1);
+        let ContentBlock::ToolResult(result) = &messages[1].content()[0] else {
+            panic!("the result stays")
+        };
+        let ToolOutcome::Success { content } = result.outcome() else {
+            panic!("the result still succeeded")
+        };
+        assert_eq!(
+            content,
+            &[ContentBlock::Text {
+                text: "[Earlier image (cua.screenshot) left out. Do not guess what it showed: to see it, open \"/data/attachments/0\" with project.read_file.]".into()
+            }]
+        );
     }
 }

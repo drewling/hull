@@ -125,7 +125,6 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
     let control_question = "Which version should we ship?\u{0007}";
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, _| match call {
                 0 => tool_turn(
                     "ask-linebreak",
@@ -2080,7 +2079,7 @@ async fn asking_seat_withdraws_its_open_question_with_a_reason() {
     let root = tempfile::tempdir().unwrap();
     let decision = Arc::new(std::sync::Mutex::new(String::new()));
     let seen = decision.clone();
-    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_input_tokens(1).with_responder(
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
         move |call, _| {
             let id = seen.lock().unwrap().clone();
             match call {

@@ -62,7 +62,7 @@ impl Provider for GatedSummaryProvider {
                     Ok(ProviderEvent::Completed),
                 ])) as ProviderStream);
             };
-            let tools = CountingCompactionProvider::tool_call_stream(
+            let tools = ScriptedCompactionProvider::tool_call_stream(
                 &format!("call-{call}"),
                 "todo",
                 serde_json::json!({"action": "read"}),

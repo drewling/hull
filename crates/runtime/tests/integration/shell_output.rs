@@ -113,7 +113,6 @@ fn shell_access_provider(
 ) -> Arc<ScriptedProvider> {
     Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, _| match call {
                 0 => tool_turn(
                     "shell",
@@ -623,7 +622,6 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0 => tool_turn(
                     "shell",
@@ -709,7 +707,6 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, _| match call {
                 0 => tool_turn(
                     "shell",
@@ -820,17 +817,14 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "shell",
-                "shell",
-                json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
-            ),
-            text_turn("source finished"),
-        ])
-        .with_input_tokens(1),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "shell",
+            "shell",
+            json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
+        ),
+        text_turn("source finished"),
+    ]));
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
@@ -989,7 +983,6 @@ async fn stopping_a_waking_command_cancels_its_wake() {
     let (seat, task) = (SeatId::new(), TaskId::new());
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0 => tool_turn(
                     "shell",
@@ -1039,7 +1032,6 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0..=2 => tool_turn(
                     "shell",
@@ -1104,7 +1096,6 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     let (seat, task) = (SeatId::new(), TaskId::new());
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, _| match call {
                 0 => tool_turn(
                     "shell",
@@ -1159,7 +1150,6 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0 => tool_turn(
                     "shell",
@@ -1278,16 +1268,14 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
         "printf x >> runs; printf saved > preview.html; {child} & echo $! > child; while [ ! -f exit ]; do sleep 0.05; done"
     );
     let provider = Arc::new(
-        ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
-            .with_responder(move |call, _| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"run","command":command}),
-                ),
-                _ => text_turn("done"),
-            }),
+        ScriptedProvider::new(Vec::new()).with_responder(move |call, _| match call {
+            0 => tool_turn(
+                "shell",
+                "shell",
+                json!({"project_id":project,"action":"run","command":command}),
+            ),
+            _ => text_turn("done"),
+        }),
     );
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     create_project_shell_seat(&runtime, project, seat, task).await;
@@ -1380,7 +1368,6 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         let (gate, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let provider = Arc::new(
             ScriptedProvider::new(Vec::new())
-                .with_input_tokens(1)
                 .with_responder(move |call, messages| {
                     if call == 0 {
                         return tool_turn(

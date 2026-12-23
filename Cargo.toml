@@ -74,6 +74,7 @@ fs4 = { version = "=1.1.0", default-features = false, features = ["sync"] }
 futures-util = "=0.3.34"
 globset = "=0.4.20"
 image = { version = "=0.25.10", default-features = false }
+webp = { version = "=0.3.1", default-features = false }
 grep-regex = "=0.1.14"
 grep-matcher = "=0.1.9"
 grep-searcher = "=0.1.17"

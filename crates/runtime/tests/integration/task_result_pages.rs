@@ -91,7 +91,7 @@ async fn setup(root: &std::path::Path, result: &str) -> (Target, SeatId, SeatId,
     let first = runtime(
         root,
         project,
-        Arc::new(ScriptedProvider::new(vec![text_turn(result)]).with_input_tokens(1)),
+        Arc::new(ScriptedProvider::new(vec![text_turn(result)])),
     )
     .await;
     first
@@ -272,7 +272,7 @@ async fn write_newer_task_result(root: &std::path::Path, target: Target, worker:
     let runtime = runtime(
         root,
         target.project,
-        Arc::new(ScriptedProvider::new(vec![text_turn("newer result")]).with_input_tokens(1)),
+        Arc::new(ScriptedProvider::new(vec![text_turn("newer result")])),
     )
     .await;
     send(

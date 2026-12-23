@@ -128,18 +128,30 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     };
     let originals = originals.map(|(bytes, _)| Arc::<[u8]>::from(bytes));
 
-    // Twenty images or fewer may be up to 8000 px on a side.
-    let mut blocks = vec![image(0), image(1)];
-    blocks.extend((0..18).map(|_| image(2)));
+    // Twenty images or fewer may be up to 8000 px on a side. The oversized ones come last, so they
+    // are the recent images later turns keep.
+    let mut blocks: Vec<_> = (0..18).map(|_| image(2)).collect();
+    blocks.extend([image(0), image(1)]);
     send(&runtime, "claude", blocks).await.unwrap();
-    assert!(sent(&claude, &artifacts) == originals);
+    // Claude gets the same pictures, as WebP where that is smaller.
+    for (copy, original) in sent(&claude, &artifacts).iter().zip(&originals) {
+        let size = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().dimensions();
+        assert_eq!(size(copy), size(original));
+        assert!(copy.len() <= original.len());
+    }
 
     // One more image takes the thread past twenty, on a provider without the limit.
     send(&runtime, "other", vec![image(2)]).await.unwrap();
     assert!(sent(&other, &artifacts) == originals);
 
-    // An output stop must not resend the images to the other provider.
-    let stopped = send(&runtime, "claude", text("first")).await;
+    // Past twenty in one turn Claude gets copies at most 3000 px on a side. An output stop must
+    // not resend the images to the other provider.
+    let many = || {
+        let mut blocks: Vec<_> = (0..19).map(|_| image(2)).collect();
+        blocks.extend([image(0), image(1)]);
+        blocks
+    };
+    let stopped = send(&runtime, "claude", many()).await;
     assert!(matches!(
         stopped,
         Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
@@ -148,18 +160,17 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     let resized = sent(&claude, &artifacts);
     for attempt in 0..2 {
         if attempt == 1 {
-            send(&runtime, "claude", text("second")).await.unwrap();
+            send(&runtime, "claude", many()).await.unwrap();
         }
         let copies = sent(&claude, &artifacts);
         // A later turn sends the same copy instead of resizing the file again.
         assert!(Arc::ptr_eq(&copies[0], &resized[0]) && Arc::ptr_eq(&copies[1], &resized[1]));
-        let png = image::load_from_memory_with_format(&copies[0], ImageFormat::Png).unwrap();
+        let png = image::load_from_memory_with_format(&copies[0], ImageFormat::WebP).unwrap();
         assert_eq!(png.dimensions(), (3_000, 375));
-        assert_eq!(png.get_pixel(300, 100).0[0], 255);
-        assert_eq!(png.get_pixel(2_000, 300).0[0], 20);
-        let jpeg = image::load_from_memory_with_format(&copies[1], ImageFormat::Jpeg).unwrap();
+        assert!(png.get_pixel(300, 100).0[0] > 245);
+        assert!(png.get_pixel(2_000, 300).0[0] < 30);
+        let jpeg = image::load_from_memory_with_format(&copies[1], ImageFormat::WebP).unwrap();
         assert_eq!(jpeg.dimensions(), (375, 3_000));
-        assert!(copies[2] == originals[2]);
         assert!(sent(&other, &artifacts) == originals);
     }
     send(&runtime, "other", text("compare original"))
@@ -189,7 +200,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     send(&runtime, "claude", block).await.unwrap();
     let copy = sent(&claude, &[large]).remove(0);
     assert!(copy.len() <= 7_500_000);
-    image::load_from_memory_with_format(&copy, ImageFormat::Png).unwrap();
+    image::load_from_memory_with_format(&copy, ImageFormat::WebP).unwrap();
     assert_eq!(claude.request_count(), 4);
 
     // An image Hull cannot prepare stops before the request, and another provider still answers.

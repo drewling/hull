@@ -57,14 +57,6 @@ impl Provider for MissingOAuthProfile {
         self.adapter.oauth_rate_limit_window_kinds(route)
     }
 
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move { Err(self.failure(&request, &cancellation)) })
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

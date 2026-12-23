@@ -298,8 +298,18 @@ pub(crate) fn test_runtime_with_tools(
     adapter: Arc<dyn Provider>,
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
+    test_runtime_with_model(root, "test-model", adapter, tools)
+}
+
+pub(crate) fn test_runtime_with_model(
+    root: &Path,
+    model: &str,
+    adapter: Arc<dyn Provider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter);
+    let (mut route, provider) = test_route_and_provider(adapter);
+    route.model = model.into();
     Runtime::new_with_tools(
         store,
         root.join("artifacts"),
@@ -334,8 +344,22 @@ async fn test_runtime_with_hooks_and_tools(
     adapter: Arc<dyn Provider>,
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
+    let model = "test-model";
+    test_runtime_with_hooks_and_model(root, project_root, user_data_dir, model, adapter, tools)
+        .await
+}
+
+async fn test_runtime_with_hooks_and_model(
+    root: &Path,
+    project_root: &Path,
+    user_data_dir: &Path,
+    model: &str,
+    adapter: Arc<dyn Provider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter);
+    let (mut route, provider) = test_route_and_provider(adapter);
+    route.model = model.into();
     let environment = crate::capture_login_shell_environment(
         Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],

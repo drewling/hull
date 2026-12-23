@@ -109,7 +109,6 @@ impl Drop for StreamDropSignal {
 pub struct ScriptedProvider {
     turns: Vec<Turn>,
     responder: Option<Box<TurnResponder>>,
-    input_tokens: Option<u32>,
     claude_image_limits: bool,
     gates: Vec<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
@@ -124,7 +123,6 @@ impl ScriptedProvider {
         Self {
             turns,
             responder: None,
-            input_tokens: None,
             claude_image_limits: false,
             gates: Vec::new(),
             requests: Mutex::new(Vec::new()),
@@ -145,13 +143,6 @@ impl ScriptedProvider {
             }),
             native_requests: Mutex::new(Vec::new()),
         }
-    }
-
-    /// Answers `count_input_tokens` with a fixed count instead of failing closed.
-    #[must_use]
-    pub const fn with_input_tokens(mut self, tokens: u32) -> Self {
-        self.input_tokens = Some(tokens);
-        self
     }
 
     /// Accepts only images within Claude's limits, as the Anthropic adapter does.
@@ -311,15 +302,6 @@ impl Provider for ScriptedProvider {
     ) -> ProviderFuture<'_, Result<ProviderModelList, ProviderError>> {
         let result = self.model_list.clone();
         Box::pin(async move { result })
-    }
-
-    fn count_input_tokens(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        let tokens = self.input_tokens;
-        Box::pin(async move { tokens.ok_or(ProviderError::UnsupportedCapability) })
     }
 
     fn stream(

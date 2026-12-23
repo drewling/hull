@@ -3,7 +3,7 @@
 use crate::{
     Runtime, RuntimeError,
     context_compaction::{
-        CompactionLimits, CountRequest, SplitRequest, SummaryRequest, covered_through,
+        CompactionLimits, RequestParts, SplitRequest, SummaryRequest, covered_through,
         split_for_compaction,
     },
     provider_usage::ResponseSource,
@@ -298,36 +298,33 @@ impl Runtime {
         &self,
         mut input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let images = self.load_history_attachments(&mut input.history).await?;
+        let mut loaded = self.load_history_attachments(&mut input.history).await?;
         let images = self
             .load_request_attachments(
                 &*input.adapter,
                 input.route,
                 &mut input.history,
-                &images,
+                &mut loaded,
                 KeepAttachments::None,
             )
             .await?;
-        let (older, _) = split_for_compaction(
-            SplitRequest {
-                count: CountRequest {
-                    adapter: input.adapter,
-                    route: input.route.clone(),
-                    messages: Vec::new(),
-                    tools: Arc::default(),
-                    max_output_tokens: Some(input.limits.summary_output),
-                    effort: input.effort,
-                    images,
-                },
-                protected_context: Vec::new(),
-                history: input.history,
-                recent_token_target: input.limits.recent_target,
-                max_tokens: input.limits.kept_limit(),
-                force_prefix: false,
+        let (older, _) = split_for_compaction(SplitRequest {
+            parts: RequestParts {
+                adapter: input.adapter,
+                route: input.route.clone(),
+                messages: Vec::new(),
+                tools: Arc::default(),
+                max_output_tokens: Some(input.limits.summary_output),
+                effort: input.effort,
+                images,
             },
-            input.cancellation.clone(),
-        )
-        .await?;
+            protected_context: Vec::new(),
+            history: input.history,
+            recent_token_target: input.limits.recent_target,
+            max_tokens: input.limits.kept_limit(),
+            force_prefix: false,
+        });
+        ensure_not_cancelled(input.cancellation)?;
         if older.is_empty() {
             return Err(RuntimeError::NothingToCompact);
         }
