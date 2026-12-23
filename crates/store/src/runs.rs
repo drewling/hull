@@ -151,11 +151,13 @@ pub(crate) fn begin_run_in_transaction(
 }
 
 /// A stopped run never answers. A failure or a saved final reply can still reach the
-/// requester after a restart. A handoff stays open while its child or returned message is live.
+/// requester after a restart. A handoff stays open while its child or returned message is live,
+/// and once nothing will resume the task, whatever joined its turns gets a turn of its own.
 pub(crate) fn close_ended_task(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<(), StoreError> {
+    let waits = crate::pending_messages::waits(transaction, task, None, None)?;
     transaction.execute(
         "UPDATE tasks SET revision=revision+1,
              state=CASE WHEN last.state='completed' AND tasks.cancellation_revision IS NULL
@@ -169,15 +171,23 @@ pub(crate) fn close_ended_task(
              AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
              AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
                  WHERE runs.task_id=tasks.id AND decisions.state='open')
+             AND NOT (?2 AND last.state='completed' AND last.rewound=0)
              AND NOT (last.state IN ('completed','failed') AND last.rewound=0
                  AND tasks.requester_seat IS NOT NULL AND tasks.requester_seat<>tasks.owner
                  AND tasks.reply_message_id IS NULL AND tasks.needs_no_answer=0 AND tasks.outcome IS NOT NULL
                  AND (last.state='failed' OR tasks.outcome_result IS NOT NULL
-                     OR EXISTS(SELECT 1 FROM run_final_replies WHERE run_id=last.id)
-                     OR EXISTS(SELECT 1 FROM tasks child WHERE child.origin_task=tasks.id
-                         AND child.state='pending')))",
-        [task.to_string()],
+                     OR EXISTS(SELECT 1 FROM run_final_replies WHERE run_id=last.id)))",
+        params![task.to_string(), waits],
     )?;
+    if !waits {
+        transaction.execute(
+            "UPDATE pending_messages SET claimed_run=NULL
+             WHERE claimed_run IN (SELECT id FROM runs WHERE task_id=?1)
+                 AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?1 AND state='running')
+                 AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1)",
+            [task.to_string()],
+        )?;
+    }
     Ok(())
 }
 
@@ -200,36 +210,11 @@ pub(crate) fn end_run(
         ],
     )?;
     crate::pending_messages::show_unread_notices(transaction, context.owner, context.project())?;
-    let released = Store::read_pending(
-        transaction,
-        context.project(),
-        None,
-        Some(context.run),
-        state == RunState::Completed,
-    )?;
-    // A reply remains recoverable until its reader finishes, including across a crash.
+    let waiting = Store::read_pending(transaction, context.project(), None)?;
     if state == RunState::Completed {
-        // A turn that stopped to ask the user has no answer for requests that joined it, so they
-        // get their own.
-        transaction.execute(
-            "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1
-             AND task_id IS NOT NULL AND EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
-            [context.run.to_string()],
-        )?;
-        transaction.execute(
-            "UPDATE tasks SET state='completed', revision=revision+1
-             WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE claimed_run=?1)",
-            [context.run.to_string()],
-        )?;
-        transaction.execute(
-            "DELETE FROM pending_messages WHERE claimed_run=?1",
-            [context.run.to_string()],
-        )?;
+        settle_joined(transaction, context)?;
     } else {
-        transaction.execute(
-            "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1",
-            [context.run.to_string()],
-        )?;
+        release_joined(transaction, context)?;
     }
     // A stopped or interrupted turn never resumes, so its shell results are not delivered.
     if matches!(state, RunState::Cancelled | RunState::Interrupted) {
@@ -278,7 +263,91 @@ pub(crate) fn end_run(
             ],
         )?;
     }
+    // What this turn held and now needs one of its own.
+    let mut released = Store::read_pending(transaction, context.project(), None)?;
+    released.retain(|message| !waiting.contains(message));
     Ok(released)
+}
+
+/// Completes what joined a completed turn. While the turn's own work waits for a result, everything
+/// that joined it stays with it, for the turn that result resumes. Only what was asked for the sake
+/// of that result gets a turn of its own, since the two would wait for each other.
+fn settle_joined(transaction: &Transaction<'_>, context: &RunContext) -> Result<(), StoreError> {
+    let own = context.task();
+    transaction.execute(
+        "DELETE FROM pending_messages WHERE claimed_run=?1 AND (task_id IS NULL OR task_id=?2)",
+        params![context.run.to_string(), own.map(|task| task.to_string())],
+    )?;
+    let Some(own) = own else { return Ok(()) };
+    if crate::pending_messages::waits(transaction, own, Some(context.run), None)? {
+        transaction.execute(
+            "WITH RECURSIVE passed_on(task) AS (
+                 SELECT id FROM tasks WHERE origin_task=?1
+                 UNION SELECT tasks.id FROM passed_on JOIN tasks ON origin_task=passed_on.task)
+             UPDATE pending_messages SET claimed_run=NULL
+             WHERE claimed_run IN (SELECT id FROM runs WHERE task_id=?1)
+                 AND task_id IN (SELECT task FROM passed_on)",
+            [own.to_string()],
+        )?;
+        return Ok(());
+    }
+    // A turn that stopped to ask the user has no answer for requests that joined it, so they get
+    // their own.
+    if asked(transaction, context.run)? {
+        return release_joined(transaction, context);
+    }
+    for task in crate::pending_messages::served_tasks(transaction, context)? {
+        if task == own {
+            continue;
+        }
+        if !crate::pending_messages::awaits_result(transaction, context, task)? {
+            transaction.execute(
+                "UPDATE tasks SET state='completed', revision=revision+1 WHERE state='pending' AND id=?1",
+                [task.to_string()],
+            )?;
+        }
+        transaction.execute(
+            "DELETE FROM pending_messages WHERE task_id=?1 AND claimed_run IS NOT NULL",
+            [task.to_string()],
+        )?;
+    }
+    Ok(())
+}
+
+/// Gives what joined a turn that has no answer a turn of its own, along with any result the turn
+/// was waiting for, unless a message is already waiting to resume the turn's own work.
+fn release_joined(transaction: &Transaction<'_>, context: &RunContext) -> Result<(), StoreError> {
+    let own = context.task().map(|task| task.to_string());
+    transaction.execute(
+        "UPDATE pending_messages SET claimed_run=NULL
+         WHERE claimed_run=?1 AND (task_id IS NULL OR task_id=?2)",
+        params![context.run.to_string(), own],
+    )?;
+    let Some(own) = own else { return Ok(()) };
+    let joined = "claimed_run IN (SELECT id FROM runs WHERE task_id=?1)
+         AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1)";
+    transaction.execute(
+        &format!(
+            "UPDATE tasks SET origin_task=heir.task_id
+             FROM (SELECT task_id FROM pending_messages WHERE {joined}
+                 ORDER BY created_at,rowid LIMIT 1) heir
+             WHERE origin_task=?1 AND requester_seat=?2 AND reply_message_id IS NULL"
+        ),
+        params![own, context.owner.to_string()],
+    )?;
+    transaction.execute(
+        &format!("UPDATE pending_messages SET claimed_run=NULL WHERE {joined}"),
+        [own],
+    )?;
+    Ok(())
+}
+
+fn asked(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
+    Ok(transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
+        [run.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 /// A requested routine report must say when its run did not complete, too.  The occurrence keeps
@@ -411,20 +480,14 @@ impl Store {
                 .source_task_id
                 .filter(|source| *source == task);
             // What joined is completed too, unless the turn asked the user and releases it.
-            let joined =
-                Store::read_pending(&transaction, context.project(), None, Some(run), false)?;
-            let asked: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
-                [run.to_string()],
-                |row| row.get(0),
-            )?;
-            let joined = joined
-                .into_iter()
-                .filter(|_| !asked)
-                .filter_map(|message| message.work.map(|(_, task)| task))
-                .filter(|joined| Some(*joined) != own);
+            let mut joined = if asked(&transaction, run)? {
+                Vec::new()
+            } else {
+                crate::pending_messages::served_tasks(&transaction, &context)?
+            };
+            joined.retain(|joined| Some(*joined) != context.task());
             // The run's own task goes last: completing it ends the run's authority over the rest.
-            for task in joined.chain(own) {
+            for task in joined.into_iter().chain(own) {
                 let Some(project) = context.project() else {
                     break;
                 };
@@ -433,7 +496,8 @@ impl Store {
                     project,
                     task,
                     owner,
-                )? {
+                )? || crate::pending_messages::awaits_result(&transaction, &context, task)?
+                {
                     continue;
                 }
                 if result.trim().is_empty() {

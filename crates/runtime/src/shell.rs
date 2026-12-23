@@ -526,18 +526,6 @@ impl ShellTasks {
         }
     }
 
-    /// Whether `run` started a waking command that is still running, or has finished without
-    /// the seat hearing of it, so the turn that reads the result still owes the answer.
-    pub(super) fn waiting_for(&self, run: RunId) -> bool {
-        let Ok(tasks) = self.tasks.lock() else {
-            return false;
-        };
-        tasks
-            .values()
-            .filter(|task| task.run == run)
-            .any(|task| task.state.lock().is_ok_and(|state| state.outstanding()))
-    }
-
     /// Whether a command of this seat will still wake it.
     pub(super) fn seat_waiting(&self, seat: SeatId) -> bool {
         !self.outstanding_tasks(|_, owner| owner == seat).is_empty()

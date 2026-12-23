@@ -3042,8 +3042,8 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
             "shell",
             serde_json::json!({"command":"touch started; while [ ! -f go ]; do sleep 0.02; done"}),
         ),
+        text_turn("still building"),
         text_turn("all three are done"),
-        text_turn("noted"),
     ]));
     let runtime = busy_seat_shell_runtime(root.path(), provider.clone(), ids).await;
     let (hull, charlie) = (runtime.hull_seat_id(), SeatId::new());
@@ -3117,15 +3117,16 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                 .collect::<Vec<_>>()
         })
     };
-    eventually("both teammates are answered", || async {
-        heard(hull).len() == 1 && heard(charlie).len() == 1
+    eventually("the turn leaves the command running", || async {
+        heard(ids.bravo).len() == 2 && runtime.inner.active.lock().unwrap().is_empty()
     })
     .await;
-    // Alpha's request is the one the command belongs to, so its answer waits for the result.
-    assert!(heard(ids.alpha).is_empty());
+    // Hull cannot tell whose request the command serves, so every answer waits for its result.
+    let seats = [ids.alpha, hull, charlie];
+    assert!(seats.iter().all(|seat| heard(*seat).is_empty()));
     std::fs::write(root.path().join("go"), "").unwrap();
-    eventually("the first request is answered", || async {
-        heard(ids.alpha).len() == 1
+    eventually("everyone is answered", || async {
+        seats.iter().all(|seat| heard(*seat).len() == 1)
     })
     .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -3137,10 +3138,11 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
         assert_eq!(bravo[1].matches(text).count(), 1, "{}", bravo[1]);
     }
     assert!(bravo[1].find("check the logs") < bravo[1].find("count the beds"));
-    for seat in [hull, charlie] {
+    for seat in seats {
         let answers = heard(seat);
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].matches("all three are done").count(), 1);
+        assert!(!answers[0].contains("still building"), "{}", answers[0]);
     }
     let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
     assert!(store.unanswered_requests().unwrap().is_empty());
@@ -3153,27 +3155,41 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
     );
 }
 
-/// A request joins a turn that is answering the user, and that turn passes it on. The result goes
-/// back to whoever asked, once, and they do not get the turn's answer to the user instead.
+/// Hull cannot tell which request passed-on work serves, so its result answers every request the
+/// turn still owed, whoever asked first and however the turn ended.
 #[tokio::test]
-async fn work_passed_on_for_a_joined_request_returns_to_its_sender() {
-    let root = tempfile::tempdir().unwrap();
-    let ids = BusySeat {
-        project: ProjectId::new(),
-        alpha: SeatId::new(),
-        bravo: SeatId::new(),
-        task: TaskId::new(),
-    };
-    let (started, release) = (
-        Arc::new(tokio::sync::Notify::new()),
-        Arc::new(tokio::sync::Notify::new()),
-    );
-    let provider = Arc::new(
-        ScriptedProvider::new(Vec::new())
-            .with_responder(|call, messages| {
-                if call == 0 {
-                    return tool_turn("read", "todo", serde_json::json!({"action":"read"}));
-                }
+async fn work_passed_on_by_a_shared_turn_answers_everyone_with_its_result() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Turn {
+        ForTheUser,
+        ForDora,
+        Waiting,
+        Cancelled,
+        HelperStopped,
+    }
+    for case in [
+        Turn::ForTheUser,
+        Turn::ForDora,
+        Turn::Waiting,
+        Turn::Cancelled,
+        Turn::HelperStopped,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let gate = || {
+            (
+                Arc::new(tokio::sync::Notify::new()),
+                Arc::new(tokio::sync::Notify::new()),
+            )
+        };
+        let (first, second, third) = (gate(), gate(), gate());
+        let mut provider = ScriptedProvider::new(Vec::new())
+            .with_responder(move |call, messages| {
                 let latest = messages
                     .iter()
                     .filter(|message| message.role() == Role::User)
@@ -3190,68 +3206,153 @@ async fn work_passed_on_for_a_joined_request_returns_to_its_sender() {
                         _ => None,
                     })
                     .next_back();
-                match latest {
-                    Some("how many beds") if call == 1 => tool_turn(
+                match (call, latest) {
+                    (0, _) => tool_turn("read", "todo", serde_json::json!({"action":"read"})),
+                    (1, _) => tool_turn(
                         "delegate",
                         "send_message",
-                        serde_json::json!({"to":"Charlie", "text":"walk the garden"}),
+                        serde_json::json!({"to":"Charlie", "text":"walk the garden",
+                            "wait_for_reply": case == Turn::Waiting}),
                     ),
-                    Some("how many beds") => text_turn("asked Charlie"),
-                    Some("walk the garden") => text_turn("forty beds"),
-                    Some("forty beds") => text_turn("the final count is forty"),
+                    (_, Some("how many beds")) => text_turn("asked Charlie"),
+                    (_, Some("walk the garden")) => text_turn("forty beds"),
+                    (_, Some("forty beds")) => text_turn("the final count is forty"),
                     _ => text_turn("noted"),
                 }
             })
-            .with_gate_at_call(0, started.clone(), release.clone()),
-    );
-    let runtime = busy_seat_runtime_with_tools(
-        root.path(),
-        provider.clone(),
-        ids,
-        vec![ToolRegistration::project_send_message(ids.project)],
-    )
-    .await;
-    runtime
-        .create_seat(
-            ids.project,
-            SeatId::new(),
-            "Charlie".into(),
-            "worker".into(),
-        )
-        .await
-        .unwrap();
-    let turn = runtime
-        .send_to_seat(user_input(
+            .with_gate_at_call(0, first.0.clone(), first.1.clone());
+        let interrupted = matches!(case, Turn::Cancelled | Turn::HelperStopped);
+        if interrupted {
+            provider = provider
+                .with_gate_at_call(2, second.0.clone(), second.1.clone())
+                .with_gate_at_call(3, third.0.clone(), third.1.clone());
+        }
+        let provider = Arc::new(provider);
+        let runtime = busy_seat_runtime_with_tools(
+            root.path(),
+            provider.clone(),
             ids,
-            vec![ContentBlock::Text {
-                text: "Where are we?".into(),
-            }],
-        ))
-        .await
-        .unwrap();
-    started.notified().await;
-    let (_, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
-    runtime
-        .queue_seat_message(
-            (Some(ids.project), ids.bravo),
-            ids.alpha,
-            ("how many beds".into(), None),
-            Some((alpha_run, None)),
-            None,
-            Settle::No,
+            vec![ToolRegistration::project_send_message(ids.project)],
         )
-        .await
-        .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
+        .await;
+        let (charlie, dora) = (SeatId::new(), SeatId::new());
+        for (seat, name) in [(charlie, "Charlie"), (dora, "Dora")] {
+            runtime
+                .create_seat(ids.project, seat, name.into(), "worker".into())
+                .await
+                .unwrap();
+        }
+        let ask = async |from: SeatId, text: &str| {
+            ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await;
+        };
+        if case == Turn::ForDora {
+            ask(dora, "check the paths").await;
+        } else {
+            drop(
+                runtime
+                    .send_to_seat(user_input(
+                        ids,
+                        vec![ContentBlock::Text {
+                            text: "Where are we?".into(),
+                        }],
+                    ))
+                    .await
+                    .unwrap(),
+            );
+        }
+        first.0.notified().await;
+        ask(ids.alpha, "how many beds").await;
+        first.1.notify_one();
+        if interrupted {
+            second.0.notified().await;
+            third.0.notified().await;
+            if case == Turn::HelperStopped {
+                runtime.stop_seat(ids.project, charlie).await.unwrap();
+            } else {
+                let run = *runtime
+                    .inner
+                    .active
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(_, active)| active.owner == ids.bravo)
+                    .unwrap()
+                    .0;
+                runtime.cancel(run).await.unwrap();
+            }
+            second.1.notify_one();
+            third.1.notify_one();
+        }
+        let answers = |seat: SeatId| {
+            let seat = seat.to_string();
+            provider.requests(|requests| {
+                requests
+                    .iter()
+                    .filter(|request| request.cache_key.as_deref() == Some(seat.as_str()))
+                    .map(|request| side_reply::said(&request.messages))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let waiting = if case == Turn::ForDora {
+            vec![ids.alpha, dora]
+        } else {
+            vec![ids.alpha]
+        };
+        eventually("the result comes back", || async {
+            waiting.iter().all(|seat| !answers(*seat).is_empty())
         })
-        .await
-        .unwrap();
+        .await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        for seat in waiting {
+            let answers = answers(seat);
+            assert_eq!(answers.len(), 1, "{case:?}: {answers:?}");
+            // With nothing left to wait for, the turn's own answer is the last word.
+            let (said, unsaid) = if case == Turn::HelperStopped {
+                ("asked Charlie", "the final count is forty")
+            } else {
+                ("the final count is forty", "asked Charlie")
+            };
+            assert!(answers[0].contains(said), "{case:?}: {}", answers[0]);
+            assert!(!answers[0].contains(unsaid), "{case:?}: {}", answers[0]);
+        }
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        assert!(store.unanswered_requests().unwrap().is_empty(), "{case:?}");
+        let left = store.pending_messages(Some(ids.project)).unwrap();
+        assert!(left.is_empty(), "{case:?}: {left:?}");
+    }
+}
+
+/// A request whose sender was stopped does not keep the sender's next one, answered by the same
+/// turn, from waking it.
+#[tokio::test]
+async fn a_live_request_is_answered_beside_one_whose_sender_was_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn("read", "todo", serde_json::json!({"action":"read"})),
+            text_turn("both are done"),
+            text_turn("noted"),
+        ])
+        .with_gate_at_call(0, started.clone(), release.clone()),
+    );
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let ask = async |text: &str, end| ask_and_finish(&runtime, ids, ids.alpha, text, end).await;
+    ask("the stopped one", hull_core::RunState::Cancelled).await;
+    started.notified().await;
+    ask("the live one", hull_core::RunState::Completed).await;
     release.notify_one();
-    turn.wait_for_completion().await.unwrap();
     let alpha = ids.alpha.to_string();
-    let answers = || {
+    let woken = || {
         provider.requests(|requests| {
             requests
                 .iter()
@@ -3260,16 +3361,37 @@ async fn work_passed_on_for_a_joined_request_returns_to_its_sender() {
                 .collect::<Vec<_>>()
         })
     };
-    eventually("the result comes back", || async { !answers().is_empty() }).await;
+    eventually("Alpha is woken", || async { !woken().is_empty() }).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let answers = answers();
-    assert_eq!(answers.len(), 1);
-    assert!(
-        answers[0].contains("the final count is forty"),
-        "{}",
-        answers[0]
-    );
-    assert!(!answers[0].contains("asked Charlie"), "{}", answers[0]);
+    let woken = woken();
+    assert_eq!(woken.len(), 1);
+    assert!(woken[0].contains("both are done"), "{}", woken[0]);
+}
+
+/// A seat's own turn asks Bravo for something, then ends as `end`.
+async fn ask_and_finish(
+    runtime: &Runtime,
+    ids: BusySeat,
+    from: SeatId,
+    text: &str,
+    end: hull_core::RunState,
+) {
+    let (_, run) = begin_requester(runtime, ids.project, from).await;
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            from,
+            (text.into(), None),
+            Some((run, None)),
+            None,
+            Settle::No,
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| store.finish_run(run, end, from, None))
+        .await
+        .unwrap();
 }
 
 /// A question withdrawn after shutdown still tells the requester why its work stopped on reopen.

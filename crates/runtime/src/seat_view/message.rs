@@ -566,6 +566,8 @@ impl Runtime {
                 }
             }
             if stopped == 0 && dropped_count == 0 && active.is_empty() && stopped_tasks.is_empty() {
+                // A seat still working may have held requests for a result that will not come.
+                self.deliver_pending_messages(project);
                 return Ok(());
             }
         }

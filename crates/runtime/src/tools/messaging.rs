@@ -274,24 +274,7 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((recipient_project, seat, work))) => {
-            // Waiting ends the turn without an answer, so a turn that other requests joined goes on
-            // until it has answered them.
-            let (run, owner, own_task) = (context.run.run, context.run.owner, context.run.task());
-            let answers_first = arguments.wait_for_reply
-                && runtime
-                    .store_call(move |store| {
-                        let own = match own_task {
-                            Some(task) => store.open_request(task, owner)?,
-                            None => None,
-                        };
-                        let own = own.map(|(task, ..)| task);
-                        let owed = store.open_requests(run, owner)?;
-                        Ok(owed.iter().any(|(task, ..)| Some(*task) != own))
-                    })
-                    .await
-                    .inspect_err(|error| tracing::warn!(%error, "owed answers could not be read"))
-                    .unwrap_or(true);
-            let wait_for_reply = arguments.wait_for_reply && work.is_some() && !answers_first;
+            let wait_for_reply = arguments.wait_for_reply && work.is_some();
             if work.filter(|_| !arguments.no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
@@ -315,8 +298,6 @@ pub(crate) async fn send_message(
                 "No answer will come back. ".to_owned()
             } else if project.is_none() {
                 format!("{recipient} can reply in this chat. ")
-            } else if answers_first {
-                "Other requests joined this turn. Answer those now in your final answer; this one is answered when the reply returns. ".to_owned()
             } else {
                 String::new()
             };
@@ -373,7 +354,8 @@ pub(crate) struct FinalAnswer {
 /// One answer to one sender, and the requests it settles. A stopped run has no answer.
 struct FinalReply {
     to: SeatId,
-    origin: Option<TaskId>,
+    /// The requester's own work the answer resumes.
+    resumes: Option<(ProjectId, TaskId)>,
     answer: Option<String>,
     requests: Vec<(TaskId, String)>,
 }
@@ -496,9 +478,9 @@ impl Runtime {
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
     ///
-    /// The message's task serves the sender's oldest open request, so a delegated request stays
-    /// open until its result comes back. An answer's task continues the request its reader had
-    /// made it for.
+    /// The message's task serves the work the sender's turn is for, so everything that turn owes
+    /// stays open until the result comes back. An answer resumes the work its reader's request was
+    /// made for.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
@@ -698,23 +680,16 @@ impl Runtime {
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
-                let owed = match &sender_run {
-                    Some((run, _)) => store.open_requests(*run, from_seat)?,
-                    None => Vec::new(),
-                };
                 let settles_requests = match &settles {
                     Settle::No | Settle::OneWay | Settle::Inform | Settle::Interrupt(_) => {
                         Vec::new()
                     }
                     Settle::Request(tasks) => tasks.clone(),
                 };
-                // An automatic answer continues the request its recipient was asked. A routine can
-                // deliver to Hull directly without a requesting seat.
-                let origin = match (settles_requests.first(), &settles) {
-                    (Some(request), _) => store.request_origin(*request)?,
-                    // The sender's own answer does not wait for it.
-                    (None, _) if no_reply => None,
-                    (None, _) => owed.first().map(|(task, _, _)| *task),
+                // The sender's own answer does not wait for a message that gets no reply.
+                let origin = match &sender_run {
+                    Some((run, _)) if !no_reply => store.transcript_run_context(*run)?.task(),
+                    _ => None,
                 };
                 let work = work.as_ref().map(|work| (work, origin));
                 let inserted = if let Some((run, expected_name)) = &sender_run {
@@ -1041,8 +1016,6 @@ impl Runtime {
             seat,
         } = answer;
         let hull = self.hull_seat_id();
-        // A command this turn started will wake the seat with its result, which the answer waits for.
-        let waiting = self.inner.shell_tasks.waiting_for(run);
         let read = self
             .store_call(move |store| {
                 let Some(record) = store.run_record(Some(project), run)? else {
@@ -1053,14 +1026,13 @@ impl Runtime {
                     let Some((request, to, text)) = store.open_request(task, seat)? else {
                         continue;
                     };
-                    let mut outcome = store.run_outcome(run, task, request)?;
+                    let mut outcome = store.run_outcome(run, task)?;
                     // The run ended on its question, so why that went away is its answer.
                     if let Some(reason) = outcome.withdrawn.take() {
                         outcome.reply = Some(format!(
                             "I withdrew the question this work was waiting on: {reason}"
                         ));
                     }
-                    outcome.handed_off |= waiting && record.context.task() == Some(task);
                     // A seat's own wake has no one to answer. A seat that passed the work on, or
                     // is waiting for its command, keeps the request open until that result comes
                     // back, and one that asked the user waits for the answer or the withdrawal. Interrupted and
@@ -1076,17 +1048,17 @@ impl Runtime {
                         RunState::Cancelled | RunState::Interrupted if to == hull => None,
                         _ => continue,
                     };
-                    // A result continues the one request it was made for, so requests made for
+                    // A result resumes one piece of the requester's work, so requests made for
                     // different ones are answered separately.
-                    let origin = store.request_origin(request)?;
+                    let resumes = store.reply_continuation_task(request, to)?;
                     match replies.iter_mut().find(|reply| {
-                        reply.to == to && reply.origin == origin && reply.answer == answer
+                        reply.to == to && reply.resumes == resumes && reply.answer == answer
                     }) {
                         Some(reply) if reply.requests.iter().any(|(id, _)| *id == request) => {}
                         Some(reply) => reply.requests.push((request, text)),
                         None => replies.push(FinalReply {
                             to,
-                            origin,
+                            resumes,
                             answer,
                             requests: vec![(request, text)],
                         }),

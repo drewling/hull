@@ -685,8 +685,6 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
     assert!(tasks.take_completions_for(owner, None).is_empty());
     tasks.finish_delivery(&claims[0].id, true);
     tasks.finish_delivery(&claims[1].id, false);
-    assert!(!tasks.waiting_for(claims[0].run));
-    assert!(tasks.waiting_for(claims[1].run));
     let failed = vec![claims[1].id.clone()];
     assert_eq!(tasks.own_retries(failed.clone()), failed);
     assert!(tasks.own_retries(failed).is_empty(), "one chain retries it");

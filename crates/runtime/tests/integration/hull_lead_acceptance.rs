@@ -1464,8 +1464,8 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the lead's turn before the first is passed on. Each still gets its own
-/// result, once.
+/// A second request joins the lead's turn before it passes work on and waits. The turn the result
+/// resumes answers both, once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
@@ -1488,8 +1488,7 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
                 "send_message",
                 serde_json::json!({"to": "Counter", "text": "Count the beds", "wait_for_reply": true}),
             ),
-            text_turn("Weeds pulled. The Counter is counting."),
-            text_turn("Verified: 2 beds"),
+            text_turn("Weeds pulled. Verified: 2 beds"),
         ])
         .with_gate_at_call(0, started.clone(), release.clone()),
     );
@@ -1509,7 +1508,7 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         release.notify_one();
         while !hull_provider.requests(|requests| {
             let heard = user_texts(&requests.last().unwrap().messages).join("\n");
-            heard.contains("Verified: 2 beds") && heard.contains("Weeds pulled")
+            heard.contains("Verified: 2 beds")
         }) {
             tokio::task::yield_now().await;
         }
@@ -1544,8 +1543,7 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         for once in [
             "\"Count the beds\"",
             "\"Pull the weeds\"",
-            "Weeds pulled. The Counter is counting.",
-            "Verified: 2 beds",
+            "Weeds pulled. Verified: 2 beds",
             "Counting started",
         ] {
             assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");

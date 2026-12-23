@@ -80,8 +80,15 @@ incomplete work honestly and incorporate later answers without polling teammates
 A foreground shell command does not hold a message back. Once something is waiting, the command
 has two seconds to finish, then moves to the background and wakes the seat when it exits. A
 command that has run for two minutes moves the same way with nothing waiting.
-Stopping the run that was waiting for it still stops it. A request that run was serving stays open
-until the turn the exit wakes answers it. Requests that joined the run get its answer at once.
+Stopping the run that was waiting for it still stops it.
+
+A turn that passes work on or leaves a command running keeps everything it owes open: its own work
+and every request that joined it. Hull does not guess which of them the result is for. The result
+resumes the turn's own work, and that turn's final answer goes to all of them. The exception is a
+question asked for the sake of that result, such as one from the helper: it gets a turn of its own,
+or each would wait for the other. If the turn is stopped or fails first, what joined it gets a turn
+of its own, and a result still to come resumes that one. If the result can no longer come, what
+joined gets its own turn then (`served_tasks` and `waits` in `pending_messages.rs`).
 
 A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
 the seat's model gets the plan, the last few messages and what is running, with no tools and one

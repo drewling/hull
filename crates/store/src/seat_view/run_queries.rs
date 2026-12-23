@@ -81,7 +81,7 @@ impl Store {
                 )
                 SELECT requests.task=?1, tasks.state, r.id, r.state,
                     EXISTS(SELECT 1 FROM decisions WHERE source_run_id=r.id AND state='open'),
-                    tasks.project_id,tasks.owner
+                    tasks.project_id,tasks.owner,r.task_id IS ?1
                 FROM requests JOIN tasks ON tasks.id=requests.task
                 LEFT JOIN runs r ON r.task_id=requests.task
                     -- A result can come back in a turn on other work, which then answers this too.
@@ -123,7 +123,8 @@ impl Store {
                     return Ok(TaskReplies::Question);
                 } else if own {
                     runs.push(run);
-                    ended |= state != RunState::Completed;
+                    // Another turn's failure leaves the result to be read again.
+                    ended |= state != RunState::Completed && row.get::<_, bool>(7)?;
                 }
             }
             Ok(if ended || (!waiting && active.is_empty()) {

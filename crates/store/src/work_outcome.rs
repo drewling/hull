@@ -78,11 +78,10 @@ fn validate_active_declaration(
     let Some((source_task, source_task_id)) = source else {
         return Err(StoreError::Run(crate::RunErrorKind::NotFound));
     };
-    let joined: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE claimed_run=?1 AND task_id=?2)",
-        params![declaration.run.to_string(), declaration.task.to_string()],
-        |row| row.get(0),
-    )?;
+    let context = crate::runs::load_run(transaction, declaration.run)?.context;
+    let joined = context.task() != Some(declaration.task)
+        && crate::pending_messages::served_tasks(transaction, &context)?
+            .contains(&declaration.task);
     if !joined
         && (source_task.as_deref() != Some(declaration.task.to_string().as_str())
             || source_task_id != source_task)

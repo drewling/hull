@@ -92,7 +92,6 @@ impl Runtime {
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
-            let mut claimed_updates = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
@@ -218,7 +217,6 @@ impl Runtime {
                             break;
                         }
                     };
-                    claimed_updates |= !incoming.is_empty();
                     let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
                         Err(error) => {
@@ -722,9 +720,12 @@ impl Runtime {
                 outcome = generation_finalization::Outcome::Cancelled;
             }
             let mut joined_tasks = Vec::new();
-            if outcome.state() == RunState::Completed && claimed_updates {
-                match self.store_call(move |store| store.joined_tasks(run)).await {
-                    Ok(tasks) => joined_tasks = tasks,
+            if outcome.state() == RunState::Completed && project.is_some() {
+                match self.store_call(move |store| store.served_tasks(run)).await {
+                    Ok(tasks) => {
+                        joined_tasks = tasks;
+                        joined_tasks.retain(|joined| Some(*joined) != task);
+                    }
                     Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
