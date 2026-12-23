@@ -128,7 +128,7 @@ impl super::RuntimeHostData {
             .await
             .map_err(|_| "Hull stopped before the image could be attached.".to_owned())?
             .map_err(|_| {
-                "The image could not be attached. Choose a PNG or JPEG of at most 32 MiB."
+                "The image could not be attached. Choose a PNG, JPEG or WebP of at most 32 MiB."
                     .to_owned()
             })
     }

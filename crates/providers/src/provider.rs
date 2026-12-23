@@ -241,6 +241,7 @@ impl ProviderRequest {
         let stored = match artifact.media_type.as_deref() {
             Some("image/png") => "image/png",
             Some("image/jpeg") => "image/jpeg",
+            Some("image/webp") => "image/webp",
             _ => return Err(ProviderError::UnsupportedCapability),
         };
         let bytes = self
@@ -249,9 +250,8 @@ impl ProviderRequest {
             .find(|(candidate, _)| candidate == artifact)
             .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)?;
-        // The bytes may be a smaller WebP copy of the stored file.
-        let webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
-        let media_type = if webp { "image/webp" } else { stored };
+        // The bytes may be a smaller WebP copy of the stored file, so they name the type.
+        let media_type = hull_core::image_media_type(bytes).unwrap_or(stored);
         Ok((media_type, bytes))
     }
 

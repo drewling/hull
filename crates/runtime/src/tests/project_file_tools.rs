@@ -916,6 +916,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     sheet.save(&path).unwrap();
     let original = fs::read(&path).unwrap();
     fs::write(root.join("broken.png"), &original[..original.len() / 2]).unwrap();
+    sheet.save(root.join("sheet.webp")).unwrap();
 
     let routes = serde_json::json!({
         "default_route": "local", "routes": [{
@@ -948,6 +949,8 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
                 "chat",
                 serde_json::json!({"path": path, "project_id": project}),
             ),
+            text_turn("seen"),
+            read("webp", serde_json::json!({"path": "sheet.webp"})),
             text_turn("seen"),
             read("broken", serde_json::json!({"path": "broken.png"})),
             text_turn("told"),
@@ -991,6 +994,19 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         let copy = image::load_from_memory(bytes).unwrap();
         assert_eq!((copy.width(), copy.height()), (2_576, 322));
     }
+
+    // A WebP file is read the same way.
+    let (_, outcome, images) =
+        read_image_turn(&runtime, &provider, (Some(project), seat), look()).await;
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("{outcome:?}")
+    };
+    let Some(ContentBlock::Image { artifact }) = content.last() else {
+        panic!("{content:?}")
+    };
+    assert_eq!(artifact.media_type.as_deref(), Some("image/webp"));
+    let (_, bytes) = images.iter().find(|(sent, _)| sent == artifact).unwrap();
+    assert_eq!(image::load_from_memory(bytes).unwrap().width(), 2_576);
 
     // Twenty newer images push the earlier one out of the request.
     let mut small = std::io::Cursor::new(Vec::new());

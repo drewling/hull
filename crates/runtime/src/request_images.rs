@@ -109,7 +109,7 @@ impl Runtime {
                 let model = route.model.clone();
                 let resized_images = self.inner.resized_images.clone();
                 self.blocking_call(move || {
-                    if !is_image(artifact.media_type.as_deref()) {
+                    if !artifact.is_image() {
                         return Ok((artifact, bytes));
                     }
                     let key = (artifact.content_hash.clone(), limits.max_bytes);
@@ -314,10 +314,6 @@ fn count_blocks(messages: &[Message], matches: &dyn Fn(&ContentBlock) -> bool) -
         .iter()
         .map(|message| count(message.content(), matches))
         .sum()
-}
-
-fn is_image(media_type: Option<&str>) -> bool {
-    matches!(media_type, Some("image/png" | "image/jpeg"))
 }
 
 /// Reads the format from the bytes, which may be a copy made earlier.

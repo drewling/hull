@@ -51,7 +51,7 @@ pub use messages::{
 };
 pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
-    SourceRevision,
+    SourceRevision, image_media_type,
 };
 pub use project::{
     CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput,
