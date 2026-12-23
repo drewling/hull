@@ -76,8 +76,8 @@ Hull chat reads each saved answer once. It keeps the original request and later 
 incomplete work honestly and incorporate later answers without polling teammates.
 
 While a turn answers the user, teammate messages wait for the next turn and the user's queued
-message goes ahead of them. A reply to a request that turn sent, or a correction of its task,
-still joins (`after_the_user` in `pending_messages.rs`).
+message goes ahead of them. A notice, which starts no turn of its own, a reply to a request that
+turn sent and a correction of its task still join (`after_the_user` in `pending_messages.rs`).
 
 A foreground shell command does not hold a message back. Once something is waiting, the command
 has two seconds to finish, then moves to the background and wakes the seat when it exits.

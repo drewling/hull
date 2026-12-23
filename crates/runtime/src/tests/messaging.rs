@@ -2315,6 +2315,61 @@ async fn teammate_updates_wait_until_the_user_is_answered() {
     }
 }
 
+/// A notice starts no turn, so the turn answering the user reads it instead of holding it.
+#[tokio::test]
+async fn a_notice_reaches_the_turn_answering_the_user() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(["draft", "done"].map(text_turn).into()).with_gate_at_call(
+            0,
+            started.clone(),
+            release.clone(),
+        ),
+    );
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let turn = runtime
+        .send_to_seat(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "Where are we?".into(),
+                }],
+            ),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    started.notified().await;
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("The API changed".into(), None),
+            None,
+            None,
+            Settle::Inform,
+        )
+        .await
+        .unwrap();
+    release.notify_one();
+    turn.wait_for_completion().await.unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        let next = format!("{:?}", requests[1].messages);
+        assert!(next.contains("The API changed"), "{next}");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 /// A seat whose saved model is missing keeps its messages and says so; choosing a working model
 /// starts them in order, once each, without a restart.
 #[tokio::test]

@@ -512,9 +512,9 @@ fn joins_running_turn(
         .map_err(Into::into)
 }
 
-/// While a turn answers the user, teammate messages wait for the next one. What the answer
-/// depends on still joins: a reply to a request this turn sent, or a correction of its task,
-/// along with anything the same sender sent before it.
+/// While a turn answers the user, teammate messages wait for the next one. A notice starts no
+/// turn, so it joins this one, as does what the answer depends on: a reply to a request this turn
+/// sent, or a correction of its task, along with anything the same sender sent before it.
 fn after_the_user(
     connection: &rusqlite::Connection,
     joining: Vec<PendingMessage>,
@@ -558,6 +558,8 @@ fn after_the_user(
         .enumerate()
         .filter(|(index, row)| {
             row.from_seat == context.owner
+                // Only a notice from a teammate arrives already framed.
+                || row.user_message.is_some()
                 || needed_through
                     .get(&row.from_seat)
                     .is_some_and(|last| index <= last)
