@@ -21,58 +21,6 @@ pub(super) fn mount_tool_history<'a>(
         project: None,
         seat: hull_core::SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(host, target, "Hull".into(), None, window, cx);
-        view.load_tasks.clear();
-        view.history_lookup_allowed = false;
-        view.history_load_state = TranscriptHistoryLoadState::Loaded;
-        view.initial_history = super::super::InitialHistory::Loaded;
-        let run = RunId::new();
-        let blocks: Vec<_> = (1..)
-            .zip(messages)
-            .map(|(sequence, message)| TranscriptMessageBlock {
-                sequence,
-                message,
-                committed_at: None,
-            })
-            .collect();
-        view.prepare_code_scroll_controls(run, &blocks, cx);
-        view.edit_rows(|rows| {
-            *rows = blocks
-                .into_iter()
-                .map(|block| TranscriptRow {
-                    run,
-                    kind: TranscriptRowKind::Block(block),
-                })
-                .collect()
-        });
-        view.list.reset(view.rows.len());
-        view
-    });
-    (executor, view, window)
-}
-
-pub(super) fn mount_tool_history_in_root<'a>(
-    test_cx: &'a mut gpui::TestAppContext,
-    root: &std::path::Path,
-    messages: Vec<Message>,
-) -> (
-    tokio::runtime::Runtime,
-    gpui::Entity<TranscriptView>,
-    &'a mut gpui::VisualTestContext,
-) {
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root))
-        .unwrap();
-    let host = crate::runtime_data::test_support::host_without_projects(
-        runtime,
-        executor.handle().clone(),
-    );
-    let target = crate::seat_view::SeatViewTarget {
-        project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
-    };
     let mounted = std::rc::Rc::<std::cell::OnceCell<gpui::Entity<TranscriptView>>>::default();
     let slot = mounted.clone();
     let (_, window) = test_cx.add_window_view(move |window, cx| {

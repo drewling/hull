@@ -280,7 +280,7 @@ fn find_shows_a_match_deep_inside_a_very_long_reply(test_cx: &mut gpui::TestAppC
     );
     let message = Message::from_text(Role::Assistant, reply);
     let (_executor, view, window) =
-        super::tool_cards::mount_tool_history_in_root(test_cx, root.path(), vec![message]);
+        super::tool_cards::mount_tool_history(test_cx, root.path(), vec![message]);
     window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
     draw_frames(window);
 
@@ -360,7 +360,7 @@ fn a_selection_copies_the_same_text_whether_or_not_it_scrolled_off_screen(
         .join("\n\n");
     let message = Message::from_text(Role::Assistant, reply);
     let (_executor, view, window) =
-        super::tool_cards::mount_tool_history_in_root(test_cx, root.path(), vec![message]);
+        super::tool_cards::mount_tool_history(test_cx, root.path(), vec![message]);
     let resize = |window: &mut gpui::VisualTestContext, height: f32| {
         window.simulate_resize(size(px(900.), px(height)));
         view.update(window, |view, _| {
@@ -449,7 +449,6 @@ fn a_selection_copies_the_same_text_whether_or_not_it_scrolled_off_screen(
             window.update(gpui_kit::base::TextSelection::clear);
             draw_frames(window);
         }
-        assert!(copies[0].len() > 100, "{gesture:?}: {:?}", copies[0]);
         assert!(copies[0].len() > 100, "{gesture:?}: {:?}", copies[0]);
         assert_eq!(copies[1], copies[0], "{gesture:?}");
     }
