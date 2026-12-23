@@ -1014,6 +1014,8 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let ponged = Arc::new(tokio::sync::Notify::new());
+    let pong_seen = ponged.clone();
     let server = tokio::spawn(async move {
         let call =
             json!({"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"});
@@ -1049,6 +1051,7 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
                     socket.send(Frame::Ping(Default::default())).await.unwrap();
                     let answer = tokio::time::timeout(Duration::from_secs(5), socket.next());
                     assert!(answer.await.unwrap().unwrap().unwrap().is_pong());
+                    pong_seen.notify_one();
                 }
             }
         }
@@ -1093,7 +1096,11 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
         vec![text(Role::Assistant, "found"), text(Role::User, "again")],
         vec![text(Role::User, "and again")],
     ];
-    for turn in turns {
+    for (number, turn) in turns.into_iter().enumerate() {
+        // The second turn must not overtake the pong the idle connection owes.
+        if number == 1 {
+            ponged.notified().await;
+        }
         messages.extend(turn);
         let lookup = ToolSchema {
             name: "lookup".to_owned(),
