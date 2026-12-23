@@ -90,7 +90,7 @@ pub(super) async fn request_models_page(
     (after_id, body_budget): (Option<&str>, &mut usize),
     cancellation: &CancellationToken,
 ) -> Result<ModelListPage, ProviderError> {
-    let client = adapter.client.clone()?;
+    let client = adapter.client.get()?;
     let mut url = Url::parse(&AnthropicAdapter::endpoint_url(
         &adapter.base_url,
         "models",

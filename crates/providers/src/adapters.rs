@@ -49,6 +49,52 @@ fn client_builder(
     builder
 }
 
+/// The client an adapter sends on. An upload that gets stuck replaces it, because the old one's
+/// pool still holds the stuck connection.
+struct PooledClient {
+    current: std::sync::Mutex<Result<reqwest::Client, crate::ProviderError>>,
+    connect_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+    user_agent: Option<&'static str>,
+}
+
+impl PooledClient {
+    fn new(
+        connect_timeout: std::time::Duration,
+        idle_timeout: Option<std::time::Duration>,
+        user_agent: Option<&'static str>,
+    ) -> Self {
+        Self {
+            // Building can fail while initializing the TLS backend. Keep adapter creation
+            // infallible, and report the redacted failure from provider operations.
+            current: std::sync::Mutex::new(provider_client(
+                connect_timeout,
+                idle_timeout,
+                user_agent,
+            )),
+            connect_timeout,
+            idle_timeout,
+            user_agent,
+        }
+    }
+
+    fn get(&self) -> Result<reqwest::Client, crate::ProviderError> {
+        self.current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn renew(&self) -> Result<reqwest::Client, crate::ProviderError> {
+        let client = provider_client(self.connect_timeout, self.idle_timeout, self.user_agent)?;
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Ok(client.clone());
+        Ok(client)
+    }
+}
+
 /// A client for connections that upgrade to a WebSocket, which needs HTTP/1.1.
 fn upgrade_client(
     connect_timeout: std::time::Duration,

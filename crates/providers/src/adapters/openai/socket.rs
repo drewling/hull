@@ -160,7 +160,14 @@ pub(super) struct Target<'a> {
 }
 
 impl Target<'_> {
+    /// Opens a connection, giving up on a server that accepts it but never answers the upgrade.
     async fn connect(&self) -> Result<Socket, ProviderError> {
+        tokio::time::timeout(self.idle_timeout.unwrap_or(MAX_AGE), self.upgrade())
+            .await
+            .map_err(|_| ProviderError::TimedOut { source: None })?
+    }
+
+    async fn upgrade(&self) -> Result<Socket, ProviderError> {
         let mut request = self
             .client
             .get(self.url)
@@ -260,7 +267,14 @@ pub(super) async fn start(
         };
         match first {
             // A connection left idle may have closed. Nothing has replied, so open another.
-            Err(error) if reused && !matches!(error, ProviderError::Cancelled) => {
+            // One that still answers pings has the request, so sending it again would pay twice.
+            Err(error)
+                if reused
+                    && !matches!(
+                        error,
+                        ProviderError::Cancelled | ProviderError::TimedOut { .. }
+                    ) =>
+            {
                 tracing::info!("provider socket was closed; opening a new one");
             }
             Ok(None) if reused => {}
@@ -496,7 +510,7 @@ impl SocketEvents {
                             .is_err()
                     {
                         self.socket = None;
-                        return Err(ProviderError::TimedOut { source: None });
+                        return Err(ProviderError::connection_dropped(Closed));
                     }
                 }
             }

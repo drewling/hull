@@ -1,6 +1,6 @@
 use crate::adapters::Secret;
 use crate::adapters::shared::{self, WireToolNames};
-use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
+use crate::{FailureKind, ProviderError, ProviderEvent};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -110,19 +110,14 @@ impl OpenAiStreamState {
         http_status: u16,
         cancellation: CancellationToken,
         tool_names: WireToolNames,
-        rate_limits: Vec<ProviderRateLimitWindow>,
         secret: Secret,
     ) -> Self {
-        let pending = rate_limits
-            .into_iter()
-            .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
-            .collect();
         Self {
             events,
             http_status,
             secret,
             cancellation,
-            pending,
+            pending: VecDeque::new(),
             tools: BTreeMap::new(),
             tool_names,
             seen_call_ids: BTreeSet::new(),

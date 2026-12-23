@@ -1231,3 +1231,62 @@ async fn a_socket_request_is_resent_only_when_it_stops_moving() {
     reply.send(()).unwrap();
     slow.await.unwrap().unwrap();
 }
+
+/// An upgrade that is never answered times out, and a kept connection that goes silent after
+/// taking a request, while still answering pings, is not sent that request again.
+#[tokio::test]
+async fn a_silent_server_times_out_without_the_request_being_sent_again() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as Frame;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let accepted = Arc::clone(&connections);
+    tokio::spawn(async move {
+        let mut unanswered = Vec::new();
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            // The first upgrade gets no answer.
+            if accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                unanswered.push(stream);
+                continue;
+            }
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                socket.next().await;
+                let done = json!({"type":"response.completed","response":{"id":"r"}});
+                socket.send(Frame::text(done.to_string())).await.unwrap();
+                // Reading answers pings.
+                while socket.next().await.is_some() {}
+            });
+        }
+    });
+    let mut adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        Arc::new(FixtureCredentials),
+    );
+    adapter.socket = Some(super::SocketRoute {
+        client: crate::adapters::upgrade_client(Duration::from_secs(5)),
+        url,
+        idle_timeout: Some(Duration::from_secs(1)),
+        sockets: super::socket::Sockets::default(),
+    });
+    let send = || {
+        let request = ProviderRequest::new(
+            route("https://api.openai.com/v1".to_owned(), "openai"),
+            vec![text(Role::User, "hello")],
+            vec![],
+            None,
+        )
+        .with_cache_key("k");
+        adapter.stream(request, CancellationToken::new())
+    };
+
+    assert!(matches!(send().await, Err(ProviderError::TimedOut { .. })));
+    let mut reply = send().await.unwrap();
+    while reply.next().await.is_some() {}
+    assert!(matches!(send().await, Err(ProviderError::TimedOut { .. })));
+    assert_eq!(connections.load(std::sync::atomic::Ordering::Relaxed), 2);
+}

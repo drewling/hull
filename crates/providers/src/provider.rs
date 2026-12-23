@@ -73,7 +73,6 @@ pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderEvent, Provid
 pub enum RateLimitWindowKind {
     Requests,
     Tokens,
-    ProjectTokens,
     InputTokens,
     OutputTokens,
 }
@@ -85,7 +84,6 @@ impl RateLimitWindowKind {
         match self {
             Self::Requests => "request rate limit",
             Self::Tokens => "token rate limit",
-            Self::ProjectTokens => "project token rate limit",
             Self::InputTokens => "input token rate limit",
             Self::OutputTokens => "output token rate limit",
         }
