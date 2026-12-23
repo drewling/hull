@@ -108,7 +108,7 @@ async fn hold(
 ) -> Option<Socket> {
     let expired = tokio::time::sleep(MAX_AGE.saturating_sub(opened.elapsed()));
     tokio::pin!(expired);
-    let mut ping = tokio::time::interval(IDLE_PING);
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + IDLE_PING, IDLE_PING);
     loop {
         tokio::select! {
             _ = &mut stop => return Some(socket),
