@@ -2,7 +2,6 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{ProjectId, ProjectRelativePath};
 use std::{
-    collections::HashMap,
     ffi::CString,
     fs::File,
     io,
@@ -13,6 +12,9 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::OnceCell;
+
+const STARTUP_ROOT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RootHealth {
@@ -113,6 +115,48 @@ impl BoundProjectRoot {
     }
 }
 
+/// A saved project folder and the directory pinned for it. Opening it can wait on a macOS folder
+/// permission prompt, so only work on this project waits for it.
+pub(crate) struct PinnedRoot {
+    path: PathBuf,
+    opened: OnceCell<Option<Arc<BoundProjectRoot>>>,
+}
+
+impl PinnedRoot {
+    pub(crate) fn bound(root: Arc<BoundProjectRoot>) -> Arc<Self> {
+        Arc::new(Self {
+            path: root.path.clone(),
+            opened: OnceCell::new_with(Some(Some(root))),
+        })
+    }
+
+    fn saved(path: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            path,
+            opened: OnceCell::new(),
+        })
+    }
+
+    /// Whether the folder was tried and could not be opened.
+    fn failed(&self) -> bool {
+        matches!(self.opened.get(), Some(None))
+    }
+
+    /// Opens the folder once; None when it could not be opened.
+    async fn open(&self) -> Option<Arc<BoundProjectRoot>> {
+        self.opened
+            .get_or_init(|| async {
+                let path = self.path.clone();
+                tokio::task::spawn_blocking(move || BoundProjectRoot::open(path).ok().map(Arc::new))
+                    .await
+                    .ok()
+                    .flatten()
+            })
+            .await
+            .clone()
+    }
+}
+
 fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<File> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: parent owns an open descriptor and name is NUL terminated.
@@ -176,33 +220,52 @@ impl Runtime {
         .await
     }
 
-    /// Pins saved project roots before accepting work from a synchronously constructed Runtime.
-    /// Async host constructors call this during startup. Unavailable roots remain unavailable
+    /// Pins saved project roots before accepting work from a synchronously constructed Runtime,
+    /// returning once every folder has opened or failed to. Unavailable roots remain unavailable
     /// for this Runtime lifetime rather than being silently rebound on first use.
     ///
     /// # Errors
-    /// Returns an error if the saved project list or its blocking worker cannot be read.
+    /// Returns an error if the saved project list cannot be read.
     pub async fn pin_project_roots(&self) -> Result<(), RuntimeError> {
+        for opening in self.start_pinning_project_roots().await? {
+            // A worker that stopped leaves its folder to the next caller.
+            opening.await.ok();
+        }
+        Ok(())
+    }
+
+    /// Pins saved project roots during startup. A folder still waiting on a macOS permission
+    /// prompt carries on in the background, so only its own project waits for it.
+    pub(crate) async fn pin_project_roots_at_startup(&self) -> Result<(), RuntimeError> {
+        let opening = self.start_pinning_project_roots().await?;
+        // Long enough that an ordinary folder is pinned before any work is accepted.
+        tokio::time::timeout(STARTUP_ROOT_WAIT, futures_util::future::join_all(opening))
+            .await
+            .ok();
+        Ok(())
+    }
+
+    async fn start_pinning_project_roots(
+        &self,
+    ) -> Result<Vec<tokio::task::JoinHandle<()>>, RuntimeError> {
         let paths = self.store_call(|store| saved_root_paths(&store)).await?;
-        let saved = self
-            .blocking_call(move || {
-                Ok(paths
-                    .into_iter()
-                    .map(|(project, path)| {
-                        (project, BoundProjectRoot::open(path).ok().map(Arc::new))
-                    })
-                    .collect::<HashMap<_, _>>())
-            })
-            .await?;
         let mut roots = self
             .inner
             .project_roots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (project, root) in saved {
-            roots.entry(project).or_insert(root);
-        }
-        Ok(())
+        Ok(paths
+            .into_iter()
+            .map(|(project, path)| {
+                let pinned = roots
+                    .entry(project)
+                    .or_insert_with(|| PinnedRoot::saved(path))
+                    .clone();
+                tokio::spawn(async move {
+                    pinned.open().await;
+                })
+            })
+            .collect())
     }
 
     /// Canonicalizes a folder the user chose and pins it for descriptor-relative operations.
@@ -225,8 +288,11 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&project)
             .cloned();
-        if let Some(root) = cached {
-            let root = root.ok_or(RuntimeError::ProjectRootChanged)?;
+        if let Some(pinned) = cached {
+            let root = pinned
+                .open()
+                .await
+                .ok_or(RuntimeError::ProjectRootChanged)?;
             let saved = root.clone();
             self.blocking_call(move || saved.verify_current()).await?;
             return Ok(root);
@@ -262,7 +328,7 @@ impl Runtime {
                 .project_roots
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(project, Some(bound));
+                .insert(project, PinnedRoot::bound(bound));
             inner
                 .project_host_contexts
                 .write()
@@ -318,7 +384,7 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&project)
-            .is_some_and(Option::is_none);
+            .is_some_and(|pinned| pinned.failed());
         if !unpinned {
             return Ok(());
         }
@@ -335,8 +401,10 @@ impl Runtime {
             .project_roots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry @ None) = roots.get_mut(&project) {
-            *entry = Some(root);
+        if let Some(pinned) = roots.get_mut(&project)
+            && pinned.failed()
+        {
+            *pinned = PinnedRoot::bound(root);
         }
         Ok(())
     }
@@ -362,7 +430,7 @@ impl Runtime {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entry(project)
-                .or_insert(Some(root));
+                .or_insert_with(|| PinnedRoot::bound(root));
         }
         self.bound_project_root(project).await
     }

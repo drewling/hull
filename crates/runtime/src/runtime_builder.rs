@@ -50,8 +50,7 @@ pub(super) struct RuntimeInner {
     pub(super) project_context_registration_gates:
         AsyncMutex<HashMap<ProjectId, std::sync::Weak<tokio::sync::Semaphore>>>,
     pub(super) project_mutation_lock: Arc<Mutex<()>>,
-    pub(super) project_roots:
-        Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
+    pub(super) project_roots: Mutex<HashMap<ProjectId, Arc<project_root::PinnedRoot>>>,
     pub(super) project_team_definition_issues:
         Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
     /// Team-file bytes Hull last read in sync with the store or wrote itself; a file with other
@@ -196,7 +195,7 @@ impl Runtime {
     /// Constructs a Runtime with immutable host-registered tools behind its sole dispatch broker.
     ///
     /// Call [`Self::pin_project_roots`] before accepting work on existing projects. Async host
-    /// constructors perform this startup step automatically.
+    /// constructors perform this startup step, leaving slow folders to finish in the background.
     ///
     /// Tool implementations receive only a scoped invocation and cancellation token. The Runtime
     /// commits effect intent and dispatch admission before invoking them. When the captured shell
@@ -367,7 +366,7 @@ impl Runtime {
                     context.start_pending = start_pending;
                 }
                 runtime.start_idle_host_mcp_reaper();
-                if let Err(error) = runtime.pin_project_roots().await {
+                if let Err(error) = runtime.pin_project_roots_at_startup().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
                     {
                         tracing::warn!(%shutdown_error, "could not drain runtime after project root pin failure");

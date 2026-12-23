@@ -127,7 +127,7 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(id)
-            .or_insert(Some(bound_root));
+            .or_insert_with(|| crate::project_root::PinnedRoot::bound(bound_root));
         // A failed attempt can persist the project before it provisions its lead. Run the
         // idempotent provisioner on retry too, so an existing root cannot stay half-created.
         if self.provision_project_lead(id, None).await?.created {
