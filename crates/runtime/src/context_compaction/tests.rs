@@ -416,6 +416,35 @@ fn a_reported_size_counts_only_what_came_after_the_reply() {
     assert_eq!(request.prompt_tokens(None), 1_000 + 1 + 800 + 1);
 }
 
+/// A reading taken while twenty screenshots were in the turn being answered counts ten that the
+/// next turn leaves out.
+#[test]
+fn the_reading_no_longer_counts_images_left_out_since() {
+    let image = ContentBlock::Image {
+        artifact: hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new("attachments/shot").unwrap(),
+            content_hash: hull_core::ContentHash::sha256(b"shot"),
+            media_type: Some("image/png".into()),
+        },
+    };
+    let line = ContentBlock::Text {
+        text: format!("{}tool) left out.]", crate::request_images::LEFT_OUT),
+    };
+    let asked = |blocks| Message::new(MessageId::new(), Role::User, blocks);
+    let mut shots = vec![line; 10];
+    shots.extend(vec![image; 10]);
+    let history = vec![
+        asked(shots),
+        Message::from_text(Role::Assistant, "seen"),
+        asked(Vec::new()),
+    ];
+    assert!(parts(history.clone()).prompt_tokens(Some(50_000)) < 40_000);
+    // A reading from a later reply was taken with them already gone.
+    let mut later = history;
+    later.push(Message::from_text(Role::Assistant, "again"));
+    assert_eq!(parts(later).prompt_tokens(Some(50_000)), 50_000);
+}
+
 #[test]
 fn large_models_use_the_window_less_requested_output() {
     let limits = CompactionLimits::new(

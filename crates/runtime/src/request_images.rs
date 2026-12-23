@@ -4,7 +4,7 @@
 
 use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
 use futures_util::{StreamExt, TryStreamExt};
-use hull_core::{ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ToolOutcome};
+use hull_core::{ArtifactRef, ContentBlock, ContentHash, Message, MessageId, Role, ToolOutcome};
 use hull_providers::{ImageLimits, Provider, Route, RouteId};
 use image::{
     DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, ImageResult, Limits,
@@ -22,6 +22,8 @@ const PARALLEL_RESIZES: usize = 4;
 /// Older images leave a request this many at a time, so its start stays the same between steps
 /// and the provider's prompt cache keeps working. At least this many are always sent.
 const IMAGE_STEP: usize = 10;
+/// How the line that replaces an older image starts.
+pub(crate) const LEFT_OUT: &str = "[Earlier image (";
 /// Keeps interface text readable.
 const WEBP_QUALITY: f32 = 85.0;
 /// Most resized bytes kept for later turns, about three full Claude requests.
@@ -172,7 +174,7 @@ fn leave_out_old_images(
     current: &dyn Fn(MessageId) -> bool,
     path: impl Fn(&ArtifactRef) -> PathBuf,
 ) {
-    let mut left_out = (image_count(messages) / IMAGE_STEP).saturating_sub(1) * IMAGE_STEP;
+    let mut left_out = past_the_step(image_count(messages));
     if left_out == 0 {
         return;
     }
@@ -208,10 +210,34 @@ fn leave_out_old_images(
                 .map_or("attached to a message", String::as_str);
             let path = path(artifact);
             Some(format!(
-                "[Earlier image ({source}) left out. Do not guess what it showed: to see it, open {path:?} with project.read_file.]"
+                "{LEFT_OUT}{source}) left out. Do not guess what it showed: to see it, open {path:?} with project.read_file.]"
             ))
         });
     }
+}
+
+/// How many of this many images are old enough to leave a request.
+const fn past_the_step(images: usize) -> usize {
+    (images / IMAGE_STEP).saturating_sub(1) * IMAGE_STEP
+}
+
+/// Images this request leaves out that the one answered by `messages[reply]` still sent. A turn is
+/// taken to start at its last user message.
+pub(crate) fn left_out_since(messages: &[Message], reply: usize) -> usize {
+    let left_out = |messages: &[Message]| {
+        count_blocks(
+            messages,
+            &|block| matches!(block, ContentBlock::Text { text } if text.starts_with(LEFT_OUT)),
+        )
+    };
+    let all = |messages| image_count(messages) + left_out(messages);
+    let asked = &messages[..reply];
+    let turn = asked
+        .iter()
+        .rposition(|message| message.role() == Role::User)
+        .unwrap_or(0);
+    let then = past_the_step(all(asked)).min(all(&asked[..turn]));
+    left_out(messages).saturating_sub(then)
 }
 
 /// Reserve the current turn first, then keep the most recent history that fits. Identical files
@@ -265,22 +291,28 @@ fn fit_attachments(
 
 /// Image blocks the request sends, counting an image cited twice twice.
 pub(crate) fn image_count(messages: &[Message]) -> usize {
-    fn count(blocks: &[ContentBlock]) -> usize {
+    count_blocks(messages, &|block| {
+        matches!(block, ContentBlock::Image { .. })
+    })
+}
+
+/// Blocks that match, including those inside tool results.
+fn count_blocks(messages: &[Message], matches: &dyn Fn(&ContentBlock) -> bool) -> usize {
+    fn count(blocks: &[ContentBlock], matches: &dyn Fn(&ContentBlock) -> bool) -> usize {
         blocks
             .iter()
             .map(|block| match block {
-                ContentBlock::Image { .. } => 1,
                 ContentBlock::ToolResult(result) => match result.outcome() {
-                    ToolOutcome::Success { content } => count(content),
+                    ToolOutcome::Success { content } => count(content, matches),
                     _ => 0,
                 },
-                _ => 0,
+                block => usize::from(matches(block)),
             })
             .sum()
     }
     messages
         .iter()
-        .map(|message| count(message.content()))
+        .map(|message| count(message.content(), matches))
         .sum()
 }
 
@@ -313,11 +345,16 @@ fn fit(bytes: &[u8], limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
     if fits && bytes.starts_with(b"RIFF") {
         return Ok(None);
     }
-    let image = decode(decoder)?;
     if fits {
-        let copy = webp(&image)?;
-        return Ok((copy.len() < bytes.len()).then(|| copy.into()));
+        // It can be sent as it is, so a file Hull fails to re-encode must not stop the chat.
+        let copy = decode(decoder).and_then(|image| webp(&image));
+        return Ok(copy
+            .inspect_err(|error| tracing::warn!(%error, "sending an image as it is stored"))
+            .ok()
+            .filter(|copy| copy.len() < bytes.len())
+            .map(Into::into));
     }
+    let image = decode(decoder)?;
     let mut side = width.max(height).min(ImageLimits::MAX_SIDE);
     loop {
         let resized = webp(&image.resize(side, side, image::imageops::FilterType::Triangle))?;
@@ -361,7 +398,7 @@ fn decode(mut decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{ContentHash, ProjectRelativePath, Role, ToolCall, ToolCallId, ToolResult};
+    use hull_core::{ContentHash, ProjectRelativePath, ToolCall, ToolCallId, ToolResult};
 
     fn attachment(path: &str) -> ArtifactRef {
         ArtifactRef {
@@ -395,6 +432,18 @@ mod tests {
             fit_attachments(&mut messages, &attachments, 7, &|_| true),
             Err(vec!["appendix.pdf".to_owned()])
         );
+    }
+
+    #[test]
+    fn an_image_within_limits_that_will_not_decode_is_sent_as_it_is() {
+        let mut bytes = Vec::new();
+        DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .unwrap();
+        // The header still reads; the pixels stop short.
+        bytes.truncate(bytes.len() / 2);
+        assert!(decoded_size(&bytes, ImageFormat::Png).is_err());
+        assert!(fit(&bytes, ImageLimits::OPENAI).unwrap().is_none());
     }
 
     #[test]

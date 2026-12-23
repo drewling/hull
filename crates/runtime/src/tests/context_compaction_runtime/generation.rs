@@ -310,7 +310,10 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
 /// measure it: far from the limit the message goes straight out, near it the chat is summarized.
 #[tokio::test]
 async fn the_reported_size_from_before_a_restart_decides_the_first_message() {
-    for (reported, requests_sent) in [(20_000, 1), (1_000_000, 2)] {
+    // The reply that came with the reading counts too.
+    for (input, output, requests_sent) in
+        [(20_000, 0, 1), (1_000_000, 0, 2), (20_000, 1_000_000, 2)]
+    {
         let root = tempfile::tempdir().unwrap();
         let provider = Arc::new(ScriptedProvider::new(if requests_sent == 1 {
             vec![text_turn("answer")]
@@ -364,8 +367,9 @@ async fn the_reported_size_from_before_a_restart_decides_the_first_message() {
                     mission: None,
                     model: "gpt-6-luna".into(),
                     tokens: TokenUsage {
-                        input: reported,
-                        context_total: Some(reported),
+                        input,
+                        output,
+                        context_total: Some(input),
                         ..Default::default()
                     },
                     cost_microusd: None,
@@ -378,14 +382,14 @@ async fn the_reported_size_from_before_a_restart_decides_the_first_message() {
             .await
             .unwrap();
 
-        provider.requests(|requests| assert_eq!(requests.len(), requests_sent, "{reported}"));
+        provider.requests(|requests| assert_eq!(requests.len(), requests_sent, "{input} {output}"));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
 
-/// Sizes are estimates, so a provider can refuse the summary request too; a shorter one is sent.
+/// Sizes are estimates, so a provider can refuse the summary request too; shorter ones are sent.
 #[tokio::test]
-async fn a_summary_refused_as_too_long_is_shortened_and_sent_once_more() {
+async fn a_summary_refused_as_too_long_is_shortened_until_it_fits() {
     let root = tempfile::tempdir().unwrap();
     let too_long = || vec![Err(ProviderError::ContextWindowExceeded)];
     let earlier = |index: usize| {
@@ -395,31 +399,31 @@ async fn a_summary_refused_as_too_long_is_shortened_and_sent_once_more() {
             serde_json::json!({"action": "read"}),
         )
     };
-    let long = |index: usize| text_turn(&format!("answer {index} {}", "detail ".repeat(30_000)));
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        earlier(1),
-        long(1),
-        earlier(2),
-        long(2),
+    let long = |index: usize| text_turn(&format!("answer {index} {}", "detail ".repeat(6_000)));
+    let turns = 8;
+    let mut script: Vec<_> = (1..=turns).flat_map(|i| [earlier(i), long(i)]).collect();
+    script.extend([
+        too_long(),
         too_long(),
         too_long(),
         text_turn("Objective: continue the fixture."),
         text_turn("compacted answer"),
-    ]));
+    ]);
+    let provider = Arc::new(ScriptedProvider::new(script));
     let runtime = test_runtime_with_model(root.path(), "gpt-6-luna", provider.clone(), Vec::new());
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
 
-    for _ in 0..2 {
+    for _ in 0..turns {
         generate_with_compaction_fixture(&runtime, project, seat, task)
             .await
             .unwrap();
     }
-    // The next turn is refused, then its summary, then a shorter summary and the answer go out.
+    // The next turn is refused, then two summaries, then a shorter one and the answer go out.
     generate_with_compaction_fixture(&runtime, project, seat, task)
         .await
         .unwrap();
 
-    assert_eq!(provider.request_count(), 8);
+    assert_eq!(provider.request_count(), 2 * turns + 5);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

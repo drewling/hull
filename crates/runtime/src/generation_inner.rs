@@ -115,7 +115,8 @@ impl Runtime {
                     Some((_, crate::ContextUsageState::Reported(reading)))
                         if reading.route == route.id && reading.model == route.model =>
                     {
-                        reading.tokens.context_total
+                        // The reply it came with is part of the next request too.
+                        reading.tokens.context_total.map(|input| input + reading.tokens.output)
                     }
                     _ => None,
                 };

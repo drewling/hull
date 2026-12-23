@@ -101,7 +101,6 @@ pub struct ProviderSearchResult {
 /// What a provider accepts for each image in one request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageLimits {
-    /// Longest side in pixels.
     /// Image size in bytes, before base64.
     pub max_bytes: usize,
     /// Combined raw bytes of all images and files, before base64.

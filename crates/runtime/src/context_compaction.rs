@@ -190,12 +190,15 @@ impl RequestParts {
         }
     }
 
+    fn image_limits(&self) -> ImageLimits {
+        self.adapter
+            .image_limits(&self.route, 1)
+            .unwrap_or_else(|| ImageLimits::claude(1))
+    }
+
     /// The input tokens `messages` take, without the tools.
     pub(super) fn message_tokens(&self, messages: &[Message]) -> u32 {
-        let limits = self
-            .adapter
-            .image_limits(&self.route, 1)
-            .unwrap_or_else(|| ImageLimits::claude(1));
+        let limits = self.image_limits();
         let mut bytes = 0;
         let mut image_tokens = 0_u32;
         for message in messages {
@@ -246,14 +249,24 @@ impl RequestParts {
         let Some(reported) = reported else {
             return self.estimated_tokens();
         };
-        let added = self
+        let reply = self
             .messages
             .iter()
-            .rposition(|message| message.role() == Role::Assistant && !message.is_side_reply())
-            .map_or(0, |reply| reply + 1);
+            .rposition(|message| message.role() == Role::Assistant && !message.is_side_reply());
+        // The reading still counts images this request has since left out. Their size is no longer
+        // loaded, so each is taken to be an ordinary screenshot.
+        let dropped = reply.map_or(0, |reply| {
+            crate::request_images::left_out_since(&self.messages, reply)
+        });
+        let dropped = u32::try_from(dropped)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(self.image_limits().image_tokens(1_280, 800));
         u32::try_from(reported)
             .unwrap_or(u32::MAX)
-            .saturating_add(self.message_tokens(&self.messages[added..]))
+            .saturating_sub(dropped)
+            .saturating_add(
+                self.message_tokens(&self.messages[reply.map_or(0, |reply| reply + 1)..]),
+            )
     }
 }
 
@@ -592,9 +605,9 @@ impl Runtime {
         );
         let mut left_out = 0;
         let mut input_limit = limits.summary_input_limit();
-        let mut refused = false;
+        let mut refusals = 0;
         // Until a summary comes back: the sizes here are estimates, so the provider may still
-        // refuse one as too long, and then a shorter one is sent once.
+        // refuse one as too long. Each refusal halves it, a few times over.
         let turn = loop {
             let messages = build_summary_request(&older, &request, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
@@ -633,10 +646,10 @@ impl Runtime {
                     )
                     .await;
                 match turn {
-                    Err((error, _)) if error.is_context_limit() && !refused => {
+                    Err((error, _)) if error.is_context_limit() && refusals < 4 => {
                         tracing::warn!(%error, "summary request was too long; shortening it");
-                        refused = true;
-                        input_limit = size / 4 * 3;
+                        refusals += 1;
+                        input_limit = size / 2;
                         continue;
                     }
                     turn => break turn,
