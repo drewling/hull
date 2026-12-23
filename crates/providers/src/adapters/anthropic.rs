@@ -178,10 +178,8 @@ impl AnthropicAdapter {
         };
         if oauth {
             prepend_subscription_billing_header(&mut body);
-        }
-        // Claude subscription sign-in only: an API key's files are open to its whole workspace
-        // and fall outside zero data retention.
-        if oauth {
+            // Claude subscription sign-in only: an API key's files are open to its whole
+            // workspace and fall outside zero data retention.
             self.name_files(&mut body, &secret, cancellation).await?;
         }
         let request = client

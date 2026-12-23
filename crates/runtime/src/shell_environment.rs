@@ -2,8 +2,8 @@
 
 use crate::RuntimeError;
 use crate::bounded_process::{
-    ProcessScope, kill_group_best_effort, process_group_exists, read_limited,
-    spawn_sanitized_process, terminate_process_group,
+    ProcessScope, kill_group_best_effort, read_limited, spawn_sanitized_process,
+    terminate_process_group,
 };
 use std::{
     ffi::OsString,
@@ -269,9 +269,7 @@ async fn capture_login_output(
             return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
         }
     };
-    if process_group_exists(group) {
-        kill_group_best_effort(group, libc::SIGKILL);
-    }
+    kill_group_best_effort(group, libc::SIGKILL);
     let output = tokio::select! {
         output = &mut reader => output.map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?
             .map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?,

@@ -146,12 +146,10 @@ impl AnthropicAdapter {
         form.extend(bytes);
         form.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
 
-        let base = self.base_url.trim_end_matches('/');
-        let base = base.strip_suffix("/v1").unwrap_or(base);
         let request = self
             .client
             .get()?
-            .post(format!("{base}/v1/files"))
+            .post(Self::endpoint_url(&self.base_url, "files", false))
             .header("anthropic-version", "2023-06-01")
             .header(
                 "content-type",

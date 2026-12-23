@@ -244,10 +244,10 @@ pub(super) async fn run_bounded_process(
         };
         // A retained shell that has already exited keeps its result when cancelled; the post-exit
         // wait stays bounded by POST_EXIT_LIMIT.
-        let (status, exited_shell) = match result {
-            ProcessWait::Exited(status) => (status.ok(), task_output.is_some()),
+        let status = match result {
+            ProcessWait::Exited(status) => status.ok(),
             ProcessWait::Cancelled => match child.try_wait() {
-                Ok(Some(status)) if task_output.is_some() => (Some(status), true),
+                Ok(Some(status)) if task_output.is_some() => Some(status),
                 _ => {
                     terminate_process_group(&mut child, process_group).await;
                     stdin_task.abort();
@@ -308,13 +308,7 @@ pub(super) async fn run_bounded_process(
             tokio::pin!(drain);
             tokio::select! {
                 result = &mut drain => Some(result),
-                () = cancellation.cancelled(), if !exited_shell => {
-                    if task_output.is_some() {
-                        reader_cancellation.cancel();
-                        drop(drain.await);
-                    }
-                    None
-                },
+                () = cancellation.cancelled(), if task_output.is_none() => None,
                 () = wait_for_deadline(deadline) => {
                     if task_output.is_some() {
                         reader_cancellation.cancel();
@@ -335,7 +329,7 @@ pub(super) async fn run_bounded_process(
             return (
                 ToolOutcome::Error {
                     code: "outcome_unknown".into(),
-                    message: if cancellation.is_cancelled() && !exited_shell {
+                    message: if cancellation.is_cancelled() && task_output.is_none() {
                         "process pipe drain was cancelled; outcome unknown; it may have partly run. Inspect state before retrying.".into()
                     } else {
                         "process pipe drain exceeded the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into()
@@ -618,20 +612,4 @@ mod tests {
         assert!(reason.contains("stdout truncated: false"));
         assert!(reason.contains("stderr truncated: false"));
     }
-}
-
-#[cfg(unix)]
-pub(super) fn process_group_exists(process_group: u32) -> bool {
-    let Ok(group) = i32::try_from(process_group) else {
-        return false;
-    };
-    // SAFETY: getpgrp only reads the application's process group.
-    if group <= 1 || group == unsafe { libc::getpgrp() } {
-        return false;
-    }
-    // SAFETY: signal zero probes the validated group without delivering a signal.
-    if unsafe { libc::kill(-group, 0) } == 0 {
-        return true;
-    }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
