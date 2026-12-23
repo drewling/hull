@@ -607,25 +607,8 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             owner,
             input: vec![framed(&store, &request)],
         };
-        assert!(
-            store
-                .insert_pending_message_for_run(
-                    &request,
-                    Some((&work, None)),
-                    (run_id, None),
-                    false,
-                    Some(TaskId::new())
-                )
-                .is_err()
-        );
         store
-            .insert_pending_message_for_run(
-                &request,
-                Some((&work, None)),
-                (run_id, None),
-                false,
-                None,
-            )
+            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None), false)
             .unwrap();
         (
             task,

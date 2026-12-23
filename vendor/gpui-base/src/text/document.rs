@@ -1,12 +1,13 @@
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ListState, ParentElement as _, Pixels, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, ListState, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px,
 };
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     ops::{Range, RangeInclusive},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -131,22 +132,32 @@ impl ParsedDocument {
     /// some block after it are selected — mirroring how an inline image is
     /// emitted when the selection runs into it. (Select-all returns the source
     /// verbatim, so a leading or trailing image is still copied there.)
-    pub(super) fn selected_text(
+    ///
+    /// `ends` names the blocks holding the selection's endpoints in a view that laid out every block but only
+    /// drew those and the ones in view. Those two report what is selected in
+    /// them; every other block of `blocks` is covered whole, whatever it last
+    /// painted.
+    pub(super) fn selected_text_between(
         &self,
         format: SelectionFormat,
         blocks: Option<RangeInclusive<usize>>,
+        ends: Option<[Option<usize>; 2]>,
     ) -> String {
+        let ends = ends.filter(|_| blocks.is_some());
         let requested_blocks = blocks.clone();
         let painted = self
             .blocks
             .iter()
             .map(|block| block.has_selection())
             .collect::<Vec<_>>();
-        let (Some(painted_first), Some(painted_last)) = (
+        // With `ends`, the blocks between two empty endpoints are still selected.
+        let (painted_first, painted_last) = match (
             painted.iter().position(|painted| *painted),
             painted.iter().rposition(|painted| *painted),
-        ) else {
-            return String::new();
+        ) {
+            (Some(first), Some(last)) => (first, last),
+            _ if ends.is_some() => (0, 0),
+            _ => return String::new(),
         };
 
         let last_ix = self.blocks.len().saturating_sub(1);
@@ -176,7 +187,13 @@ impl ParsedDocument {
                 let is_virtual_endpoint = requested_blocks
                     .as_ref()
                     .is_some_and(|blocks| ix == *blocks.start() || ix == *blocks.end());
-                if requested_blocks.is_some() && !is_virtual_endpoint {
+                if let Some(ends) = ends {
+                    if ends.contains(&Some(ix)) {
+                        text.push_str(&selected);
+                    } else {
+                        text.push_str(&block.text());
+                    }
+                } else if requested_blocks.is_some() && !is_virtual_endpoint {
                     text.push_str(&block.text());
                 } else if !selected.is_empty() {
                     text.push_str(&selected);
@@ -198,7 +215,11 @@ impl ParsedDocument {
             // that reports nothing — it either scrolled past without painting,
             // or renders no selectable text run at all (a rule, a break, a
             // custom node, a standalone image).
-            let source = if (ix == first || ix == last) && painted[ix] {
+            let partial = match ends {
+                Some(ends) => ends.contains(&Some(ix)),
+                None => (ix == first || ix == last) && painted[ix],
+            };
+            let source = if partial {
                 block.selected_text(format)
             } else {
                 self.whole_source(block)
@@ -239,7 +260,7 @@ impl ParsedDocument {
 
     /// Synchronously clear the selection stored in every inline state.
     ///
-    /// This mirrors the [`selected_text`](Self::selected_text) traversal so the
+    /// This mirrors the [`selected_text_between`](Self::selected_text_between) traversal so the
     /// stored selection can be cleared without relying on a repaint. Offscreen
     /// (virtualized) views do not repaint, so their `InlineState.selection`
     /// would otherwise retain stale values from the last painted frame.
@@ -264,7 +285,7 @@ impl ParsedDocument {
     pub(super) fn render_root(
         &self,
         list_state: Option<ListState>,
-        cull: bool,
+        drawn: DrawnBlocks,
         node_cx: &NodeContext,
         window: &mut Window,
         cx: &mut App,
@@ -286,7 +307,11 @@ impl ParsedDocument {
                     window,
                     cx,
                 );
-                Block { child, cull }
+                Block {
+                    child,
+                    ix,
+                    drawn: drawn.clone(),
+                }
             }));
         };
 
@@ -331,12 +356,23 @@ impl ParsedDocument {
 /// How far outside the clip a block is still drawn.
 const CULL_MARGIN: Pixels = px(200.);
 
+/// What a view that does not scroll itself draws of its blocks, and what it
+/// learns about them on the way.
+#[derive(Clone)]
+pub(crate) struct DrawnBlocks {
+    /// The bottom of each block, in window coordinates.
+    pub(crate) bottoms: Rc<RefCell<Vec<Pixels>>>,
+    /// The blocks drawn even when clipped away, or `None` to draw them all.
+    pub(crate) keep: Option<[Option<usize>; 2]>,
+}
+
 /// A top-level block of a view that does not scroll itself. It always takes
-/// its space, but while `cull` is set and it is clipped away it is neither
-/// prepainted nor painted: that is most of the cost of a very long document.
+/// its space, but one that is clipped away and not kept is neither prepainted
+/// nor painted: that is most of the cost of a very long document.
 struct Block {
     child: AnyElement,
-    cull: bool,
+    ix: usize,
+    drawn: DrawnBlocks,
 }
 
 impl Element for Block {
@@ -370,10 +406,17 @@ impl Element for Block {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
+        let mut bottoms = self.drawn.bottoms.borrow_mut();
+        // The first block starts the list over, so a shorter document leaves nothing behind.
+        bottoms.truncate(self.ix);
+        bottoms.push(bounds.bottom());
+        drop(bottoms);
         let clip = window.content_mask().bounds;
-        let shown = !self.cull
-            || (bounds.bottom() >= clip.top() - CULL_MARGIN
-                && bounds.top() <= clip.bottom() + CULL_MARGIN);
+        let shown = self.drawn.keep.is_none_or(|keep| {
+            keep.contains(&Some(self.ix))
+                || (bounds.bottom() >= clip.top() - CULL_MARGIN
+                    && bounds.top() <= clip.bottom() + CULL_MARGIN)
+        });
         if shown {
             self.child.prepaint(window, cx);
         }

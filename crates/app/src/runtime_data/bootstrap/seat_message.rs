@@ -253,7 +253,6 @@ impl super::RuntimeHostData {
             .map(|queued| QueuedMessage {
                 run: queued.run,
                 steering: queued.steering,
-                steerable: queued.steerable,
                 text: user_text(&queued.message),
                 sender: (!queued.from_user).then(|| {
                     crate::format::without_control_and_bidi(
@@ -319,8 +318,7 @@ impl super::RuntimeHostData {
     fn spawn_seat_message_delivery(
         &self,
         input: DeliverSeatMessageInput,
-        cancellation: tokio_util::sync::CancellationToken,
-        guard: impl Send + 'static,
+        guard: hull_runtime::ReadGuard,
         channels: (
             oneshot::Sender<()>,
             oneshot::Sender<StartedSeatMessage>,
@@ -330,11 +328,10 @@ impl super::RuntimeHostData {
         let (queued_tx, started_tx, completion_tx) = channels;
         let runtime = self.runtime.clone();
         self.executor.spawn(async move {
-            let _guard = guard;
             let delivery = async {
-                let handle = runtime
-                    .send_to_seat_with_cancellation(input, cancellation)
-                    .await;
+                let handle = runtime.send_to_seat(input).await;
+                // Quitting waits until Hull has the message, not for its turn.
+                drop(guard);
                 let (started_receipt, run_completion) = match handle {
                     Ok(handle) => {
                         if handle.queued {
@@ -376,10 +373,9 @@ impl super::RuntimeHostData {
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageResult, String> {
-        let cancellation = tokio_util::sync::CancellationToken::new();
         let guard = self
             .tracker
-            .begin_cancellable_operation(cancellation.clone())
+            .begin_operation()
             .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
         let project = input.execution.work.map(|(scope, _)| scope.project());
         let task = input.execution.work.map(|(_, task)| task);
@@ -393,12 +389,7 @@ impl super::RuntimeHostData {
         let (queued_tx, queued) = oneshot::channel();
         let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
         let (completion_tx, completion) = oneshot::channel();
-        self.spawn_seat_message_delivery(
-            input,
-            cancellation,
-            guard,
-            (queued_tx, started_tx, completion_tx),
-        );
+        self.spawn_seat_message_delivery(input, guard, (queued_tx, started_tx, completion_tx));
         receive_seat_message(
             (project, task, owner, run),
             queued,

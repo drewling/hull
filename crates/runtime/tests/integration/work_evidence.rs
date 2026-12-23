@@ -279,20 +279,17 @@ async fn run_task(
     run: RunId,
 ) -> Result<(), RuntimeError> {
     runtime
-        .send_to_seat_with_cancellation(
-            hull_runtime::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message: Message::from_text(Role::User, "Write the report"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("primary"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::from_text(Role::User, "Write the report"),
+            execution: SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("primary"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await?
         .wait_for_completion()
         .await

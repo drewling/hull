@@ -1,6 +1,6 @@
 //! Scripted providers and helpers for observing durable run admission in tests.
 
-pub use crate::read_admission::{foreground_read_count, has_cancellable_operations};
+pub use crate::read_admission::foreground_read_count;
 pub use hull_providers::testing::*;
 
 use crate::{
@@ -54,20 +54,17 @@ pub async fn answered_host_wake(
     runtime: &Runtime,
 ) -> Result<hull_core::WakeIntent, Box<dyn std::error::Error + Send + Sync>> {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: SeatId::HULL_LEAD,
-                message: Message::from_text(Role::User, "Ask me"),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("host-wake-test"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: SeatId::HULL_LEAD,
+            message: Message::from_text(Role::User, "Ask me"),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("host-wake-test"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await?
         .wait_for_completion()
         .await?;

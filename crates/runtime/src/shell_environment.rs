@@ -2,8 +2,8 @@
 
 use crate::RuntimeError;
 use crate::bounded_process::{
-    ProcessScope, kill_group_best_effort, process_group_exists, read_limited,
-    spawn_sanitized_process, terminate_process_group,
+    ProcessScope, kill_group_best_effort, read_limited, spawn_sanitized_process,
+    terminate_process_group,
 };
 use std::{
     ffi::OsString,
@@ -257,25 +257,19 @@ async fn capture_login_output(
     let status = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
-            if !terminate_process_group(&mut child, group).await {
-                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
-            }
+            terminate_process_group(&mut child, group).await;
             return Err(RuntimeError::LoginShellEnvironment("cancelled"));
         }
         status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
         () = tokio::time::sleep_until(deadline) => {
-            if !terminate_process_group(&mut child, group).await {
-                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
-            }
+            terminate_process_group(&mut child, group).await;
             if cancellation.is_cancelled() {
                 return Err(RuntimeError::LoginShellEnvironment("cancelled"));
             }
             return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
         }
     };
-    if process_group_exists(group) {
-        kill_group_best_effort(group, libc::SIGKILL);
-    }
+    kill_group_best_effort(group, libc::SIGKILL);
     let output = tokio::select! {
         output = &mut reader => output.map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?
             .map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?,

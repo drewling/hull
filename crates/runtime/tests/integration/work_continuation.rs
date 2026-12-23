@@ -54,20 +54,17 @@ async fn create_seat_and_task(runtime: &Runtime, project: ProjectId, seat: SeatI
 
 async fn send(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId, text: &str) {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("fixture"),
-                    max_output_tokens: None,
-                },
-                message: Message::from_text(Role::User, text),
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("fixture"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+            message: Message::from_text(Role::User, text),
+        })
         .await
         .unwrap()
         .wait_for_completion()

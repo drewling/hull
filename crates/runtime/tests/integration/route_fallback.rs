@@ -111,10 +111,7 @@ async fn a_run_waits_out_a_lost_connection_without_repeating_a_tool() {
         let run = RunId::new();
         let mut activity = runtime.prepare_tool_activity(run).unwrap();
         let delivery = runtime
-            .send_to_seat_with_cancellation(
-                message(run, runtime.hull_seat_id()),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(run, runtime.hull_seat_id()))
             .await
             .unwrap();
         activity
@@ -164,10 +161,7 @@ async fn a_provider_on_this_mac_is_retried_with_no_internet() {
     let (_network, path) = tokio::sync::watch::channel(false);
     runtime.follow_network(path);
     let delivery = runtime
-        .send_to_seat_with_cancellation(
-            message(RunId::new(), runtime.hull_seat_id()),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(message(RunId::new(), runtime.hull_seat_id()))
         .await
         .unwrap();
 
@@ -193,13 +187,7 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
         let seat = runtime.hull_seat_id();
         let run = RunId::new();
         let mut activity = runtime.prepare_tool_activity(run).unwrap();
-        let delivery = runtime
-            .send_to_seat_with_cancellation(
-                message(run, seat),
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap();
+        let delivery = runtime.send_to_seat(message(run, seat)).await.unwrap();
         let retry = activity
             .receiver_mut()
             .wait_for(|snapshot| snapshot.description.is_some())
@@ -215,10 +203,12 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
         } else {
             let correction = RunId::new();
             let queued = runtime
-                .send_to_seat_with_cancellation(
-                    crate::chat_input(seat, "primary", correction, "Use the corrected figures"),
-                    tokio_util::sync::CancellationToken::new(),
-                )
+                .send_to_seat(crate::chat_input(
+                    seat,
+                    "primary",
+                    correction,
+                    "Use the corrected figures",
+                ))
                 .await
                 .unwrap();
             assert!(runtime.steer_queued_seat_message(correction).await.unwrap());
@@ -273,7 +263,7 @@ async fn project_task_long_rate_limit_fails_on_its_selected_route() {
     input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
     assert!(
         runtime
-            .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+            .send_to_seat(input)
             .await
             .unwrap()
             .wait_for_completion()
@@ -310,10 +300,7 @@ async fn max_tokens_after_earlier_tool_work_stays_on_selected_route() {
     let run = RunId::new();
     assert!(
         runtime
-            .send_to_seat_with_cancellation(
-                message(run, runtime.hull_seat_id()),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(run, runtime.hull_seat_id()))
             .await
             .unwrap()
             .wait_for_completion()
@@ -352,10 +339,7 @@ async fn an_overload_mid_reply_is_retried_without_running_the_cut_off_tool() {
         .await;
         let run = RunId::new();
         runtime
-            .send_to_seat_with_cancellation(
-                message(run, runtime.hull_seat_id()),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(run, runtime.hull_seat_id()))
             .await
             .unwrap()
             .wait_for_completion()
@@ -394,10 +378,7 @@ async fn authentication_and_cancellation_do_not_change_routes() {
         .await;
         let run = RunId::new();
         let _result = runtime
-            .send_to_seat_with_cancellation(
-                message(run, runtime.hull_seat_id()),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(run, runtime.hull_seat_id()))
             .await
             .unwrap()
             .wait_for_completion()
@@ -442,10 +423,7 @@ async fn a_quiet_provider_is_said_in_the_chat_until_it_answers() {
     let run = RunId::new();
     let mut activity = runtime.prepare_tool_activity(run).unwrap();
     let delivery = runtime
-        .send_to_seat_with_cancellation(
-            message(run, runtime.hull_seat_id()),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(message(run, runtime.hull_seat_id()))
         .await
         .unwrap();
     let sent = tokio::time::Instant::now();
@@ -514,7 +492,7 @@ async fn cancelling_a_held_provider_never_changes_routes() {
     let sending = runtime.clone();
     let task = tokio::spawn(async move {
         sending
-            .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+            .send_to_seat(input)
             .await?
             .wait_for_completion()
             .await
@@ -556,10 +534,7 @@ async fn server_waits_are_cancellable_and_long_waits_fail_on_the_selected_route(
         let run = RunId::new();
         let mut activity = runtime.prepare_tool_activity(run).unwrap();
         let delivery = runtime
-            .send_to_seat_with_cancellation(
-                message(run, runtime.hull_seat_id()),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(run, runtime.hull_seat_id()))
             .await
             .unwrap();
         if long {

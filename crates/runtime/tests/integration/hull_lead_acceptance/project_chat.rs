@@ -47,20 +47,17 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
     let source_run = RunId::new();
     garden
         .runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: garden.lead,
-                message: Message::from_text(Role::User, "Please choose a direction"),
-                execution: SeatMessageExecution {
-                    run: source_run,
-                    work: Some((Scope::of_project(garden.project), task)),
-                    route: RouteId::from("lead-route"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: garden.lead,
+            message: Message::from_text(Role::User, "Please choose a direction"),
+            execution: SeatMessageExecution {
+                run: source_run,
+                work: Some((Scope::of_project(garden.project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

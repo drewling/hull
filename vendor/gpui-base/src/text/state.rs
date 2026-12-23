@@ -2,6 +2,7 @@ use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{
+    cell::RefCell,
     ops::{Range, RangeInclusive},
     pin::Pin,
     rc::Rc,
@@ -26,7 +27,7 @@ use crate::{
         CodeBlockActionsFn, CodeBlockHighlighterFn, LinkClickHandlerFn, LinkFn, MarkdownExtensions,
         RangeHighlight, RangeHighlightError, RenderedText, SourceHit, TableActionsFn,
         TaskToggleHandlerFn, TextViewStyle,
-        document::ParsedDocument,
+        document::{DrawnBlocks, ParsedDocument},
         editor_host::CaretAffinity,
         format, hit_test,
         node::{self, NodeContext},
@@ -188,6 +189,8 @@ pub struct TextViewState {
     rendered_index: Arc<OnceLock<RenderedIndex>>,
     range_highlights: Option<Arc<RangeHighlightFrame>>,
     pub(super) pending_reveal: Option<PendingReveal>,
+    /// Where each block of a view that does not scroll itself ends.
+    block_bottoms: Rc<RefCell<Vec<Pixels>>>,
     pub(super) selection_revision: usize,
     compatible_layout_update: bool,
     layout_text_style: Option<(gpui::TextStyle, Pixels)>,
@@ -293,6 +296,7 @@ impl TextViewState {
             rendered_index: Arc::default(),
             range_highlights: None,
             pending_reveal: None,
+            block_bottoms: Rc::default(),
             selection_revision: 0,
             compatible_layout_update: false,
             layout_text_style: None,
@@ -516,8 +520,18 @@ impl TextViewState {
     ///
     /// The range comes from the selection endpoints, which know their block
     /// even after it scrolls out of view; see
-    /// [`ParsedDocument::selected_text`](crate::text::document::ParsedDocument).
+    /// [`ParsedDocument::selected_text_between`](crate::text::document::ParsedDocument).
     pub(super) fn selected_text_in(&self, blocks: Option<RangeInclusive<usize>>) -> String {
+        self.selected_text_between(blocks, None)
+    }
+
+    /// [`Self::selected_text_in`] for a view that drew only some of its blocks;
+    /// see [`ParsedDocument::selected_text_between`](crate::text::document::ParsedDocument).
+    pub(super) fn selected_text_between(
+        &self,
+        blocks: Option<RangeInclusive<usize>>,
+        ends: Option<[Option<usize>; 2]>,
+    ) -> String {
         let format = self.effective_format();
 
         if self.select_all {
@@ -538,7 +552,9 @@ impl TextViewState {
             return text.clone();
         }
 
-        self.parsed_content.document.selected_text(format, blocks)
+        self.parsed_content
+            .document
+            .selected_text_between(format, blocks, ends)
     }
 
     /// Force a full re-measure of the block list after the document has been
@@ -990,12 +1006,15 @@ impl TextViewState {
     /// coordinates (the same space the base selection endpoint stores its point in).
     ///
     /// Only laid-out blocks can be located, which is enough for a selection
-    /// endpoint: the user can only put one where they can see it. Returns
-    /// `None` for a view that is not virtualized, where every block paints and
-    /// the range is not needed.
+    /// endpoint: the user can only put one where they can see it. A view that
+    /// does not scroll itself lays out every block. Returns `None` before the
+    /// first layout.
     pub(super) fn block_ix_at(&self, content_y: Pixels) -> Option<usize> {
         if !self.scrollable {
-            return None;
+            let y = self.bounds.origin.y + content_y;
+            let bottoms = self.block_bottoms.borrow();
+            let last = bottoms.len().checked_sub(1)?;
+            return Some(bottoms.partition_point(|bottom| *bottom <= y).min(last));
         }
 
         let origin = self.bounds.origin.y + self.scroll_offset().y;
@@ -1409,9 +1428,16 @@ impl Render for TextViewState {
             }));
         }
         let (reveal, reveal_block) = self.reveal_frame(cx.background_executor().now(), window);
-        // A selection is copied from what its blocks painted, and a reveal
-        // needs its line laid out, so both draw off-screen blocks too.
-        let cull = reveal.is_none() && !self.selection_adapter.has_selection_snapshot(cx);
+        // A selection is copied from what the blocks at its ends painted, so
+        // those are drawn wherever they are. A reveal needs its line laid out,
+        // wherever that is.
+        let drawn = DrawnBlocks {
+            bottoms: self.block_bottoms.clone(),
+            keep: self
+                .selection_adapter
+                .endpoint_blocks(cx)
+                .filter(|_| reveal.is_none()),
+        };
         // Built every frame, so everything in it is shared, not copied.
         let node_cx = NodeContext {
             offset: self.parsed_content.node_cx.offset,
@@ -1447,7 +1473,7 @@ impl Render for TextViewState {
                     } else {
                         None
                     },
-                    cull,
+                    drawn,
                     &node_cx,
                     window,
                     cx,

@@ -78,7 +78,7 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
 }
 
 #[test]
-fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() {
+fn quitting_interrupts_the_answered_message_and_keeps_the_waiting_ones() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {
         let initial = fixture
@@ -104,38 +104,18 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
             "the App call must use the existing active-task path"
         );
         let run = RunId::new();
-        let data = fixture.data.clone();
-        let send = tokio::spawn(async move {
-            data.send_seat_message(
-                seat,
-                "Continue the same task".into(),
-                run,
-                Vec::new(),
-                false,
-            )
-            .await
-        });
-        let tracker = fixture.data.host_data().tracker;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let registered = hull_runtime::testing::has_cancellable_operations(&tracker);
-                if registered {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("the active-task send registers its shutdown token");
-        let super::super::super::SeatMessageResult::Queued(queued) =
-            tokio::time::timeout(Duration::from_secs(5), send)
+        let send = async |text: &str, run, files| {
+            let sent = fixture
+                .data
+                .send_seat_message(seat.clone(), text.into(), run, files, false)
                 .await
-                .expect("the busy seat reports the follow-up as queued")
-                .expect("the App send task remains observable")
-                .expect("the follow-up is accepted")
-        else {
-            panic!("the request waits for the occupied seat instead of starting a new task");
+                .expect("the message is accepted");
+            let super::super::super::SeatMessageResult::Queued(queued) = sent else {
+                panic!("the message waits for the occupied seat");
+            };
+            queued
         };
+        let queued = send("Continue the same task", run, Vec::new()).await;
 
         fixture.provider_release.notify_one();
         initial
@@ -152,10 +132,27 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
             .await
             .expect("the follow-up reaches the provider");
         assert_eq!(fixture.provider.request_count(), 2);
+        let file = hull_core::ContentBlock::File {
+            artifact: fixture
+                .runtime
+                .write_file_attachment(b"notes".to_vec())
+                .await
+                .unwrap(),
+            name: "notes.txt".into(),
+        };
+        let _second = send("Second", RunId::new(), vec![file]).await;
+        let _third = send("Third", RunId::new(), Vec::new()).await;
 
-        tokio::time::timeout(Duration::from_secs(10), tracker.close_and_drain())
-            .await
-            .expect("shutdown drains the cancellation-aware App operation");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            fixture.data.host_data().tracker.close_and_drain().await;
+            fixture
+                .runtime
+                .shutdown(ShutdownMode::CancelActive)
+                .await
+                .unwrap();
+        })
+        .await
+        .expect("quitting does not wait for the answer or the waiting messages");
         let completion = tokio::time::timeout(Duration::from_secs(10), started.completion)
             .await
             .expect("the cancelled run completion arrives")
@@ -165,21 +162,30 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
             "cancellation is not a successful completion"
         );
         assert_eq!(
-            fixture
-                .runtime
+            fixture.provider.request_count(),
+            2,
+            "nothing starts while Hull quits"
+        );
+        let store = hull_store::Store::open(fixture.root.join("hull.sqlite")).unwrap();
+        assert_eq!(
+            store
                 .run_record(Some(fixture.project), run)
-                .await
                 .expect("the run record is readable")
                 .expect("the follow-up run was admitted")
                 .state,
             RunState::Cancelled
         );
+        let waiting = store
+            .pending_messages(Some(fixture.project))
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.text, row.user_message.unwrap().content().len()))
+            .collect::<Vec<_>>();
         assert_eq!(
-            fixture.provider.request_count(),
-            2,
-            "the request is not replayed"
+            waiting,
+            [("Second".to_owned(), 2), ("Third".to_owned(), 1)],
+            "both waiting messages are saved for the next launch, the first with its file"
         );
-        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
 }
 

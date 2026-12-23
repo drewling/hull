@@ -6,8 +6,6 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
     #[cfg(target_os = "macos")]
-    pub(super) browser_worker: crate::project_mcp_config::DesktopWorkerSlot,
-    #[cfg(target_os = "macos")]
     pub(super) desktop_worker: crate::project_mcp_config::DesktopWorkerSlot,
     /// Serializes a selected user correction with the loop's final boundary.
     pub(super) steering_gate: tokio::sync::Mutex<bool>,
@@ -16,8 +14,6 @@ pub(super) struct ActiveRun {
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,
-    /// Store's queue projection, refreshed on admission and incoming deliveries.
-    pub(super) next_call: std::sync::Mutex<hull_store::NextCallMessages>,
     pub(super) done: CancellationToken,
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
     /// Wakes live-reply observers; the value counts the replies saved so far.

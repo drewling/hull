@@ -21,20 +21,17 @@ async fn send(
     message: &Message,
 ) {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message: message.clone(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: work.map(|(project, task)| (Scope::of_project(project), task)),
-                    route: RouteId::from("rewind"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: message.clone(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: work.map(|(project, task)| (Scope::of_project(project), task)),
+                route: RouteId::from("rewind"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

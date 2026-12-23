@@ -815,7 +815,7 @@ impl BlockNode {
     /// A block only learns its selection when it is painted, so this doubles as
     /// "this block was on screen while the selection was made". An empty
     /// selection is the caret left by the press that started the drag, which is
-    /// why it counts (see [`ParsedDocument::selected_text`]).
+    /// why it counts (see [`ParsedDocument::selected_text_between`]).
     pub(super) fn has_selection(&self) -> bool {
         match self {
             BlockNode::Root { children, .. }
@@ -5383,11 +5383,11 @@ mod tests {
         assert_eq!(block, same_content);
         for blocks in [None, Some(0..=0)] {
             assert_eq!(
-                document.selected_text(SelectionFormat::Plain, blocks.clone()),
+                document.selected_text_between(SelectionFormat::Plain, blocks.clone(), None),
                 "x\n"
             );
             assert_eq!(
-                document.selected_text(SelectionFormat::Source, blocks),
+                document.selected_text_between(SelectionFormat::Source, blocks, None),
                 source
             );
         }
@@ -5397,7 +5397,7 @@ mod tests {
         block.clear_selection();
         assert!(!document.blocks[0].has_selection());
         assert_eq!(
-            document.selected_text(SelectionFormat::Plain, Some(0..=0)),
+            document.selected_text_between(SelectionFormat::Plain, Some(0..=0), None),
             ""
         );
         assert_eq!(document.selected_source_range(), None);
@@ -5419,14 +5419,13 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            document
-                .selected_text(SelectionFormat::Plain, Some(0..=1))
+            document.selected_text_between(SelectionFormat::Plain, Some(0..=1), None)
                 .contains("formula")
         );
         state.set_selection(Some(BlockSelection::Empty));
         assert!(document.blocks[0].has_selection());
         for format in [SelectionFormat::Plain, SelectionFormat::Source] {
-            let text = document.selected_text(format, Some(0..=1));
+            let text = document.selected_text_between(format, Some(0..=1), None);
             assert!(text.contains("after"));
             assert!(!text.contains("formula"));
         }
@@ -6616,7 +6615,7 @@ mod tests {
             blocks: blocks.into(),
             ..Default::default()
         };
-        document.selected_text(SelectionFormat::SourceAcrossStyles, None)
+        document.selected_text_between(SelectionFormat::SourceAcrossStyles, None, None)
     }
 
     #[test]
@@ -7472,7 +7471,7 @@ mod tests {
         };
 
         assert_eq!(
-            document.selected_text(SelectionFormat::Source, None),
+            document.selected_text_between(SelectionFormat::Source, None, None),
             "start\n\n3. _one_\n4. two\n\n---\n\nend"
         );
     }
@@ -7504,7 +7503,7 @@ mod tests {
             .into(),
         };
         assert_eq!(
-            document.selected_text(SelectionFormat::Source, None),
+            document.selected_text_between(SelectionFormat::Source, None, None),
             "before\n\n![alt](https://example.com/i.png)\n\nafter"
         );
     }
@@ -7525,7 +7524,7 @@ mod tests {
             .into(),
         };
         assert_eq!(
-            document.selected_text(SelectionFormat::Source, None),
+            document.selected_text_between(SelectionFormat::Source, None, None),
             "before"
         );
     }
@@ -7623,7 +7622,7 @@ mod tests {
         };
 
         assert_eq!(
-            document.selected_text(SelectionFormat::Source, None),
+            document.selected_text_between(SelectionFormat::Source, None, None),
             "# Title\n\nA paragraph.\n\n```rust\nlet x = 1;\n```\n\n1. one\n2. two"
         );
     }

@@ -56,7 +56,6 @@ fn source_read_settles_a_completion_already_claimed_for_persistence() {
             status: "completed",
             exit_code: Some(0),
             detail: None,
-            cleanup_complete: Some(true),
         },
     );
     let claim = tasks.take_completions_for(owner, None);
@@ -93,7 +92,6 @@ async fn start_racing_wake(tasks: &Arc<ShellTasks>, owner: SeatId, run: RunId) -
                     status: "completed",
                     exit_code: Some(0),
                     detail: None,
-                    cleanup_complete: Some(true),
                 },
             );
         })
@@ -162,7 +160,6 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
             status: "completed",
             exit_code: Some(0),
             detail: None,
-            cleanup_complete: Some(true),
         },
     );
     let permit = waiting.await.expect("completion releases active capacity");
@@ -176,7 +173,6 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
             status: "completed",
             exit_code: Some(0),
             detail: None,
-            cleanup_complete: Some(true),
         },
     );
     assert_eq!(
@@ -224,7 +220,6 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
             status: "cancelled",
             exit_code: None,
             detail: None,
-            cleanup_complete: Some(true),
         },
     );
     assert_eq!(
@@ -252,7 +247,6 @@ fn task_reads_are_bounded_and_handles_are_fenced_to_their_run() {
             status: "completed",
             exit_code: Some(0),
             detail: None,
-            cleanup_complete: Some(true),
         },
     );
 
@@ -363,7 +357,6 @@ fn secret_output_is_redacted_across_streaming_chunks() {
             status: "completed",
             exit_code: Some(0),
             detail: None,
-            cleanup_complete: Some(true),
         },
     );
     let output = tasks
@@ -414,45 +407,6 @@ fn retained_shell(
 }
 
 #[tokio::test]
-async fn cancel_during_the_post_exit_wait_keeps_an_exited_shells_completion() {
-    use crate::bounded_process::run_bounded_process;
-    let root = tempfile::tempdir().unwrap();
-    let tasks = ShellTasks::default();
-    let (project, owner, run) = (ProjectId::new(), owner(), RunId::new());
-    let handle = start_task(&tasks, Some(project), owner, run);
-    // The shell exits at once while a descendant in its group ignores SIGTERM for a moment.
-    let (config, context) = retained_shell(
-        root.path(),
-        project,
-        run,
-        "(trap '' TERM; sleep 0.3) & echo done",
-    );
-    let cancel_later = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        handle.cancellation.cancel();
-    };
-    let ((outcome, output), ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        tokio::join!(
-            run_bounded_process(
-                config,
-                &context,
-                handle.cancellation.clone(),
-                Some(handle.output.clone()),
-            ),
-            cancel_later
-        )
-    })
-    .await
-    .unwrap();
-    assert!(matches!(outcome, hull_core::ToolOutcome::Success { .. }));
-    assert_eq!(output.expect("completed shell output").exit_code, Some(0));
-    let retained = tasks
-        .read(&handle.id, Some(project), owner, run, 0, MAX_READ_BYTES)
-        .unwrap();
-    assert!(retained.output.contains("done"));
-}
-
-#[tokio::test]
 async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
     use crate::bounded_process::run_bounded_process;
     let root = tempfile::tempdir().unwrap();
@@ -488,7 +442,6 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
         hull_core::ToolOutcome::Cancelled
     ));
     assert!(handle.output.output_failed());
-    assert_eq!(handle.output.cleanup_complete(), Some(true));
 }
 
 #[tokio::test]
@@ -720,7 +673,6 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
                 status: "completed",
                 exit_code: Some(0),
                 detail: None,
-                cleanup_complete: Some(true),
             },
         );
     }
@@ -774,7 +726,6 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
                 status: "completed",
                 exit_code: Some(0),
                 detail: None,
-                cleanup_complete: Some(true),
             }
         ));
         handle.id

@@ -51,20 +51,17 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     crate::set_away(&runtime, Actor::User).await;
     let message = || Message::from_text(Role::User, "Proceed");
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: message(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -102,20 +99,17 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .await
         .unwrap();
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: message(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -127,20 +121,17 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     assert!(runtime.user_profile().await.unwrap().rewrite_required);
     crate::set_away(&runtime, Actor::User).await;
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: message(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route,
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route,
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

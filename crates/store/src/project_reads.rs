@@ -65,7 +65,7 @@ impl Store {
             let transaction = connection.unchecked_transaction()?;
             validate_project_target(&transaction, project, caller)?;
             let mut statement = transaction.prepare(
-                "SELECT t.rowid,t.id,octet_length(t.title),t.owner,t.state, t.requester_seat IS ?4,
+                "SELECT t.rowid,t.id,octet_length(t.title),t.owner,t.state,
                    EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS recorded_running
                  FROM tasks t WHERE t.project_id=?1 AND t.id>COALESCE(?2,'')
                    AND (EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
@@ -75,13 +75,13 @@ impl Store {
                  ORDER BY t.id LIMIT ?3",
             )?;
             let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()),
-                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?, caller.2.to_string()], |row| {
+                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
-                    row.get::<_, Option<String>>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?, row.get::<_, bool>(6)?))
+                    row.get::<_, Option<String>>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?))
             })?;
             let mut items = Vec::new();
             for row in rows {
-                let (row_id, id, title_bytes, owner, state, sent, recorded_running) = row?;
+                let (row_id, id, title_bytes, owner, state, recorded_running) = row?;
                 let owner = owner.map(|value| parse_id(&value)).transpose()?;
                 let (prefix, _) = crate::project_completed_work::read_preview(&transaction, row_id, "title", title_bytes, 257)?;
                 let mut characters = prefix.chars();
@@ -89,7 +89,7 @@ impl Store {
                 let title_truncated = characters.next().is_some();
                 items.push(hull_core::ProjectActiveWorkListItem {
                     task: parse_id(&id)?, title, title_truncated,
-                    owner, assigned_by_you_to: owner.filter(|_| sent),
+                    owner,
                     state: super::parse_task_state(&state)?, recorded_running,
                 });
             }

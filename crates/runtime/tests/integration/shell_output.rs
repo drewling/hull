@@ -187,10 +187,7 @@ async fn submit_project_shell_run(
     run: RunId,
 ) -> hull_runtime::RunHandle {
     runtime
-        .send_to_seat_with_cancellation(
-            project_shell_message(seat, project, task, run),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(project_shell_message(seat, project, task, run))
         .await
         .unwrap()
 }
@@ -360,10 +357,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
@@ -500,10 +494,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
     let run = RunId::new();
     let completed = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -573,10 +564,7 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         .unwrap();
     let run = RunId::new();
     let result = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "local"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "local"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -1173,10 +1161,7 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
         .unwrap();
 
     runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, RunId::new(), "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, RunId::new(), "scripted"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -1260,7 +1245,7 @@ async fn leftover_preview_child_releases_the_seat_and_its_queued_messages() {
     );
 }
 
-async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
+async fn leftover_child(child: &str, cancel: bool, in_group: bool) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
@@ -1293,12 +1278,7 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     for text in sent {
         let mut input = project_shell_message(seat, project, task, RunId::new());
         input.message = Message::from_text(Role::User, text);
-        followups.push(
-            runtime
-                .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
-                .await
-                .unwrap(),
-        );
+        followups.push(runtime.send_to_seat(input).await.unwrap());
     }
     if cancel {
         runtime.cancel(run).await.unwrap();
@@ -1315,15 +1295,21 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     .expect("a leftover child must not hold the seat");
 
     if !cancel {
-        let hull_core::ToolOutcome::Error { code, message } =
-            last_tool_outcome(&runtime, Some(project), run).await
-        else {
-            panic!("a leftover child leaves the outcome uncertain");
+        let page = match last_tool_outcome(&runtime, Some(project), run).await {
+            hull_core::ToolOutcome::Success { content } if in_group => {
+                let [ContentBlock::Text { text }] = content.as_slice() else {
+                    panic!("a shell result is one text block");
+                };
+                text.clone()
+            }
+            hull_core::ToolOutcome::Error { code, message } if !in_group => {
+                assert_eq!(code, "outcome_unknown");
+                message
+            }
+            outcome => panic!("unexpected leftover child outcome: {outcome:?}"),
         };
-        assert_eq!(code, "outcome_unknown");
-        let page = tool_result(&Value::String(message)).unwrap();
+        let page = tool_result(&Value::String(page)).unwrap();
         assert_eq!(page["exit_code"], 0);
-        assert_eq!(page["cleanup_complete"], cleaned);
     }
     let alive = std::process::Command::new("/bin/kill")
         .args(["-9", pid.trim()])
@@ -1331,7 +1317,7 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
         .unwrap()
         .status
         .success();
-    assert_eq!(alive, !cleaned);
+    assert_eq!(alive, !in_group);
     assert_eq!(std::fs::read_to_string(files.join("runs")).unwrap(), "x");
     assert_eq!(
         std::fs::read_to_string(files.join("preview.html")).unwrap(),
@@ -1358,8 +1344,8 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
 }
 
 #[tokio::test]
-async fn a_message_moves_a_foreground_command_to_the_background() {
-    for stop in [false, true] {
+async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background() {
+    for (stop, message) in [(false, true), (true, true), (false, false)] {
         let root = tempfile::tempdir().unwrap();
         let project = ProjectId::new();
         let (seat, task) = (SeatId::new(), TaskId::new());
@@ -1401,17 +1387,18 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         })
         .await;
 
-        let mut correction = project_shell_message(seat, project, task, RunId::new());
-        correction.message = Message::from_text(Role::User, "also check the logs");
-        let queued = correction.execution.run;
-        let _correction = runtime
-            .send_to_seat_with_cancellation(correction, tokio_util::sync::CancellationToken::new())
-            .await
-            .unwrap();
-        assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+        if message {
+            let mut correction = project_shell_message(seat, project, task, RunId::new());
+            correction.message = Message::from_text(Role::User, "also check the logs");
+            let queued = correction.execution.run;
+            let _correction = runtime.send_to_seat(correction).await.unwrap();
+            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+        } else {
+            crate::code_mode_cancel::skip(Duration::from_secs(120)).await;
+        }
         tokio::time::timeout(Duration::from_secs(30), gate.notified())
             .await
-            .expect("the seat reads the message while the command runs");
+            .expect("the seat works on while the command runs");
 
         let activity = runtime.shell_activity(Some(project), run).await.unwrap();
         assert_eq!(activity.running.len(), 1);
@@ -1445,15 +1432,18 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         }
         release.notify_one();
         handle.wait_for_completion().await.unwrap();
-        std::fs::write(root.path().join("project/go"), "").unwrap();
-        crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-            provider.request_count() == 3
-        })
-        .await;
+        // A one-shot prompt waits for the turn that reads the result.
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let (runs, ()) = tokio::join!(
+            runtime.wait_for_task_reply(project, run, &cancellation),
+            async { std::fs::write(root.path().join("project/go"), "").unwrap() }
+        );
+        assert_eq!(runs.unwrap().len(), 2);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let seen = seen.lock().unwrap();
         assert!(
-            seen[0].contains("also check the logs")
+            seen[0].contains("also check the logs") == message
+                && seen[0].contains("ran for two minutes") != message
                 && seen[0].contains("early")
                 && seen[0].contains("moved to the background"),
             "{}",

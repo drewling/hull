@@ -140,20 +140,17 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
             .await
             .unwrap();
         runtime
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat,
-                    message,
-                    execution: SeatMessageExecution {
-                        run: RunId::new(),
-                        work: Some((Scope::of_project(project), task)),
-                        route: RouteId::from("hull-route"),
-                        max_output_tokens: None,
-                    },
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat,
+                message,
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("hull-route"),
+                    max_output_tokens: None,
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await
             .unwrap()
             .wait_for_completion()
@@ -181,4 +178,87 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
         }
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A team seat cannot add a project, and a null `project_id` means its own project.
+#[tokio::test]
+async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("garden");
+    let outside = root.path().join("shed");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let outside = outside.canonicalize().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "shell",
+            "shell",
+            serde_json::json!({"command": "echo ran-fine", "project_id": null}),
+        ),
+        tool_turn("add", "add_project", serde_json::json!({"path": outside})),
+        text_turn("Done"),
+    ]));
+    let runtime = open_runtime(root.path(), &provider).await;
+    let project = match runtime
+        .add_folder_as_project(folder.canonicalize().unwrap())
+        .await
+        .unwrap()
+    {
+        hull_runtime::ProjectFolderAdded::Created { project, .. } => project,
+        outcome => panic!("expected a fresh project, got {outcome:?}"),
+    };
+    let lead = runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    let task = TaskId::new();
+    let message = Message::from_text(Role::User, "Review the shed folder");
+    runtime
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Review".into(),
+            outcome: "Done".into(),
+            done_condition: Some("Answer".into()),
+            owner: lead,
+            input: vec![message.clone()],
+        })
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: lead,
+            message,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.list_projects(0, 10).await.unwrap().projects.len(),
+        1
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    provider.requests(|requests| {
+        assert!(
+            !requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "add_project")
+        );
+        let results = format!("{:?}", requests[2].messages);
+        assert!(results.contains("ran-fine"), "{results}");
+        assert!(!results.contains("project_id must identify"), "{results}");
+    });
 }

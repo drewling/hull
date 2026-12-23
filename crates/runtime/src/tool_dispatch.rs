@@ -194,7 +194,11 @@ fn builtin_tools() -> &'static (
                 .map(|registration| (registration.schema().name.clone(), registration))
                 .collect()
         };
-        let everywhere = crate::tools::host::tool_schemas()
+        // Only Hull chat changes which projects the user has.
+        let (chat_host, host): (Vec<_>, Vec<_>) = crate::tools::host::tool_schemas()
+            .into_iter()
+            .partition(|schema| schema.name == "add_project");
+        let everywhere = host
             .into_iter()
             .chain([crate::tools::skill_install::schema()])
             .map(ToolRegistration::lead)
@@ -205,6 +209,7 @@ fn builtin_tools() -> &'static (
             .into_iter()
             .map(ToolRegistration::project_required)
             .chain([ToolRegistration::host_shell()])
+            .chain(chat_host.into_iter().map(ToolRegistration::lead))
             .collect();
         (by_name(everywhere), by_name(chat_only))
     })
@@ -343,6 +348,14 @@ impl Runtime {
         scope: Option<ProjectId>,
         call: ToolCall,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        if scope.is_some() && call.name() == "add_project" {
+            return finish_tool_call(
+                call,
+                ToolOutcome::Denied {
+                    reason: "Only Hull chat adds projects. Use the folder's path instead.".into(),
+                },
+            );
+        }
         if scope.is_none()
             && matches!(
                 builtin_tools().1.get(call.name()).map(|tool| &tool.backend),
@@ -455,6 +468,11 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
+        // Hull tools read a null project the same as an omitted one. `answer_decision` requires
+        // it: there, null names a Hull chat question.
+        if !call.name().starts_with("mcp__") && call.name() != "answer_decision" {
+            call.omit_null_argument("project_id");
+        }
         let targetable_tool = crate::tools::targetable_tool_schemas()
             .iter()
             .any(|schema| schema.name == call.name());

@@ -200,22 +200,29 @@ pub(crate) fn end_run(
         ],
     )?;
     crate::pending_messages::show_unread_notices(transaction, context.owner, context.project())?;
-    let released = Store::read_pending(
-        transaction,
-        context.project(),
-        None,
-        Some(context.run),
-        state == RunState::Completed,
-    )?;
+    let mut released =
+        Store::read_pending(transaction, context.project(), None, Some(context.run))?;
     // A reply remains recoverable until its reader finishes, including across a crash.
     if state == RunState::Completed {
-        // A turn that stopped to ask the user has no answer for requests that joined it, so they
-        // get their own.
-        transaction.execute(
-            "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1
-             AND task_id IS NOT NULL AND EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
-            [context.run.to_string()],
-        )?;
+        let own = context.task();
+        let releases = !released.is_empty() && releases_joined(transaction, context)?;
+        for message in std::mem::take(&mut released) {
+            // A request whose own work is out waits for that result instead.
+            let Some((_, task)) = message
+                .work
+                .filter(|(_, task)| releases && Some(*task) != own)
+            else {
+                continue;
+            };
+            if crate::pending_messages::work_is_out(transaction, context.run, task)? {
+                continue;
+            }
+            transaction.execute(
+                "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
+                [message.id.to_string()],
+            )?;
+            released.push(message);
+        }
         transaction.execute(
             "UPDATE tasks SET state='completed', revision=revision+1
              WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE claimed_run=?1)",
@@ -279,6 +286,25 @@ pub(crate) fn end_run(
         )?;
     }
     Ok(released)
+}
+
+/// Whether a finished turn leaves the requests that joined it to a turn of their own: it asked the
+/// user, or its own request waits for work passed on or a command it started.
+fn releases_joined(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+) -> Result<bool, StoreError> {
+    let waits: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)
+             OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
+                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+        [context.run.to_string()],
+        |row| row.get(0),
+    )?;
+    match context.task() {
+        Some(own) if !waits => crate::pending_messages::work_is_out(transaction, context.run, own),
+        _ => Ok(waits),
+    }
 }
 
 /// A requested routine report must say when its run did not complete, too.  The occurrence keeps
@@ -407,33 +433,53 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            if let Some(project) = context.project()
-                && crate::work_lifecycle::work_needs_completion_in(
+            let own = load_run(&transaction, run)?
+                .source_task_id
+                .filter(|source| *source == task);
+            // What joined gets this result too, unless the turn releases it or its work is out.
+            let mut joined = Vec::new();
+            let messages = Store::read_pending(&transaction, context.project(), None, Some(run))?;
+            if !messages.is_empty() && !releases_joined(&transaction, &context)? {
+                for (_, task) in messages.into_iter().filter_map(|message| message.work) {
+                    if Some(task) != own
+                        && !crate::pending_messages::work_is_out(&transaction, run, task)?
+                    {
+                        joined.push(task);
+                    }
+                }
+            }
+            // The run's own task goes last: completing it ends the run's authority over the rest.
+            for task in joined.into_iter().chain(own) {
+                let Some(project) = context.project() else {
+                    break;
+                };
+                if !crate::work_lifecycle::work_needs_completion_in(
                     &transaction,
                     project,
                     task,
                     owner,
-                )?
-            {
+                )? {
+                    continue;
+                }
                 if result.trim().is_empty() {
                     crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
-                } else {
-                    crate::work_outcome::validate_result(&result, evidence)?;
-                    let declaration = crate::work_outcome::WorkOutcomeDeclaration {
-                        task,
-                        run,
-                        attempt,
-                        owner,
-                        result,
-                        evidence: evidence.to_vec(),
-                    };
-                    crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
-                    crate::work_outcome::persist_declaration(
-                        &transaction,
-                        &declaration,
-                        path_context.as_ref(),
-                    )?;
+                    continue;
                 }
+                crate::work_outcome::validate_result(&result, evidence)?;
+                let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+                    task,
+                    run,
+                    attempt,
+                    owner,
+                    result: result.clone(),
+                    evidence: evidence.to_vec(),
+                };
+                crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
+                crate::work_outcome::persist_declaration(
+                    &transaction,
+                    &declaration,
+                    path_context.as_ref(),
+                )?;
             }
             let released = end_run(&transaction, &context, RunState::Completed, None)?;
             transaction.commit()?;

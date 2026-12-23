@@ -1,14 +1,16 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     rc::Rc,
 };
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Task, Window, prelude::*,
+    Bounds, Context, Div, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Task,
+    TextLayout, Window, div, prelude::*, px, size,
 };
 use gpui_component::{
-    Disableable, IconName,
+    Disableable, ElementExt as _, IconName,
     input::{Input, InputEvent, InputState},
     text::{RangeHighlight, TextViewState},
 };
@@ -51,6 +53,28 @@ pub(super) struct FindResults {
     pub(super) selected: usize,
     /// The query changed, but a message before its first match is still parsing.
     reveal_pending: bool,
+    /// The selected match in plain text or code, until the frame that draws it scrolls there.
+    pending_line: PendingLine,
+}
+
+type PendingLine = Rc<Cell<Option<(SegmentKey, usize)>>>;
+
+/// `text`, scrolling the transcript to the line at `offset` the first time it is drawn.
+pub(super) fn reveal_line(
+    text: impl IntoElement,
+    layout: TextLayout,
+    offset: Option<usize>,
+) -> Div {
+    div().child(text).when_some(offset, |this, offset| {
+        this.on_prepaint(move |_, window, _| {
+            if let Some(origin) = layout.position_for_index(offset) {
+                let height = layout.line_height();
+                let line = Bounds::new(origin, size(px(1.), height));
+                // Two lines to spare keep the match clear of the bottom fade.
+                window.request_autoscroll(line.dilate(height * 2.));
+            }
+        })
+    })
 }
 
 #[derive(Clone)]
@@ -610,19 +634,20 @@ impl TranscriptView {
     }
 
     fn reveal_find_match(&mut self, cx: &mut Context<Self>) {
-        let Some(find) = &self.find else { return };
-        let Some(selected) = find.results.matches.get(find.results.selected) else {
+        let Some(find) = &mut self.find else { return };
+        let results = Rc::make_mut(&mut find.results);
+        let Some(selected) = results.matches.get(results.selected) else {
             return;
         };
-        let (row, segment_key, range) = (selected.row, selected.segment, selected.range.clone());
+        let (row, segment, range) = (selected.row, selected.segment, selected.range.clone());
+        let rich = results.rich(segment.0, segment.1).cloned();
+        // A Markdown view reveals its own line; other text is asked for when it is next drawn.
+        results
+            .pending_line
+            .set(rich.is_none().then_some((segment, range.start)));
         let scroll_motion = self.scroll_motion.clone();
-        scroll_motion.reveal_item(self, row, cx);
-        if let Some(rich) = self
-            .find
-            .as_ref()
-            .and_then(|find| find.results.segments.get(&segment_key))
-            .and_then(|segment| segment.rich.as_ref())
-        {
+        scroll_motion.show_item(self, row, cx);
+        if let Some(rich) = rich {
             rich.update(cx, |state, cx| {
                 if let Err(error) = state.reveal_range(range, cx) {
                     tracing::warn!(?error, "Could not reveal transcript search match");
@@ -747,6 +772,29 @@ impl FindResults {
     ) -> Option<&Entity<TextViewState>> {
         let segment = self.segments.get(&(key, segment))?;
         segment.rich.as_ref().filter(|_| !segment.is_parsing(cx))
+    }
+
+    /// Where the line to reveal starts in a plain text segment, once.
+    pub(super) fn take_line(&self, key: TranscriptMessageKey, segment: usize) -> Option<usize> {
+        self.take_line_where(|pending| pending == (key, segment))
+    }
+
+    pub(super) fn take_code_line(&self, key: TranscriptMessageKey, index: usize) -> Option<usize> {
+        self.take_line_where(|pending| {
+            pending.0 == key
+                && self
+                    .segments
+                    .get(&pending)
+                    .is_some_and(|segment| segment.code == Some(index))
+        })
+    }
+
+    fn take_line_where(&self, matches: impl Fn(SegmentKey) -> bool) -> Option<usize> {
+        let (key, offset) = self.pending_line.get()?;
+        matches(key).then(|| {
+            self.pending_line.set(None);
+            offset
+        })
     }
 
     pub(super) fn code_ranges(

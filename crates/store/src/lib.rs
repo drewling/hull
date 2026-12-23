@@ -81,7 +81,7 @@ use hull_core::{
 };
 pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
-pub use pending_messages::{NextCallMessages, PendingMessage, RunOutcome, RunWorkCompletion};
+pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion};
 pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;
@@ -434,8 +434,6 @@ pub enum WorkErrorKind {
     TaskNotFound,
     TaskNotActive,
     WrongOwner,
-    RevisionNotFound,
-    RevisionScope,
 }
 
 impl WorkErrorKind {
@@ -456,8 +454,6 @@ impl WorkErrorKind {
             Self::TaskNotFound => "task does not exist",
             Self::TaskNotActive => "task is not active",
             Self::WrongOwner => "task owner does not match the command",
-            Self::RevisionNotFound => "revised task was not requested by this seat in this project",
-            Self::RevisionScope => "revision scope conflicts with the original assignment",
         }
     }
 }

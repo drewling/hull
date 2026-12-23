@@ -28,7 +28,6 @@ pub(super) struct ShellTaskCompletion {
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub detail: Option<String>,
-    pub cleanup_complete: Option<bool>,
 }
 
 /// A finished waking command, as its seat is told about it.
@@ -66,7 +65,6 @@ struct ShellTaskState {
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
-    cleanup_complete: Option<bool>,
     output: std::fs::File,
     output_failed: bool,
     pending_output: HashMap<String, Vec<u8>>,
@@ -149,7 +147,6 @@ pub(super) struct ShellTaskView {
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub detail: Option<String>,
-    pub cleanup_complete: Option<bool>,
     /// Everything retained so far, so empty output reads differently from unavailable output.
     pub output_bytes: u64,
     pub output: String,
@@ -249,7 +246,6 @@ impl ShellTasks {
                 status: "queued",
                 exit_code: None,
                 detail: None,
-                cleanup_complete: None,
                 output,
                 output_failed: false,
                 pending_output: HashMap::new(),
@@ -372,7 +368,6 @@ impl ShellTasks {
         } else {
             completion.detail
         };
-        state.cleanup_complete = completion.cleanup_complete;
         state.retained_since = Some(std::time::Instant::now());
         // Stopping the command wakes nobody.
         state.announced |= state.status == "cancelled";
@@ -434,7 +429,6 @@ impl ShellTasks {
             status: state.status,
             exit_code: state.exit_code,
             detail: state.detail.clone(),
-            cleanup_complete: state.cleanup_complete,
             output: String::from_utf8_lossy(bytes).into_owned(),
             next_offset: buffer_start.saturating_add(end_index as u64),
             has_more: buffer_start.saturating_add(end_index as u64) < state.next_offset,
@@ -881,20 +875,6 @@ impl ShellTaskOutput {
             .lock()
             .ok()
             .and_then(|state| state.exit_code)
-    }
-
-    pub(super) fn set_cleanup_complete(&self, cleanup_complete: bool) {
-        if let Ok(mut state) = self.task.state.lock() {
-            state.cleanup_complete = Some(cleanup_complete);
-        }
-    }
-
-    pub(super) fn cleanup_complete(&self) -> Option<bool> {
-        self.task
-            .state
-            .lock()
-            .ok()
-            .and_then(|state| state.cleanup_complete)
     }
 }
 

@@ -244,8 +244,7 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
                 .map(|(text, sender)| crate::runtime_data::QueuedMessage {
                     run: hull_core::RunId::new(),
                     text: text.into(),
-                    steering: false,
-                    steerable: sender.is_none(),
+                    steering: sender.is_some(),
                     sender,
                 })
                 .collect();

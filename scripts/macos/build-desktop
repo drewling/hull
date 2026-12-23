@@ -1,17 +1,14 @@
 #!/bin/bash
-# Embed the two catalogs in the worker so they travel with its signature.
+# Embed the tool catalog in the worker so it travels with its signature.
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 python3 - "$work/Catalog.swift" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path('crates/desktop')
-catalogs = {}
-for server, parts in [('computer-use', ['desktop','input','capture','session']), ('browser-use', ['browser'])]:
-    tools = [tool for part in parts for tool in json.loads((root / (part + '.json')).read_text())]
-    assert len({tool['name'] for tool in tools}) == len(tools)
-    catalogs[server] = tools
-pathlib.Path(sys.argv[1]).write_text('let catalogJSON = ###"' + json.dumps(catalogs, separators=(',', ':')) + '"###\n')
+tools = [tool for part in ['desktop','input','capture','session'] for tool in json.loads((root / (part + '.json')).read_text())]
+assert len({tool['name'] for tool in tools}) == len(tools)
+pathlib.Path(sys.argv[1]).write_text('let catalogJSON = ###"' + json.dumps(tools, separators=(',', ':')) + '"###\n')
 PY
 xcrun clang -fobjc-arc -mmacosx-version-min=26.0 -c crates/desktop/CaptureDisplay.m -o "$work/display.o"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macosx26.0 \

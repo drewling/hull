@@ -38,7 +38,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             "add_project",
             serde_json::json!({
                 "type": "object",
-                "description": "Add a folder as a Hull project and return the project with its lead seat. Imports the folder's Hull team definition when it has one. Adding a folder that is already a project returns that project. Does not switch the user's chat.",
+                "description": "Add a folder as a Hull project and return the project with its lead seat. Imports the folder's Hull team definition when it has one. Use only when the user asks for a project: a folder does not need to be one to read it or run commands in it. Adding a folder that is already a project returns that project. Does not switch the user's chat.",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "description": "Absolute path of the folder."}
                 },

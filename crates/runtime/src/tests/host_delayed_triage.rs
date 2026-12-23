@@ -19,20 +19,17 @@ fn spawn_busy_hull(
 ) -> tokio::task::JoinHandle<Result<(), RuntimeError>> {
     tokio::spawn(async move {
         runtime
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat: runtime.hull_seat_id(),
-                    message: Message::from_text(Role::User, "Keep Hull busy"),
-                    execution: SeatMessageExecution {
-                        run: RunId::new(),
-                        work: None,
-                        route,
-                        max_output_tokens: None,
-                    },
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "Keep Hull busy"),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route,
+                    max_output_tokens: None,
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await?
             .wait_for_completion()
             .await
@@ -360,26 +357,23 @@ async fn send_colliding_user_message(
         .await
         .unwrap();
     let collision = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    pending.id,
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "separate public user turn".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("collision"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                pending.id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "separate public user turn".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("collision"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     (pending, collision)

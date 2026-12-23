@@ -296,6 +296,7 @@ impl SeatView {
             .enumerate()
             .map(|(index, queued)| {
                 let run = queued.run;
+                let can_steer = queued.sender.is_none() && !queued.steering;
                 let expanded = self.expanded_queue_message == Some(run);
                 let long = crate::components::needs_message_preview(&queued.text);
                 let id = format!("seat-chat.take-back-{index}");
@@ -335,7 +336,7 @@ impl SeatView {
                                             }),
                                         )
                                     }))
-                                    .children((queued.steerable && !queued.steering).then(|| {
+                                    .children(can_steer.then(|| {
                                         crate::components::quiet_icon_action(
                                             format!("seat-chat.steer-{run}"),
                                             gpui_kit::assets::IconName::CornerUpRight,

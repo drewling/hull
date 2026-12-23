@@ -1,6 +1,6 @@
 use super::*;
 
-fn mount_tool_history<'a>(
+pub(super) fn mount_tool_history<'a>(
     test_cx: &'a mut gpui::TestAppContext,
     root: &std::path::Path,
     messages: Vec<Message>,
@@ -21,34 +21,41 @@ fn mount_tool_history<'a>(
         project: None,
         seat: hull_core::SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(host, target, "Hull".into(), None, window, cx);
-        view.load_tasks.clear();
-        view.history_lookup_allowed = false;
-        view.history_load_state = TranscriptHistoryLoadState::Loaded;
-        view.initial_history = super::super::InitialHistory::Loaded;
-        let run = RunId::new();
-        let blocks: Vec<_> = (1..)
-            .zip(messages)
-            .map(|(sequence, message)| TranscriptMessageBlock {
-                sequence,
-                message,
-                committed_at: None,
-            })
-            .collect();
-        view.prepare_code_scroll_controls(run, &blocks, cx);
-        view.edit_rows(|rows| {
-            *rows = blocks
-                .into_iter()
-                .map(|block| TranscriptRow {
-                    run,
-                    kind: TranscriptRowKind::Block(block),
+    let mounted = std::rc::Rc::<std::cell::OnceCell<gpui::Entity<TranscriptView>>>::default();
+    let slot = mounted.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = gpui::AppContext::new(cx, |cx| {
+            let mut view = TranscriptView::new(host, target, "Hull".into(), None, window, cx);
+            view.load_tasks.clear();
+            view.history_lookup_allowed = false;
+            view.history_load_state = TranscriptHistoryLoadState::Loaded;
+            view.initial_history = super::super::InitialHistory::Loaded;
+            let run = RunId::new();
+            let blocks: Vec<_> = (1..)
+                .zip(messages)
+                .map(|(sequence, message)| TranscriptMessageBlock {
+                    sequence,
+                    message,
+                    committed_at: None,
                 })
-                .collect()
+                .collect();
+            view.prepare_code_scroll_controls(run, &blocks, cx);
+            view.edit_rows(|rows| {
+                *rows = blocks
+                    .into_iter()
+                    .map(|block| TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Block(block),
+                    })
+                    .collect()
+            });
+            view.list.reset(view.rows.len());
+            view
         });
-        view.list.reset(view.rows.len());
-        view
+        slot.set(view.clone()).ok();
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = mounted.get().unwrap().clone();
     (executor, view, window)
 }
 

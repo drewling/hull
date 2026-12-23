@@ -82,15 +82,12 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         max_output_tokens: None,
     };
     let delivery = executor
-        .block_on(runtime.send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: target.seat,
-                message: original,
-                execution,
-            },
-            tokio_util::sync::CancellationToken::new(),
-        ))
+        .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: target.seat,
+            message: original,
+            execution,
+        }))
         .unwrap();
     executor.block_on(delivery.wait_for_completion()).unwrap();
     let context =

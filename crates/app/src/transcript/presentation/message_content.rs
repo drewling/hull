@@ -226,11 +226,13 @@ pub(super) fn render_message_content(
                 highlights.sort_by_key(|(range, _)| range.start);
                 let weak = context.weak.clone();
                 let path_context = message.path_context().cloned();
+                let styled = gpui::StyledText::new(text).with_highlights(highlights);
+                let layout = styled.layout().clone();
                 let rendered = gpui::InteractiveText::new(
                     gpui::ElementId::Name(
                         format!("transcript-text-{key_suffix}-{segment_index}").into(),
                     ),
-                    gpui::StyledText::new(text).with_highlights(highlights),
+                    styled,
                 )
                 .on_click(links, move |index, window, cx| {
                     crate::transcript::links::open_link(
@@ -246,7 +248,13 @@ pub(super) fn render_message_content(
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(context.cx.hull_theme().text)
-                        .child(rendered),
+                        .child(crate::transcript::find::reveal_line(
+                            rendered,
+                            layout,
+                            context
+                                .find
+                                .and_then(|find| find.take_line(key, segment_index)),
+                        )),
                 );
             }
             TranscriptSegment::Text(_) => {}
@@ -387,6 +395,14 @@ fn render_code_viewport(
         gpui::combine_highlights(syntax, matches).collect()
     };
     let code = gpui::StyledText::new(code).with_highlights(highlights);
+    let layout = code.layout().clone();
+    let code = crate::transcript::find::reveal_line(
+        code,
+        layout,
+        context
+            .find
+            .and_then(|find| find.take_code_line(key, code_index)),
+    );
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .min_w_0()

@@ -50,20 +50,17 @@ async fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedPro
 async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId, text: &str) {
     let (project, seat, task) = target;
     let result = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message: Message::from_text(Role::User, text),
-                execution: SeatMessageExecution {
-                    run,
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("route-a"),
-                    max_output_tokens: Some(256),
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::from_text(Role::User, text),
+            execution: SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("route-a"),
+                max_output_tokens: Some(256),
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     result.wait_for_completion().await.unwrap();

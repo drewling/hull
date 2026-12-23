@@ -25,7 +25,8 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
   step by step after copying it, refuses one from a newer Hull, and moves aside one from before
   the baseline; anything unidentified is moved aside too. See RUST.md invariant 9.
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
-  `hull-runtime`. A crash loses at most the in-flight turn.
+  `hull-runtime`. A crash, a quit or an update loses at most the in-flight turn: messages waiting
+  for a busy seat are saved, and the next launch delivers them in order.
 
 ## Model capacity
 
@@ -68,28 +69,30 @@ summary stays in memory across the seat's runs; Stop, a manual compaction and qu
 
 ## Busy seats
 
-A busy seat reads user messages, teammate updates and answers for its current work before its
-next model request, after the current generation or tool batch. A new request keeps its own task
-and waits for its own turn, so its question, outcome and Delivered result stay together.
-A one-way correction names the assignment it revises. Unlinked work stays separate even from the same sender.
+Everything saved for a running seat joins at its next model request, after the current generation
+or tool batch, whoever sent it: Hull chat, a lead, a seat or the user. Several messages arrive
+together, in order, once. Only a message the user chose to queue waits for a turn of its own.
+Each request keeps its own task and requester, so its question, outcome and Delivered result stay
+together. A correction is an ordinary message with a task of its own.
 Hull chat reads each saved answer once. It keeps the original request and later corrections attached so it can report
 incomplete work honestly and incorporate later answers without polling teammates.
 
-While a turn answers the user, teammate messages wait for the next turn and the user's queued
-message goes ahead of them. A notice, which starts no turn of its own, a reply to a request that
-turn sent and a correction of its task still join (`after_the_user` in `pending_messages.rs`).
-
 A foreground shell command does not hold a message back. Once something is waiting, the command
-has two seconds to finish, then moves to the background and wakes the seat when it exits.
-Stopping the run that was waiting for it still stops it. A request that run was serving stays open
-until the turn the exit wakes answers it.
+has two seconds to finish, then moves to the background and wakes the seat when it exits. A
+command that has run for two minutes moves the same way with nothing waiting.
+Stopping the run that was waiting for it still stops it.
+
+A turn that ends with a question to the user, work passed on or a command still running keeps only
+the request it was started for open, until a later turn has the result. Every request that joined it
+is released to a turn of its own, so no sender waits for work that is not theirs. When requests from
+several senders share a turn, `send_message` names the one the work is for in `on_behalf_of`, and
+only that request waits for the result.
 
 A text message the user sends a working seat is also answered beside the turn (`side_reply.rs`):
 the seat's model gets the plan, the last few messages and what is running, with no tools and one
 minute. The message and the answer are then saved in the chat, and the turn reads both at its
 next step, waiting there for a reply still being written, so a requested change is still the
-turn's to make. If that turn ends first, by waiting, failing or closing, the queue worker starts
-one more turn to act on it. If the reply fails or takes too long, the message is read as usual.
+turn's to make. If that turn ends first, the queue worker starts one more turn to act on it. If the reply fails or takes too long, the message is read as usual.
 Stop, clearing the chat and rewinding discard an unread one.
 
 Any other tool gets 330 seconds to return a result, so a tool that hangs holds messages back for
@@ -102,12 +105,10 @@ Send and Return steer by default. Settings > Input can switch them to Queue, whi
 separate turn. Command-Return reverses the choice once. A steered message belongs to the seat,
 not to one run, so if the turn ends first the next turn reads it at its first request.
 
-A turn ends with one answer, which goes to everyone whose request joined it. Work passed on
-keeps the turn's first request open until the result returns, and the turn that reads the
-result answers it. A seat cannot end such a turn by waiting: it answers the other requests
-first. A turn that ends by asking the user answers nothing: requests that joined
-it get their own turn. A finished answer to a request goes out before anything new is read,
-so a late message cannot replace it.
+A turn ends with one answer, which goes to everyone whose request joined it. Work passed on holds
+the turn's first open request, or the joined one `send_message` names in `on_behalf_of`, until the
+result resumes it. A finished answer goes out before anything new is read. Whatever arrived while
+it was being written gets the next turn at once.
 If a reader fails, its saved messages from other seats return to delivery. Stop Seat
 removes pending work before cancelling the reader.
 

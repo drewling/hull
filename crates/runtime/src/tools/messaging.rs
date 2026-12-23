@@ -18,10 +18,8 @@ pub(crate) enum SendMessageFailure {
     UnknownProject,
     UnknownSeat,
     SelfTarget,
-    /// The mission is not one of the recipient's project, or a revision's scope does not match.
+    /// The mission is not one of the recipient's project.
     Scope,
-    /// The revised task is not an assignment the sender made to a project seat.
-    Revision,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -31,20 +29,6 @@ impl From<RuntimeError> for SendMessageFailure {
                 if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound =>
             {
                 Self::UnknownProject
-            }
-            RuntimeError::Store(failure)
-                if failure.0.is_kind(&StoreError::Work(
-                    hull_store::WorkErrorKind::RevisionNotFound,
-                )) =>
-            {
-                Self::Revision
-            }
-            RuntimeError::Store(failure)
-                if failure
-                    .0
-                    .is_kind(&StoreError::Work(hull_store::WorkErrorKind::RevisionScope)) =>
-            {
-                Self::Scope
             }
             _ => Self::Failed,
         }
@@ -58,7 +42,6 @@ struct SendMessageArguments {
     project_id: Option<ProjectId>,
     seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
-    revises_task_id: Option<TaskId>,
     text: String,
     #[serde(default)]
     wait_for_reply: bool,
@@ -67,6 +50,7 @@ struct SendMessageArguments {
     #[serde(default)]
     no_reply: bool,
     requires_work: Option<bool>,
+    on_behalf_of: Option<String>,
 }
 
 pub(crate) struct SendSeatMessageInput<'a> {
@@ -76,7 +60,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub target: Option<(ProjectId, SeatId)>,
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
-    pub run: Option<RunId>,
+    /// The sender's run and, when the work is for a request that joined it, that request.
+    pub run: Option<(RunId, Option<TaskId>)>,
     /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
     pub settles: Settle,
@@ -87,12 +72,10 @@ pub(crate) enum Settle {
     /// An ordinary message, which asks its recipient for an answer. The sender's own final answer
     /// still goes back automatically.
     No,
-    /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
-    Revision(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
     /// Work the recipient performs without returning an answer to its sender.
-    OneWay(Option<TaskId>),
+    OneWay,
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
     /// The automatic answer to these requests, continuing the sender's existing work.
@@ -117,11 +100,11 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. A seat working on it reads the change at the next model call. Inherits the original mission."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
-                "interrupt": {"type": "boolean", "description": "New assignments wait for their own turn. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
+                "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
+                "on_behalf_of": {"type": "string", "description": "Whose request this work is for, by seat name, or `user`. Needed only when requests from several senders share your turn; that sender then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
             },
             "required": ["text"],
@@ -171,14 +154,6 @@ pub(crate) async fn send_message(
             return tool_error("invalid_message", hint);
         }
     };
-    if arguments.revises_task_id.is_some()
-        && (arguments.requires_work == Some(false) || arguments.interrupt)
-    {
-        return tool_error(
-            "invalid_message",
-            "revises_task_id requires work and cannot interrupt.",
-        );
-    }
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
     }
@@ -269,6 +244,40 @@ pub(crate) async fn send_message(
     {
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
+    let to_hull =
+        target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
+    let mut request = None;
+    // Only a project seat's turn is joined by other senders' requests.
+    if project.is_some() && !arguments.no_reply && !to_hull {
+        let (run, owner) = (context.run.run, context.run.owner);
+        let Ok(senders) = runtime
+            .store_call(move |store| store.request_senders(run, owner))
+            .await
+        else {
+            return tool_error("send_failed", "The message was not saved.");
+        };
+        if senders.len() > 1 {
+            let named = arguments.on_behalf_of.as_deref().and_then(|named| {
+                senders
+                    .iter()
+                    .find(|(_, name)| name.eq_ignore_ascii_case(named.trim()))
+            });
+            let Some((joined, _)) = named else {
+                let names: Vec<_> = senders
+                    .iter()
+                    .map(|(_, name)| format!("{name:?}"))
+                    .collect();
+                return tool_error(
+                    "unclear_request",
+                    format!(
+                        "Several senders' requests share this turn. Set `on_behalf_of` to the one this work is for: {}.",
+                        names.join(", ")
+                    ),
+                );
+            };
+            request = *joined;
+        }
+    }
     match runtime
         .send_seat_message(SendSeatMessageInput {
             project,
@@ -277,7 +286,7 @@ pub(crate) async fn send_message(
             target,
             name_project,
             content: (arguments.text, None),
-            run: Some(context.run.run),
+            run: Some((context.run.run, request)),
             mission: arguments.mission_id,
             settles: if arguments.interrupt {
                 Settle::Interrupt(
@@ -291,12 +300,10 @@ pub(crate) async fn send_message(
                 )
             } else if arguments.no_reply {
                 if arguments.requires_work == Some(true) {
-                    Settle::OneWay(arguments.revises_task_id)
+                    Settle::OneWay
                 } else {
                     Settle::Inform
                 }
-            } else if let Some(task) = arguments.revises_task_id {
-                Settle::Revision(task)
             } else {
                 Settle::No
             },
@@ -304,18 +311,8 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((recipient_project, seat, work))) => {
-            // Waiting ends the turn without an answer, so a turn that other requests joined goes on
-            // until it has answered them.
-            let (run, owner) = (context.run.run, context.run.owner);
-            let answers_first = arguments.wait_for_reply
-                && runtime
-                    .store_call(move |store| store.open_requests(run, owner))
-                    .await
-                    .inspect_err(|error| tracing::warn!(%error, "owed answers could not be read"))
-                    .map_or(true, |owed| {
-                        owed.iter().any(|(task, ..)| *task != owed[0].0)
-                    });
-            let wait_for_reply = arguments.wait_for_reply && work.is_some() && !answers_first;
+            // The turn still owes its own request an answer when the work is for one that joined.
+            let wait_for_reply = arguments.wait_for_reply && work.is_some() && request.is_none();
             if work.filter(|_| !arguments.no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
@@ -339,17 +336,8 @@ pub(crate) async fn send_message(
                 "No answer will come back. ".to_owned()
             } else if project.is_none() {
                 format!("{recipient} can reply in this chat. ")
-            } else if answers_first {
-                "Other requests joined this turn. Answer those now in your final answer; this one is answered when the reply returns. ".to_owned()
             } else {
                 String::new()
-            };
-            let correction = if work.is_some() && arguments.revises_task_id.is_some() {
-                " Linked correction. If that assignment is running, the recipient reads it at the next model call."
-            } else if work.is_some() && !arguments.interrupt {
-                " Separate assignment. For changes, pass task as revises_task_id, even with no_reply."
-            } else {
-                ""
             };
             crate::tools::tool_success(
                 serde_json::json!({
@@ -358,7 +346,7 @@ pub(crate) async fn send_message(
                     "project": recipient_project,
                     "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply.{correction}"),
+                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
                 })
                 .to_string(),
             )
@@ -379,13 +367,9 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::SelfTarget) => {
             tool_error("self_message", "A seat cannot send a message to itself.")
         }
-        Err(SendMessageFailure::Revision) => tool_error(
-            "invalid_message",
-            "`revises_task_id` must name an earlier assignment you sent to this recipient in this project.",
-        ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
-            "`mission_id` must name an existing mission of the recipient's project; revision scope must match the original.",
+            "`mission_id` must name an existing mission of the recipient's project.",
         ),
     }
 }
@@ -408,7 +392,8 @@ pub(crate) struct FinalAnswer {
 /// One answer to one sender, and the requests it settles. A stopped run has no answer.
 struct FinalReply {
     to: SeatId,
-    origin: Option<TaskId>,
+    /// The requester's own work the answer resumes.
+    resumes: Option<(ProjectId, TaskId)>,
     answer: Option<String>,
     requests: Vec<(TaskId, String)>,
 }
@@ -491,7 +476,7 @@ impl Runtime {
                     seat.map(|seat| (Some(project), seat))
                 }
                 None => self
-                    .project_lead_named(to, run.map(|run| (run, from_seat)))
+                    .project_lead_named(to, run.map(|(run, _)| (run, from_seat)))
                     .await?
                     .map(|(project, seat)| (Some(project), seat)),
             }
@@ -499,11 +484,6 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
-        if matches!(settles, Settle::Revision(_) | Settle::OneWay(Some(_)))
-            && (project.is_none() || run.is_none())
-        {
-            return Err(SendMessageFailure::Revision);
-        }
         if seat == from_seat {
             return Err(SendMessageFailure::SelfTarget);
         }
@@ -519,7 +499,7 @@ impl Runtime {
         } else {
             None
         };
-        let sender_run = run.map(|run| (run, expected_name));
+        let sender_run = run.map(|(run, request)| (run, expected_name, request));
         let work = self
             .queue_seat_message(
                 (project, seat),
@@ -536,15 +516,15 @@ impl Runtime {
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
     ///
-    /// The message's task serves the sender's oldest open request, so a delegated request stays
-    /// open until its result comes back. An answer's task continues the request its reader had
-    /// made it for.
+    /// The message's task serves the request `sender_run` names, or else the one the sender's turn
+    /// was started for, which stays open until the result comes back. An answer resumes the work its
+    /// reader's request was made for.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
-        sender_run: Option<(RunId, Option<String>)>,
+        sender_run: Option<(RunId, Option<String>, Option<TaskId>)>,
         scope: Option<MissionId>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
@@ -569,10 +549,7 @@ impl Runtime {
         let creates_work = project.is_some()
             && matches!(
                 settles,
-                Settle::No
-                    | Settle::OneWay(_)
-                    | Settle::Revision(_)
-                    | Settle::Interrupt(Answer::Owed | Answer::OneWay)
+                Settle::No | Settle::OneWay | Settle::Interrupt(Answer::Owed | Answer::OneWay)
             );
         let is_notice = matches!(settles, Settle::Inform)
             || matches!(settles, Settle::Interrupt(Answer::NotOwed))
@@ -597,10 +574,7 @@ impl Runtime {
             let outcome = message.text.clone();
             message.text.push_str("\n\nYou are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.");
             // How to report comes with the assignment, so no reply is spent fetching it.
-            if !matches!(
-                settles,
-                Settle::OneWay(_) | Settle::Interrupt(Answer::OneWay)
-            ) {
+            if !matches!(settles, Settle::OneWay | Settle::Interrupt(Answer::OneWay)) {
                 message.text.push_str("\n\n");
                 message
                     .text
@@ -665,9 +639,7 @@ impl Runtime {
         };
         let no_reply = matches!(
             settles,
-            Settle::Inform
-                | Settle::OneWay(_)
-                | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
+            Settle::Inform | Settle::OneWay | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
         );
         if is_notice
             && let (Some(project), Some((active_run, active)), Some(gate)) =
@@ -683,7 +655,7 @@ impl Runtime {
                         project,
                         sender_run
                             .as_ref()
-                            .map(|(run, name)| (*run, name.as_deref())),
+                            .map(|(run, name, _)| (*run, name.as_deref())),
                         active_run,
                     )?;
                     store
@@ -727,7 +699,7 @@ impl Runtime {
                     project,
                     sender_run
                         .as_ref()
-                        .map(|(run, name)| (*run, name.as_deref())),
+                        .map(|(run, name, _)| (*run, name.as_deref())),
                     settles,
                 )?;
                 if let Some(run) = shown {
@@ -746,39 +718,33 @@ impl Runtime {
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
-                let owed = match &sender_run {
-                    Some((run, _)) => store.open_requests(*run, from_seat)?,
-                    None => Vec::new(),
-                };
                 let settles_requests = match &settles {
-                    Settle::No
-                    | Settle::OneWay(_)
-                    | Settle::Revision(_)
-                    | Settle::Inform
-                    | Settle::Interrupt(_) => Vec::new(),
+                    Settle::No | Settle::OneWay | Settle::Inform | Settle::Interrupt(_) => {
+                        Vec::new()
+                    }
                     Settle::Request(tasks) => tasks.clone(),
                 };
-                // An automatic answer continues the request its recipient was asked. A routine can
-                // deliver to Hull directly without a requesting seat.
-                let origin = match (settles_requests.first(), &settles) {
-                    (Some(request), _) => store.request_origin(*request)?,
-                    // The sender's own answer does not wait for it.
-                    (None, _) if no_reply => None,
-                    (None, _) => owed.first().map(|(task, _, _)| *task),
+                // No request waits for a message that gets no reply.
+                let serves = match &sender_run {
+                    Some((_, _, Some(request))) if !no_reply => Some(*request),
+                    Some((run, ..)) if !no_reply => store.transcript_run_context(*run)?.task(),
+                    _ => None,
+                };
+                let origin = match serves {
+                    Some(task) => store
+                        .open_request(task, from_seat)?
+                        .filter(|(_, requester, _)| *requester != from_seat)
+                        .map(|(task, ..)| task),
+                    None => None,
                 };
                 let work = work.as_ref().map(|work| (work, origin));
-                let inserted = if let Some((run, expected_name)) = &sender_run {
+                let inserted = if let Some((run, expected_name, _)) = &sender_run {
                     store
                         .insert_pending_message_for_run(
                             &stored,
                             work,
                             (*run, expected_name.as_deref()),
                             no_reply,
-                            match &settles {
-                                Settle::Revision(task) => Some(*task),
-                                Settle::OneWay(revises) => *revises,
-                                _ => None,
-                            },
                         )
                         .map(|_| true)
                 } else if settles_requests.is_empty() {
@@ -1048,7 +1014,7 @@ impl Runtime {
                     seat,
                 });
             let handle = self
-                .send_to_seat(
+                .send_saved_message(
                     DeliverSeatMessageInput {
                         steer_busy: false,
                         seat,
@@ -1056,7 +1022,6 @@ impl Runtime {
                         execution,
                     },
                     Some(message),
-                    None,
                 )
                 .await?;
             Ok(StartedDelivery { handle, answer })
@@ -1109,7 +1074,7 @@ impl Runtime {
                     let Some((request, to, text)) = store.open_request(task, seat)? else {
                         continue;
                     };
-                    let mut outcome = store.run_outcome(run, task, request)?;
+                    let mut outcome = store.run_outcome(run, task)?;
                     // The run ended on its question, so why that went away is its answer.
                     if let Some(reason) = outcome.withdrawn.take() {
                         outcome.reply = Some(format!(
@@ -1132,17 +1097,17 @@ impl Runtime {
                         RunState::Cancelled | RunState::Interrupted if to == hull => None,
                         _ => continue,
                     };
-                    // A result continues the one request it was made for, so requests made for
+                    // A result resumes one piece of the requester's work, so requests made for
                     // different ones are answered separately.
-                    let origin = store.request_origin(request)?;
+                    let resumes = store.reply_continuation_task(request, to)?;
                     match replies.iter_mut().find(|reply| {
-                        reply.to == to && reply.origin == origin && reply.answer == answer
+                        reply.to == to && reply.resumes == resumes && reply.answer == answer
                     }) {
                         Some(reply) if reply.requests.iter().any(|(id, _)| *id == request) => {}
                         Some(reply) => reply.requests.push((request, text)),
                         None => replies.push(FinalReply {
                             to,
-                            origin,
+                            resumes,
                             answer,
                             requests: vec![(request, text)],
                         }),

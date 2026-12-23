@@ -91,7 +91,7 @@ pub(super) struct RuntimeInner {
     /// retries stop on it.
     pub(super) shutdown: CancellationToken,
     /// Admission closes under this lock; the tracker holds every admitted operation and turn.
-    pub(super) shutting_down: Mutex<bool>,
+    pub(super) shutting_down: Mutex<Option<crate::ShutdownMode>>,
     pub(super) operations: tokio_util::task::TaskTracker,
     pub(super) shell_tasks: Arc<shell::ShellTasks>,
     pub(super) resized_images: Arc<Mutex<crate::request_images::ResizedImages>>,
@@ -528,7 +528,7 @@ impl Runtime {
                 routine_scheduler_task: Mutex::new(None),
                 routine_scheduler_contexts: Mutex::new(None),
                 shutdown: tokio_util::sync::CancellationToken::new(),
-                shutting_down: Mutex::new(false),
+                shutting_down: Mutex::new(None),
                 operations: tokio_util::task::TaskTracker::new(),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
                 resized_images: Arc::default(),

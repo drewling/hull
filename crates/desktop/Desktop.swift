@@ -68,6 +68,32 @@ private func applications(matching query: String? = nil) -> [Fields] {
   return list
 }
 
+/// Titled windows on screen, frontmost first. Apps also keep tiny and offscreen ones.
+private func mainWindows(_ filter: Fields = [:]) throws -> [Fields] {
+  try windows(filter.merging(["on_screen_only": true]) { $1 }).filter {
+    $0["layer"] as? Int == 0 && $0["title"] as? String != ""
+  }
+}
+
+/// The app's front window, once it is new or its title changed since `before`. A page that was
+/// already open changes neither, so the front window also counts after a short wait.
+private func openedWindow(_ pid: Int, since before: [Int: String]) throws -> Fields {
+  let start = ProcessInfo.processInfo.systemUptime
+  while true {
+    let waited = ProcessInfo.processInfo.systemUptime - start
+    if let front = try mainWindows(["pid": pid]).first, let id = front["window_id"] as? Int {
+      if before[id] != front["title"] as? String || waited > 2 { return front }
+    } else if waited > 10 {
+      return [
+        "pid": pid,
+        "note":
+          "Opened, but the app has no titled window on screen. It may be hidden, minimized or on another Space, or Hull may lack Screen Recording access. Check list_windows before opening it again.",
+      ]
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+  }
+}
+
 private func launch(_ args: Fields) throws -> Fields {
   let workspace = NSWorkspace.shared
   let urls = try (args["urls"] as? [String] ?? []).map { value -> URL in
@@ -86,13 +112,17 @@ private func launch(_ args: Fields) throws -> Fields {
     }
     .flatMap { $0["path"] as? String }.map { URL(fileURLWithPath: $0) }
   } else {
-    url = urls.isEmpty ? nil : defaultBrowser()
+    url = urls.first.flatMap { workspace.urlForApplication(toOpen: $0) }
   }
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
   config.activates = false
   config.arguments = args["additional_arguments"] as? [String] ?? []
   config.createsNewApplicationInstance = args["creates_new_application_instance"] as? Bool ?? false
+  let before = try Dictionary(
+    uniqueKeysWithValues: (urls.isEmpty ? [] : mainWindows()).compactMap { window in
+      (window["window_id"] as? Int).map { ($0, window["title"] as? String ?? "") }
+    })
   var result: Result<NSRunningApplication, Error>?
   let completion: (NSRunningApplication?, Error?) -> Void = { app, error in
     DispatchQueue.main.async {
@@ -114,7 +144,8 @@ private func launch(_ args: Fields) throws -> Fields {
     }
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
   }
-  return ["pid": try result!.get().processIdentifier]
+  let pid = Int(try result!.get().processIdentifier)
+  return urls.isEmpty ? ["pid": pid] : try openedWindow(pid, since: before)
 }
 
 final class Desktop {

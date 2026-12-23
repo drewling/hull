@@ -56,7 +56,6 @@ struct Case {
     seat: SeatId,
     task: TaskId,
     run: RunId,
-    cancel: CancellationToken,
 }
 
 async fn start(
@@ -133,7 +132,6 @@ async fn start(
         seat,
         task,
         run: RunId::new(),
-        cancel: CancellationToken::new(),
     };
     (case, root)
 }
@@ -157,20 +155,17 @@ impl Case {
             Scope_::Host => {
                 let delivery = self
                     .runtime
-                    .send_to_seat_with_cancellation(
-                        crate::DeliverSeatMessageInput {
-                            steer_busy: false,
-                            seat: self.runtime.hull_seat_id(),
-                            message: Message::from_text(Role::User, "call the tool"),
-                            execution: crate::SeatMessageExecution {
-                                run: self.run,
-                                work: None,
-                                route: RouteId::from("scripted-route"),
-                                max_output_tokens: Some(64),
-                            },
+                    .send_to_seat(crate::DeliverSeatMessageInput {
+                        steer_busy: false,
+                        seat: self.runtime.hull_seat_id(),
+                        message: Message::from_text(Role::User, "call the tool"),
+                        execution: crate::SeatMessageExecution {
+                            run: self.run,
+                            work: None,
+                            route: RouteId::from("scripted-route"),
+                            max_output_tokens: Some(64),
                         },
-                        self.cancel.clone(),
-                    )
+                    })
                     .await?;
                 delivery.admitted.await.unwrap()?;
                 delivery.completion.await.unwrap()
@@ -230,10 +225,7 @@ async fn host_and_project_mcp_calls_share_hook_validation_and_cancellation() {
         let call = case.call();
         let stop = async {
             hooks_acceptance::wait_for_hook_readiness(&started, "hook should start").await;
-            match case.scope {
-                Scope_::Host => case.cancel.cancel(),
-                Scope_::Project => case.runtime.cancel(case.run).await.unwrap(),
-            }
+            case.runtime.cancel(case.run).await.unwrap();
         };
         let (result, ()) = timeout(Duration::from_secs(60), async { tokio::join!(call, stop) })
             .await
@@ -261,20 +253,17 @@ async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
     let run = RunId::new();
     let delivery = timeout(
         Duration::from_secs(1),
-        runtime.send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "run the local tool"),
-                execution: crate::SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("scripted-route"),
-                    max_output_tokens: Some(64),
-                },
+        runtime.send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, "run the local tool"),
+            execution: crate::SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
             },
-            CancellationToken::new(),
-        ),
+        }),
     )
     .await
     .expect("a local tool must not queue behind host MCP reconnect")
@@ -343,20 +332,17 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
     let turn = || async {
         let started = std::time::Instant::now();
         let delivery = runtime
-            .send_to_seat_with_cancellation(
-                crate::DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat: runtime.hull_seat_id(),
-                    message: Message::from_text(Role::User, "list the servers"),
-                    execution: crate::SeatMessageExecution {
-                        run: RunId::new(),
-                        work: None,
-                        route: RouteId::from("scripted-route"),
-                        max_output_tokens: Some(64),
-                    },
+            .send_to_seat(crate::DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "list the servers"),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
                 },
-                CancellationToken::new(),
-            )
+            })
             .await
             .unwrap();
         delivery.admitted.await.unwrap().unwrap();
@@ -458,20 +444,17 @@ async fn code_mode_overlaps_only_read_only_mcp_calls() {
         .unwrap();
         let started = std::time::Instant::now();
         let delivery = runtime
-            .send_to_seat_with_cancellation(
-                crate::DeliverSeatMessageInput {
-                    steer_busy: false,
-                    seat: runtime.hull_seat_id(),
-                    message: Message::from_text(Role::User, "read three things"),
-                    execution: crate::SeatMessageExecution {
-                        run: RunId::new(),
-                        work: None,
-                        route: RouteId::from("scripted-route"),
-                        max_output_tokens: Some(64),
-                    },
+            .send_to_seat(crate::DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "read three things"),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
                 },
-                CancellationToken::new(),
-            )
+            })
             .await
             .unwrap();
         delivery.admitted.await.unwrap().unwrap();

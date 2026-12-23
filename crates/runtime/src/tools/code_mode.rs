@@ -78,7 +78,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nUse computer tools for UI only. Prefer direct APIs or files for data. Group known actions in run_steps with observe:{} for fresh state. For demos pace clicks in one named session, check effects and cursor visibility, then end_session.");
+            description.push_str("\nUse computer tools for UI. Web pages go through them too: launch_app with only urls opens one in the user's default browser. Never script or start another browser, and close what you opened. Prefer direct APIs or files for data. Group known actions in run_steps with observe:{} for fresh state. For demos pace clicks in one named session, check effects and cursor visibility, then end_session.");
         }
     }
     tool_schema(
@@ -97,14 +97,11 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
 /// covers as many tools as it can.
 fn signatures(tools: &[ToolSchema]) -> Vec<String> {
     // The bundled desktop tools go without: their guide covers the usual calls, their schemas
-    // were rarely fetched next to how often they ran, and sixty of them would fill the budget.
+    // were rarely fetched next to how often they ran, and 48 of them would fill the budget.
     let mut signatures: Vec<_> = tools
         .iter()
         .map(|tool| {
-            if ["mcp__computer-use__", "mcp__browser-use__"]
-                .iter()
-                .any(|server| tool.name.starts_with(server))
-            {
+            if tool.name.starts_with("mcp__computer-use__") {
                 String::new()
             } else {
                 signature(&tool.schema)

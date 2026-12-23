@@ -269,22 +269,25 @@ async fn queue_message(
         selected_route(runtime, scope.project(), seat, "the message was not sent").await?;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat_with_cancellation(
-            hull_runtime::DeliverSeatMessageInput {
-                seat,
-                message,
-                execution: hull_runtime::SeatMessageExecution {
-                    run,
-                    work: Some((scope, task)),
-                    route: route_id,
-                    max_output_tokens: None,
-                },
-                steer_busy,
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            seat,
+            message,
+            execution: hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((scope, task)),
+                route: route_id,
+                max_output_tokens: None,
             },
-            cancellation.clone(),
-        )
+            steer_busy,
+        })
         .await?;
-    let run = match delivery.wait_for_completion().await {
+    let completion = delivery.wait_for_completion();
+    tokio::pin!(completion);
+    let result = tokio::select! {
+        result = &mut completion => result,
+        () = stop_run_when_cancelled(runtime, run, cancellation) => completion.await,
+    };
+    let run = match result {
         Ok(()) => Some(run),
         Err(hull_runtime::RuntimeError::RunSteered) => None,
         Err(error) => {
@@ -382,8 +385,8 @@ async fn stop_run_when_cancelled(
     cancellation: &tokio_util::sync::CancellationToken,
 ) {
     cancellation.cancelled().await;
-    // Admission may still be in flight, so retry until the run is active and stops.
-    while runtime.cancel(run).await.is_err() {
+    // Admission may still be in flight, so retry until the message is waiting or running.
+    while !matches!(runtime.cancel_seat_message(run).await, Ok(true)) {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }

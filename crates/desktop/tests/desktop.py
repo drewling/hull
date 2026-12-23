@@ -17,7 +17,7 @@ def read(process):
 
 
 def worker():
-    return subprocess.Popen([sys.argv[1], "computer-use"], stdin=subprocess.PIPE,
+    return subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True,
                             env={**os.environ, "HULL_SEAT_NAME": "Review\u202eer\n"})
 

@@ -116,21 +116,6 @@ pub(super) async fn prepare(
 
     let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
-    {
-        let _submission = runtime.inner.seat_submission_gate.lock().await;
-        let key = (admission.project(), admission.owner);
-        if runtime
-            .inner
-            .queued_seat_messages
-            .lock()
-            .is_ok_and(|queues| queues.contains_key(&key))
-        {
-            match runtime.refresh_next_call(key.0, key.1).await {
-                Ok(()) => runtime.seat_queue_changed(key, admission.run),
-                Err(error) => tracing::warn!(%error, "queued messages could not be refreshed"),
-            }
-        }
-    }
     for message in &transcript_history {
         if !input
             .messages

@@ -121,6 +121,15 @@ impl ToolCall {
         })
     }
 
+    /// Removes an argument sent as `null`, which models send for one they meant to leave out.
+    pub fn omit_null_argument(&mut self, name: &str) {
+        if let Some(arguments) = self.arguments.as_object_mut()
+            && arguments.get(name).is_some_and(JsonValue::is_null)
+        {
+            arguments.remove(name);
+        }
+    }
+
     /// Attaches the native identifier needed to continue this provider's tool-call turn.
     #[must_use]
     pub fn with_provider_call_id(mut self, provider_call_id: ProviderCallId) -> Self {

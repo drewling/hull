@@ -149,7 +149,7 @@
   },
   {
     "name": "launch_app",
-    "description": "Open an installed app by name or bundle_id without activating it. With only urls, opens them in the user’s default browser.",
+    "description": "Open an installed app by name or bundle_id without activating it. With urls, returns the window showing the page (check its title); with only urls, that is the user’s default browser.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

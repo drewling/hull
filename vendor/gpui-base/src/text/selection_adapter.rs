@@ -66,6 +66,18 @@ impl VirtualBlockSelection {
         *cached = Some(CachedBlockEndpoint { endpoint, block_ix });
     }
 
+    /// The blocks of `entity_id` holding the anchor and the cursor, or `None`
+    /// when one of them is in it but in no known block.
+    fn ends(&self, entity_id: EntityId) -> Option<[Option<usize>; 2]> {
+        let end = |cached: Option<CachedBlockEndpoint>| match cached {
+            Some(cached) if cached.endpoint.entity_id() == Some(entity_id) => {
+                cached.block_ix.map(Some)
+            }
+            _ => Some(None),
+        };
+        Some([end(self.anchor)?, end(self.cursor)?])
+    }
+
     fn block_range(&self, entity_id: EntityId, last: usize) -> Option<RangeInclusive<usize>> {
         let anchor = self.anchor?;
         let cursor = self.cursor?;
@@ -489,7 +501,18 @@ impl TextViewSelectionAdapter {
         } else {
             current.block_range(selection_id, last)
         };
-        state.selected_text_in(blocks)
+        // A view that scrolls itself keeps every row it was asked to copy.
+        let ends = current.ends(selection_id).filter(|_| !state.scrollable);
+        state.selected_text_between(blocks, ends)
+    }
+
+    /// The blocks holding this view's selection endpoints, which have to be
+    /// drawn for the selection to be copied from them; see
+    /// [`VirtualBlockSelection::ends`].
+    pub(super) fn endpoint_blocks(&self, cx: &App) -> Option<[Option<usize>; 2]> {
+        let mut current = VirtualBlockSelection::default();
+        current.update(self.selection.snapshot(cx), self.selection.entity_id());
+        current.ends(self.selection.entity_id())
     }
 
     pub(super) fn set_local_selection(&self, active: bool, cx: &mut App) {

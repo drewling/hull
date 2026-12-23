@@ -33,20 +33,17 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
     .await
     .unwrap();
     runtime
-        .send_to_seat_with_cancellation(
-            hull_runtime::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                execution: hull_runtime::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from(ROUTE),
-                    max_output_tokens: Some(64),
-                },
-                message: Message::from_text(Role::User, "Call echo"),
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            execution: hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from(ROUTE),
+                max_output_tokens: Some(64),
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+            message: Message::from_text(Role::User, "Call echo"),
+        })
         .await
         .unwrap()
         .wait_for_completion()

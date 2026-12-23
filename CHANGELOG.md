@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.54 (2026-12-23) — Head Start
+
+### Improved
+
+- With Claude subscription sign-in, chats with screenshots answer sooner, most when several seats work at once. Claude keeps attached images and PDFs for a day.
+- With ChatGPT sign-in, a message sent after a pause in a long chat starts answering sooner.
+- Hull compresses long chats before sending them to Claude.
+- Hull skips drawing offscreen paragraphs while you select text in a long reply.
+- Agents work on web pages in your default browser, whichever it is. The separate private browser and its `browser-use` tools are gone.
+- A working seat reads every message at its next step, whether it comes from you, Hull chat or another seat. Messages you choose to queue still wait for their own turn.
+- A command that runs for more than two minutes moves to the background, so the seat can carry on with other work.
+
+### Fixed
+
+- Quitting or updating Hull keeps the messages waiting for a busy seat, with their files. The seat reads them in order when Hull opens again.
+- Team seats no longer add projects to your sidebar. Only Hull chat adds one.
+- Commands agents run stop when asked, so scripts no longer hang after their work is done.
+- Find shows the match inside a very long reply instead of jumping to its start.
+- A command that leaves a process behind reports its real result instead of an unknown outcome.
+
 ## v0.1.1-beta.53 (2026-12-23) — Light Load
 
 ### Improved

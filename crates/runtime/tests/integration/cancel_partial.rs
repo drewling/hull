@@ -7,7 +7,6 @@ use hull_runtime::{
 use hull_store::Store;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 async fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
     runtime_with_gate(root, started, Arc::new(Notify::new())).await
@@ -69,10 +68,7 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
         running
-            .send_to_seat_with_cancellation(
-                message(running.hull_seat_id(), first),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(running.hull_seat_id(), first))
             .await?
             .wait_for_completion()
             .await
@@ -112,13 +108,15 @@ async fn cancellation_during_store_admission_prevents_provider_dispatch() {
     connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     let run = RunId::new();
     let activity = runtime.prepare_tool_activity(run).unwrap();
-    let cancellation = CancellationToken::new();
     let delivery = runtime
-        .send_to_seat_with_cancellation(message(runtime.hull_seat_id(), run), cancellation.clone())
+        .send_to_seat(message(runtime.hull_seat_id(), run))
         .await
         .unwrap();
-    cancellation.cancel();
+    let cancelled = runtime.cancel(run);
+    tokio::pin!(cancelled);
+    assert!(futures_util::poll!(cancelled.as_mut()).is_pending());
     connection.execute_batch("COMMIT").unwrap();
+    cancelled.await.unwrap();
     assert!(delivery.wait_for_completion().await.is_err());
     assert_eq!(provider.request_count(), 0);
     assert_eq!(
@@ -144,122 +142,6 @@ async fn cancellation_during_store_admission_prevents_provider_dispatch() {
 }
 
 #[tokio::test]
-async fn cancellation_token_stops_an_admitted_seat_message() {
-    let root = tempfile::tempdir().unwrap();
-    let provider_started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let (runtime, provider) =
-        runtime_with_gate(root.path(), provider_started.clone(), release).await;
-    let run = RunId::new();
-    let mut activity = runtime.prepare_tool_activity(run).unwrap();
-    let cancellation = CancellationToken::new();
-    let delivery = runtime
-        .send_to_seat_with_cancellation(message(runtime.hull_seat_id(), run), cancellation.clone())
-        .await
-        .unwrap();
-    let (started, completion) = (delivery.admitted, delivery.completion);
-    let admitted = tokio::time::timeout(std::time::Duration::from_secs(10), started)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(admitted.run, run);
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        provider_started.notified(),
-    )
-    .await
-    .unwrap();
-
-    let observer = tokio::spawn({
-        let runtime = runtime.clone();
-        let changed = activity.receiver_mut().clone();
-        async move { runtime.wait_for_observed_run(admitted, changed).await }
-    });
-    cancellation.cancel();
-    let completion = tokio::time::timeout(std::time::Duration::from_secs(10), completion)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(completion.is_err());
-    assert_eq!(
-        tokio::time::timeout(std::time::Duration::from_secs(10), observer)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap(),
-        RunState::Cancelled
-    );
-    assert_eq!(
-        runtime.run_record(None, run).await.unwrap().unwrap().state,
-        RunState::Cancelled
-    );
-    assert_eq!(provider.request_count(), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
-    let root = tempfile::tempdir().unwrap();
-    let provider_started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let (runtime, provider) =
-        runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
-    let first = RunId::new();
-    let first_delivery = runtime
-        .send_to_seat_with_cancellation(
-            message(runtime.hull_seat_id(), first),
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        provider_started.notified(),
-    )
-    .await
-    .unwrap();
-
-    let queued_run = RunId::new();
-    let cancellation = CancellationToken::new();
-    let queued = runtime
-        .send_to_seat_with_cancellation(
-            message(runtime.hull_seat_id(), queued_run),
-            cancellation.clone(),
-        )
-        .await
-        .unwrap();
-    let (started, completion) = (queued.admitted, queued.completion);
-    cancellation.cancel();
-    assert!(matches!(
-        tokio::time::timeout(std::time::Duration::from_secs(10), started)
-            .await
-            .unwrap()
-            .unwrap(),
-        Err(hull_runtime::RuntimeError::RunNotActive)
-    ));
-    assert!(matches!(
-        tokio::time::timeout(std::time::Duration::from_secs(10), completion)
-            .await
-            .unwrap()
-            .unwrap(),
-        Err(hull_runtime::RuntimeError::RunNotActive)
-    ));
-    assert!(
-        runtime
-            .run_record(None, queued_run)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(provider.request_count(), 1);
-
-    release.notify_one();
-    first_delivery.wait_for_completion().await.unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order() {
     let root = tempfile::tempdir().unwrap();
     let provider_started = Arc::new(Notify::new());
@@ -272,10 +154,7 @@ async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order
         let run = input.execution.run;
         let runtime = runtime.clone();
         async move {
-            let handle = runtime
-                .send_to_seat_with_cancellation(input, CancellationToken::new())
-                .await
-                .unwrap();
+            let handle = runtime.send_to_seat(input).await.unwrap();
             (run, handle)
         }
     };
@@ -334,10 +213,7 @@ async fn a_message_the_seat_already_claimed_cannot_be_taken_back() {
         runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
     let seat = runtime.hull_seat_id();
     let first = runtime
-        .send_to_seat_with_cancellation(
-            message_text(seat, RunId::new(), "first"),
-            CancellationToken::new(),
-        )
+        .send_to_seat(message_text(seat, RunId::new(), "first"))
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), provider_started.notified())
@@ -345,10 +221,7 @@ async fn a_message_the_seat_already_claimed_cannot_be_taken_back() {
         .unwrap();
     let queued_run = RunId::new();
     let queued = runtime
-        .send_to_seat_with_cancellation(
-            message_text(seat, queued_run, "second"),
-            CancellationToken::new(),
-        )
+        .send_to_seat(message_text(seat, queued_run, "second"))
         .await
         .unwrap();
     assert!(queued.queued);
@@ -389,10 +262,7 @@ async fn shutdown_drains_turn_after_caller_drops() {
     let running = runtime.clone();
     let delivery = tokio::spawn(async move {
         running
-            .send_to_seat_with_cancellation(
-                message(running.hull_seat_id(), run),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(running.hull_seat_id(), run))
             .await
     })
     .await
@@ -430,10 +300,7 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     let run = RunId::new();
 
     let handle = runtime
-        .send_to_seat_with_cancellation(
-            message(runtime.hull_seat_id(), run),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(message(runtime.hull_seat_id(), run))
         .await
         .unwrap();
     let started = handle.admitted;
@@ -531,10 +398,7 @@ async fn cancellation_reports_terminal_persistence_failure() {
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
         running
-            .send_to_seat_with_cancellation(
-                message(running.hull_seat_id(), run),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(running.hull_seat_id(), run))
             .await?
             .wait_for_completion()
             .await
@@ -563,10 +427,7 @@ async fn shutdown_reports_failure_to_persist_cancelled_run() {
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
         running
-            .send_to_seat_with_cancellation(
-                message(running.hull_seat_id(), run),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(running.hull_seat_id(), run))
             .await?
             .wait_for_completion()
             .await
@@ -645,10 +506,7 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
         running
-            .send_to_seat_with_cancellation(
-                message(running.hull_seat_id(), run),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .send_to_seat(message(running.hull_seat_id(), run))
             .await?
             .wait_for_completion()
             .await
