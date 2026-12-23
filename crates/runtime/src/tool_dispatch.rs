@@ -468,8 +468,9 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
-        // Every Hull tool reads a null project the same as an omitted one.
-        if !call.name().starts_with("mcp__") {
+        // Hull tools read a null project the same as an omitted one. `answer_decision` requires
+        // it: there, null names a Hull chat question.
+        if !call.name().starts_with("mcp__") && call.name() != "answer_decision" {
             call.omit_null_argument("project_id");
         }
         let targetable_tool = crate::tools::targetable_tool_schemas()
