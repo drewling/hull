@@ -1,6 +1,8 @@
+use hull_core::RunId;
 use hull_providers::{FailureKind, ProviderError};
 use std::time::Duration;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const MAX_CONNECTION_RETRIES: u8 = 4;
 const MAX_RECOVERY_TIME: Duration = Duration::from_secs(180);
@@ -51,6 +53,54 @@ impl RouteRecovery {
             }
         }
         Recovery::Fail
+    }
+}
+
+/// How waiting on a failed provider call ended.
+pub(super) enum Waited {
+    Retry,
+    Stopped,
+    Failed,
+}
+
+impl crate::Runtime {
+    /// Waits for whatever lets the failed request go again and says so in the chat. The request
+    /// being repeated ran no tool. With no connection the run waits for one and spends no
+    /// retries; otherwise `recovery` sets the limit.
+    pub(super) async fn wait_to_retry(
+        &self,
+        run: RunId,
+        recovery: &mut RouteRecovery,
+        error: &ProviderError,
+        activity_started: bool,
+        cancellation: &CancellationToken,
+    ) -> Waited {
+        let say = |status| self.inner.tool_activity.set_provider_status(run, status);
+        if error.failure_kind() == FailureKind::Transient
+            && let Some(mut network) = self.offline_network()
+        {
+            say(Some("Waiting for your internet connection".into()));
+            let back = tokio::select! {
+                () = cancellation.cancelled() => return Waited::Stopped,
+                changed = network.wait_for(|online| *online) => changed.is_ok(),
+            };
+            say(None);
+            if back {
+                recovery.reset();
+                return Waited::Retry;
+            }
+        }
+        let Recovery::Wait { retry, delay } = recovery.next(error, activity_started) else {
+            return Waited::Failed;
+        };
+        say(Some(format!("Retry {retry} after {}s", delay.as_secs())));
+        tokio::select! {
+            () = cancellation.cancelled() => Waited::Stopped,
+            () = tokio::time::sleep(delay) => {
+                say(None);
+                Waited::Retry
+            }
+        }
     }
 }
 

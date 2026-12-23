@@ -119,6 +119,7 @@ pub async fn open_project_free_host_runtime(
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime.follow_network(crate::network_path::system_network_path());
         Ok(OpenHostRuntime {
             runtime,
             route_settings,
@@ -241,6 +242,7 @@ pub async fn open_host_runtime(
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime.follow_network(crate::network_path::system_network_path());
         runtime
             .set_host_project(project)
             .map_err(OpenHostRuntimeError::Runtime)?;

@@ -77,6 +77,8 @@ pub(super) struct RuntimeInner {
     pub(super) seat_submission_gate: tokio::sync::Mutex<()>,
     pub(super) changes: broadcast::Sender<RuntimeChange>,
     pub(super) tool_activity: Arc<tool_activity::ToolActivityRegistry>,
+    /// Unset means the network is taken to be up.
+    pub(super) network_path: std::sync::OnceLock<tokio::sync::watch::Receiver<bool>>,
     /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
     pub(super) run_registered: tokio::sync::Notify,
     pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
@@ -520,6 +522,7 @@ impl Runtime {
                 seat_submission_gate: tokio::sync::Mutex::new(()),
                 changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
+                network_path: std::sync::OnceLock::new(),
                 run_registered: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),

@@ -28,6 +28,7 @@ pub use hull_instructions::HullInstructions;
 mod file_claims;
 mod manual_compaction;
 mod message_helpers;
+mod network_path;
 mod portable_instruction_update;
 mod presence;
 mod project_active_work;

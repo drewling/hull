@@ -78,6 +78,65 @@ fn message(run: RunId, seat: SeatId) -> DeliverSeatMessageInput {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_run_waits_out_a_lost_connection_without_repeating_a_tool() {
+    for stop in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            0,
+            vec![
+                tool_turn("list", "list_projects", serde_json::json!({})),
+                vec![Err(ProviderError::Transient)],
+                text_turn("Recovered"),
+            ],
+            vec![],
+        )
+        .await;
+        let (network, path) = tokio::sync::watch::channel(false);
+        runtime.follow_network(path);
+        let run = RunId::new();
+        let mut activity = runtime.prepare_tool_activity(run).unwrap();
+        let delivery = runtime
+            .send_to_seat_with_cancellation(
+                message(run, runtime.hull_seat_id()),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        activity
+            .receiver_mut()
+            .wait_for(|snapshot| {
+                snapshot.description.as_deref() == Some("Waiting for your internet connection")
+            })
+            .await
+            .unwrap();
+        // Far past what a failing provider gets.
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert_eq!(primary.request_count(), 2);
+        if stop {
+            runtime.cancel(run).await.unwrap();
+            assert!(delivery.wait_for_completion().await.is_err());
+            assert_eq!(primary.request_count(), 2);
+        } else {
+            network.send(true).unwrap();
+            delivery.wait_for_completion().await.unwrap();
+            primary.requests(|requests| {
+                assert_eq!(requests.len(), 3);
+                let results = requests[2]
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.content())
+                    .filter(|block| matches!(block, ContentBlock::ToolResult(_)))
+                    .count();
+                assert_eq!(results, 1);
+            });
+        }
+        assert_eq!(fallback.request_count(), 0);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
     for stop in [true, false] {
         let root = tempfile::tempdir().unwrap();
