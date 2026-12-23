@@ -22,9 +22,6 @@ sign() {
     if [ "${binary##*/}" = Hull.app ]; then
         set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements"
     fi
-    if [ "${binary##*/}" = hull-desktop ]; then
-        set -- "$@" --entitlements "$(dirname "$0")/macos/Desktop.entitlements"
-    fi
     codesign "$@" "$binary"
 }
 for file in "$@"; do sign "$file"; done

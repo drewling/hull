@@ -10,6 +10,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - With ChatGPT sign-in, a message sent after a pause in a long chat starts answering sooner.
 - Claude receives long chats in about a fifth of the data, so replies start sooner.
 - Selecting text in a very long reply stays smooth.
+- Agents work on web pages in your default browser, whichever it is. The separate private browser and its `browser-use` tools are gone.
 
 ### Fixed
 

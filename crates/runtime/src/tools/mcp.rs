@@ -137,11 +137,6 @@ impl crate::Runtime {
         session: &McpSession,
         server: &StdioServer,
     ) -> Result<Arc<McpSession>, std::io::Error> {
-        let slot = if session.key().server() == "browser-use" {
-            &active.browser_worker
-        } else {
-            &active.desktop_worker
-        };
         let environment = self
             .inner
             .shell_environment
@@ -160,7 +155,7 @@ impl crate::Runtime {
         tokio::time::timeout(
             CONNECT_TIMEOUT,
             crate::project_mcp_config::live_desktop_worker(
-                slot,
+                &active.desktop_worker,
                 session.key(),
                 &server,
                 &environment.values,
@@ -318,15 +313,11 @@ pub(crate) async fn close_logged(sessions: &[Arc<McpSession>]) {
 mod tests {
     #[test]
     fn tool_patterns_include_exclude_and_match_prefixes() {
-        let browser = ["browser_*".to_owned(), "get_browser_state".to_owned()];
-        let computer = ["!browser_*".to_owned(), "!get_browser_state".to_owned()];
-        for (name, in_browser) in [
-            ("browser_click", true),
-            ("get_browser_state", true),
-            ("click", false),
-        ] {
-            assert_eq!(super::offers(&browser, name), in_browser, "{name}");
-            assert_eq!(super::offers(&computer, name), !in_browser, "{name}");
+        let included = ["page_*".to_owned(), "get_state".to_owned()];
+        let excluded = ["!page_*".to_owned(), "!get_state".to_owned()];
+        for (name, matches) in [("page_open", true), ("get_state", true), ("click", false)] {
+            assert_eq!(super::offers(&included, name), matches, "{name}");
+            assert_eq!(super::offers(&excluded, name), !matches, "{name}");
         }
         assert!(super::offers(&[], "anything"));
     }

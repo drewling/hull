@@ -34,7 +34,7 @@ A seat includes the Hull lead and project leads.
 22. **Attachments:** Hull and seat composers add files; use a choice menu only when multiple upload choices exist.
 23. **Skill install tool:** shared by Hull and seats, off by default in Settings > Skills; installs only from a public GitHub source the user added and trusts. It pins the full commit, shows the destination before writes, never runs downloaded content, and leaves conflicts byte-for-byte unchanged without blind retry.
 24. **File viewer:** file paths an agent mentions (absolute, `~/`, relative and named files with a known extension, with or without a line) open in a read-only side panel with a project file tree, previewing any UTF-8 text file and common images, preserving drafts and path rules.
-25. **Code mode, computer and browser use:** MCP tools are reached through `code_mode`, which chains calls and returns only selected results. Built-in `computer-use` and `browser-use` MCP servers use Hull’s bundled macOS worker under Hull’s own permissions. Each run owns its actions and visible cursor. Stop ends only that run’s workers. Visual recognition runs locally.
+25. **Code mode and computer use:** MCP tools are reached through `code_mode`, which chains calls and returns only selected results. The built-in `computer-use` MCP server uses Hull’s bundled macOS worker under Hull’s own permissions. Web pages open in the user’s default browser and are worked like any other window. Each run owns its actions and visible cursor. Stop ends only that run’s worker. Visual recognition runs locally.
 
 Before a beta prerelease, run one short real-model smoke test with the owner's provider.
 

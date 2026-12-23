@@ -229,6 +229,13 @@ impl Runtime {
                 (None, None) => (None, None),
                 _ => return Err(RuntimeError::InvalidToolRegistration),
             };
+            // A switch without a server is not listed, so it must not hold its name either.
+            let target_expected = target_expected.or_else(|| {
+                registry
+                    .get(&name)
+                    .filter(|server| crate::project_mcp_config::is_builtin_switch(server))
+                    .cloned()
+            });
             let replacement = edited_server(&name, previous.as_ref(), edit)?;
             changes.insert(name, (target_expected, Some(replacement)));
             Ok(changes)
@@ -461,7 +468,7 @@ fn summarize(
 }
 
 fn is_builtin(name: &str, saved: &Registry) -> bool {
-    matches!(name, "computer-use" | "browser-use")
+    name == "computer-use"
         && saved
             .get(name)
             .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())

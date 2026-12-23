@@ -1,6 +1,6 @@
 ---
 title: MCP servers
-description: Add MCP servers in Settings, how seats call their tools and Hull's built-in computer use and browser use.
+description: Add MCP servers in Settings, how seats call their tools and Hull's built-in computer use.
 ---
 
 ## Add a server
@@ -24,14 +24,15 @@ MCP tools are not offered to the model directly. `code_mode` lists each one as a
 
 An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
 
-## Computer use and browser use
+## Computer use
 
-Hull includes two servers. Agents reach both through Code Mode. Each turn starts its own worker when it first needs one. Stop ends that turn’s actions and removes its cursor. Other seats keep working.
+Hull includes one server, **computer-use**, which works with native Mac windows. Agents reach it through Code Mode. Each turn starts its own worker when it first needs one. Stop ends that turn’s actions and removes its cursor. Other seats keep working.
 
-- **computer-use** works with native Mac windows. Enable or test it in **Settings > MCP** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
-- **browser-use** can open an isolated profile in Chrome, Brave, Edge or Chromium, preferring your default browser, or connect to a running window of one of them with a DevTools endpoint enabled. It leaves existing profiles open. Downloads use the isolated browser. The page reader also supports accessible text in other browsers. CSS queries require JavaScript from Apple Events in a supported browser.
+Enable or test it in **Settings > MCP** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
 
-An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in. The Settings switch saves only `{"enabled": false}`.
+For web pages, agents use your default browser. They open the page there, then read, click, type and scroll in its window. Pages can’t be narrower than the browser’s smallest window, and downloads and file choices go through the browser’s own dialogs.
+
+An `mcp.json` entry with the same name and its own `command` or `url` replaces the built-in. The Settings switch saves only `{"enabled": false}`.
 
 ## Use Hull from another MCP client
 

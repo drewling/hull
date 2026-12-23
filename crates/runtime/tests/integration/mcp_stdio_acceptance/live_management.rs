@@ -75,3 +75,37 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
     .unwrap();
     assert!(exit.exists());
 }
+
+/// Hull once had a built-in under this name, so `mcp.json` may still hold its switch.
+#[tokio::test]
+async fn a_switch_for_a_removed_builtin_is_not_listed_and_frees_its_name() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("mcp.json"),
+        r#"{"mcpServers": {"browser-use": {"enabled": true}}}"#,
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    assert!(runtime.host_mcp_servers().await.unwrap().is_empty());
+
+    let mut edit = stdio_edit(root.path(), "python3");
+    edit.args = McpFieldChange::Replace(vec![
+        fixture().to_string_lossy().into_owned(),
+        "stdio".into(),
+    ]);
+    runtime
+        .save_host_mcp_server(None, "browser-use".into(), edit, None)
+        .await
+        .unwrap();
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected the user's own server")
+    };
+    assert_eq!(row.name, "browser-use");
+    assert_eq!(row.status, HostMcpRecordedStatus::ToolsListed);
+    assert!(!row.built_in);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

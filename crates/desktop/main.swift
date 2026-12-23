@@ -7,21 +7,17 @@ struct ToolError: LocalizedError {
 }
 
 private typealias Object = [String: Any]
-private let catalogs =
-  try JSONSerialization.jsonObject(with: Data(catalogJSON.utf8)) as? [String: [Object]]
-guard let server = CommandLine.arguments.dropFirst().first, let tools = catalogs?[server] else {
-  exit(64)
-}
+private let tools =
+  try JSONSerialization.jsonObject(with: Data(catalogJSON.utf8)) as? [Object] ?? []
 private let catalogOnly = CommandLine.arguments.contains("--catalog")
 private let sessions = Sessions()
-private let browser = Browser()
 
 @Sendable private func invoke(_ params: Object) throws -> Object {
   guard !catalogOnly, let name = params["name"] as? String,
     tools.contains(where: { $0["name"] as? String == name })
   else { throw ToolError("Unknown or inactive tool") }
   let args = params["arguments"] as? Object ?? [:]
-  var output = try server == "computer-use" ? sessions.call(name, args) : browser.call(name, args)
+  var output = try sessions.call(name, args)
   var content = [Object]()
   if let image = output.removeValue(forKey: "image") as? Data {
     content.append([
@@ -53,7 +49,7 @@ private func respond(_ line: String) {
     reply["result"] =
       [
         "protocolVersion": params["protocolVersion"] ?? "2025-11-25",
-        "capabilities": capabilities, "serverInfo": ["name": server, "version": "1"],
+        "capabilities": capabilities, "serverInfo": ["name": "computer-use", "version": "1"],
       ] as Object
   case "ping": reply["result"] = Object()
   case "tools/list": reply["result"] = ["tools": tools]

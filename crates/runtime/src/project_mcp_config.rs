@@ -58,8 +58,8 @@ pub(crate) fn desktop_worker_config(
     server: &mut StdioServer,
 ) -> Option<StdioServer> {
     if key.project().is_some()
-        || !matches!(key.server(), "computer-use" | "browser-use")
-        || server.arguments != [key.server()]
+        || key.server() != "computer-use"
+        || !server.arguments.is_empty()
         || desktop_helper().as_ref() != Some(&server.program)
     {
         return None;
@@ -75,13 +75,12 @@ pub(crate) struct DesktopWorker {
     _on_drop: tokio_util::sync::DropGuard,
 }
 
-/// A run's private worker for one desktop server, started on first use.
+/// A run's private desktop worker, started on first use.
 #[cfg(target_os = "macos")]
 pub(crate) type DesktopWorkerSlot = tokio::sync::Mutex<Option<DesktopWorker>>;
 
 /// The run's worker, or a new one when a timeout, lost response or crash stopped the last. The
-/// call that stopped it is never sent again, and the new worker holds none of its snapshots or
-/// browser targets.
+/// call that stopped it is never sent again, and the new worker holds none of its snapshots.
 #[cfg(target_os = "macos")]
 pub(crate) async fn live_desktop_worker(
     slot: &DesktopWorkerSlot,
@@ -178,33 +177,40 @@ pub(super) fn request_screen_access(computer_use: &serde_json::Value) {
     }
 }
 
-/// A command or URL under the same name replaces the corresponding built-in;
-/// the Settings switch saves only `{"enabled": …}`, which keeps the built-in and its current
-/// driver path.
+/// An entry that only switches a built-in on or off, or filters its tools. It defines no server.
+pub(crate) fn is_builtin_switch(server: &serde_json::Value) -> bool {
+    server.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "enabled" | "tools"))
+    })
+}
+
+/// A command or URL under the same name replaces the built-in; the Settings switch saves only
+/// `{"enabled": …}`, which keeps the built-in and its current driver path. A switch for a
+/// built-in this Hull does not have is left out.
 pub(crate) fn with_builtin_mcp_servers(
     mut servers: BTreeMap<String, serde_json::Value>,
 ) -> BTreeMap<String, serde_json::Value> {
-    let driver = desktop_helper();
-    for name in ["computer-use", "browser-use"] {
-        let saved = servers.remove(name);
-        if let Some(server) = &saved
-            && (server.get("command").is_some() || server.get("url").is_some())
-        {
-            servers.insert(name.to_owned(), server.clone());
-        } else if let Some(driver) = &driver
-            && let Some(home) = std::env::home_dir()
-        {
-            let enabled = saved.and_then(|server| server.get("enabled").cloned());
-            servers.insert(
-                name.to_owned(),
-                serde_json::json!({
-                    "command": driver,
-                    "args": [name],
-                    "cwd": home,
-                    "enabled": enabled.unwrap_or(true.into()),
-                }),
-            );
-        }
+    let name = "computer-use";
+    let saved = servers.remove(name);
+    servers.retain(|_, server| !is_builtin_switch(server));
+    if let Some(server) = &saved
+        && (server.get("command").is_some() || server.get("url").is_some())
+    {
+        servers.insert(name.to_owned(), server.clone());
+    } else if let Some(driver) = desktop_helper()
+        && let Some(home) = std::env::home_dir()
+    {
+        let enabled = saved.and_then(|server| server.get("enabled").cloned());
+        servers.insert(
+            name.to_owned(),
+            serde_json::json!({
+                "command": driver,
+                "cwd": home,
+                "enabled": enabled.unwrap_or(true.into()),
+            }),
+        );
     }
     servers
 }

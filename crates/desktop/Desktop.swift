@@ -86,7 +86,7 @@ private func launch(_ args: Fields) throws -> Fields {
     }
     .flatMap { $0["path"] as? String }.map { URL(fileURLWithPath: $0) }
   } else {
-    url = urls.isEmpty ? nil : defaultBrowser()
+    url = urls.first.flatMap { workspace.urlForApplication(toOpen: $0) }
   }
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
