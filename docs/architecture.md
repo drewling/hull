@@ -73,7 +73,7 @@ Everything saved for a running seat joins at its next model request, after the c
 or tool batch, whoever sent it: Hull chat, a lead, a seat or the user. Several messages arrive
 together, in order, once. Only a message the user chose to queue waits for a turn of its own.
 Each request keeps its own task and requester, so its question, outcome and Delivered result stay
-together. A correction names the assignment it revises, which does not change when it is read.
+together. A correction is an ordinary message with a task of its own.
 Hull chat reads each saved answer once. It keeps the original request and later corrections attached so it can report
 incomplete work honestly and incorporate later answers without polling teammates.
 

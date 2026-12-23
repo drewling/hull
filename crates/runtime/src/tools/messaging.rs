@@ -18,10 +18,8 @@ pub(crate) enum SendMessageFailure {
     UnknownProject,
     UnknownSeat,
     SelfTarget,
-    /// The mission is not one of the recipient's project, or a revision's scope does not match.
+    /// The mission is not one of the recipient's project.
     Scope,
-    /// The revised task is not an assignment the sender made to a project seat.
-    Revision,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -31,20 +29,6 @@ impl From<RuntimeError> for SendMessageFailure {
                 if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound =>
             {
                 Self::UnknownProject
-            }
-            RuntimeError::Store(failure)
-                if failure.0.is_kind(&StoreError::Work(
-                    hull_store::WorkErrorKind::RevisionNotFound,
-                )) =>
-            {
-                Self::Revision
-            }
-            RuntimeError::Store(failure)
-                if failure
-                    .0
-                    .is_kind(&StoreError::Work(hull_store::WorkErrorKind::RevisionScope)) =>
-            {
-                Self::Scope
             }
             _ => Self::Failed,
         }
@@ -58,7 +42,6 @@ struct SendMessageArguments {
     project_id: Option<ProjectId>,
     seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
-    revises_task_id: Option<TaskId>,
     text: String,
     #[serde(default)]
     wait_for_reply: bool,
@@ -87,12 +70,10 @@ pub(crate) enum Settle {
     /// An ordinary message, which asks its recipient for an answer. The sender's own final answer
     /// still goes back automatically.
     No,
-    /// A new assignment that replaces this earlier one the sender made; Delivered shows the latest.
-    Revision(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
     /// Work the recipient performs without returning an answer to its sender.
-    OneWay(Option<TaskId>),
+    OneWay,
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
     /// The automatic answer to these requests, continuing the sender's existing work.
@@ -117,7 +98,6 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
-                "revises_task_id": {"type": "string", "description": "For a correction, pass the task ID from the assignment receipt, including for one-way work. Find your earlier task via assigned_by_you_to in project.list_active_work. Inherits the original mission."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
@@ -171,14 +151,6 @@ pub(crate) async fn send_message(
             return tool_error("invalid_message", hint);
         }
     };
-    if arguments.revises_task_id.is_some()
-        && (arguments.requires_work == Some(false) || arguments.interrupt)
-    {
-        return tool_error(
-            "invalid_message",
-            "revises_task_id requires work and cannot interrupt.",
-        );
-    }
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
     }
@@ -291,12 +263,10 @@ pub(crate) async fn send_message(
                 )
             } else if arguments.no_reply {
                 if arguments.requires_work == Some(true) {
-                    Settle::OneWay(arguments.revises_task_id)
+                    Settle::OneWay
                 } else {
                     Settle::Inform
                 }
-            } else if let Some(task) = arguments.revises_task_id {
-                Settle::Revision(task)
             } else {
                 Settle::No
             },
@@ -350,13 +320,6 @@ pub(crate) async fn send_message(
             } else {
                 String::new()
             };
-            let correction = if work.is_some() && arguments.revises_task_id.is_some() {
-                " Linked correction."
-            } else if work.is_some() && !arguments.interrupt {
-                " Separate assignment. For changes, pass task as revises_task_id, even with no_reply."
-            } else {
-                ""
-            };
             crate::tools::tool_success(
                 serde_json::json!({
                     "recipient": recipient,
@@ -364,7 +327,7 @@ pub(crate) async fn send_message(
                     "project": recipient_project,
                     "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply.{correction}"),
+                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
                 })
                 .to_string(),
             )
@@ -385,13 +348,9 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::SelfTarget) => {
             tool_error("self_message", "A seat cannot send a message to itself.")
         }
-        Err(SendMessageFailure::Revision) => tool_error(
-            "invalid_message",
-            "`revises_task_id` must name an earlier assignment you sent to this recipient in this project.",
-        ),
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
-            "`mission_id` must name an existing mission of the recipient's project; revision scope must match the original.",
+            "`mission_id` must name an existing mission of the recipient's project.",
         ),
     }
 }
@@ -505,11 +464,6 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
-        if matches!(settles, Settle::Revision(_) | Settle::OneWay(Some(_)))
-            && (project.is_none() || run.is_none())
-        {
-            return Err(SendMessageFailure::Revision);
-        }
         if seat == from_seat {
             return Err(SendMessageFailure::SelfTarget);
         }
@@ -575,10 +529,7 @@ impl Runtime {
         let creates_work = project.is_some()
             && matches!(
                 settles,
-                Settle::No
-                    | Settle::OneWay(_)
-                    | Settle::Revision(_)
-                    | Settle::Interrupt(Answer::Owed | Answer::OneWay)
+                Settle::No | Settle::OneWay | Settle::Interrupt(Answer::Owed | Answer::OneWay)
             );
         let is_notice = matches!(settles, Settle::Inform)
             || matches!(settles, Settle::Interrupt(Answer::NotOwed))
@@ -603,10 +554,7 @@ impl Runtime {
             let outcome = message.text.clone();
             message.text.push_str("\n\nYou are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.");
             // How to report comes with the assignment, so no reply is spent fetching it.
-            if !matches!(
-                settles,
-                Settle::OneWay(_) | Settle::Interrupt(Answer::OneWay)
-            ) {
+            if !matches!(settles, Settle::OneWay | Settle::Interrupt(Answer::OneWay)) {
                 message.text.push_str("\n\n");
                 message
                     .text
@@ -671,9 +619,7 @@ impl Runtime {
         };
         let no_reply = matches!(
             settles,
-            Settle::Inform
-                | Settle::OneWay(_)
-                | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
+            Settle::Inform | Settle::OneWay | Settle::Interrupt(Answer::NotOwed | Answer::OneWay)
         );
         if is_notice
             && let (Some(project), Some((active_run, active)), Some(gate)) =
@@ -757,11 +703,9 @@ impl Runtime {
                     None => Vec::new(),
                 };
                 let settles_requests = match &settles {
-                    Settle::No
-                    | Settle::OneWay(_)
-                    | Settle::Revision(_)
-                    | Settle::Inform
-                    | Settle::Interrupt(_) => Vec::new(),
+                    Settle::No | Settle::OneWay | Settle::Inform | Settle::Interrupt(_) => {
+                        Vec::new()
+                    }
                     Settle::Request(tasks) => tasks.clone(),
                 };
                 // An automatic answer continues the request its recipient was asked. A routine can
@@ -780,11 +724,6 @@ impl Runtime {
                             work,
                             (*run, expected_name.as_deref()),
                             no_reply,
-                            match &settles {
-                                Settle::Revision(task) => Some(*task),
-                                Settle::OneWay(revises) => *revises,
-                                _ => None,
-                            },
                         )
                         .map(|_| true)
                 } else if settles_requests.is_empty() {

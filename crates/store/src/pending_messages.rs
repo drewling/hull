@@ -141,49 +141,6 @@ pub(super) fn remove_claimed_triage(
     Ok(transaction.execute("DELETE FROM pending_messages WHERE id=?1", [id.to_string()])? == 1)
 }
 
-/// The first assignment in a revision chain with its mission and slice. Every revision names
-/// that assignment, and only the seat that sent it can revise it.
-fn revision_chain(
-    transaction: &Transaction<'_>,
-    revises: TaskId,
-    project: ProjectId,
-    requester: SeatId,
-    recipient: SeatId,
-) -> Result<
-    (
-        String,
-        Option<hull_core::MissionId>,
-        Option<hull_core::SliceId>,
-    ),
-    StoreError,
-> {
-    let (root, mission, slice) = transaction
-        .query_row(
-            "SELECT COALESCE(revision_root,id), mission_id, slice_id FROM tasks
-              WHERE id=?1 AND project_id=?2 AND requester_seat=?3 AND owner=?4",
-            params![
-                revises.to_string(),
-                project.to_string(),
-                requester.to_string(),
-                recipient.to_string()
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))?;
-    Ok((
-        root,
-        mission.as_deref().map(parse_id).transpose()?,
-        slice.as_deref().map(parse_id).transpose()?,
-    ))
-}
-
 pub(super) fn framed_pending_text(
     transaction: &rusqlite::Transaction<'_>,
     pending: &PendingMessage,
@@ -804,7 +761,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, &[], false, None)
+        self.insert_pending_message_inner(message, work, None, &[], false)
             .map(|_| ())
     }
 
@@ -819,17 +776,9 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
         needs_no_answer: bool,
-        revises: Option<TaskId>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(
-            message,
-            work,
-            Some(authority),
-            &[],
-            needs_no_answer,
-            revises,
-        )
-        .map(|_| ())
+        self.insert_pending_message_inner(message, work, Some(authority), &[], needs_no_answer)
+            .map(|_| ())
     }
 
     /// Records the one automatic reply which settles `requests`, together with its delivery.
@@ -840,7 +789,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, requests, true, None)
+        self.insert_pending_message_inner(message, work, None, requests, true)
     }
 
     fn insert_pending_message_inner(
@@ -850,7 +799,6 @@ impl Store {
         authority: Option<(RunId, Option<&str>)>,
         settles: &[TaskId],
         needs_no_answer: bool,
-        revises: Option<TaskId>,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -902,32 +850,6 @@ impl Store {
                         crate::WorkErrorKind::InvalidExecutionInput,
                     ));
                 }
-                let revision = revises
-                    .map(|revises| {
-                        revision_chain(
-                            &transaction,
-                            revises,
-                            work.scope.project(),
-                            message.from_seat,
-                            message.seat,
-                        )
-                    })
-                    .transpose()?;
-                let mut work = std::borrow::Cow::Borrowed(work);
-                let revision_root = if let Some((root, mission, slice)) = revision {
-                    if work.scope.mission().is_some_and(|id| Some(id) != mission)
-                        || work.scope.slice().is_some_and(|id| Some(id) != slice)
-                    {
-                        return Err(StoreError::Work(crate::WorkErrorKind::RevisionScope));
-                    }
-                    work.to_mut().scope =
-                        hull_core::Scope::new(work.scope.project(), mission, slice).map_err(
-                            |_| StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput),
-                        )?;
-                    Some(root)
-                } else {
-                    None
-                };
                 // A Hull-chat run has no source task. Its first persisted user turn is the
                 // durable authority for an explicit user request sent to a project lead.
                 // Other host activity (wakes, notices, and agent messages) has no such turn.
@@ -938,16 +860,15 @@ impl Store {
                     Some(task) => task_delivery_requested(&transaction, task)?,
                     None => false,
                 };
-                persist_create_work(&transaction, &work, delivery_requested)?;
+                persist_create_work(&transaction, work, delivery_requested)?;
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,
-                     revision_root=?5,needs_no_answer=?6 WHERE id=?1",
+                     needs_no_answer=?5 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        revision_root,
                         needs_no_answer
                     ],
                 )?;
@@ -1492,7 +1413,7 @@ mod tests {
             input: vec![input],
         };
         store
-            .insert_pending_message_for_run(&pending, Some((&work, None)), (run, None), true, None)
+            .insert_pending_message_for_run(&pending, Some((&work, None)), (run, None), true)
             .unwrap();
         assert!(store.open_request(task, recipient).unwrap().is_none());
         store
@@ -1565,13 +1486,7 @@ mod tests {
             input: vec![input],
         };
         store
-            .insert_pending_message_for_run(
-                &pending,
-                Some((&work, None)),
-                (user_run, None),
-                false,
-                None,
-            )
+            .insert_pending_message_for_run(&pending, Some((&work, None)), (user_run, None), false)
             .unwrap();
         store
             .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, user_run, "build")
@@ -1652,7 +1567,6 @@ mod tests {
                 Some((&internal_work, None)),
                 (wake_run, None),
                 false,
-                None,
             )
             .unwrap();
 
@@ -2001,7 +1915,7 @@ mod tests {
                 ],
             };
             store
-                .insert_pending_message_inner(&pending, Some((&work, None)), None, &[], false, None)
+                .insert_pending_message_inner(&pending, Some((&work, None)), None, &[], false)
                 .unwrap();
             task
         };

@@ -24,7 +24,8 @@ type CompletedWorkRow = (
 /// `newest_revision=1` marks the latest revision of each assignment. Accepted results show, as do
 /// results of work the user requested and work that continues it. A reply goes back to its
 /// requester, so it shows once accepted. Dismissal filters apply after this ranking, so clearing
-/// a revision never revives its predecessor.
+/// a revision never revives its predecessor. Only assignments saved by earlier versions have
+/// revisions.
 pub(crate) const DELIVERIES: &str = "deliveries AS (
      SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at,
             t.outcome_declared_at, t.mission_id AS mission, t.slice_id AS slice,
@@ -298,17 +299,6 @@ mod tests {
         let scoped = Scope::new(project, Some(mission), None).unwrap();
         let lead_scope = std::cell::Cell::new(scoped);
         let next_revision = std::cell::Cell::new(None);
-        let foreign_task = std::cell::Cell::new(None);
-        let hull_run = RunId::new();
-        store
-            .begin_run(&hull_core::NewRun {
-                id: hull_run,
-                target: hull_core::RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
         let start = |owner, requester, origin, notice: bool| {
             let task = TaskId::new();
             let message = crate::PendingMessage {
@@ -360,28 +350,22 @@ mod tests {
                         Ok(())
                     })
                     .unwrap();
-            } else if let Some(revises) = next_revision.take() {
-                let revise = |task| {
-                    store.insert_pending_message_for_run(
-                        &message,
-                        Some((&work, origin)),
-                        (hull_run, None),
-                        false,
-                        Some(task),
-                    )
-                };
-                // Only the seat that asked for a task can revise it.
-                if let Some(foreign) = foreign_task.take() {
-                    assert!(matches!(
-                        revise(foreign),
-                        Err(StoreError::Work(crate::WorkErrorKind::RevisionNotFound))
-                    ));
-                }
-                revise(revises).unwrap();
             } else {
                 store
                     .insert_pending_message(&message, Some((&work, origin)))
                     .unwrap();
+                // Earlier versions linked a correction to the assignment it revised.
+                if let Some(root) = next_revision.take() {
+                    let _updated = store
+                        .with_connection(|connection| {
+                            Ok(connection.execute(
+                                "UPDATE tasks SET revision_root=(SELECT COALESCE(revision_root,id)
+                                 FROM tasks WHERE id=?2) WHERE id=?1",
+                                params![task.to_string(), TaskId::to_string(&root)],
+                            )?)
+                        })
+                        .unwrap();
+                }
             }
             let run = RunId::new();
             store
@@ -423,7 +407,6 @@ mod tests {
         };
         let request = deliver(lead, SeatId::HULL_LEAD, None, false, true);
         let part = deliver(worker, lead, Some(request), false, false);
-        foreign_task.set(Some(part));
         let internal = deliver(worker, lead, None, false, false);
         deliver(worker, SeatId::HULL_LEAD, None, false, false);
         deliver(lead, worker, Some(request), true, false);
@@ -533,9 +516,7 @@ mod tests {
         store.accept_task(original, Actor::User).unwrap();
         let independent = deliver(lead, SeatId::HULL_LEAD, None, false, true);
         next_revision.set(Some(original));
-        lead_scope.set(Scope::of_project(project));
         let update = deliver(lead, SeatId::HULL_LEAD, None, false, true);
-        lead_scope.set(list);
         store
             .with_connection(|connection| {
                 connection.execute(

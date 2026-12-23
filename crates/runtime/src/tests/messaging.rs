@@ -835,7 +835,6 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 )),
                 (alpha_run, None),
                 false,
-                None,
             )
         })
         .await
@@ -1706,7 +1705,6 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
                 Some((&work, None)),
                 (alpha_run, None),
                 false,
-                None,
             )
         })
         .await
@@ -1842,7 +1840,6 @@ async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_f
                 Some((&work, None)),
                 (alpha_run, None),
                 false,
-                None,
             )
         })
         .await
@@ -2103,7 +2100,6 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
                 Some((&work, None)),
                 (alpha_run, None),
                 false,
-                None,
             )
         })
         .await
@@ -2224,7 +2220,6 @@ async fn teammate_updates_join_the_turn_answering_the_user() {
                         Some((&work, None)),
                         (earlier, None),
                         false,
-                        None,
                     )?;
                     store.delete_pending_message(delegated.id)?;
                     store.finish_run(earlier, hull_core::RunState::Completed, seat, None)?;
@@ -2727,108 +2722,6 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
 }
 
 #[tokio::test]
-async fn revisions_inherit_scope_and_reject_conflicts_and_foreign_assignments() {
-    use hull_core::{CreateMissionInput, MissionId};
-    let root = tempfile::tempdir().unwrap();
-    let ids = BusySeat {
-        project: ProjectId::new(),
-        alpha: SeatId::new(),
-        bravo: SeatId::new(),
-        task: TaskId::new(),
-    };
-    let runtime = busy_seat_runtime(
-        root.path(),
-        Arc::new(ScriptedProvider::new(Vec::new())),
-        ids,
-    )
-    .await;
-    let (mission, other_mission, run) = (MissionId::new(), MissionId::new(), RunId::new());
-    runtime
-        .store_call(move |store| {
-            for mission in [mission, other_mission] {
-                store.create_mission(CreateMissionInput {
-                    project: ids.project,
-                    mission,
-                    name: "Mission".into(),
-                    goal: None,
-                    done_condition: None,
-                })?;
-            }
-            store.begin_run(&hull_store::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "scripted-route".into(),
-                model: "scripted".into(),
-            })
-        })
-        .await
-        .unwrap();
-    let send = |scope, settles| {
-        let mut input = delegation(ids, "revise", scope);
-        input.from_seat = SeatId::HULL_LEAD;
-        input.run = Some(run);
-        input.settles = settles;
-        input
-    };
-    let (_, _, original) = runtime
-        .send_seat_message(send(Some(mission), Settle::No))
-        .await
-        .unwrap()
-        .unwrap();
-    let original = original.unwrap().1;
-    let mut wrong_recipient = send(None, Settle::Revision(original));
-    wrong_recipient.target = Some((ids.project, ids.alpha));
-    assert_eq!(
-        runtime.send_seat_message(wrong_recipient).await,
-        Err(SendMessageFailure::Revision)
-    );
-    for scope in [None, Some(mission)] {
-        let (_, _, work) = runtime
-            .send_seat_message(send(scope, Settle::Revision(original)))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            runtime
-                .work_snapshot(ids.project, work.unwrap().1, 10)
-                .await
-                .unwrap()
-                .scope,
-            Scope::new(ids.project, Some(mission), None).unwrap()
-        );
-    }
-    assert_eq!(
-        runtime
-            .send_seat_message(send(Some(other_mission), Settle::Revision(original)))
-            .await,
-        Err(SendMessageFailure::Scope)
-    );
-    let other_root = tempfile::tempdir().unwrap();
-    let (other_project, other_seat) = (ProjectId::new(), SeatId::new());
-    runtime
-        .create_project(
-            other_project,
-            "Other".into(),
-            other_root.path().to_path_buf(),
-        )
-        .await
-        .unwrap();
-    runtime
-        .create_seat(other_project, other_seat, "Worker".into(), "worker".into())
-        .await
-        .unwrap();
-    let mut cross_project = send(None, Settle::Revision(original));
-    cross_project.project = Some(other_project);
-    cross_project.target = Some((other_project, other_seat));
-    assert_eq!(
-        runtime.send_seat_message(cross_project).await,
-        Err(SendMessageFailure::Revision)
-    );
-    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
-}
-
-#[tokio::test]
 async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
     for fail_reader in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -2856,7 +2749,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             task: TaskId::new(),
         };
         let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
-        // Revisions of the running assignment and new work from the same sender share its next call.
+        // Changes to the running assignment and new work from the same sender share its next call.
         let (alpha_task, alpha_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         rusqlite::Connection::open(root.path().join("store.sqlite"))
             .unwrap()
@@ -2925,7 +2818,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             crate::tools::messaging::send_message(&runtime, context, &call).await
         };
         let revision = serde_json::json!({
-            "to": "Bravo", "text": "include migration notes", "revises_task_id": ids.task
+            "to": "Bravo", "text": "include migration notes"
         });
         assert!(matches!(
             send(alpha_task, alpha_run, revision).await,
@@ -2937,15 +2830,13 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             })
             .await
             .unwrap();
-        // A later sender turn retains the same seat identity but has none of the first turn's
-        // tool receipt. It can still link the correction to the assignment it sent.
         let (later_task, later_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         let correction = serde_json::json!({
             "to": "Bravo", "text": "keep the changelog concise", "no_reply": true,
-            "requires_work": true, "revises_task_id": ids.task
+            "requires_work": true
         });
         let ToolOutcome::Success { content } = send(later_task, later_run, correction).await else {
-            panic!("one-way revision was rejected")
+            panic!("one-way work was rejected")
         };
         let [ContentBlock::Text { text }] = content.as_slice() else {
             panic!("missing receipt")
