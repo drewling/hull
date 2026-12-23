@@ -13,6 +13,17 @@ async fn runtime(
     turns: Vec<Turn>,
     fallback_turns: Vec<Turn>,
 ) -> (Runtime, Arc<ScriptedProvider>, Arc<ScriptedProvider>) {
+    let endpoint = "https://primary.invalid";
+    runtime_at(endpoint, root, aliases, turns, fallback_turns).await
+}
+
+async fn runtime_at(
+    primary_endpoint: &str,
+    root: &std::path::Path,
+    aliases: usize,
+    turns: Vec<Turn>,
+    fallback_turns: Vec<Turn>,
+) -> (Runtime, Arc<ScriptedProvider>, Arc<ScriptedProvider>) {
     let primary = Arc::new(ScriptedProvider::new(turns));
     let fallback = Arc::new(ScriptedProvider::new(fallback_turns));
     let providers = [("primary", primary.clone()), ("fallback", fallback.clone())];
@@ -22,7 +33,10 @@ async fn runtime(
             Route::new(
                 RouteId::from(*name),
                 ProviderId::from(*name),
-                format!("https://{name}.invalid"),
+                match *name {
+                    "primary" => primary_endpoint.to_owned(),
+                    name => format!("https://{name}.invalid"),
+                },
                 "scripted-model",
                 None,
             )
@@ -134,6 +148,35 @@ async fn a_run_waits_out_a_lost_connection_without_repeating_a_tool() {
         assert_eq!(fallback.request_count(), 0);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_provider_on_this_mac_is_retried_with_no_internet() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, primary, _fallback) = runtime_at(
+        "http://127.0.0.1:11434/v1",
+        root.path(),
+        0,
+        vec![vec![Err(ProviderError::Transient)], text_turn("Recovered")],
+        vec![],
+    )
+    .await;
+    let (_network, path) = tokio::sync::watch::channel(false);
+    runtime.follow_network(path);
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            message(RunId::new(), runtime.hull_seat_id()),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(60), delivery.wait_for_completion())
+        .await
+        .expect("the run waited for the internet")
+        .unwrap();
+    assert_eq!(primary.request_count(), 2);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

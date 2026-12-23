@@ -509,7 +509,7 @@ impl Runtime {
                             if !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                match self.wait_to_retry(run, &mut recovery, provider_failure, activity_started, &cancellation).await {
+                                match self.wait_to_retry(run, route.endpoint(), &mut recovery, provider_failure, activity_started, &cancellation).await {
                                     retry::Waited::Retry => {
                                         final_landing = final_landing_turn;
                                         continue 'generation_turns;

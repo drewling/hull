@@ -65,11 +65,12 @@ pub(super) enum Waited {
 
 impl crate::Runtime {
     /// Waits for whatever lets the failed request go again and says so in the chat. The request
-    /// being repeated ran no tool. With no connection the run waits for one and spends no
-    /// retries; otherwise `recovery` sets the limit.
+    /// being repeated ran no tool. With no connection a run whose provider needs it waits for one
+    /// and spends no retries; otherwise `recovery` sets the limit.
     pub(super) async fn wait_to_retry(
         &self,
         run: RunId,
+        endpoint: &str,
         recovery: &mut RouteRecovery,
         error: &ProviderError,
         activity_started: bool,
@@ -77,6 +78,7 @@ impl crate::Runtime {
     ) -> Waited {
         let say = |status| self.inner.tool_activity.set_provider_status(run, status);
         if error.failure_kind() == FailureKind::Transient
+            && !hull_providers::loopback_endpoint(endpoint)
             && let Some(mut network) = self.offline_network()
         {
             say(Some("Waiting for your internet connection".into()));
