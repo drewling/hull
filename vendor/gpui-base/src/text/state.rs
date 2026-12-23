@@ -1409,6 +1409,9 @@ impl Render for TextViewState {
             }));
         }
         let (reveal, reveal_block) = self.reveal_frame(cx.background_executor().now(), window);
+        // A selection is copied from what its blocks painted, and a reveal
+        // needs its line laid out, so both draw off-screen blocks too.
+        let cull = reveal.is_none() && !self.selection_adapter.has_selection_snapshot(cx);
         // Built every frame, so everything in it is shared, not copied.
         let node_cx = NodeContext {
             offset: self.parsed_content.node_cx.offset,
@@ -1444,6 +1447,7 @@ impl Render for TextViewState {
                     } else {
                         None
                     },
+                    cull,
                     &node_cx,
                     window,
                     cx,
