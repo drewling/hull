@@ -454,7 +454,10 @@ fn steered_delivery(
             |row| row.get(0),
         )?;
         let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-        if let [saved] = input.as_slice() {
+        // A reply resumes its requester's task, whose saved input is the original request.
+        if let [saved] = input.as_slice()
+            && saved.id() == row.id
+        {
             path_context = saved.path_context().cloned();
             if let [ContentBlock::Text { text: saved }] = saved.content() {
                 text.clone_from(saved);
