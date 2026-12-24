@@ -474,17 +474,16 @@ pub(super) fn tool_row_button(
     row: gpui::Div,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Div {
-    let button =
-        crate::components::variant_button(id.clone(), crate::components::ActionVariant::Quiet)
-            .debug_selector(move || id.clone())
-            .accessibility_label(accessibility_label)
-            .tooltip(tooltip)
-            .child(row)
-            .on_click(on_click)
-            .w_full()
-            .min_w_0()
-            .h(px(crate::theme::LIST_ROW_HEIGHT))
-            .px(px(crate::theme::spacing::XS));
+    let button = crate::components::surface_button(id.clone())
+        .debug_selector(move || id.clone())
+        .accessibility_label(accessibility_label)
+        .tooltip(tooltip)
+        .child(row)
+        .on_click(on_click)
+        .w_full()
+        .min_w_0()
+        .h(px(crate::theme::LIST_ROW_HEIGHT))
+        .px(px(crate::theme::spacing::XS));
     // Same inset as message text, so a row's edges line up with the text around it.
     div()
         .w_full()
@@ -782,28 +781,22 @@ fn render_tool_call_card(
         .map(|(recipient, project, seat, task)| {
             let weak = weak.clone();
             let label = format!("Open {recipient}");
-            crate::components::action_button(
-                format!("{id}-open-recipient"),
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
-            .icon(gpui_component::Icon::new(
-                gpui_kit::assets::IconName::ArrowUpRight,
-            ))
-            .label(label.clone())
-            .accessibility_label(label)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                // The view or window may already be closed.
-                let _released_view = weak.update(cx, |_, cx| {
-                    cx.emit(super::super::TranscriptEvent::OpenSeatRequested {
-                        project,
-                        seat,
-                        task,
+            crate::components::link_action(format!("{id}-open-recipient"), label)
+                .icon(gpui_component::Icon::new(
+                    gpui_kit::assets::IconName::ArrowUpRight,
+                ))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    // The view or window may already be closed.
+                    let _released_view = weak.update(cx, |_, cx| {
+                        cx.emit(super::super::TranscriptEvent::OpenSeatRequested {
+                            project,
+                            seat,
+                            task,
+                        });
                     });
-                });
-            })
-            .into_any_element()
+                })
+                .into_any_element()
         });
     let accessible_title = visible_tool_call_title(&name, result);
     let row = if collapsed_success || message_success || expanded_count {

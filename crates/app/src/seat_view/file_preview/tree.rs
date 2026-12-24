@@ -1012,7 +1012,7 @@ impl FilePreview {
                         };
                         crate::components::action_button(
                             "show-changed-files",
-                            crate::components::ActionVariant::Quiet,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Small,
                         )
                         .label(label.clone())

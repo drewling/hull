@@ -1023,7 +1023,7 @@ impl FilePreview {
             let step = step.clone();
             crate::components::action_button(
                 format!("{}-{id}", direction.to_lowercase()),
-                crate::components::ActionVariant::Icon,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             )
             .accessibility_label(label.clone())
@@ -1418,7 +1418,7 @@ impl FilePreview {
                                 header.child(
                                     crate::components::action_button(
                                         "show-file-preview",
-                                        crate::components::ActionVariant::Quiet,
+                                        crate::components::ActionVariant::Default,
                                         crate::components::ActionSize::Small,
                                     )
                                     .label("File")
@@ -1440,7 +1440,7 @@ impl FilePreview {
                             .child(
                                 crate::components::action_button(
                                     "show-file-changes",
-                                    crate::components::ActionVariant::Quiet,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Small,
                                 )
                                 .label("Changes")
@@ -1489,7 +1489,7 @@ impl FilePreview {
                                 }
                             });
                             header.child(
-                                super::header::header_glass_button("toggle-project-file-tree")
+                                super::header::header_button("toggle-project-file-tree")
                                     .accessibility_label(label)
                                     .child(Icon::new(IconName::PanelLeft))
                                     .selected(tree_visible)
@@ -1499,7 +1499,7 @@ impl FilePreview {
                         },
                     )
                     .child(
-                        super::header::header_glass_button("close-file-viewer")
+                        super::header::header_button("close-file-viewer")
                             .accessibility_label("Close file")
                             .child(Icon::new(IconName::Close))
                             .tooltip("Close file")

@@ -117,7 +117,7 @@ impl Render for Secrets {
                 div().child("Old search key removed.")
             } else {
                 div().child(
-                    action_button("legacy", ActionVariant::Quiet, ActionSize::Small)
+                    action_button("legacy", ActionVariant::Default, ActionSize::Small)
                         .label("Remove old search key")
                         .disabled(busy)
                         .on_click(cx.listener(|view, _, window, cx| {
@@ -136,7 +136,7 @@ impl Render for Secrets {
                         .overflow_y_scroll()
                         .children(self.saved.iter().enumerate().map(|(i, name)| {
                             let name = name.clone();
-                            action_button(("secret", i), ActionVariant::Quiet, ActionSize::Small)
+                            action_button(("secret", i), ActionVariant::Default, ActionSize::Small)
                                 .label(name.clone())
                                 .disabled(busy)
                                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -225,7 +225,7 @@ pub(super) fn open(
                         row.child(
                             action_button(
                                 "remove-project-key",
-                                ActionVariant::Quiet,
+                                ActionVariant::Default,
                                 ActionSize::Small,
                             )
                             .label("Remove")

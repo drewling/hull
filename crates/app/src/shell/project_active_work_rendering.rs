@@ -200,11 +200,7 @@ fn project_home_active_work_rows(
             format!("Show all {}", snapshot.items.len())
         };
         content = content.child(
-            crate::components::action_button(
-                format!("project-home-active-work-expand-{}-{expanded}", selection.project()),
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
+            crate::components::action_button(format!("project-home-active-work-expand-{}-{expanded}", selection.project()), crate::components::ActionVariant::Default, crate::components::ActionSize::Small)
             .label(label)
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.

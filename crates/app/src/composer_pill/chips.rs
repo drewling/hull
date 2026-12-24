@@ -132,7 +132,7 @@ impl Composer {
         let accessibility_label = presentation.accessibility_label(&model);
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
-        let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
+        let button = crate::components::surface_button(id.clone())
             .accessibility_id(id.clone())
             .accessibility_label(accessibility_label.clone())
             .small()
@@ -346,7 +346,7 @@ impl Composer {
         let send_button = crate::components::action_button(
             id.clone(),
             if stop_action {
-                crate::components::ActionVariant::Icon
+                crate::components::ActionVariant::Default
             } else {
                 crate::components::ActionVariant::Primary
             },

@@ -6,7 +6,7 @@ use gpui_component::{
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, spacing};
+use crate::theme::{BODY_SIZE, ICON_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
@@ -15,17 +15,9 @@ const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 const HEADER_HEIGHT: f32 = 49.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
-/// A header action: a round glass button as large as the composer's round controls.
-pub(super) fn header_glass_button(id: &'static str) -> gpui_component::button::Button {
-    crate::components::action_button(
-        id,
-        crate::components::ActionVariant::Selector,
-        crate::components::ActionSize::Default,
-    )
-    .size(px(CONTROL_HEIGHT))
-    .p_0()
-    .rounded_full()
-    .flex_none()
+/// A header action: a round button as large as the composer's round controls.
+pub(super) fn header_button(id: &'static str) -> gpui_component::button::Button {
+    crate::components::icon_action(id, crate::components::ActionSize::Default).flex_none()
 }
 
 #[derive(Default, Eq, PartialEq)]
@@ -59,17 +51,11 @@ impl SeatView {
         let name = self.header_details.back_to.as_ref()?;
         let label = format!("Back to {name}");
         Some(
-            crate::components::action_button(
-                "seat-handoff-back",
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
-            .flex_shrink_0()
-            .icon(IconName::ArrowLeft)
-            .label(label.clone())
-            .accessibility_label(label)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::Back)))
-            .into_any_element(),
+            crate::components::link_action("seat-handoff-back", label)
+                .flex_shrink_0()
+                .icon(IconName::ArrowLeft)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::Back)))
+                .into_any_element(),
         )
     }
 
@@ -83,7 +69,7 @@ impl SeatView {
                 (project.project(), seat.seat, seat.display_name.clone()),
             )
         });
-        let overflow = header_glass_button("seat-overflow")
+        let overflow = header_button("seat-overflow")
             .accessibility_id("seat-overflow")
             .accessibility_label("Seat actions")
             .icon(IconName::Ellipsis)
@@ -230,7 +216,7 @@ impl SeatView {
                 crate::keymap::display_state_chord(crate::keymap::ActionId::ToggleTeamChats, keymap)
             })
             .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"));
-        header_glass_button("seat-team-chats")
+        header_button("seat-team-chats")
             .selected(tiled)
             .accessibility_id("seat-team-chats")
             .accessibility_label(label)
@@ -258,7 +244,7 @@ impl SeatView {
                     todo.entity_id() == todo_id && (!opening || todo.read(cx).has_plan_trigger())
                 })
         };
-        let button = header_glass_button("seat-work-plan")
+        let button = header_button("seat-work-plan")
             .accessibility_id("seat-work-plan")
             .accessibility_label(if open {
                 "Hide work plan"

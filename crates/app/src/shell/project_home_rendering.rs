@@ -1,8 +1,8 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_title,
-    row_list, section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, link_action,
+    page_title, row_list, section_heading,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
@@ -26,10 +26,7 @@ pub(super) fn scope_back_button(
     id: impl Into<gpui::ElementId>,
     label: String,
 ) -> gpui_component::button::Button {
-    action_button(id, ActionVariant::Quiet, ActionSize::Small)
-        .icon(IconName::ArrowLeft)
-        .label(label.clone())
-        .accessibility_label(label)
+    link_action(id, label).icon(IconName::ArrowLeft)
 }
 
 pub(super) fn project_home_view(
@@ -223,11 +220,9 @@ pub(super) fn project_scope_view(
         |_| "Back to mission".to_owned(),
     );
     let weak = shell.clone();
-    // The back arrow shares the title's left edge; the quiet button's own padding sits outside it.
     let back = h_flex().child(
-        scope_back_button(format!("project-scope-back-{scope:?}"), back_label)
-            .ml(px(-spacing::SM))
-            .on_click(move |_, window, cx| {
+        scope_back_button(format!("project-scope-back-{scope:?}"), back_label).on_click(
+            move |_, window, cx| {
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
                     if shell.destination == AppDestination::ProjectScope(scope) {
@@ -252,7 +247,8 @@ pub(super) fn project_scope_view(
                     }
                 })
                 .ok();
-            }),
+            },
+        ),
     );
     let mut content = div()
         .flex()
@@ -438,7 +434,7 @@ fn mission_tree_error(
         "Mission details unavailable.",
         action_button(
             "retry-project-mission-tree",
-            ActionVariant::Quiet,
+            ActionVariant::Default,
             ActionSize::Small,
         )
         .label("Retry")
@@ -816,7 +812,7 @@ pub(super) fn project_home_active_work_error(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load this project",
-                action_button(retry_id, ActionVariant::Quiet, ActionSize::Small)
+                action_button(retry_id, ActionVariant::Default, ActionSize::Small)
                     .debug_selector(|| "retry-project-home-Active work".to_owned())
                     .label("Retry")
                     .on_click(move |_, _, cx| {

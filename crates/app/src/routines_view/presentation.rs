@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, icon_action, surface_action};
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::base::ElementExt as _;
 mod declared_result;
@@ -255,60 +255,60 @@ impl RoutinesView {
                 })),
             )
             .child(
-                action_button(
-                    format!("routine-actions-{}", routine.id),
-                    ActionVariant::Icon,
-                    ActionSize::Small,
-                )
-                .icon(IconName::Ellipsis)
-                .h(px(crate::theme::CONTROL_HEIGHT_SM))
-                .disabled(command_busy)
-                .tooltip("Routine actions")
-                .accessibility_label("Routine actions")
-                .dropdown_menu(move |menu, _, _| {
-                    let menu = if result_available {
+                icon_action(format!("routine-actions-{}", routine.id), ActionSize::Small)
+                    .icon(IconName::Ellipsis)
+                    .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                    .disabled(command_busy)
+                    .tooltip("Routine actions")
+                    .accessibility_label("Routine actions")
+                    .dropdown_menu(move |menu, _, _| {
+                        let menu = if result_available {
+                            menu.item(
+                                PopupMenuItem::new(if expanded { "Hide result" } else { "Result" })
+                                    .on_click({
+                                        let handler = Rc::clone(&result_handler);
+                                        move |event, window, app| handler(event, window, app)
+                                    }),
+                            )
+                        } else {
+                            menu
+                        };
+                        let menu = if last_run.is_some() {
+                            menu.item(PopupMenuItem::new("Open conversation").on_click({
+                                let handler = Rc::clone(&conversation_handler);
+                                move |event, window, app| handler(event, window, app)
+                            }))
+                        } else {
+                            menu
+                        };
+                        let menu = menu.item(PopupMenuItem::new("Edit").on_click({
+                            let handler = Rc::clone(&edit_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }));
+                        let menu = if skippable {
+                            menu.item(PopupMenuItem::new("Skip next run").on_click({
+                                let handler = Rc::clone(&skip_handler);
+                                move |event, window, app| handler(event, window, app)
+                            }))
+                        } else {
+                            menu
+                        };
                         menu.item(
-                            PopupMenuItem::new(if expanded { "Hide result" } else { "Result" })
-                                .on_click({
-                                    let handler = Rc::clone(&result_handler);
+                            PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click(
+                                {
+                                    let handler = Rc::clone(&pause_handler);
                                     move |event, window, app| handler(event, window, app)
-                                }),
+                                },
+                            ),
                         )
-                    } else {
-                        menu
-                    };
-                    let menu = if last_run.is_some() {
-                        menu.item(PopupMenuItem::new("Open conversation").on_click({
-                            let handler = Rc::clone(&conversation_handler);
-                            move |event, window, app| handler(event, window, app)
-                        }))
-                    } else {
-                        menu
-                    };
-                    let menu = menu.item(PopupMenuItem::new("Edit").on_click({
-                        let handler = Rc::clone(&edit_handler);
-                        move |event, window, app| handler(event, window, app)
-                    }));
-                    let menu = if skippable {
-                        menu.item(PopupMenuItem::new("Skip next run").on_click({
-                            let handler = Rc::clone(&skip_handler);
-                            move |event, window, app| handler(event, window, app)
-                        }))
-                    } else {
-                        menu
-                    };
-                    menu.item(
-                        PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click({
-                            let handler = Rc::clone(&pause_handler);
-                            move |event, window, app| handler(event, window, app)
-                        }),
-                    )
-                    .separator()
-                    .item(PopupMenuItem::new("Delete").danger().on_click({
-                        let handler = Rc::clone(&delete_handler);
-                        move |event, window, app| handler(event, window, app)
-                    }))
-                }),
+                        .separator()
+                        .item(
+                            PopupMenuItem::new("Delete").danger().on_click({
+                                let handler = Rc::clone(&delete_handler);
+                                move |event, window, app| handler(event, window, app)
+                            }),
+                        )
+                    }),
             )
     }
 
@@ -441,7 +441,7 @@ impl RoutinesView {
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-refresh",
-                        ActionVariant::Quiet,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label("Refresh list")
@@ -471,7 +471,7 @@ impl RoutinesView {
                     notice_row = notice_row.child(
                         action_button(
                             "routine-conflict-review-draft",
-                            ActionVariant::Quiet,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label("Review draft")
@@ -487,7 +487,7 @@ impl RoutinesView {
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-dismiss",
-                        ActionVariant::Quiet,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label(if notice.edited_routine.is_some() {
@@ -524,11 +524,11 @@ impl RoutinesView {
                     .items_center()
                     .gap(px(spacing::XXS))
                     .child(
-                        action_button("routines-back", ActionVariant::Quiet, ActionSize::Small)
+                        surface_action("routines-back", ActionSize::Small)
                             .label(self.data.project_name())
                             .w_auto()
                             .flex_shrink_0()
-                            // The label shares the title's left edge; the quiet button's padding sits outside it.
+                            // The label shares the title's left edge; the button's padding sits outside it.
                             .ml(px(-spacing::SM))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)

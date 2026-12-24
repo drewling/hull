@@ -705,7 +705,7 @@ impl TranscriptView {
             .child(
                 crate::components::action_button(
                     format!("transcript-find-previous-{target:?}-{input_id:?}"),
-                    crate::components::ActionVariant::QuietIcon,
+                    crate::components::ActionVariant::Quiet,
                     crate::components::ActionSize::Small,
                 )
                 .icon(IconName::ChevronUp)
@@ -721,7 +721,7 @@ impl TranscriptView {
             .child(
                 crate::components::action_button(
                     format!("transcript-find-next-{target:?}-{input_id:?}"),
-                    crate::components::ActionVariant::QuietIcon,
+                    crate::components::ActionVariant::Quiet,
                     crate::components::ActionSize::Small,
                 )
                 .icon(IconName::ChevronDown)
@@ -737,7 +737,7 @@ impl TranscriptView {
             .child(
                 crate::components::action_button(
                     format!("transcript-find-close-{target:?}-{input_id:?}"),
-                    crate::components::ActionVariant::QuietIcon,
+                    crate::components::ActionVariant::Quiet,
                     crate::components::ActionSize::Small,
                 )
                 .icon(IconName::Close)

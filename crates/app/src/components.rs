@@ -478,13 +478,11 @@ pub(crate) fn select_trigger(
     let theme = cx.hull_theme();
     style_action_button(
         Button::new(id).dropdown_caret(true),
-        ActionVariant::Quiet,
+        ActionVariant::Default,
         ActionSize::Default,
     )
     .focus_ring(false)
     .rounded(px(crate::theme::SURFACE_RADIUS))
-    .border_1()
-    .border_color(theme.border)
     .when(!disabled, |button| {
         button.focus_visible(move |style| {
             style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
@@ -492,28 +490,36 @@ pub(crate) fn select_trigger(
     })
 }
 
+/// The button treatments of FigCraft `Atoms > Button`, plus the composer's glass selector.
 #[derive(Clone, Copy)]
 pub(crate) enum ActionVariant {
-    /// FigCraft `Control / Button` tone Primary: solid pill.
+    /// The one main action on a screen: accent pill.
     Primary,
-    /// FigCraft tone Default: solid pill.
+    /// Every other standalone action, labelled or icon: raised fill and a border.
     Default,
-    /// FigCraft tone Destructive: solid pill.
+    /// Danger pill.
     Destructive,
+    /// Navigation inside content; build it with [`link_action`].
+    Link,
+    /// Icon-only, round and unfilled, for controls repeated on rows and compact bars.
+    Quiet,
     /// FigCraft composer selector and attach controls: native glass.
     Selector,
-    /// FigCraft tone Quiet: solid, never glass.
-    Quiet,
-    /// Quiet, round icon-only.
-    Icon,
-    /// Quiet, square icon-only.
-    QuietIcon,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum ActionSize {
     Small,
     Default,
+}
+
+impl ActionSize {
+    fn height(self) -> gpui::Pixels {
+        px(match self {
+            Self::Small => crate::theme::CONTROL_HEIGHT_SM,
+            Self::Default => crate::theme::CONTROL_HEIGHT,
+        })
+    }
 }
 
 /// A button of this tone whose size and shape the caller sets itself.
@@ -524,12 +530,15 @@ pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVari
 fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
         ActionVariant::Primary => solid(button.primary(), SolidTone::Primary),
-        ActionVariant::Default => solid(button.outline(), SolidTone::Outline),
+        // The kit's default button, in the colours `Theme::apply_to_kit` gives it.
+        ActionVariant::Default => button,
         ActionVariant::Destructive => solid(button.danger(), SolidTone::Danger),
         ActionVariant::Selector => {
             native_glass(button.ghost(), "button-glass", gpui::transparent_black())
         }
-        ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
+        // A zero underline at rest; `link_action` draws it on hover and focus.
+        ActionVariant::Link => button.link().text_decoration_0(),
+        ActionVariant::Quiet => button.ghost(),
     }
 }
 
@@ -669,13 +678,67 @@ pub(crate) fn quiet_icon_action(
     (tooltip, accessibility_label): (&str, impl Into<gpui::SharedString>),
     cx: &gpui::App,
 ) -> Button {
-    action_button(id, ActionVariant::QuietIcon, ActionSize::Small)
-        .small()
-        .size(px(20.0))
-        .px(px(0.0))
+    action_button(id, ActionVariant::Quiet, ActionSize::Small)
         .child(gpui_component::Icon::new(icon).text_color(cx.hull_theme().text_muted))
         .tooltip(tooltip.to_owned())
         .accessibility_label(accessibility_label)
+}
+
+/// A standalone icon-only action: a round Default button. The caller adds the icon, tooltip and name.
+pub(crate) fn icon_action(id: impl Into<gpui::ElementId>, size: ActionSize) -> Button {
+    round_icon(action_button(id, ActionVariant::Default, size), size)
+}
+
+/// Makes a button round and icon-only at the size's height.
+pub(crate) fn round_icon(button: Button, size: ActionSize) -> Button {
+    let side = size.height();
+    button.w(side).min_w(side).h(side).p_0().rounded_full()
+}
+
+/// Navigation inside content, such as Open Reviewer: an accent label with no fill, underlined on
+/// hover and focus. The caller may add a leading icon.
+pub(crate) fn link_action(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<gpui::SharedString>,
+) -> Button {
+    const GROUP: &str = "link-action";
+    let label = label.into();
+    action_button(id, ActionVariant::Link, ActionSize::Small)
+        .group(GROUP)
+        .focus_visible(|style| style.text_decoration_1())
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .group_hover(GROUP, |style| style.text_decoration_1())
+                .child(label),
+        )
+}
+
+/// A ghost button that is itself a row, tab, chip or breadcrumb rather than one of the button
+/// treatments. The caller sets its size and shape.
+pub(crate) fn surface_button(id: impl Into<gpui::ElementId>) -> Button {
+    Button::new(id).ghost()
+}
+
+/// [`surface_button`] with an action's height and padding, for tabs and chips.
+pub(crate) fn surface_action(id: impl Into<gpui::ElementId>, size: ActionSize) -> Button {
+    pill(sized(surface_button(id), size), size)
+}
+
+fn sized(button: Button, size: ActionSize) -> Button {
+    match size {
+        ActionSize::Small => button.small(),
+        ActionSize::Default => button.with_size(gpui_component::Size::Medium),
+    }
+}
+
+fn pill(button: Button, size: ActionSize) -> Button {
+    button
+        .h(size.height())
+        .rounded(size.height() / 2.)
+        .px(px(crate::theme::spacing::SM))
 }
 
 pub(crate) fn style_action_button(
@@ -683,30 +746,14 @@ pub(crate) fn style_action_button(
     variant: ActionVariant,
     size: ActionSize,
 ) -> Button {
-    let height = match size {
-        ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
-        ActionSize::Default => crate::theme::CONTROL_HEIGHT,
-    };
-    let button = match size {
-        ActionSize::Small => button.small(),
-        ActionSize::Default => button.with_size(gpui_component::Size::Medium),
-    };
-    let button = apply_action_variant(button, variant);
-    if matches!(variant, ActionVariant::Icon) {
-        button.size(px(height)).rounded_full()
-    } else if matches!(variant, ActionVariant::QuietIcon) {
-        button
-            .xsmall()
-            .w(px(height))
-            .h(px(height))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-    } else {
-        let button = button.h(px(height)).rounded(px(height / 2.));
-        if matches!((variant, size), (ActionVariant::Default, ActionSize::Small)) {
-            button.min_w(px(72.)).px(px(crate::theme::spacing::XS))
-        } else {
-            button.px(px(crate::theme::spacing::SM))
-        }
+    let button = apply_action_variant(sized(button, size), variant);
+    match (variant, size) {
+        (ActionVariant::Quiet, _) => round_icon(button, size),
+        (ActionVariant::Link, _) => pill(button, size).px_0(),
+        (ActionVariant::Default, ActionSize::Small) => pill(button, size)
+            .min_w(px(72.))
+            .px(px(crate::theme::spacing::XS)),
+        _ => pill(button, size),
     }
 }
 

@@ -176,19 +176,16 @@ impl Composer {
         let listener = Self::emit(cx, event);
         let click_handler = listener.clone();
         let disabled = self.status.attachment_busy || self.status.sending;
-        let button = crate::components::action_button(
-            id.clone(),
-            crate::components::ActionVariant::Icon,
-            crate::components::ActionSize::Default,
-        )
-        .accessibility_id(id.clone())
-        .accessibility_label(remove_label)
-        .tooltip(remove_tooltip)
-        .icon(IconName::Close)
-        .disabled(disabled)
-        .tab_stop(false)
-        .on_click(move |event, window, cx| click_handler(event, window, cx))
-        .into_any_element();
+        let button =
+            crate::components::icon_action(id.clone(), crate::components::ActionSize::Default)
+                .accessibility_id(id.clone())
+                .accessibility_label(remove_label)
+                .tooltip(remove_tooltip)
+                .icon(IconName::Close)
+                .disabled(disabled)
+                .tab_stop(false)
+                .on_click(move |event, window, cx| click_handler(event, window, cx))
+                .into_any_element();
         let remove_control = crate::theme::round_focus_ring(
             button,
             focus,

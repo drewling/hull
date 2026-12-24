@@ -229,7 +229,7 @@ impl DecisionsView {
         } else {
             if self.state.rows.iter().any(|r| self.state.is_aside(r)) {
                 list = list.child(
-                    action_button("show-set-aside", ActionVariant::Quiet, ActionSize::Small)
+                    action_button("show-set-aside", ActionVariant::Default, ActionSize::Small)
                         .label(if self.state.show_aside {
                             "Hide set aside"
                         } else {

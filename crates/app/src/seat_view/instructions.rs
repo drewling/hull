@@ -170,7 +170,7 @@ pub(super) fn open(
             .child(
                 action_button(
                     "clear-seat-instructions",
-                    ActionVariant::Quiet,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .label("Clear")

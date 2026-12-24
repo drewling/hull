@@ -153,7 +153,7 @@ pub(super) fn render_profile_row(
             content.child(
                 crate::components::action_button(
                     format!("{row_id}-models"),
-                    crate::components::ActionVariant::QuietIcon,
+                    crate::components::ActionVariant::Quiet,
                     crate::components::ActionSize::Small,
                 )
                 .child(crate::components::DisclosureChevron::new(
@@ -303,7 +303,7 @@ pub(super) fn render_saved_route_row(
             let route_id = route.route_id.clone();
             crate::components::action_button(
                 format!("{row_id}-models"),
-                crate::components::ActionVariant::QuietIcon,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             )
             .child(crate::components::DisclosureChevron::new(

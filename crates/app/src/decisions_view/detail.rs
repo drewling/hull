@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, link_action, surface_action};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
@@ -319,23 +319,19 @@ impl DecisionsView {
                     )
                     .flex()
                     .child(
-                        action_button(
-                            "open-requesting-seat",
-                            ActionVariant::Quiet,
-                            ActionSize::Small,
-                        )
-                        .accessibility_label(format!("Open {requester}"))
-                        .tooltip(format!("Open {requester}"))
-                        .h(px(ICON_SIZE))
-                        .px_0()
-                        .min_w_0()
-                        .child(source)
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(OpenRequestingSeat {
-                                project: project_id,
-                                seat: requester_id,
-                            });
-                        })),
+                        surface_action("open-requesting-seat", ActionSize::Small)
+                            .accessibility_label(format!("Open {requester}"))
+                            .tooltip(format!("Open {requester}"))
+                            .h(px(ICON_SIZE))
+                            .px_0()
+                            .min_w_0()
+                            .child(source)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(OpenRequestingSeat {
+                                    project: project_id,
+                                    seat: requester_id,
+                                });
+                            })),
                     ),
                 )
             } else {
@@ -468,19 +464,13 @@ impl DecisionsView {
                 .mt(px(spacing::MD))
                 .flex()
                 .child(
-                    action_button(
-                        "open-requesting-seat",
-                        ActionVariant::Quiet,
-                        ActionSize::Small,
-                    )
-                    .label(format!("Open {requester}’s chat"))
-                    .ml(px(-spacing::SM))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(OpenRequestingSeat {
-                            project: project_id,
-                            seat: requester_id,
-                        })
-                    })),
+                    link_action("open-requesting-seat", format!("Open {requester}’s chat"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
+                            })
+                        })),
                 ),
             );
         }
@@ -867,7 +857,7 @@ impl DecisionsView {
         let id = request.id;
         let aside = self.state.set_aside.contains(&id);
         (crate::decisions::InboxState::can_set_aside(request) && !self.inline).then(|| {
-            action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
+            action_button("set-aside", ActionVariant::Default, ActionSize::Small)
                 .label(if aside { "Restore" } else { "Set aside" })
                 .disabled(self.state.answer_in_flight || self.state.selected_has_pending_answer())
                 .on_click(cx.listener(move |view, _, _, cx| {

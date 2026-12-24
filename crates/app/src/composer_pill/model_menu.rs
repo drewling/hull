@@ -621,20 +621,17 @@ impl ModelMenu {
                     .child(div().min_w_0().truncate().child(message)),
             )
             .child(
-                crate::components::variant_button(
-                    "model-search-clear",
-                    crate::components::ActionVariant::Quiet,
-                )
-                .accessibility_label("Clear search")
-                .w_full()
-                .h(px(CONTROL_HEIGHT))
-                .menu_row_style()
-                .child(div().w_full().child("Clear search"))
-                .text_color(cx.hull_theme().accent)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.search
-                        .update(cx, |search, cx| search.set_value("", window, cx));
-                })),
+                crate::components::surface_button("model-search-clear")
+                    .accessibility_label("Clear search")
+                    .w_full()
+                    .h(px(CONTROL_HEIGHT))
+                    .menu_row_style()
+                    .child(div().w_full().child("Clear search"))
+                    .text_color(cx.hull_theme().accent)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.search
+                            .update(cx, |search, cx| search.set_value("", window, cx));
+                    })),
             )
             .test_support()
     }

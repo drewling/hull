@@ -884,7 +884,7 @@ impl SeatView {
     }
 
     fn terminal_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        use crate::components::{ActionSize, ActionVariant, action_button, quiet_icon_action};
+        use crate::components::{ActionSize, quiet_icon_action, surface_action};
 
         let Some(terminal) = &self.terminal else {
             return div();
@@ -927,23 +927,17 @@ impl SeatView {
                         )
                     })
                     .child(
-                        action_button(
-                            ("terminal-tab-select", index),
-                            ActionVariant::Quiet,
-                            ActionSize::Small,
-                        )
-                        .label(format!("Terminal {number}"))
-                        .text_size(px(META_SIZE))
-                        .text_color(if selected {
-                            theme.text
-                        } else {
-                            theme.text_muted
-                        })
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                        surface_action(("terminal-tab-select", index), ActionSize::Small)
+                            .label(format!("Terminal {number}"))
+                            .text_size(px(META_SIZE))
+                            .text_color(if selected {
+                                theme.text
+                            } else {
+                                theme.text_muted
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select_terminal_tab(index, window, cx);
-                            },
-                        )),
+                            })),
                     )
                     .when(selected && closable, |tab| {
                         tab.child(

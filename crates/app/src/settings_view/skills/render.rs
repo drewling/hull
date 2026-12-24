@@ -425,10 +425,10 @@ fn render_skill_primary(
         .flex()
         .flex_col()
         .child(
-            crate::components::variant_button(
-                format!("open-skill-{}-{}", definition.source_id.0, name),
-                ActionVariant::Quiet,
-            )
+            crate::components::surface_button(format!(
+                "open-skill-{}-{}",
+                definition.source_id.0, name
+            ))
             .accessibility_label(format!("View {name} skill details"))
             .w_full()
             .px_0()

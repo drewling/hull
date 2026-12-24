@@ -1,6 +1,6 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, ClipboardItem, Window, prelude::*};
-use gpui_component::{Icon, IconName, Sizable as _, button::Button};
+use gpui_component::{Icon, IconName, button::Button};
 
 /// Quiet icon-only Copy button for message and code actions. The icon turns into a check while
 /// `copied` is true. `on_copy` runs after the text is on the clipboard.
@@ -16,12 +16,9 @@ pub(crate) fn copy_button(
     let selector = id.clone();
     crate::components::action_button(
         id,
-        crate::components::ActionVariant::QuietIcon,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Small,
     )
-    .small()
-    .size(gpui::px(20.0))
-    .px(gpui::px(0.0))
     .debug_selector(move || selector.clone())
     .child(
         Icon::new(if copied {

@@ -362,64 +362,61 @@ fn render_provider_choice(
     weak: gpui::WeakEntity<SettingsView>,
     cx: &App,
 ) -> AnyElement {
-    use crate::components::{ActionVariant, variant_button};
+    use crate::components::surface_button;
 
     let theme = cx.hull_theme();
     let keyboard_weak = weak.clone();
-    let button = variant_button(
-        format!("provider-choice-{}", provider.key()),
-        ActionVariant::Quiet,
-    )
-    .focus_ring(false)
-    .focus_visible({
-        let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
-        move |style| style.shadow(vec![ring])
-    })
-    .w_full()
-    .h_auto()
-    .rounded_none()
-    .min_h(px(PROVIDER_CHOICE_MIN_HEIGHT))
-    .px(px(spacing::SM))
-    .py(px(spacing::XS))
-    .accessibility_label(format!("{title}. {description}"))
-    .child(
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::SM))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(spacing::XXXS))
-                    .child(
-                        div()
-                            .whitespace_normal()
-                            .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .whitespace_normal()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(description),
-                    ),
-            )
-            .child(
-                gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
-                    .text_color(theme.text_muted),
-            ),
-    )
-    .on_click(move |_, window, app| {
-        weak.update(app, |view, cx| provider.choose(view, window, cx))
-            .ok();
-    });
+    let button = surface_button(format!("provider-choice-{}", provider.key()))
+        .focus_ring(false)
+        .focus_visible({
+            let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
+            move |style| style.shadow(vec![ring])
+        })
+        .w_full()
+        .h_auto()
+        .rounded_none()
+        .min_h(px(PROVIDER_CHOICE_MIN_HEIGHT))
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .accessibility_label(format!("{title}. {description}"))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(spacing::SM))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(spacing::XXXS))
+                        .child(
+                            div()
+                                .whitespace_normal()
+                                .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .whitespace_normal()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(description),
+                        ),
+                )
+                .child(
+                    gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
+                        .text_color(theme.text_muted),
+                ),
+        )
+        .on_click(move |_, window, app| {
+            weak.update(app, |view, cx| provider.choose(view, window, cx))
+                .ok();
+        });
     // The dialog's Confirm action consumes Enter, so route it to the focused choice first.
     div()
         .w_full()
@@ -464,28 +461,21 @@ fn render_setup(
 
 fn render_back_button(weak: gpui::WeakEntity<SettingsView>, display: &AddDialogDisplay) -> Button {
     let form = display.server_url.as_ref().map(|input| input.entity_id());
-    crate::components::action_button(
-        "provider-add-back",
-        crate::components::ActionVariant::Quiet,
-        crate::components::ActionSize::Small,
-    )
-    .label("Back")
-    .accessibility_label("Back to providers")
-    .icon(gpui_component::IconName::ChevronLeft)
-    .disabled(display.previewing)
-    .on_click(move |_, window, app| {
-        weak.update(app, |view, cx| {
-            let management = &mut view.provider_profiles.route_management;
-            if management
-                .flow
-                .as_ref()
-                .is_some_and(|flow| Some(flow.server_url.entity_id()) == form && !flow.previewing)
-            {
-                management.reset_add_form(window, cx);
-            }
+    crate::components::link_action("provider-add-back", "Back")
+        .accessibility_label("Back to providers")
+        .icon(gpui_component::IconName::ChevronLeft)
+        .disabled(display.previewing)
+        .on_click(move |_, window, app| {
+            weak.update(app, |view, cx| {
+                let management = &mut view.provider_profiles.route_management;
+                if management.flow.as_ref().is_some_and(|flow| {
+                    Some(flow.server_url.entity_id()) == form && !flow.previewing
+                }) {
+                    management.reset_add_form(window, cx);
+                }
+            })
+            .ok();
         })
-        .ok();
-    })
 }
 
 fn render_server_fields(
@@ -671,44 +661,42 @@ fn render_model_choice(
         .get(index)
         .map(|(focus, _, _)| focus.clone());
     let name = crate::model_display::name(model);
-    let button = crate::components::variant_button(
-        format!("provider-model-{index}"),
-        crate::components::ActionVariant::Quiet,
-    )
-    .w_full()
-    .small()
-    .h(px(28.))
-    .toggled(selected)
-    .disabled(display.previewing)
-    .accessibility_label(name.clone())
-    .child(
-        h_flex()
-            .w_full()
-            .justify_between()
-            .child(div().min_w_0().flex_1().truncate().child(name))
-            .child(
-                div()
-                    .size(px(crate::theme::ICON_SIZE))
-                    .when(selected, |slot| {
-                        slot.child(gpui_component::Icon::new(gpui_kit::assets::IconName::Check))
-                    }),
-            ),
-    )
-    .on_click(move |_, _, app| {
-        weak.update(app, |view, cx| {
-            let management = &mut view.provider_profiles.route_management;
-            if management.flow.as_ref().is_some_and(|flow| {
-                !flow.previewing
-                    && Some(flow.server_url.entity_id()) == form
-                    && flow.model_focus.get(index).map(|(focus, _, _)| focus) == row_focus.as_ref()
-            }) && row_focus.is_some()
-            {
-                management.select_model(model_id.clone(), cx);
-            }
+    let button = crate::components::surface_button(format!("provider-model-{index}"))
+        .w_full()
+        .small()
+        .h(px(28.))
+        .toggled(selected)
+        .disabled(display.previewing)
+        .accessibility_label(name.clone())
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .child(div().min_w_0().flex_1().truncate().child(name))
+                .child(
+                    div()
+                        .size(px(crate::theme::ICON_SIZE))
+                        .when(selected, |slot| {
+                            slot.child(gpui_component::Icon::new(gpui_kit::assets::IconName::Check))
+                        }),
+                ),
+        )
+        .on_click(move |_, _, app| {
+            weak.update(app, |view, cx| {
+                let management = &mut view.provider_profiles.route_management;
+                if management.flow.as_ref().is_some_and(|flow| {
+                    !flow.previewing
+                        && Some(flow.server_url.entity_id()) == form
+                        && flow.model_focus.get(index).map(|(focus, _, _)| focus)
+                            == row_focus.as_ref()
+                }) && row_focus.is_some()
+                {
+                    management.select_model(model_id.clone(), cx);
+                }
+            })
+            .ok();
         })
-        .ok();
-    })
-    .into_any_element();
+        .into_any_element();
     if let Some((focus, outer_was_focused, inner_was_focused)) = display.model_focus.get(index) {
         div()
             .on_prepaint(crate::components::reveal_focused(

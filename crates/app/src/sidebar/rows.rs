@@ -297,7 +297,7 @@ pub(super) fn briefing_row(
         let (open, clear) = (weak.clone(), weak.clone());
         let button = crate::components::action_button(
             "away-briefing-clear",
-            crate::components::ActionVariant::QuietIcon,
+            crate::components::ActionVariant::Quiet,
             crate::components::ActionSize::Small,
         );
         item = item

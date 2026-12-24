@@ -73,9 +73,8 @@ impl SeatView {
         let description = describe(pull_request, &title, state);
         let url = pull_request.url.clone();
         Some(
-            crate::components::action_button(
+            crate::components::surface_action(
                 "seat-pull-request",
-                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             )
             .flex_shrink_0()

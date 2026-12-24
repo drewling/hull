@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::page_title;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, link_action, surface_action};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
 use gpui_component::{ActiveTheme as _, FocusableExt as _};
 use gpui_kit::base::spring;
@@ -96,90 +96,88 @@ impl DecisionsView {
             (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
         ] {
             let selected = self.state.filter == filter;
-            let button = action_button(
-                ("inbox-tab", index),
-                ActionVariant::Quiet,
-                ActionSize::Default,
-            )
-            .accessibility_label(label.to_owned())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(spacing::XS))
-                    .child(if filter == InboxTab::NeedsYou {
-                        "Needs you"
-                    } else {
-                        "Answered"
-                    })
-                    .when_some(
-                        (filter == InboxTab::NeedsYou).then_some(count).and_then(
-                            |count| match count {
-                                crate::decisions::InboxCountState::Ready(count) if count > 0 => {
-                                    Some(count)
-                                }
-                                _ => None,
+            let button = surface_action(("inbox-tab", index), ActionSize::Default)
+                .accessibility_label(label.to_owned())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(spacing::XS))
+                        .child(if filter == InboxTab::NeedsYou {
+                            "Needs you"
+                        } else {
+                            "Answered"
+                        })
+                        .when_some(
+                            (filter == InboxTab::NeedsYou)
+                                .then_some(count)
+                                .and_then(|count| match count {
+                                    crate::decisions::InboxCountState::Ready(count)
+                                        if count > 0 =>
+                                    {
+                                        Some(count)
+                                    }
+                                    _ => None,
+                                }),
+                            |row, count| {
+                                row.child(
+                                    div()
+                                        .min_w(px(INBOX_COUNT_SIZE))
+                                        .h(px(INBOX_COUNT_SIZE))
+                                        .px(px(spacing::XXS))
+                                        .rounded_full()
+                                        .bg(theme.selected)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(crate::theme::LABEL_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(count.to_string()),
+                                )
                             },
                         ),
-                        |row, count| {
-                            row.child(
-                                div()
-                                    .min_w(px(INBOX_COUNT_SIZE))
-                                    .h(px(INBOX_COUNT_SIZE))
-                                    .px(px(spacing::XXS))
-                                    .rounded_full()
-                                    .bg(theme.selected)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(crate::theme::LABEL_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(count.to_string()),
-                            )
-                        },
-                    ),
-            )
-            .flex_1()
-            .h(px(CONTROL_HEIGHT))
-            .rounded(px(CONTROL_HEIGHT / 2.))
-            .focus_ring(false)
-            .focus_visible({
-                let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
-                move |style| style.shadow(vec![ring])
-            })
-            .text_color(if selected {
-                theme.text
-            } else {
-                theme.text_muted
-            })
-            .disabled(self.state.answer_in_flight)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_filter(filter, window, cx);
-            }))
-            .on_key_down(cx.listener(
-                move |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if this.state.answer_in_flight
-                        || event.keystroke.modifiers != gpui::Modifiers::default()
-                    {
-                        return;
-                    }
-                    // The two segment buttons are adjacent tab stops.
-                    match (filter, event.keystroke.key.as_str()) {
-                        (InboxTab::NeedsYou, "right") => {
-                            this.select_filter(InboxTab::Answered, window, cx);
-                            window.focus_next(cx);
+                )
+                .flex_1()
+                .h(px(CONTROL_HEIGHT))
+                .rounded(px(CONTROL_HEIGHT / 2.))
+                .focus_ring(false)
+                .focus_visible({
+                    let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
+                    move |style| style.shadow(vec![ring])
+                })
+                .text_color(if selected {
+                    theme.text
+                } else {
+                    theme.text_muted
+                })
+                .disabled(self.state.answer_in_flight)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_filter(filter, window, cx);
+                }))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if this.state.answer_in_flight
+                            || event.keystroke.modifiers != gpui::Modifiers::default()
+                        {
+                            return;
                         }
-                        (InboxTab::Answered, "left") => {
-                            this.select_filter(InboxTab::NeedsYou, window, cx);
-                            window.focus_prev(cx);
+                        // The two segment buttons are adjacent tab stops.
+                        match (filter, event.keystroke.key.as_str()) {
+                            (InboxTab::NeedsYou, "right") => {
+                                this.select_filter(InboxTab::Answered, window, cx);
+                                window.focus_next(cx);
+                            }
+                            (InboxTab::Answered, "left") => {
+                                this.select_filter(InboxTab::NeedsYou, window, cx);
+                                window.focus_prev(cx);
+                            }
+                            _ => return,
                         }
-                        _ => return,
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                },
-            ));
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                );
             segments = segments.child(button.tooltip("Switch tabs · ←/→"));
         }
         tabs.child(segments)
@@ -216,7 +214,7 @@ pub(crate) fn unavailable_inbox_header(cx: &gpui::App) -> gpui::Div {
         .child(DecisionsView::render_header())
         .child(
             tabs.child(track.children(["Needs you", "Answered"].map(|label| {
-                action_button(label, ActionVariant::Quiet, ActionSize::Default)
+                surface_action(label, ActionSize::Default)
                     .label(label)
                     .flex_1()
                     .disabled(true)
@@ -275,17 +273,15 @@ impl Render for DecisionsView {
                 .flex()
                 .flex_col()
                 .items_start()
-                .child(
-                    div().w_full().flex().justify_start().px_6().child(
-                        action_button("inbox-back", ActionVariant::Quiet, ActionSize::Small)
-                            .label("‹ Questions")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_detail(window, cx);
-                                this.focus_visible_row(window, cx);
-                                cx.notify();
-                            })),
-                    ),
-                )
+                .child(div().w_full().flex().justify_start().px_6().child(
+                    link_action("inbox-back", "‹ Questions").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close_detail(window, cx);
+                            this.focus_visible_row(window, cx);
+                            cx.notify();
+                        },
+                    )),
+                ))
                 .child(detail.w_full())
         } else if narrow {
             div().flex_1().min_h_0().flex().child(list.w_full())

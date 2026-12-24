@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, icon_action};
 use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
@@ -567,9 +567,8 @@ fn render_repository_row(
                 ),
         )
         .child(
-            action_button(
+            icon_action(
                 format!("scan-github-repository-{}-{}", id.owner, id.repo),
-                ActionVariant::Icon,
                 ActionSize::Small,
             )
             .icon(gpui_kit::assets::IconName::RefreshCw)
@@ -588,12 +587,11 @@ fn render_repository_row(
             }),
         )
         .child(
-            action_button(
+            icon_action(
                 format!(
                     "remove-github-repository-{}-{}",
                     remove_id.owner, remove_id.repo
                 ),
-                ActionVariant::Icon,
                 ActionSize::Small,
             )
             .icon(gpui_kit::assets::IconName::CircleMinus)

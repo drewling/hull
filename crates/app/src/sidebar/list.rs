@@ -237,7 +237,7 @@ impl Sidebar {
             message,
             crate::components::action_button(
                 id,
-                crate::components::ActionVariant::Quiet,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Retry")
@@ -359,10 +359,7 @@ impl Sidebar {
             },
         );
         let mark_activate = activate.clone();
-        let name_button = crate::components::variant_button(
-            format!("project-row-{id:?}"),
-            crate::components::ActionVariant::Quiet,
-        );
+        let name_button = crate::components::surface_button(format!("project-row-{id:?}"));
         let row = HullRow::sidebar(format!("project-row-container-{id:?}"))
             .selected(selected)
             .group(group.clone())
@@ -478,7 +475,7 @@ fn project_header(
             let add = weak.clone();
             let button = crate::components::action_button(
                 "new-project",
-                crate::components::ActionVariant::QuietIcon,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             );
             header.child(

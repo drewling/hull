@@ -240,7 +240,7 @@ fn with_open(row: gpui::Div, id: String, source: HookSource, path: Option<PathBu
     row.child(
         action_button(
             gpui::SharedString::from(id),
-            ActionVariant::Quiet,
+            ActionVariant::Default,
             ActionSize::Small,
         )
         .label("Open")

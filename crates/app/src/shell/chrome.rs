@@ -39,7 +39,7 @@ fn sidebar_toggle(
     let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
     let toggle = crate::components::action_button(
         "sidebar-toggle",
-        crate::components::ActionVariant::QuietIcon,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Default,
     )
     .debug_selector(|| "sidebar-toggle".to_owned())
@@ -137,9 +137,8 @@ fn project_files_button(
     window: &Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
-    let button = crate::components::action_button(
+    let button = crate::components::icon_action(
         ("browse-project-files", seat),
-        crate::components::ActionVariant::QuietIcon,
         crate::components::ActionSize::Small,
     )
     .icon(gpui_kit::assets::IconName::Folder)

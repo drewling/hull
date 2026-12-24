@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     components::{
-        ActionSize, ActionVariant, action_button, empty_state_note, loading_status,
+        ActionSize, ActionVariant, action_button, empty_state_note, icon_action, loading_status,
         settings_section,
     },
     runtime_data::RuntimeHostData,
@@ -476,20 +476,16 @@ impl McpSettingsView {
             )
             .when(!server.built_in, |row| {
                 row.child(
-                    action_button(
-                        format!("mcp-remove-{index}"),
-                        ActionVariant::Icon,
-                        ActionSize::Small,
-                    )
-                    .icon(gpui_kit::assets::IconName::Trash)
-                    .tooltip("Remove")
-                    .accessibility_label(format!("Remove {name}"))
-                    .disabled(self.busy || self.testing.is_some())
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if !remove_context.is_cancelled() {
-                            view.confirm_remove(remove.clone(), window, cx);
-                        }
-                    })),
+                    icon_action(format!("mcp-remove-{index}"), ActionSize::Small)
+                        .icon(gpui_kit::assets::IconName::Trash)
+                        .tooltip("Remove")
+                        .accessibility_label(format!("Remove {name}"))
+                        .disabled(self.busy || self.testing.is_some())
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if !remove_context.is_cancelled() {
+                                view.confirm_remove(remove.clone(), window, cx);
+                            }
+                        })),
                 )
             })
             .into_any_element()

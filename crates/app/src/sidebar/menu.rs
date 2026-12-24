@@ -16,9 +16,7 @@ pub(crate) use switcher::{OpenSwitcher, bindings as switcher_bindings};
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
 use crate::sidebar::SIDEBAR_RAIL_WIDTH;
-use crate::theme::{
-    ActiveHullTheme as _, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE_SM, spacing};
 
 const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 const SIDEBAR_HEADER_GAP: f32 = 8.0;
@@ -196,18 +194,16 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    let button = crate::components::variant_button(
+    let button = crate::components::action_button(
         format!("project-menu-{id:?}"),
         crate::components::ActionVariant::Quiet,
+        crate::components::ActionSize::Small,
     );
     super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
         .flex_none()
         .accessibility_label("Project actions")
         .tooltip("Project actions")
         .small()
-        .size(px(CONTROL_HEIGHT_SM))
-        .px_0()
-        .rounded(px(CONTROL_RADIUS))
         .child(if busy {
             crate::hull_spinner::hull_spinner(
                 crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
@@ -451,49 +447,46 @@ fn switcher_button(
     };
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
-    crate::components::variant_button(
-        "hull-project-switcher",
-        crate::components::ActionVariant::Quiet,
-    )
-    .w(px(trigger_width))
-    .h(px(SIDEBAR_HEADER_HEIGHT))
-    .pl(px(spacing::XXS))
-    .pr(px(spacing::XS))
-    .when(compact, |this| this.justify_center())
-    .rounded(px(CONTROL_RADIUS))
-    .justify_start()
-    .focus_ring(false)
-    .when(selected, |this| this.bg(theme.selected))
-    .when(compact, |this| this.tooltip("Project switcher"))
-    .when(!menu_open, |this| {
-        let focus_ring = crate::theme::inset_focus_ring(cx);
-        let paint = move |style: gpui::StyleRefinement| {
-            focus_ring(style.bg(if selected {
-                theme.selected
+    crate::components::surface_button("hull-project-switcher")
+        .w(px(trigger_width))
+        .h(px(SIDEBAR_HEADER_HEIGHT))
+        .pl(px(spacing::XXS))
+        .pr(px(spacing::XS))
+        .when(compact, |this| this.justify_center())
+        .rounded(px(CONTROL_RADIUS))
+        .justify_start()
+        .focus_ring(false)
+        .when(selected, |this| this.bg(theme.selected))
+        .when(compact, |this| this.tooltip("Project switcher"))
+        .when(!menu_open, |this| {
+            let focus_ring = crate::theme::inset_focus_ring(cx);
+            let paint = move |style: gpui::StyleRefinement| {
+                focus_ring(style.bg(if selected {
+                    theme.selected
+                } else {
+                    theme.hover
+                }))
+            };
+            if wrapper_focused {
+                gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
             } else {
-                theme.hover
-            }))
-        };
-        if wrapper_focused {
-            gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
-        } else {
-            this.focus_visible(paint)
-        }
-    })
-    .accessibility_label({
-        let shortcut = cx
-            .try_global::<crate::keymap::KeymapState>()
-            .and_then(|keymap| keymap.chord(crate::keymap::ActionId::SwitchProject))
-            .and_then(|chord| crate::keymap::parse_chord(chord).ok());
-        match shortcut {
-            Some(stroke) => format!(
-                "Project switcher, {project_name}. Press {} to open.",
-                crate::keymap::spoken_chord(&stroke).replace(' ', "-")
-            ),
-            None => format!("Project switcher, {project_name}."),
-        }
-    })
-    .child(switcher_contents(props, compact, cx))
+                this.focus_visible(paint)
+            }
+        })
+        .accessibility_label({
+            let shortcut = cx
+                .try_global::<crate::keymap::KeymapState>()
+                .and_then(|keymap| keymap.chord(crate::keymap::ActionId::SwitchProject))
+                .and_then(|chord| crate::keymap::parse_chord(chord).ok());
+            match shortcut {
+                Some(stroke) => format!(
+                    "Project switcher, {project_name}. Press {} to open.",
+                    crate::keymap::spoken_chord(&stroke).replace(' ', "-")
+                ),
+                None => format!("Project switcher, {project_name}."),
+            }
+        })
+        .child(switcher_contents(props, compact, cx))
 }
 
 fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> impl IntoElement {

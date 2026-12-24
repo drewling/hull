@@ -110,7 +110,7 @@ pub(super) fn delivered_section(
     let header_action = |label: &'static str, clear: ClearResults| {
         let results = results.downgrade();
         let focus = focus.clone();
-        action_button(label, ActionVariant::Quiet, ActionSize::Small)
+        action_button(label, ActionVariant::Default, ActionSize::Small)
             .label(label)
             .disabled(busy)
             .on_click(move |_, window, cx| {
@@ -229,7 +229,7 @@ pub(super) fn delivered_section(
             let results = results.downgrade();
             let focus = focus.clone();
             let enabled = target.is_some() && !busy;
-            action_button(id, ActionVariant::Quiet, ActionSize::Small)
+            action_button(id, ActionVariant::Default, ActionSize::Small)
                 .debug_selector(move || id.to_owned())
                 .label(label)
                 .disabled(!enabled)
@@ -353,15 +353,13 @@ pub(super) fn result_page(
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
-        .child(
-            h_flex().child(
-                scope_back_button("completed-result-back", back_label)
-                    .ml(px(-spacing::SM))
-                    .on_click(move |_, window, cx| {
-                        back.update(cx, |results, cx| results.back(window, cx)).ok();
-                    }),
+        .child(h_flex().child(
+            scope_back_button("completed-result-back", back_label).on_click(
+                move |_, window, cx| {
+                    back.update(cx, |results, cx| results.back(window, cx)).ok();
+                },
             ),
-        )
+        ))
         .child(
             h_flex()
                 .w_full()
@@ -398,7 +396,7 @@ pub(super) fn result_page(
                         .child(
                             action_button(
                                 "completed-result-clear",
-                                ActionVariant::Quiet,
+                                ActionVariant::Default,
                                 ActionSize::Default,
                             )
                             .label("Clear")

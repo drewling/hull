@@ -95,7 +95,7 @@ pub(super) fn project_home_metadata(
                         properties.child(
                             action_button(
                                 "retry-project-home-metadata",
-                                ActionVariant::Quiet,
+                                ActionVariant::Default,
                                 ActionSize::Small,
                             )
                             .label("Retry")
@@ -145,7 +145,7 @@ pub(super) fn project_home_metadata(
                         properties.child(
                             action_button(
                                 "retry-project-home-seats",
-                                ActionVariant::Quiet,
+                                ActionVariant::Default,
                                 ActionSize::Small,
                             )
                             .label("Retry")

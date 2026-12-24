@@ -200,15 +200,12 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let round = matches!(spec.suffix, "voice-record" | "voice-stop" | "voice-cancel");
     let mut control = crate::components::action_button(
         id.clone(),
         if spec.suffix == "voice-record" {
             crate::components::ActionVariant::Selector
-        } else if round {
-            crate::components::ActionVariant::Icon
         } else {
-            crate::components::ActionVariant::QuietIcon
+            crate::components::ActionVariant::Default
         },
         crate::components::ActionSize::Default,
     )
@@ -219,8 +216,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         ButtonContent::Icon(icon) => button.icon(Icon::new(icon)),
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
-    .size(px(CONTROL_HEIGHT))
-    .when(spec.suffix == "voice-record", |button| button.p_0())
+    .map(|button| crate::components::round_icon(button, crate::components::ActionSize::Default))
     .border_1()
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())
@@ -323,7 +319,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let id = format!("{}.voice-discard", props.id_prefix);
     let control = crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Quiet,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
     .accessibility_id(id)

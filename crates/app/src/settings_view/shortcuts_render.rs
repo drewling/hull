@@ -1,8 +1,6 @@
 use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, prelude::*, px};
 use gpui_component::{
-    ElementExt as _, Sizable,
-    button::ButtonVariants as _,
-    h_flex,
+    ElementExt as _, Sizable, h_flex,
     input::{Input, InputState},
     kbd::Kbd,
 };
@@ -24,7 +22,9 @@ use super::{
     SettingsView,
     shortcuts_input::{ShortcutSaveIntent, normalize_query, row_matches_query},
 };
-use crate::components::{ActionVariant, settings_section, variant_button};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, settings_section, variant_button,
+};
 use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
@@ -99,12 +99,15 @@ impl SettingsView {
                 .gap(px(spacing::XS))
                 .when(keymap.file_error_line.is_some(), |actions| {
                     actions.child(
-                        variant_button("keymap-error-reopen", ActionVariant::Quiet)
-                            .text()
-                            .label("Keymap error")
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.show_keymap_error_toast(window, cx);
-                            })),
+                        action_button(
+                            "keymap-error-reopen",
+                            ActionVariant::Default,
+                            ActionSize::Small,
+                        )
+                        .label("Keymap error")
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.show_keymap_error_toast(window, cx);
+                        })),
                     )
                 })
                 .child(open_keymap_file_button(cx))
@@ -317,7 +320,7 @@ pub(super) fn render_no_shortcut_matches(
         .child(
             crate::components::action_button(
                 format!("clear-shortcut-filter-{query}"),
-                crate::components::ActionVariant::Quiet,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Default,
             )
             .label("Clear filter")
@@ -335,7 +338,7 @@ pub(super) fn render_no_shortcut_matches(
 pub(super) fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl IntoElement {
     crate::components::action_button(
         "restore-default-shortcuts",
-        crate::components::ActionVariant::Quiet,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Default,
     )
     .label("Restore defaults")
@@ -675,67 +678,64 @@ fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl Int
 fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let action = chip.binding.id;
-    let variant = if chip.recording || chip.keystroke.is_some() {
-        ActionVariant::Default
-    } else {
-        ActionVariant::Quiet
-    };
-    variant_button(format!("shortcut-chip-{}", action.key()), variant)
-        .small()
-        .compact()
-        .tab_stop(chip.focus.chip.is_none())
-        .min_w(px(CONTROL_HEIGHT_SM))
-        .when(chip.recording, |button| {
+    variant_button(
+        format!("shortcut-chip-{}", action.key()),
+        ActionVariant::Default,
+    )
+    .rounded(px(SHORTCUT_FIELD_RADIUS))
+    .small()
+    .compact()
+    .tab_stop(chip.focus.chip.is_none())
+    .min_w(px(CONTROL_HEIGHT_SM))
+    .when(chip.recording, |button| {
+        button
+            .w(px(SHORTCUT_RECORDING_FIELD_WIDTH))
+            .h(px(CONTROL_HEIGHT_SM))
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                    .child("Type shortcut"),
+            )
+    })
+    .when_some(
+        chip.keystroke.filter(|_| !chip.recording),
+        |button, stroke| {
             button
-                .w(px(SHORTCUT_RECORDING_FIELD_WIDTH))
+                .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
                 .h(px(CONTROL_HEIGHT_SM))
-                .rounded(px(SHORTCUT_FIELD_RADIUS))
+                .px(px(spacing::ICON_GAP))
+                .text_color(theme.text)
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
                         .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                        .child("Type shortcut"),
+                        .child(Kbd::new(stroke.clone()).appearance(false)),
                 )
-        })
-        .when_some(
-            chip.keystroke.filter(|_| !chip.recording),
-            |button, stroke| {
-                button
-                    .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
-                    .h(px(CONTROL_HEIGHT_SM))
-                    .rounded(px(SHORTCUT_FIELD_RADIUS))
-                    .px(px(spacing::ICON_GAP))
-                    .text_color(theme.text)
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                            .child(Kbd::new(stroke.clone()).appearance(false)),
-                    )
-            },
+        },
+    )
+    .when(chip.keystroke.is_none() && !chip.recording, |button| {
+        button.label(chip.display.to_owned())
+    })
+    .accessibility_label(if chip.recording {
+        format!("Recording shortcut for {}", chip.binding.label)
+    } else {
+        format!(
+            "Change shortcut for {}: {}",
+            chip.binding.label,
+            chip.keystroke
+                .map_or_else(|| chip.display.to_owned(), keymap::spoken_chord)
         )
-        .when(chip.keystroke.is_none() && !chip.recording, |button| {
-            button.label(chip.display.to_owned())
-        })
-        .accessibility_label(if chip.recording {
-            format!("Recording shortcut for {}", chip.binding.label)
-        } else {
-            format!(
-                "Change shortcut for {}: {}",
-                chip.binding.label,
-                chip.keystroke
-                    .map_or_else(|| chip.display.to_owned(), keymap::spoken_chord)
-            )
-        })
-        .tooltip(format!("Change shortcut for {}", chip.binding.label))
-        .when(chip.recording, |button| button.border_color(theme.focus))
-        .on_click({
-            let weak = chip.weak.clone();
-            move |_, window, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |this, cx| this.start_recording(action, window, cx))
-                    .ok();
-            }
-        })
-        .into_any_element()
+    })
+    .tooltip(format!("Change shortcut for {}", chip.binding.label))
+    .when(chip.recording, |button| button.border_color(theme.focus))
+    .on_click({
+        let weak = chip.weak.clone();
+        move |_, window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |this, cx| this.start_recording(action, window, cx))
+                .ok();
+        }
+    })
+    .into_any_element()
 }
