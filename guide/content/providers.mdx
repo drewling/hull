@@ -1,18 +1,40 @@
 ---
 title: Providers and search
-description: OpenRouter, provider timeouts and how web search picks a backend.
+description: Connect an account or API key, choose a model for a seat and check that it can answer.
 ---
+
+A provider supplies the models that answer your messages. You only need one to start. A web search key is separate and won't get a seat talking.
+
+## Sign in with an account
+
+1. Press **⌘,** and open **Providers**.
+2. Choose **Sign in** for OpenAI / ChatGPT or Anthropic. Finish the provider's sign-in steps. If Hull asks for a code, paste it in **Sign-in code** and choose **Submit**.
+3. Look for **Connected**. Open **Manage models** to check which models are available. Check **Default model** before starting a new project.
 
 ## OpenRouter
 
-Use `provider` `openrouter`, `auth` `api_key` and the exact model ID. Hull reads `OPENROUTER_API_KEY`. Prompts and tool schemas go to OpenRouter and the model provider, so review their data handling.
+For an OpenRouter, OpenAI or Anthropic API key, choose **Add provider**, select the service and enter the key there, never in a chat. Choose **Find models**, check the results, then **Add provider**. For an OpenAI-compatible server, enter its server URL and a key if required.
 
-## Timeouts
+With OpenRouter, prompts and tool descriptions can reach both OpenRouter and the underlying model provider. Check their data policies before sharing real files. For file-based configuration, use `openrouter`, `api_key` and the exact model ID. Hull also reads `OPENROUTER_API_KEY`. See [Project import and data](/projects-and-data) for credential storage.
 
-In `provider-routes.json`, `connect_timeout_seconds` defaults to 10 and `stream_idle_timeout_seconds` to 600, resetting on each read. `null` permits long silence. Runs remain cancellable.
+## Choose a model for one seat
+
+Open the [project lead or seat](/seats). Click the model name beside the message box and pick the provider and model. If the seat is working, **Next:** means the current turn keeps its model. You don't need to stop it to change the next one.
+
+Try a short request before giving it files:
+
+```text
+What’s a good subject line for a free bike repair workshop?
+```
+
+A reply confirms that this seat can reach its model. If a model is missing, use **Refresh models** in the picker, check the account under **Providers** and look in **Manage models**. If a turn failed, check what got done before resending. Hull doesn't switch to another model automatically on failure.
 
 ## Web search
 
-`web_search` uses the model's own search first, then any key you added in **Settings > Tools** (Firecrawl, Exa, Parallel, Tavily, in that order), then Firecrawl's free keyless tier. The keyless tier is rate limited per IP address and refuses VPN and proxy addresses.
+If replies work but search is limited, add a search key in **Settings → Tools**. The next search can use it. Hull tries model-native search first, then configured keys in order: Firecrawl, Exa, Parallel and Tavily. Without a Firecrawl key, its limited keyless service is the last option.
 
-Keys are saved in `credentials.json`. `FIRECRAWL_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY` and `TAVILY_API_KEY` work too. A saved key applies to the next search.
+For private services that need their own tools, see [Connect an MCP server](/mcp).
+
+## Timeouts
+
+If you maintain `provider-routes.json`, `connect_timeout_seconds` defaults to 10. `stream_idle_timeout_seconds` measures silence between reads, not total reply time. It defaults to 300 for `openai` and `anthropic`, 600 for other providers. Setting it to `null` disables that idle limit. You can still stop the run.

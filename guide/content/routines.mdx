@@ -1,18 +1,41 @@
 ---
-title: Routines, learning and files
-description: Schedule recurring work, see what Hull has learned about your choices and review changes.
+title: Routines
+description: Schedule a weekly file check, test it once and find out what happened if a report is missing.
 ---
 
-## Routines
+A routine gives a project seat an instruction at a scheduled time. Use **Once** for a single reminder, or **Daily**, **Weekly** or **Monthly** for work that repeats.
 
-In **Routines**, create a one-off or recurring task with a name, time, time zone and seat. You can run it now, pause or resume it, edit it or delete it.
+## Schedule a weekly invitation check
 
-Routines run while Hull is open and the Mac is awake. Missed runs catch up once within 24 hours.
+Open **Routines** in the [Workshop project](/) and choose **New routine**. Give it a name you'll recognize in a list, such as `Check workshop invitation`.
 
-## Learned
+1. Under **Seat**, choose [Reviewer](/seats) if you added one, or the lead. This is who will do the work.
+2. Paste the text below into **Work instruction**. The routine can check the latest draft even if you’ve changed it since last week.
+3. Set **Schedule** to **Weekly**, choose Monday and set **Time** to `09:00`. Check the time zone shown.
+4. Turn on **Deliver each report** if you want the results in **Delivered**. Save the routine and check that it says **Active** and shows the next run you expect.
 
-**Settings > Learned** shows Hull's global profile of your preferences and the evidence behind it. Pause learning or forget evidence there.
+```text
+Can you check invite.md and flag anything we’re still missing? Mainly where to go and whether people need to book.
+```
+
+## Test before Monday
+
+Choose **Run now**. This runs the instruction for real, so test with a read-only task. Check the routine's last run and the seat's reply. If the draft still says “TBC”, the report should flag the missing venue. If you’ve added East Hall, check that the report reflects that change.
+
+## Change or stop the schedule
+
+Use the routine menu to **Edit** the instruction or time. **Pause** skips future runs until you choose **Resume**. After the workshop, pause the check or choose **Delete** if you won't need it again.
+
+## If a report is missing
+
+- **No run recorded:** Check the seat, schedule and time zone. Hull needs to be open and the Mac awake. After a gap, Hull can catch up once for the latest eligible time within 24 hours. It doesn't replay every missed occurrence or runs skipped while paused.
+- **A run started:** Read the seat's chat and check [Inbox](/inbox-and-away) for a question before using **Run now** again.
+- **A run finished but nothing appeared in Delivered:** Check **Deliver each report** for future runs. Look in the seat's conversation for the existing answer.
 
 ## Reviewing changes
 
-Review workspace changes in your Git client or editor. Hull does not attribute changes per tool: diffs may combine your changes and agents', or omit untracked files, and a folder that is not a Git repository may have none. Hull keeps no snapshots, stages nothing and uploads no contents for review.
+If a routine edits files, [review the result](/seats#review-the-result) before the next run. Pause the routine if you need time to correct its instructions.
+
+## Learned
+
+A repeating instruction belongs in the routine. For preferences Hull has inferred from previous decisions, see **Settings → Learned**.
