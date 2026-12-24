@@ -14,6 +14,13 @@ pub(crate) const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub(crate) const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 /// Gap between the sidebar edge and its rounded row highlights, and above the first row.
 pub(crate) const SIDEBAR_ROW_INSET: f32 = 8.0;
+/// Where every count, dot and switch ends, measured in from its row's right edge.
+const SIDEBAR_TRAILING_INSET: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS;
+/// The margin that ends an icon button's glyph there too: half the button around the icon box,
+/// and the 2 px Lucide leaves inside the box.
+const SIDEBAR_TRAILING_BUTTON_INSET: f32 = SIDEBAR_TRAILING_INSET
+    - (crate::theme::CONTROL_HEIGHT_SM - crate::theme::ICON_SIZE) / 2.0
+    - spacing::XXXS;
 
 mod list;
 mod menu;

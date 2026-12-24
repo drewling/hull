@@ -181,7 +181,7 @@ impl SettingsView {
 
     fn settings_back_button(&self, compact: bool, cx: &mut Context<Self>) -> HullRow {
         let theme = cx.hull_theme();
-        HullRow::new("settings-back")
+        HullRow::sidebar("settings-back")
             .track_focus(&self.back_focus)
             .focusable()
             .items_center()
@@ -280,7 +280,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        let row = HullRow::new(format!("settings-nav-{}", page.label()))
+        let row = HullRow::sidebar(format!("settings-nav-{}", page.label()))
             .selected(self.page == page)
             .track_focus(focus)
             .focusable()

@@ -59,7 +59,7 @@ impl SettingsView {
                 .w_full()
                 .px(px(crate::sidebar::SIDEBAR_ROW_INSET))
                 .child(
-                    HullRow::new(format!("settings-setup-{id}"))
+                    HullRow::sidebar(format!("settings-setup-{id}"))
                         .focusable()
                         .items_center()
                         .gap(px(crate::sidebar::SIDEBAR_STATUS_GAP))

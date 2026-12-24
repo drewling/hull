@@ -77,3 +77,7 @@ The `speech` feature is split into `speech-capture` (the microphone, through cpa
 ## One icon size
 
 `styled::ICON_SIZE` (14 px) is the box of every `Icon` without a pixel size and of the XSmall, Small and Medium presets (`src/icon.rs`). Upstream scales those by the rem, which Hull sets to 13 px, so buttons, menus and rows each drew a different size (#7716).
+
+## Public managed tooltip
+
+`tooltip::ManagedTooltipExt` is public so Hull's sidebar rows can open their tooltip to the side (`managed_tooltip_at`), as buttons already can. Drop it when upstream exports it.

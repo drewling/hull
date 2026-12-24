@@ -102,7 +102,7 @@ pub(super) fn rail_item(
     child: impl IntoElement,
 ) -> HullRow {
     let label = label.into();
-    HullRow::new(id)
+    HullRow::sidebar(id)
         .selected(selected)
         .keyboard_focused(keyboard_focused)
         .focusable()
@@ -249,7 +249,7 @@ fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
     let status = app_seat_status_for_view(seat);
     (
         format!("{name}, {} status", status.label().to_lowercase()),
-        format!("{name} · {}", status.label()),
+        format!("{name} · {}", super::rows::status_word(status)),
     )
 }
 

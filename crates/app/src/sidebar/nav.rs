@@ -11,6 +11,7 @@ use std::rc::Rc;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
     SIDEBAR_RAIL_WIDTH, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_TRAILING_INSET,
 };
 use crate::theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, spacing};
 
@@ -167,7 +168,7 @@ impl NavItem {
             .flex()
             .justify_center()
             .child(icon);
-        let mut row = HullRow::new(self.id)
+        let mut row = HullRow::sidebar(self.id)
             .selected(self.selected)
             .accessibility_label(self.accessibility_label)
             .w_full()
@@ -223,11 +224,7 @@ impl NavItem {
                             (self.expanded_row - dot) / 2.0,
                             progress,
                         )))
-                        .right(px(lerp(
-                            spacing::XXS,
-                            SIDEBAR_ROW_PAD_X - spacing::XXXS,
-                            progress,
-                        )))
+                        .right(px(lerp(spacing::XXS, SIDEBAR_TRAILING_INSET, progress)))
                         .opacity(if keep_expanded { 1.0 } else { 1.0 - progress })
                         .child(badge),
                 )
