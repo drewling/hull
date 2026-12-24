@@ -3,7 +3,6 @@ mod compact;
 mod decisions;
 pub(crate) mod instructions;
 mod model_routes;
-mod triage;
 pub(crate) use model_routes::RuntimeModelData;
 mod portable_project;
 mod project_home;

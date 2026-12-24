@@ -608,9 +608,14 @@ impl DecisionsView {
                                 activity.kind == hull_core::DecisionActivityKind::Answered
                             })
                             .map(|activity| (id, activity.at));
+                        // An opening alone says nothing the list's age doesn't.
+                        let happened = page.items.iter().any(|activity| {
+                            activity.kind != hull_core::DecisionActivityKind::Opened
+                        });
                         this.history = page
                             .items
                             .iter()
+                            .filter(|_| happened)
                             .map(|activity| {
                                 format_history_activity(
                                     activity,

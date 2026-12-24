@@ -102,7 +102,6 @@ impl DecisionsView {
                 }
             }))
             .child(content)
-            .children(self.render_triage_retry(window, cx))
     }
 
     fn render_inline_answer_content(
@@ -149,7 +148,6 @@ impl DecisionsView {
 
     pub(super) fn render_detail(
         &self,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -214,7 +212,6 @@ impl DecisionsView {
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
-        let show_triage = self.answer_entry_visible() && self.state.can_answer();
         let body = div()
             .id("decision-detail-scroll")
             .track_scroll(&self.detail_scroll)
@@ -228,10 +225,7 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .items_center()
-            .child(content)
-            .when(narrow && show_triage, |body| {
-                body.children(self.render_triage_retry(window, cx))
-            });
+            .child(content);
         div()
             .id("decision-detail")
             .track_focus(&self.detail_focus_handle)
@@ -243,9 +237,6 @@ impl DecisionsView {
             .flex_col()
             .overflow_hidden()
             .child(body)
-            .when(!narrow && show_triage, |detail| {
-                detail.children(self.render_triage_retry(window, cx))
-            })
     }
 
     fn answer_entry_visible(&self) -> bool {

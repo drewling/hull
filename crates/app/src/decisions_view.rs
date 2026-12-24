@@ -12,7 +12,6 @@ mod loading;
 mod workspace_count;
 pub(crate) use workspace_count::WorkspaceInboxCount;
 pub(crate) mod presentation;
-mod triage;
 use crate::dictation::Dictation;
 #[cfg(test)]
 use keyboard::voice_capture_blocks_key;
@@ -179,9 +178,6 @@ pub(crate) struct DecisionsView {
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
-    triage_retry_task: Option<Task<()>>,
-    triage_retry_error: Option<(DecisionId, hull_core::DecisionRevision)>,
-    triage_toast_invalidating: bool,
     focus_handle: FocusHandle,
     escape_key_down: bool,
     _escape_focus_out: Subscription,
@@ -460,9 +456,6 @@ impl DecisionsView {
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
-            triage_retry_task: None,
-            triage_retry_error: None,
-            triage_toast_invalidating: false,
             focus_handle,
             escape_key_down: false,
             _escape_focus_out: escape_focus_out,
