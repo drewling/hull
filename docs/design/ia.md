@@ -11,7 +11,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 - A [Delivered row](previews/project-home-missions-attention-wide-light.png) is plain text; its result page renders the Markdown.
 - Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs. Keep the same Stop controls available for background commands after the turn ends, until delivery or cancellation. The [menu bar status](previews/menu-bar-and-quit-hint-light.png) counts each working seat once, including seats with those commands.
-- The voice model card in Settings fits its content. It grows to show download progress and shrinks again after the download completes or is canceled.
+- The voice model card in Settings fits its content. It grows to show download progress and shrinks again after the download completes or is canceled. It is a divider row, not a card.
 - About Hull is a 380pt window that fits its content. The [artwork](../../assets/icon/about-hero.webp) and white logo run under a transparent title bar with no title text, and are the same in both themes. A white pill at 85% opacity (64 by 24pt, 8pt from the top left) keeps the window controls easy to see. One group below holds the update row and the command line row. Once the command is installed, its row shows where and drops the button. Long release notes scroll inside their own area, and the fresh data note appears only when an update resets data.
 - In [About and updates](previews/about-updates-light.png), Check for Updates refreshes an existing offer. [Try again](previews/about-update-failed-light.png) checks for the latest release before offering another download. On quit or update restart, wait for draft saves. If a save fails, offer to retry or quit anyway.
 - The [quit hint](previews/menu-bar-and-quit-hint-light.png) asks for a second ⌘Q when idle. If work is active, the native confirmation says quitting interrupts it; Cancel leaves it running. Updates wait for work before restarting.
@@ -23,6 +23,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 
 ## Shared patterns
 
+- **Settings pages** follow the [Settings layout](screens/settings.md): one column, one header, page actions top right, rows with dividers and no cards.
 - **Model menus**, the chat picker and Default model alike, list a model once per account however many efforts are saved for it. Picking the ticked row changes nothing; picking another model keeps the current effort when that model is saved at it, and otherwise uses its first saved effort.
 - **Speed**, beside effort, shows only when the account’s catalog offers a faster tier for the seat’s model. Standard is the default and each faster row says about how much plan usage it takes. The choice belongs to the seat; choosing another model returns it to Standard, and agents cannot set it.
 - **Context compaction:** In the existing [conversation](previews/transcript-bottom-edge-light.png) show a quiet “Compacting context…” status while the selected seat compacts. Manual compaction uses the existing Stop control; automatic compaction follows the running turn. Remove the status when compaction ends. A failure has no transcript line, so its shared composer toast wraps to show the complete provider reason; it stays visible until dismissed.
@@ -82,9 +83,10 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Routines | Run this every morning | [routines](screens/routines.md) | Run now, Pause, Edit | ClickUp Inbox, Writer agents |
 | Settings > Learned | What does Hull think I want | [learned](screens/learned.md) | update, forget | Braintrust overview |
 | Settings > Skills | Manage reusable instructions and discover public GitHub skills | [skills](screens/skills.md) | filter, inspect, enable, discover | Gorgias overview, Writer agent list |
-| Settings | Providers, learned profile, shortcuts, input | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
+| Settings | One layout for every page; General, Appearance and Tools | [settings](screens/settings.md) | edit in place | Gorgias overview |
+| Settings > Shortcuts | See and change keys; provider states and the voice model | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
 | Settings > Providers | Subscription sign-in and status, and the target list for adding providers | [settings-providers-current](screens/settings-providers-current.md) | connect, disconnect, add provider (target) | Gorgias overview |
-| Settings > MCP | Manage app-wide servers; status is last recorded, not live health | [settings-mcp](screens/settings-mcp.md) | add, edit, enable, remove | Gorgias overview |
+| Settings > MCP | Manage app-wide servers; status is what the last run saw | [settings-mcp](screens/settings-mcp.md) | add, edit, enable, remove | Gorgias overview |
 | Settings > Hooks | Which hooks are active in this project and where they come from | [settings-hooks](screens/settings-hooks.md) | open source file | Gorgias overview |
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |

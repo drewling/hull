@@ -18,7 +18,7 @@ When a state changes only timing, focus or a transition, describe it in [the int
 | Several attached files | [Light mode](previews/several-attachments-light.png) · [Dark mode](previews/several-attachments-dark.png) · [Narrow, wrapping](previews/several-attachments-narrow.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png); web search keys only; no list of built-in tools. |
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |
-| Settings > Input > Busy seat messages (Steer is default; ⌘↩ sends once with the other choice) | [Light mode](previews/settings-voice-busy-light.png) · [Dark mode](previews/settings-voice-busy-dark.png) |
+| Settings > General > Busy seat messages (Steer is default; ⌘↩ sends once with the other choice) | [Light mode](previews/settings-voice-busy-light.png) · [Dark mode](previews/settings-voice-busy-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
 | About and updates | Up to date: [Light](previews/about-current-light.png) · [Dark](previews/about-current-dark.png) · Update available: [Light](previews/about-updates-light.png) · [Dark](previews/about-updates-dark.png) · Update failed: [Light](previews/about-update-failed-light.png) · [Dark](previews/about-update-failed-dark.png) |
 | Sidebar footer > Briefing visible, with the × Clear briefing button | [Light mode](previews/sidebar-footer-briefing-light.png) · [Dark mode](previews/sidebar-footer-briefing-dark.png) |

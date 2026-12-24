@@ -1,14 +1,14 @@
 # Settings > Shortcuts
-Job: "See which key does what, and change one in a few seconds." A grouped, filterable list of about 20 named actions with in-place editing, plus Providers sign-in and status.
+Job: "See which key does what, and change one in a few seconds." A grouped, filterable list of about 20 named actions with in-place editing, plus Providers sign-in and status. Page layout follows [Settings](settings.md).
 Primary action: click a shortcut (or focus the row and press Enter), then press the new keys; a valid chord saves at once, no Save button.
 
 ## Layout
 ```text
-Settings sidebar (replaces the app sidebar at 960px and wider): Back to Hull, "Settings", then Providers, Learned, Shortcuts, Input, Skills as 28px rows whose hover and selected fill is an inset (8px) rounded (6px) highlight, like the app sidebar
-Shortcuts page: Shortcuts [Open keymap file] / Select a shortcut, then press the new keys. / [ Filter by action or key ]
+Settings sidebar (replaces the app sidebar at 960px and wider): Back to Hull, "Settings", then Providers, Learned, Instructions, Shortcuts, General, Skills, MCP, Hooks, Tools, Appearance as 28px rows whose hover and selected fill is an inset (8px) rounded (6px) highlight, like the app sidebar
+Shortcuts page: Shortcuts [Show keymap file in Finder] / Select a shortcut, then press the new keys. / [ Filter by action or key ]
   General / Work / Inbox / Navigation (muted labels); rows "Action name (+ muted scope)  [Reset] [key chip]"; [Restore defaults] only when customized
 ```
-Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "Open shortcuts"). The sidebar shows one page at a time (Up/Down moves between entries, Back to Hull returns to where Settings was opened); below 960px or with the sidebar collapsed the app sidebar or rail stays and the same entries show as a row above the page. Column max 720 centred. Groups and order come from the shared action table, and so do all key displays (macOS glyphs).
+Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "Open shortcuts"). The sidebar shows one page at a time (Up/Down moves between entries, Back to Hull returns to where Settings was opened); below 960px or with the sidebar collapsed the app sidebar or rail stays and the same entries show as a row above the page. Column 700 centred. Groups and order come from the shared action table, and so do all key displays (macOS glyphs).
 
 ## States
 | State | What shows |
@@ -24,7 +24,6 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | Providers row | A saved session is checked at once with the model list request, after sign-in, at launch and on Retry, never in a loop. Shows "Checking…" while it runs, "Connected" once the provider accepts it, "Access was refused. Sign in again." when it refuses, "Couldn't check access. Retry." when it cannot be reached, "Not connected." or "Checking saved credentials…". Each row names its provider in text; there is no logo tile because the marks have no verified permission to ship. |
 | Providers partial | "Connected, but Hull could not refresh provider models. Refresh models." with a Refresh models button (route refresh only; selected route and default model unchanged). Reconnect reuses the existing profile and never adds a duplicate. |
 | Providers failure | One fixed sentence per cause with Try again, e.g. "Hull couldn't open the system browser. Try again." or "Provider connection couldn't be completed. Check your provider account and try again."; never the raw error. Cancel changes nothing and shows no error. |
-| Appearance, app icon | Under the appearance menu, "App icon" and one row of choices: Classic, Glass, Midnight, Matt black, Iridescent, Ember, each the icon at 48pt with its name below. The chosen one has an accent border on the selected fill. The row is one Tab stop; arrows move the choice and wrap, and a choice applies to the Dock at once with no confirmation. A failed save or missing artwork shows one error toast. The row wraps in a narrow window. |
 | Voice model, not installed | Card "Parakeet v3": "Not installed", "487 MB download", button "Download voice model". Starts only on that click. The composer microphone shows the same need and opens this page. |
 | Voice model, installing | "Downloading" with "N of 487 MB" and a bar, then "Preparing voice model" with "Verifying and installing…" and the Hull spinner (no percentage). Button "Cancel"; Escape never cancels. |
 | Voice model, stopped | "Cancelling…" with "Stopping safely…" and no button until the installer has returned; then back to Not installed with no error. Keyboard focus returns to the button only after a keyboard cancel. |
