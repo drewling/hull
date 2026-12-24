@@ -450,6 +450,19 @@ impl TranscriptToolPairs {
         }
     }
 
+    /// The saved message holding the call's result.
+    fn result_message<'a>(
+        &self,
+        rows: &'a [TranscriptRow],
+        run: RunId,
+        call: ToolCallId,
+    ) -> Option<&'a Message> {
+        match self.results.get(&(run, call))? {
+            Pairing::Result { row, .. } => rows.get(*row)?.message(),
+            Pairing::Running | Pairing::Activity(_) => None,
+        }
+    }
+
     /// Whether the call has a result row that the call card replaces.
     fn is_paired(&self, run: RunId, call: ToolCallId) -> bool {
         self.results.contains_key(&(run, call))
@@ -563,26 +576,17 @@ fn transcript_message_without_paired_results<'a>(
     pairs: &TranscriptToolPairs,
 ) -> Option<Cow<'a, Message>> {
     let paired = |block: &ContentBlock| matches!(block, ContentBlock::ToolResult(result) if pairs.is_paired(run, result.call_id()));
-    if message.content().iter().any(paired) && presentation::failed_hook_summary(message).is_some()
+    if !message.content().iter().any(paired) || presentation::failed_hook_summary(message).is_some()
     {
         return Some(Cow::Borrowed(message));
     }
-    if !message.content().iter().any(paired) {
-        return Some(Cow::Borrowed(message));
-    }
-    let mut content = Vec::new();
-    for block in message.content() {
-        if paired(block) {
-            // The tool group already shows the text. Keep saved images on their original row.
-            block.visit_images(&mut |artifact| {
-                content.push(ContentBlock::Image {
-                    artifact: artifact.clone(),
-                })
-            });
-        } else {
-            content.push(block.clone());
-        }
-    }
+    // The call's row shows its result, including any images the agent looked at.
+    let content: Vec<_> = message
+        .content()
+        .iter()
+        .filter(|block| !paired(block))
+        .cloned()
+        .collect();
     if content.is_empty() {
         return None;
     }

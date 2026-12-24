@@ -1205,7 +1205,11 @@ fn render_plain_message_row(
             .gap(px(crate::theme::spacing::XS))
             .when(is_human, |header| header.flex_row_reverse())
             .child(render_message_row_labels(
-                (display_role, is_human),
+                // A result shown apart from its call has no name worth showing.
+                (
+                    (message.role() != Role::Tool).then_some(display_role),
+                    is_human,
+                ),
                 committed_at,
                 key,
                 expanded,
@@ -1240,8 +1244,14 @@ fn render_plain_message_row(
         }))
     })
     .children(
-        super::images::render_message_images(message, render_context.message_images, weak, cx)
-            .map(|images| images.when(is_human, |images| images.self_end().justify_end())),
+        super::images::render_message_images(
+            message,
+            super::images::ImageRow::Sent,
+            render_context.message_images,
+            weak,
+            cx,
+        )
+        .map(|images| images.when(is_human, |images| images.self_end().justify_end())),
     )
 }
 
@@ -1348,7 +1358,7 @@ fn render_relayed_message(
 }
 
 fn render_message_row_labels(
-    (role, is_user): (&str, bool),
+    (role, is_user): (Option<&str>, bool),
     committed_at: Option<hull_core::Timestamp>,
     key: TranscriptMessageKey,
     expanded: bool,
@@ -1364,7 +1374,7 @@ fn render_message_row_labels(
         .when(is_user, |labels| labels.flex_row_reverse())
         .items_center()
         .gap(px(crate::theme::spacing::XS))
-        .child(
+        .children(role.map(|role| {
             div()
                 .text_size(px(crate::theme::LABEL_SIZE))
                 .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
@@ -1378,8 +1388,8 @@ fn render_message_row_labels(
                 } else {
                     theme.transcript_agent
                 })
-                .child(role.to_owned()),
-        )
+                .child(role.to_owned())
+        }))
         // Shown while the pointer is over the message or an action on it has keyboard focus.
         .children(committed_at.map(|at| {
             let shown = render_context

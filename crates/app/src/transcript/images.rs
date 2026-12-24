@@ -1,5 +1,6 @@
 //! Images in chat: a small copy in the message and the full image in a lightbox. Covers images
-//! sent with a message and local files an assistant shows with Markdown `![](path)`.
+//! sent with a message, local files an assistant shows with Markdown `![](path)`, and images a tool
+//! returned, which stay with its call.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -14,7 +15,7 @@ use gpui::{
     Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
-use hull_core::{ArtifactRef, Message, MessageId};
+use hull_core::{ArtifactRef, ContentBlock, Message, MessageId};
 
 use super::TranscriptView;
 use crate::{
@@ -23,6 +24,9 @@ use crate::{
 
 const THUMBNAIL_WIDTH: f32 = 320.;
 const THUMBNAIL_HEIGHT: f32 = 240.;
+/// A thumbnail of an image the agent looked at.
+const ACTIVITY_WIDTH: f32 = 96.;
+const ACTIVITY_HEIGHT: f32 = 64.;
 /// Lightbox room kept around the image, and below it for its caption.
 const LIGHTBOX_MARGIN: f32 = 64.;
 const CAPTION_HEIGHT: f32 = 28.;
@@ -60,7 +64,7 @@ impl ImageOrigin {
 /// Thumbnails for the images in the loaded rows, dropped with the rows that show them.
 pub(super) type MessageImages = Rc<HashMap<SharedString, Thumbnail>>;
 
-/// The images a message carries, in order.
+/// Every image a message holds, in order, including those in its tool results.
 pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &ArtifactRef> {
     let mut artifacts = Vec::new();
     for block in message.content() {
@@ -359,11 +363,11 @@ fn open_lightbox(image: Entity<Arc<Image>>, size: (u32, u32), window: &mut Windo
 fn thumbnail_button(
     id: SharedString,
     origin: ImageOrigin,
-    (image, size): (&Arc<RenderImage>, (u32, u32)),
+    image: &Arc<RenderImage>,
+    (width, height): (f32, f32),
     weak: &gpui::WeakEntity<TranscriptView>,
     cx: &App,
 ) -> Button {
-    let (width, height) = fit(size, (THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT));
     let weak = weak.clone();
     let button_id: SharedString = match &origin {
         ImageOrigin::Sent(message, _) => format!("{message}/{id}").into(),
@@ -394,23 +398,52 @@ fn thumbnail_button(
         })
 }
 
-/// The images sent with a message, as thumbnails under it.
+/// Which of a message's images to draw.
+#[derive(Clone, Copy)]
+pub(super) enum ImageRow<'a> {
+    /// The images sent with a message, under it in their own proportions.
+    Sent,
+    /// The images a tool returned because the agent looked at them, small under its call.
+    LookedAt(&'a [&'a ArtifactRef]),
+}
+
+/// A message's thumbnails: those sent with it, or those its tool result holds.
 pub(super) fn render_message_images(
     message: &Message,
+    which: ImageRow<'_>,
     images: &HashMap<SharedString, Thumbnail>,
     weak: &gpui::WeakEntity<TranscriptView>,
     cx: &App,
 ) -> Option<gpui::Div> {
     let theme = cx.hull_theme();
+    let (artifacts, placeholder): (Vec<&ArtifactRef>, _) = match which {
+        ImageRow::Sent => (
+            message
+                .content()
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Image { artifact } => Some(artifact),
+                    _ => None,
+                })
+                .collect(),
+            (THUMBNAIL_WIDTH / 2., THUMBNAIL_HEIGHT / 2.),
+        ),
+        ImageRow::LookedAt(artifacts) => (artifacts.to_vec(), (ACTIVITY_WIDTH, ACTIVITY_HEIGHT)),
+    };
+    if artifacts.is_empty() {
+        return None;
+    }
     let mut row = div().flex().flex_wrap().gap(px(crate::theme::spacing::XS));
-    let mut any = false;
-    for (index, artifact) in message_images(message).enumerate() {
-        any = true;
+    for (index, artifact) in artifacts.into_iter().enumerate() {
         let origin = ImageOrigin::Sent(message.id(), artifact.clone());
         let id: SharedString = format!("transcript-image-{index}").into();
         row = row.child(match images.get(&origin.key()) {
             Some(Thumbnail::Ready(image, size)) => {
-                thumbnail_button(id, origin, (image, *size), weak, cx).into_any_element()
+                let bounds = match which {
+                    ImageRow::Sent => fit(*size, (THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT)),
+                    ImageRow::LookedAt(_) => (ACTIVITY_WIDTH, ACTIVITY_HEIGHT),
+                };
+                thumbnail_button(id, origin, image, bounds, weak, cx).into_any_element()
             }
             Some(Thumbnail::Failed) => div()
                 .text_size(px(crate::theme::META_SIZE))
@@ -418,14 +451,14 @@ pub(super) fn render_message_images(
                 .child("Image unavailable")
                 .into_any_element(),
             Some(Thumbnail::Loading) | None => div()
-                .w(px(THUMBNAIL_WIDTH / 2.))
-                .h(px(THUMBNAIL_HEIGHT / 2.))
+                .w(px(placeholder.0))
+                .h(px(placeholder.1))
                 .rounded(px(crate::theme::SURFACE_RADIUS))
                 .bg(theme.surface)
                 .into_any_element(),
         });
     }
-    any.then_some(row)
+    Some(row)
 }
 
 /// The cache key for the reply still arriving, in place of a message id.
@@ -548,8 +581,9 @@ pub(super) fn markdown_thumbnail(
             format!("Open image: {}", alt.trim()).into()
         };
         let origin = ImageOrigin::Shown(key, path);
+        let bounds = fit(*size, (THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT));
         Some(
-            thumbnail_button(id, origin, (image, *size), &weak, cx)
+            thumbnail_button(id, origin, image, bounds, &weak, cx)
                 .accessibility_label(label)
                 .into_any_element(),
         )
@@ -558,49 +592,8 @@ pub(super) fn markdown_thumbnail(
 
 #[cfg(test)]
 mod tests {
-    use super::{message_images, shown_image_key, shown_image_keys};
-    use hull_core::{
-        ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
-        SeatId, ToolCallId, ToolOutcome, ToolResult,
-    };
-
-    #[test]
-    fn tool_result_images_reach_the_transcript_thumbnail_and_click_path() {
-        let artifact = ArtifactRef {
-            path: ProjectRelativePath::new("saved/image.png").unwrap(),
-            content_hash: ContentHash::sha256(b"saved image"),
-            media_type: Some("image/png".into()),
-        };
-        let call_id = ToolCallId::new();
-        let message = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                call_id,
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::ToolResult(ToolResult::new(
-                        ToolCallId::new(),
-                        ToolOutcome::Success {
-                            content: vec![ContentBlock::Image {
-                                artifact: artifact.clone(),
-                            }],
-                        },
-                    ))],
-                },
-            ))],
-        );
-
-        let run = hull_core::RunId::new();
-        let mut pairs = super::super::TranscriptToolPairs::default();
-        pairs.results.insert(
-            (run, call_id),
-            super::super::Pairing::Result { row: 1, block: 0 },
-        );
-        let visible =
-            super::super::transcript_message_without_paired_results(&message, run, &pairs).unwrap();
-        assert_eq!(visible.id(), message.id());
-        assert_eq!(message_images(&visible).collect::<Vec<_>>(), [&artifact]);
-    }
+    use super::{shown_image_key, shown_image_keys};
+    use hull_core::SeatId;
 
     #[test]
     fn parsed_markdown_images_do_not_match_url_prefixes() {

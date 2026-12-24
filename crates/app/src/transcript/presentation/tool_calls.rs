@@ -239,7 +239,7 @@ pub(super) fn render_tool_call_row(
         | ContentBlock::File { .. }
         | ContentBlock::ToolResult(_) => None,
     }) {
-        let card = || render_tool_call_card(call, key, render_context);
+        let card = || render_tool_call_card(call, key, group.is_some(), render_context);
         if group.is_none() {
             row = row.child(card());
         } else if stays_visible_in_group(call) {
@@ -377,8 +377,14 @@ fn tool_group_summary(
     thoughts: usize,
     calls: &[(&hull_core::ToolCall, Option<&ToolResult>)],
 ) -> String {
-    let (mut commands, mut read, mut edited, mut other) = (0, 0, 0, 0);
-    for (call, _) in calls {
+    let (mut commands, mut read, mut images, mut edited, mut other) = (0, 0, 0, 0, 0);
+    for (call, result) in calls {
+        // A call that showed the agent images counts as those images.
+        let looked_at = looked_at(*result).len();
+        if looked_at > 0 {
+            images += looked_at;
+            continue;
+        }
         match decode_provider_tool_name(call.name()).as_deref() {
             Some("shell") => commands += 1,
             Some("project.read_file") => read += 1,
@@ -399,11 +405,14 @@ fn tool_group_summary(
     if read > 0 {
         parts.push(format!("read {}", plural(read, "file", "files")));
     }
+    if images > 0 {
+        parts.push(format!("read {}", plural(images, "image", "images")));
+    }
     if edited > 0 {
         parts.push(format!("edited {}", plural(edited, "file", "files")));
     }
     if other > 0 {
-        let other_tools = if commands + read + edited == 0 {
+        let other_tools = if commands + read + images + edited == 0 {
             plural(other, "tool", "tools")
         } else {
             plural(other, "other tool", "other tools")
@@ -415,6 +424,17 @@ fn tool_group_summary(
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()
     })
+}
+
+/// The images a tool returned for the agent to look at.
+fn looked_at(result: Option<&ToolResult>) -> Vec<&hull_core::ArtifactRef> {
+    let mut images = Vec::new();
+    if let Some(hull_core::ToolOutcome::Success { content }) = result.map(ToolResult::outcome) {
+        for block in content {
+            block.visit_images(&mut |artifact| images.push(artifact));
+        }
+    }
+    images
 }
 
 /// "4 done, 1 failed" while a stretch runs; only what went wrong once it has finished.
@@ -500,6 +520,10 @@ fn tool_call_title(
     result: Option<&ToolResult>,
     live: Option<&hull_runtime::LiveShellOutput>,
 ) -> String {
+    let images = looked_at(result).len();
+    if images > 1 {
+        return format!("Read {images} images");
+    }
     if let Some(details) = tool_file_card_details(call, result) {
         return details.title;
     }
@@ -722,6 +746,7 @@ impl TranscriptView {
 fn render_tool_call_card(
     call: &hull_core::ToolCall,
     message_key: TranscriptMessageKey,
+    in_stretch: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let cx = render_context.cx;
@@ -863,6 +888,33 @@ fn render_tool_call_card(
                 });
         },
     );
+    let images = looked_at(result);
+    let mut thumbnails = render_context
+        .tool_pairs
+        .result_message(render_context.rows, message_key.run(), call.id())
+        .and_then(|message| {
+            super::super::images::render_message_images(
+                message,
+                super::super::images::ImageRow::LookedAt(&images),
+                render_context.message_images,
+                render_context.weak,
+                cx,
+            )
+        })
+        .map(|thumbnails| {
+            // Level with the row's title.
+            thumbnails
+                .pl(px(crate::theme::spacing::MD
+                    + crate::theme::spacing::XS
+                    + crate::theme::ICON_SIZE
+                    + crate::theme::spacing::ICON_GAP))
+                .py(px(crate::theme::spacing::XS))
+        });
+    // In an opened stretch they sit under their call; a lone call's row is the activity row, so
+    // they open with it.
+    if in_stretch {
+        card = card.children(thumbnails.take());
+    }
     if let Some(state) = disclosure {
         let describe = || {
             let shell_text = shell_result_text(call, result).or_else(|| {
@@ -895,14 +947,16 @@ fn render_tool_call_card(
             Some(saved) if result.is_some() => saved.get_or_init(describe).clone(),
             _ => describe(),
         };
-        if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, prose, message_success, cx);
+        if !details.is_empty() || thumbnails.is_some() {
+            let result_block = (!details.is_empty())
+                .then(|| render_tool_result_block(&details, prose, message_success, cx));
             let result_card = div()
                 .w_full()
                 .min_w_0()
                 .mt(px(crate::theme::spacing::XS))
                 .pb(px(crate::theme::spacing::XS))
-                .child(result_block);
+                .children(thumbnails)
+                .children(result_block);
             card = card.child(
                 crate::components::DisclosureReveal::new(
                     gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
