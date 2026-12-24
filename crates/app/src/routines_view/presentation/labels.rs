@@ -9,7 +9,9 @@ pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurre
             let at_utc = at.as_utc();
             format!(
                 "One-time · {} {}",
-                at_utc.to_zoned(TimeZone::system()).strftime("%a %-I:%M %p"),
+                at_utc
+                    .to_zoned_datetime(TimeZone::system())
+                    .strftime("%a %-I:%M %p"),
                 local_zone_label_at(at_utc)
             )
         }
@@ -49,7 +51,10 @@ pub(in crate::routines_view) fn append_zone_label(schedule: &str, zone: &str) ->
 
 pub(in crate::routines_view) fn local_zone_label_at(at_utc: jiff::Timestamp) -> String {
     let system_zone = TimeZone::system();
-    let offset_seconds = at_utc.to_zoned(system_zone.clone()).offset().seconds();
+    let offset_seconds = at_utc
+        .to_zoned_datetime(system_zone.clone())
+        .offset()
+        .seconds();
     local_zone_label(system_zone.iana_name(), offset_seconds)
 }
 
@@ -168,7 +173,7 @@ fn one_off_date_label(at: Timestamp) -> String {
     format!(
         "{} {}",
         at_utc
-            .to_zoned(TimeZone::system())
+            .to_zoned_datetime(TimeZone::system())
             .strftime("%a, %b %-d at %-I:%M %p"),
         local_zone_label_at(at_utc)
     )

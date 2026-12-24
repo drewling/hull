@@ -42,8 +42,8 @@ pub(crate) fn short_date(at: Timestamp) -> String {
 }
 
 fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let day = at.as_utc().to_zoned(timezone.clone()).date();
-    let today = now.as_utc().to_zoned(timezone.clone()).date();
+    let day = at.as_utc().to_zoned_datetime(timezone.clone()).date();
+    let today = now.as_utc().to_zoned_datetime(timezone.clone()).date();
     if day >= today {
         let age = relative_age(
             now.as_utc()
@@ -63,8 +63,8 @@ fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
 }
 
 fn short_date_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let local = at.as_utc().to_zoned(timezone.clone());
-    let format = if local.year() == now.as_utc().to_zoned(timezone.clone()).year() {
+    let local = at.as_utc().to_zoned_datetime(timezone.clone());
+    let format = if local.year() == now.as_utc().to_zoned_datetime(timezone.clone()).year() {
         "%-d %b"
     } else {
         "%-d %b %Y"
@@ -137,7 +137,7 @@ pub(crate) fn relative_age_since(at: hull_core::Timestamp) -> String {
 /// Local month, day and time for a last-updated label: `Oct 26, 3:04 PM`.
 pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
     at.as_utc()
-        .to_zoned(TimeZone::system())
+        .to_zoned_datetime(TimeZone::system())
         .strftime("%b %-d, %-I:%M %p")
         .to_string()
 }
@@ -145,8 +145,8 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 /// A message's local time against an injected clock and timezone: `9:41 AM` today, otherwise
 /// the date too, as in `Dec 3, 9:41 AM`.
 pub(crate) fn message_time(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let local = at.as_utc().to_zoned(timezone.clone());
-    if local.date() == now.as_utc().to_zoned(timezone.clone()).date() {
+    let local = at.as_utc().to_zoned_datetime(timezone.clone());
+    if local.date() == now.as_utc().to_zoned_datetime(timezone.clone()).date() {
         local.strftime("%-I:%M %p").to_string()
     } else {
         local.strftime("%b %-d, %-I:%M %p").to_string()
@@ -162,8 +162,8 @@ pub(crate) fn format_local_timestamp(
     now: Timestamp,
     timezone: &TimeZone,
 ) -> (String, String) {
-    let local = timestamp.as_utc().to_zoned(timezone.clone());
-    let local_now = now.as_utc().to_zoned(timezone.clone());
+    let local = timestamp.as_utc().to_zoned_datetime(timezone.clone());
+    let local_now = now.as_utc().to_zoned_datetime(timezone.clone());
     let compact = if local.date() == local_now.date() {
         local.strftime("%-I:%M %p").to_string()
     } else {

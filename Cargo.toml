@@ -88,7 +88,7 @@ h2 = "0.4.20"
 httpdate = "1.0.3"
 dom_smoothie = "0.20.0"
 roxmltree = "0.21"
-jiff = { version = "0.2.38", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-always"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-always"] }
 libc = "0.2.191"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 regex = "1.13.2"
@@ -96,20 +96,20 @@ reqwest = { version = "0.13.5", default-features = false, features = ["form", "h
 semver = "1.0.28"
 rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["auth", "client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
-rusqlite = { version = "0.41.0", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 # gpui turns this on for the app; without it here a crate built alone orders tool fields differently.
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_path_to_error = "0.1.20"
 serde_yaml_ng = "0.10.0"
-shlex = "1.3.0"
+shlex = "2.0.1"
 sha1_smol = "1.0.1"
 sha2 = { version = "0.11.1", default-features = false }
 # Exact: vendor/sherpa-onnx-sys is a trimmed copy of this release.
 sherpa-onnx = { version = "=2.0.0", default-features = false }
 tar = "0.4.46"
 tempfile = "3.27.0"
-toml = "0.8.23"
+toml = "1.2.3"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }

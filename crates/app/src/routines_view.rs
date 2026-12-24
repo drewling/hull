@@ -296,7 +296,7 @@ fn recurrence_date(recurrence: &Recurrence) -> Date {
     };
     Date::Single(
         at.as_utc()
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .date()
             .to_string()
             .parse()

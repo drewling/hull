@@ -562,7 +562,7 @@ fn review_body(
     let exported = plan
         .exported_at()
         .as_utc()
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%b %-d")
         .to_string();
     let mut body = v_flex().w_full().gap(px(spacing::XS)).child(

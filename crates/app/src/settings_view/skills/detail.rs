@@ -178,7 +178,7 @@ impl SkillsView {
         let theme = cx.hull_theme();
         let installed = github
             .installed_at
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%-d %b")
             .to_string();
         div()
