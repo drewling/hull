@@ -65,58 +65,59 @@ opt-level = "z"
 opt-level = "z"
 
 [workspace.dependencies]
-alacritty_terminal = { version = "=0.26.0", default-features = false }
-bytes = "=1.12.2"
-bzip2 = "=0.6.1"
-base64 = "=0.23.1"
-clap = { version = "=4.6.7", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
-dotenvy = "=0.15.7"
-fs4 = { version = "=1.1.0", default-features = false, features = ["sync"] }
-futures-util = "=0.3.34"
-globset = "=0.4.20"
-image = { version = "=0.25.10", default-features = false }
-webp = { version = "=0.3.1", default-features = false }
-grep-regex = "=0.1.14"
-grep-matcher = "=0.1.9"
-grep-searcher = "=0.1.17"
-ignore = "=0.4.33"
-getrandom = { version = "=0.4.3", features = ["std"] }
-hmac = { version = "=0.13.0", default-features = false }
-async-trait = "=0.1.92"
-http = "=1.5.0"
-h2 = "=0.4.20"
-httpdate = "=1.0.3"
-dom_smoothie = "=0.20.0"
+alacritty_terminal = { version = "0.26.0", default-features = false }
+bytes = "1.12.2"
+bzip2 = "0.6.1"
+base64 = "0.23.1"
+clap = { version = "4.6.7", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
+dotenvy = "0.15.7"
+fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
+futures-util = "0.3.34"
+globset = "0.4.20"
+image = { version = "0.25.10", default-features = false }
+webp = { version = "0.3.1", default-features = false }
+grep-regex = "0.1.14"
+grep-matcher = "0.1.9"
+grep-searcher = "0.1.17"
+ignore = "0.4.33"
+getrandom = { version = "0.4.3", features = ["std"] }
+hmac = { version = "0.13.0", default-features = false }
+async-trait = "0.1.92"
+http = "1.5.0"
+h2 = "0.4.20"
+httpdate = "1.0.3"
+dom_smoothie = "0.20.0"
 roxmltree = "0.21"
-jiff = { version = "=0.2.38", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-always"] }
-libc = "=0.2.191"
-jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["rust_crypto"] }
-regex = "=1.13.2"
-reqwest = { version = "=0.13.5", default-features = false, features = ["form", "http2", "json", "rustls", "stream", "system-proxy"] }
-semver = "=1.0.28"
-rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
-rmcp = { version = "=3.12.1", default-features = false, features = ["auth", "client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
-rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
-serde = { version = "=1.0.230", features = ["derive", "rc"] }
+jiff = { version = "0.2.38", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-always"] }
+libc = "0.2.191"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["form", "http2", "json", "rustls", "stream", "system-proxy"] }
+semver = "1.0.28"
+rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
+rmcp = { version = "3.12.1", default-features = false, features = ["auth", "client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rusqlite = { version = "0.41.0", default-features = false, features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 # gpui turns this on for the app; without it here a crate built alone orders tool fields differently.
-serde_json = { version = "=1.0.157", features = ["preserve_order"] }
-serde_path_to_error = "=0.1.20"
-serde_yaml_ng = "=0.10.0"
-shlex = "=1.3.0"
-sha1_smol = "=1.0.1"
-sha2 = { version = "=0.11.1", default-features = false }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_path_to_error = "0.1.20"
+serde_yaml_ng = "0.10.0"
+shlex = "1.3.0"
+sha1_smol = "1.0.1"
+sha2 = { version = "0.11.1", default-features = false }
+# Exact: vendor/sherpa-onnx-sys is a trimmed copy of this release.
 sherpa-onnx = { version = "=2.0.0", default-features = false }
-tar = "=0.4.46"
-tempfile = "=3.27.0"
-toml = "=0.8.23"
-thiserror = "=2.0.21"
-tracing = "=0.1.44"
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt"] }
-tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
-tokio-util = { version = "=0.7.20", default-features = false, features = ["rt"] }
-url = "=2.5.9"
-uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }
+tar = "0.4.46"
+tempfile = "3.27.0"
+toml = "0.8.23"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
+tokio = { version = "1.54.1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+tokio-util = { version = "0.7.20", default-features = false, features = ["rt"] }
+url = "2.5.9"
+uuid = { version = "1.29.0", features = ["serde", "v5", "v7"] }
 
 [patch.crates-io]
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
