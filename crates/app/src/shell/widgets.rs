@@ -256,11 +256,7 @@ pub(super) fn main_region(
                 div()
                     .text_size(px(TITLE_SIZE))
                     .text_color(theme.status_error)
-                    .child(
-                        Icon::new(IconName::CircleX)
-                            .size(px(TITLE_SIZE))
-                            .text_color(theme.status_error),
-                    ),
+                    .child(Icon::new(IconName::CircleX).text_color(theme.status_error)),
             )
             .child(
                 div()

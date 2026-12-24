@@ -1187,7 +1187,7 @@ pub(super) fn handle_choice_key(
 fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
-        .size(px(ICON_SIZE))
+        .size(px(spacing::MD))
         .flex_shrink_0()
         .flex()
         .items_center()

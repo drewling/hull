@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::{Disableable, Icon, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
-use crate::theme::{BODY_LINE_HEIGHT, BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 
 /// A muted one-line note while the first page is on its way.
 pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> gpui::Div {
@@ -64,11 +64,7 @@ pub(crate) fn empty_state(
         .gap(px(spacing::XS))
         .pt(px(spacing::XXS))
         .pb(px(spacing::XS))
-        .child(
-            Icon::new(icon)
-                .size(px(ICON_SIZE))
-                .text_color(theme.text_faint),
-        )
+        .child(Icon::new(icon).text_color(theme.text_faint))
         .child(
             div()
                 .mt(px(spacing::XXS))

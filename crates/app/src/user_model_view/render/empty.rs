@@ -3,7 +3,7 @@ use gpui_component::Icon;
 
 use super::super::UserModelView;
 use super::heading;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 const EMPTY_ICON_TOP_INSET: f32 = 70.0;
 const EMPTY_ICON_TITLE_GAP: f32 = 20.0;
@@ -60,7 +60,6 @@ pub(super) fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::
                 .bg(theme.surface)
                 .child(
                     Icon::new(gpui_kit::assets::IconName::Sparkles)
-                        .size(px(INLINE_ICON_SIZE))
                         .text_color(theme.seat_tones[EMPTY_ICON_TONE]),
                 ),
         )

@@ -4,7 +4,7 @@ use crate::hull_spinner::hull_spinner;
 use crate::theme::{CONTROL_RADIUS, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 use gpui::AnyElement;
-use gpui_component::{Disableable, Sizable};
+use gpui_component::Disableable;
 
 struct ComposerToast;
 
@@ -331,7 +331,6 @@ impl Composer {
                         .gap(px(spacing::COMPACT))
                         .child(
                             gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-                                .with_size(px(crate::theme::ICON_SIZE))
                                 .text_color(theme.text_muted),
                         )
                         .child(

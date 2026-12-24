@@ -452,8 +452,10 @@ pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
 }
 
-pub const ICON_SIZE: f32 = 16.0;
-pub const INLINE_ICON_SIZE: f32 = 14.0;
+/// Every icon that leads a row or is a control. `Icon` and the kit's buttons, menus and inputs draw
+/// at this size by themselves; name it only to lay out around one or to size a plain `svg()`.
+pub const ICON_SIZE: f32 = gpui_component::ICON_SIZE;
+/// A mark that annotates smaller text: a disclosure chevron or status mark beside meta or label text.
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;

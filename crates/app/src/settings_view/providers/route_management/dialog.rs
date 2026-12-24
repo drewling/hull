@@ -418,7 +418,6 @@ fn render_provider_choice(
             )
             .child(
                 gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
                     .text_color(theme.text_muted),
             ),
     )
@@ -703,12 +702,9 @@ fn render_model_choice(
             .child(div().min_w_0().flex_1().truncate().child(name))
             .child(
                 div()
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .size(px(crate::theme::ICON_SIZE))
                     .when(selected, |slot| {
-                        slot.child(
-                            gpui_component::Icon::new(gpui_kit::assets::IconName::Check)
-                                .size(px(crate::theme::INLINE_ICON_SIZE)),
-                        )
+                        slot.child(gpui_component::Icon::new(gpui_kit::assets::IconName::Check))
                     }),
             ),
     )

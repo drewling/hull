@@ -615,7 +615,7 @@ fn safe_server_name(name: Option<&str>) -> String {
 
 /// The Learned-style empty state: an icon disc, a title and two centred lines.
 fn render_no_servers(cx: &mut Context<McpSettingsView>) -> gpui::Div {
-    use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE};
+    use crate::theme::{ActiveHullTheme as _, BODY_SIZE};
     let theme = cx.hull_theme();
     div()
         .w_full()
@@ -635,7 +635,6 @@ fn render_no_servers(cx: &mut Context<McpSettingsView>) -> gpui::Div {
                 .bg(theme.surface)
                 .child(
                     gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
-                        .size(px(INLINE_ICON_SIZE))
                         .text_color(theme.text_muted),
                 ),
         )

@@ -462,7 +462,6 @@ pub(crate) fn text_input_state(
 pub(crate) fn search_input(input: Input, cx: &gpui::App) -> Input {
     input.prefix(
         gpui_component::Icon::new(gpui_component::IconName::Search)
-            .size(px(crate::theme::INLINE_ICON_SIZE))
             .text_color(cx.hull_theme().text_muted),
     )
 }
@@ -674,11 +673,7 @@ pub(crate) fn quiet_icon_action(
         .small()
         .size(px(20.0))
         .px(px(0.0))
-        .child(
-            gpui_component::Icon::new(icon)
-                .with_size(px(14.0))
-                .text_color(cx.hull_theme().text_muted),
-        )
+        .child(gpui_component::Icon::new(icon).text_color(cx.hull_theme().text_muted))
         .tooltip(tooltip.to_owned())
         .accessibility_label(accessibility_label)
 }

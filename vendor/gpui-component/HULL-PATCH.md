@@ -73,3 +73,7 @@ The `speech` feature is split into `speech-capture` (the microphone, through cpa
 ## Closing a dialog, then acting
 
 `WindowExt::close_dialog_then` closes the newest dialog and runs a callback after its exit (`src/window_ext.rs`, `src/root.rs`), where callers clear the state the dialog's builder reads.
+
+## One icon size
+
+`styled::ICON_SIZE` (14 px) is the box of every `Icon` without a pixel size and of the XSmall, Small and Medium presets (`src/icon.rs`). Upstream scales those by the rem, which Hull sets to 13 px, so buttons, menus and rows each drew a different size (#7716).

@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Colorize as _, Disableable as _, Icon, IconName, Sizable,
+    Colorize as _, Disableable as _, Icon, IconName,
     button::{ButtonCustomVariant, ButtonVariant, ButtonVariants},
     tooltip::Tooltip,
 };
@@ -17,7 +17,7 @@ use gpui_component::{
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{CONTROL_HEIGHT, ICON_SIZE, META_SIZE, spacing},
+    theme::{CONTROL_HEIGHT, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -529,7 +529,6 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             content: ButtonContent::Element(
                 Icon::empty()
                     .path("icons/recording-stop.svg")
-                    .with_size(px(ICON_SIZE))
                     .into_any_element(),
             ),
             handler: props.handlers.stop.clone(),

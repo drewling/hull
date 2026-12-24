@@ -10,7 +10,7 @@ use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
     ModelChipState, model_menu,
 };
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 
 pub(super) fn picker_trigger(id: String, variant: ActionVariant) -> Button {
     use crate::components::{ActionSize, action_button};
@@ -114,12 +114,10 @@ fn inactive_model_chip(
         crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
     } else if unavailable {
         Icon::new(IconName::TriangleAlert)
-            .size(px(ICON_SIZE_SM))
             .text_color(theme.status_waiting)
             .into_any_element()
     } else {
         Icon::new(IconName::Cpu)
-            .size(px(ICON_SIZE_SM))
             .text_color(color)
             .into_any_element()
     };

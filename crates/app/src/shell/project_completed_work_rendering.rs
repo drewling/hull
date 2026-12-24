@@ -502,11 +502,7 @@ pub(super) fn result_page(
                 .map(|(artifact, index)| {
                     let name = file_name(artifact.path.as_str());
                     let mut row = ListRow::new(format!("completed-result-evidence-{index}"), name)
-                        .icon(
-                            Icon::new(IconName::FileText)
-                                .size(px(crate::theme::ICON_SIZE))
-                                .text_color(theme.text_muted),
-                        );
+                        .icon(Icon::new(IconName::FileText).text_color(theme.text_muted));
                     if let Some(seat) = item.delivered_by {
                         let selection = hull_core::WorkEvidenceArtifactSelection {
                             project,

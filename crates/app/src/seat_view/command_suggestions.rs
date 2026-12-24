@@ -8,7 +8,7 @@ use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandRegistry, is_file_mention_start};
 
 use crate::components::{ActionVariant, MenuStyle as _, variant_button};
-use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
 use crate::command_origin::{CommandOrigin, other_definitions_hint};
@@ -395,7 +395,7 @@ impl SeatView {
                         row.child(
                             svg()
                                 .path("icons/corner-down-left.svg")
-                                .size(px(INLINE_ICON_SIZE))
+                                .size(px(ICON_SIZE))
                                 .flex_shrink_0()
                                 .text_color(cx.hull_theme().text_faint),
                         )
@@ -638,7 +638,6 @@ impl SeatView {
                             .gap(px(spacing::ICON_GAP))
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::Settings2)
-                                    .size(px(crate::theme::ICON_SIZE))
                                     .text_color(cx.hull_theme().text_muted),
                             )
                             .child("Manage skills…"),

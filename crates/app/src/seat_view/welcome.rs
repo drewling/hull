@@ -6,7 +6,7 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
-use gpui_component::{ElementExt as _, Icon, Sizable};
+use gpui_component::{ElementExt as _, Icon};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
@@ -264,9 +264,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let icon = Icon::new(icon)
-            .with_size(px(crate::theme::ICON_SIZE))
-            .text_color(theme.text_muted);
+        let icon = Icon::new(icon).text_color(theme.text_muted);
         let title_line = div()
             .text_size(px(crate::theme::BODY_SIZE))
             .line_height(px(spacing::MD))
@@ -555,7 +553,7 @@ impl SeatView {
                         .path(path)
                         .flex_none()
                         .ml(px(spacing::XS))
-                        .size(px(crate::theme::INLINE_ICON_SIZE))
+                        .size(px(crate::theme::ICON_SIZE))
                         .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
                 )
                 .child(

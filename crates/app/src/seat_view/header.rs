@@ -6,7 +6,7 @@ use gpui_component::{
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, INLINE_ICON_SIZE, spacing};
+use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
@@ -273,7 +273,7 @@ impl SeatView {
             .child(
                 gpui::svg()
                     .path("seat/list-todo.svg")
-                    .size(px(INLINE_ICON_SIZE))
+                    .size(px(ICON_SIZE))
                     .text_color(cx.hull_theme().text_muted),
             );
         let popover = Popover::new(("seat-work-plan-popover", todo_id))
@@ -413,7 +413,7 @@ impl SeatView {
                     .child(
                         gpui::svg()
                             .path(path)
-                            .size(px(INLINE_ICON_SIZE))
+                            .size(px(ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone)),
                     )
                     .child(

@@ -1,7 +1,7 @@
 //! The one model menu: provider-grouped rows, search and keyboard selection. Actions (refresh,
 //! manage providers) are ordinary rows; the picker decides what to offer.
 use crate::components::MenuStyle as _;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, spacing};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Render, Window, div, list, prelude::*, px,
@@ -364,9 +364,7 @@ impl ModelMenu {
             })
             .when(self.footer() == Some(index), |row| {
                 row.child(
-                    Icon::new(gpui_kit::assets::IconName::Settings2)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_muted),
+                    Icon::new(gpui_kit::assets::IconName::Settings2).text_color(theme.text_muted),
                 )
             })
             .child(
@@ -389,11 +387,7 @@ impl ModelMenu {
                     div()
                         .flex_none()
                         .debug_selector(|| "model-selected-check".to_owned())
-                        .child(
-                            Icon::new(IconName::Check)
-                                .size(px(ICON_SIZE))
-                                .text_color(theme.text),
-                        ),
+                        .child(Icon::new(IconName::Check).text_color(theme.text)),
                 )
             })
             .when(
@@ -407,7 +401,6 @@ impl ModelMenu {
                 |row| {
                     row.child(
                         Icon::new(IconName::ChevronRight)
-                            .size(px(ICON_SIZE))
                             .text_color(theme.text_muted)
                             .flex_shrink_0(),
                     )

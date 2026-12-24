@@ -7,7 +7,7 @@ use gpui::{
 use super::{Active, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
 // Seat symbols draw at the inline icon size inside their 20px (list) or 24px (rail) slot.
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 pub(super) const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
@@ -214,14 +214,14 @@ fn seat_avatar(
     let status = app_seat_status_for_view(seat);
 
     let symbol = div()
-        .size(px(INLINE_ICON_SIZE))
+        .size(px(ICON_SIZE))
         .flex()
         .items_center()
         .justify_center()
         .child(
             gpui::svg()
                 .path(path)
-                .size(px(INLINE_ICON_SIZE))
+                .size(px(ICON_SIZE))
                 .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
         );
     div()

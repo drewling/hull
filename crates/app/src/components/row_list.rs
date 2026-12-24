@@ -190,7 +190,6 @@ fn render_row(
         .when(row.chevron, |element| {
             element.child(
                 gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
                     .text_color(theme.text_muted),
             )
         });

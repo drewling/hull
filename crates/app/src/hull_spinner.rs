@@ -22,7 +22,7 @@ const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const PARTS: [&str; 2] = ["hull-loader-bowl", "hull-loader-block"];
 
 /// Spinner footprints for inline and hero waiting states.
-pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
+pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = crate::theme::ICON_SIZE;
 pub(crate) const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 
 pub(crate) fn hull_spinner(size: f32, muted: bool, cx: &gpui::App) -> AnyElement {

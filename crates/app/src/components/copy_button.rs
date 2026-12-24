@@ -29,7 +29,6 @@ pub(crate) fn copy_button(
         } else {
             IconName::Copy
         })
-        .with_size(gpui::px(14.0))
         .text_color(theme.text_muted),
     )
     .accessibility_label(accessible_label)

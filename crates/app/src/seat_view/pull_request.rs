@@ -4,7 +4,7 @@ use gpui::{Context, IntoElement as _, div, prelude::*, px};
 use hull_runtime::{PullRequest, PullRequestLookup, PullRequestReview, PullRequestState};
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
 
@@ -49,7 +49,7 @@ impl SeatView {
         let icon = |tone| {
             gpui::svg()
                 .path("seat/git-pull-request.svg")
-                .size(px(INLINE_ICON_SIZE))
+                .size(px(ICON_SIZE))
                 .flex_none()
                 .text_color(tone)
         };

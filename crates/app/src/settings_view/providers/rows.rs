@@ -75,7 +75,6 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
                 .text_color(color)
                 .into_any_element(),
             None => gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
-                .size(px(crate::theme::ICON_SIZE))
                 .text_color(theme.text_muted)
                 .into_any_element(),
         })

@@ -8,7 +8,7 @@ use crate::{
     toast_stack::ToastWindowExt as _,
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, StatefulInteractiveElement, Window, div, px};
-use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button};
+use gpui_component::{Disableable, Icon, IconName, button::Button};
 use hull_core::BriefingKind;
 
 const BRIEFING_ROW_GAP: f32 = 5.0;
@@ -419,12 +419,12 @@ fn briefing_item(
                     line.child(
                         gpui::svg()
                             .path(path)
-                            .size(px(crate::theme::INLINE_ICON_SIZE))
+                            .size(px(crate::theme::ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
                     )
                 })
                 .when(item.seat.is_none() && item.project.is_some(), |line| {
-                    line.child(Icon::new(IconName::Folder).small())
+                    line.child(Icon::new(IconName::Folder))
                 })
                 .when(item.seat.is_none() && item.project.is_none(), |line| {
                     line.child(div().font_weight(FontWeight::SEMIBOLD).child("H"))

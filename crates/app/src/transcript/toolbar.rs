@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, div, prelude::*, px};
-use gpui_component::{FocusableExt as _, Icon, IconName, Sizable as _};
+use gpui_component::{FocusableExt as _, Icon, IconName};
 
 use super::TranscriptView;
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
@@ -166,11 +166,7 @@ impl TranscriptView {
                 }
             }
         }))
-        .icon(
-            Icon::new(IconName::ArrowDown)
-                .with_size(px(INLINE_ICON_SIZE))
-                .text_color(theme.accent),
-        )
+        .icon(Icon::new(IconName::ArrowDown).text_color(theme.accent))
         .label("Follow latest");
         let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
         focus_shadows.push(crate::theme::outer_focus_shadow(theme.focus));

@@ -19,7 +19,7 @@ use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, LABEL_SIZE,
     META_SIZE, spacing,
 };
 
@@ -346,12 +346,8 @@ impl Sidebar {
                             div()
                                 .relative()
                                 .flex_none()
-                                .size(px(INLINE_ICON_SIZE))
-                                .child(
-                                    Icon::new(IconName::Folder)
-                                        .size(px(INLINE_ICON_SIZE))
-                                        .text_color(theme.text_faint),
-                                )
+                                .size(px(ICON_SIZE))
+                                .child(Icon::new(IconName::Folder).text_color(theme.text_faint))
                                 .when(working, |icon| icon.child(super::rows::running_dot(cx))),
                         )
                         .child(

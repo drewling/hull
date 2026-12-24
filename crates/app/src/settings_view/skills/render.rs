@@ -401,7 +401,7 @@ pub(super) fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new(gpui_kit::assets::IconName::Sparkles).size(px(crate::theme::ICON_SIZE)))
+        .child(Icon::new(gpui_kit::assets::IconName::Sparkles))
 }
 
 fn render_skill_primary(

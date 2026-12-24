@@ -11,7 +11,7 @@ use crate::hull_row::HullRow;
 use crate::sidebar::{
     SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, spacing};
 
 /// The "Settings" heading above the Settings page list.
 const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
@@ -196,11 +196,7 @@ impl SettingsView {
                 row.relative().top(px(BACK_BUTTON_TOP_SHIFT))
             })
             .accessibility_label("Back to Hull")
-            .child(
-                Icon::new(IconName::ArrowLeft)
-                    .size(px(INLINE_ICON_SIZE))
-                    .text_color(theme.text_faint),
-            )
+            .child(Icon::new(IconName::ArrowLeft).text_color(theme.text_faint))
             .child("Back to Hull")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)))
     }
@@ -305,16 +301,12 @@ impl SettingsView {
                 row.child(
                     gpui::svg()
                         .path("seat/hammer.svg")
-                        .size(px(INLINE_ICON_SIZE))
+                        .size(px(ICON_SIZE))
                         .text_color(theme.text_faint),
                 )
             })
             .when(page != SettingsPage::Tools, |row| {
-                row.child(
-                    page.icon()
-                        .size(px(INLINE_ICON_SIZE))
-                        .text_color(theme.text_faint),
-                )
+                row.child(page.icon().text_color(theme.text_faint))
             })
             .child(page.label())
             .on_click(cx.listener(move |this, _, window, cx| {

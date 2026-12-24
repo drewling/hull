@@ -63,7 +63,6 @@ pub(crate) fn checkbox(
                         } else {
                             IconName::Check
                         })
-                        .size(px(crate::theme::INLINE_ICON_SIZE))
                         .text_color(if disabled {
                             theme.text_muted
                         } else {

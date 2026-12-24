@@ -17,7 +17,7 @@ use super::{SettingsEvent, SettingsView, safe_path_text};
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::dialogs::WindowDialogExt as _;
 use crate::hull_row::HullRow;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The review sheet's width in the approved frame.
@@ -69,11 +69,7 @@ impl SettingsView {
                         .text_size(px(BODY_SIZE))
                         .text_color(if busy { theme.text_muted } else { theme.text })
                         .accessibility_label(label)
-                        .child(
-                            Icon::new(icon)
-                                .size(px(INLINE_ICON_SIZE))
-                                .text_color(theme.text_faint),
-                        )
+                        .child(Icon::new(icon).text_color(theme.text_faint))
                         .child(label)
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.setup_task.is_none() {

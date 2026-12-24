@@ -421,7 +421,7 @@ impl RoutinesView {
             content = content.child(
                 gpui::svg()
                     .path(path)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .size(px(crate::theme::ICON_SIZE))
                     .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
             );
         }

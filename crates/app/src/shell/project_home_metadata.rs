@@ -32,7 +32,7 @@ pub(super) fn project_home_metadata(
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
-                            .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
+                            .child(Icon::new(IconName::Folder))
                             .child(
                                 div()
                                     .text_color(if model.root_recovery_issue.is_some() {
@@ -52,7 +52,7 @@ pub(super) fn project_home_metadata(
                                 .tooltip(move |window, cx| {
                                     Tooltip::new(tooltip_path.clone()).build(window, cx)
                                 })
-                                .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
+                                .child(Icon::new(IconName::Folder))
                                 .child(folder.name.clone()),
                         );
                     }
@@ -140,7 +140,7 @@ pub(super) fn project_home_metadata(
         properties = properties.child(
             h_flex()
                 .gap(px(spacing::XXXS))
-                .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
+                .child(Icon::new(IconName::ChartPie))
                 .child(project_cost_label_for(model.cost, no_active_work)),
         );
     }
