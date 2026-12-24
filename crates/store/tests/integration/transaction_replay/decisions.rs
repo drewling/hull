@@ -160,54 +160,6 @@ fn manual_answer_wins_over_late_hook_completion() {
 }
 
 #[test]
-fn explicit_retry_wins_over_late_hook_completion() {
-    let (_directory, store, project, _owner, _run, decision, source) = question_with_saved_result();
-    let hull = store.hull_seat_id();
-    let message = hull_store::PendingMessage {
-        id: hull_core::MessageId::new(),
-        seat: hull,
-        work: None,
-        from_seat: hull,
-        text: "Review again".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    };
-    let id = message.id;
-    let retry = hull_core::AwayTriageRetry {
-        command: CommandId::new(),
-        expected_revision: hull_core::DecisionRevision::FIRST,
-        expected: hull_core::AwayTriageExpectation::Unattributed,
-    };
-    store
-        .claim_away_triage(hull_store::AwayTriageClaim {
-            project: Some(project),
-            decision,
-            message,
-            mode: hull_store::AwayTriageClaimMode::Retry {
-                actor: Actor::User,
-                retry,
-            },
-        })
-        .unwrap()
-        .unwrap();
-    assert!(
-        !store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .unwrap()
-    );
-    assert_eq!(
-        store
-            .pending_messages(None)
-            .unwrap()
-            .iter()
-            .map(|message| message.id)
-            .collect::<Vec<_>>(),
-        vec![id]
-    );
-}
-
-#[test]
 fn canceled_source_cannot_be_promoted_after_its_hook() {
     let (_directory, store, project, owner, run, decision, source) = question_with_saved_result();
     store
@@ -254,9 +206,7 @@ fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
         project: Some(project),
         decision,
         message: pending.clone(),
-        mode: hull_store::AwayTriageClaimMode::Automatic {
-            expected_revision: hull_core::DecisionRevision::FIRST,
-        },
+        expected_revision: hull_core::DecisionRevision::FIRST,
     };
     assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
     assert!(

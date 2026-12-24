@@ -383,9 +383,7 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
         project: None,
         decision,
         message,
-        mode: hull_store::AwayTriageClaimMode::Automatic {
-            expected_revision: question.request.revision,
-        },
+        expected_revision: question.request.revision,
     };
     let first_claim = claim(first_message);
     let second_claim = claim(second_message);
@@ -659,27 +657,39 @@ pub(crate) fn seed_host_approval(
         .append_transcript(run, AttemptId::FIRST, &message)
         .unwrap();
     let request = approval_request(seat, decision, option, kind);
+    let source = DecisionSource::ToolCall {
+        run,
+        attempt: AttemptId::FIRST,
+        assistant_message: message.id(),
+        call,
+    };
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            source: DecisionSource::ToolCall {
-                run,
-                attempt: AttemptId::FIRST,
-                assistant_message: message.id(),
-                call,
-            },
+            source,
             actor: Actor::Seat(seat),
             owner: seat,
             request,
         })
         .unwrap();
-    finish_seed_run(&store, run, seat, call);
+    record_seed_result(&store, run, call);
+    // Left Present, the question is ready for review once the test switches Away on.
+    if presence.is_none() {
+        assert!(
+            store
+                .complete_away_triage_hook(None, decision, source)
+                .unwrap()
+        );
+    }
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
     if let Some(presence) = presence {
         store.set_presence(presence).unwrap();
     }
     (decision, option)
 }
 
-fn finish_seed_run(store: &Store, run: RunId, seat: SeatId, call: hull_core::ToolCallId) {
+fn record_seed_result(store: &Store, run: RunId, call: hull_core::ToolCallId) {
     store
         .append_transcript(
             run,
@@ -698,9 +708,6 @@ fn finish_seed_run(store: &Store, run: RunId, seat: SeatId, call: hull_core::Too
             ),
         )
         .unwrap();
-    store
-        .finish_run(run, hull_core::RunState::Completed, seat, None)
-        .unwrap();
 }
 
 #[tokio::test]
@@ -712,7 +719,8 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         DecisionResponseKind::Defer,
     ] {
         let root = tempfile::tempdir().unwrap();
-        let (decision, option) = seed_host_approval(&root.path().join("hull.sqlite"), kind, None);
+        let database = root.path().join("hull.sqlite");
+        let (decision, option) = seed_host_approval(&database, kind, None);
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
                 "answer",
@@ -728,19 +736,6 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         let mut changes = runtime.subscribe_changes();
         crate::set_away(&runtime, Actor::User).await;
         let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-        runtime
-            .retry_away_triage(
-                &context,
-                None,
-                decision,
-                hull_core::AwayTriageRetry {
-                    command: CommandId::new(),
-                    expected_revision: hull_core::DecisionRevision::FIRST,
-                    expected: hull_core::AwayTriageExpectation::Unattributed,
-                },
-            )
-            .await
-            .unwrap();
         wait_for_automatic_answer(&runtime, decision, &mut changes).await;
         let answer = runtime
             .get_decision(&context, None, decision)

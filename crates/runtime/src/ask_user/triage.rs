@@ -1,5 +1,4 @@
-use crate::RuntimeError;
-use hull_core::{Actor, DecisionId, Timestamp};
+use hull_core::{DecisionId, Timestamp};
 use serde_json::json;
 
 pub(crate) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
@@ -35,9 +34,7 @@ pub(crate) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
         project: request.scope.project(),
         decision: request.id,
         message: message.clone(),
-        mode: hull_store::AwayTriageClaimMode::Automatic {
-            expected_revision: request.revision,
-        },
+        expected_revision: request.revision,
     };
     match runtime
         .store_change(request.scope.project(), Some(request.id), move |store| {
@@ -111,53 +108,5 @@ impl crate::Runtime {
                 Err(error) => tracing::warn!(%error, "Away triage could not be resumed"),
             }
         });
-    }
-
-    /// Explicitly asks Hull to review an unconfirmed or previously claimed question again.
-    /// The caller must warn that earlier activity may still run or may already have acted.
-    ///
-    /// # Errors
-    /// Returns an authorization, revision, retry-conflict or Store error.
-    pub async fn retry_away_triage(
-        &self,
-        context: &crate::DecisionReadContext,
-        project: Option<hull_core::ProjectId>,
-        decision: DecisionId,
-        retry: hull_core::AwayTriageRetry,
-    ) -> Result<hull_core::MessageId, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        let include_host = context.include_host;
-        let snapshot = self
-            .store_call(move |store| {
-                let scope = hull_store::DecisionReadScope::new(&projects, include_host, project);
-                Ok(store.get_decision(scope, decision)?.snapshot)
-            })
-            .await?;
-        let message = triage_message(
-            self.hull_seat_id(),
-            &snapshot,
-            "Away: reviewing an Inbox question.".to_owned(),
-        );
-        let proposed = message.id;
-        let claim = hull_store::AwayTriageClaim {
-            project,
-            decision,
-            message: message.clone(),
-            mode: hull_store::AwayTriageClaimMode::Retry {
-                actor: Actor::User,
-                retry,
-            },
-        };
-        let id = self
-            .store_change(project, Some(decision), move |store| {
-                store.claim_away_triage(claim)
-            })
-            .await?
-            .ok_or(RuntimeError::InvalidSeatMessage)?;
-        if id == proposed {
-            self.spawn_delivery(message);
-        }
-        Ok(id)
     }
 }
