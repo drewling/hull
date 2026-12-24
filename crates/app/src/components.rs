@@ -434,8 +434,8 @@ pub(crate) use button_style::native_glass;
 use button_style::{SolidTone, solid};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
-    empty_state, empty_state_note, error_message, error_row, error_row_bindings, error_state,
-    error_state_with_button, loading_state, loading_status,
+    empty_state, error_message, error_row, error_row_bindings, error_state,
+    error_state_with_button, loading_state, loading_status, muted_note,
 };
 pub(crate) use menu_style::MenuStyle;
 pub(crate) use resize_divider::{
@@ -829,6 +829,46 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
         .line_height(px(crate::theme::PAGE_TITLE_LINE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
+}
+
+/// Widest a page's column gets; Chat and Inbox keep their own layouts.
+const PAGE_COLUMN_WIDTH: f32 = 700.0;
+/// Every page title starts 84 pt down the window, at every width.
+pub(crate) const PAGE_TITLE_TOP: f32 = 84.0 - crate::shell::TITLEBAR_HEIGHT;
+/// The back button sits above the title, 46 pt down the window, so it never moves the title.
+const PAGE_BACK_TOP: f32 = 46.0 - crate::shell::TITLEBAR_HEIGHT;
+
+/// The one page frame: a centred column under the titlebar. The caller owns the scroll region.
+pub(crate) fn page_column(back: Option<Button>, content: impl IntoElement) -> gpui::Div {
+    div().w_full().flex().justify_center().child(
+        div()
+            .w_full()
+            .min_w_0()
+            .max_w(px(PAGE_COLUMN_WIDTH + 2.0 * crate::theme::spacing::LG))
+            .px(px(crate::theme::spacing::LG))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .pt(px(PAGE_TITLE_TOP))
+                    .pb(px(crate::theme::spacing::XL))
+                    .children(back.map(|back| {
+                        h_flex()
+                            .absolute()
+                            .top(px(PAGE_BACK_TOP))
+                            .left_0()
+                            .child(back)
+                    }))
+                    .child(content),
+            ),
+    )
+}
+
+/// "Back to {name}", for the page frame.
+pub(crate) fn back_button(id: impl Into<gpui::ElementId>, name: &str) -> Button {
+    action_button(id, ActionVariant::Default, ActionSize::Default)
+        .icon(gpui_component::IconName::ArrowLeft)
+        .label(format!("Back to {name}"))
 }
 
 pub(crate) fn section_heading(

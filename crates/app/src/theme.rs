@@ -519,8 +519,6 @@ pub mod spacing {
     pub const MD: f32 = 16.0;
     pub const LG: f32 = 24.0;
     pub const XL: f32 = 32.0;
-    /// Spacious page inset for broad desktop content.
-    pub const XXXL: f32 = 64.0;
 }
 
 /// Window threshold shared by the shell and Settings.

@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     components::{
-        ActionSize, ActionVariant, action_button, empty_state_note, loading_status, settings_page,
-        settings_row,
+        ActionSize, ActionVariant, action_button, empty_state, loading_status, muted_note,
+        settings_page, settings_row,
     },
     runtime_data::RuntimeHostData,
     theme::{ActiveHullTheme as _, spacing},
@@ -331,11 +331,17 @@ impl McpSettingsView {
             return if self.data.is_some() || self.runtime_starting {
                 loading_status("mcp-servers-loading", "Reading MCP servers…", cx).into_any_element()
             } else {
-                empty_state_note("MCP servers are unavailable.", cx).into_any_element()
+                muted_note("MCP servers are unavailable.", cx).into_any_element()
             };
         };
         if servers.is_empty() {
-            return render_no_servers(cx).into_any_element();
+            return empty_state(
+                gpui_kit::assets::IconName::Server,
+                "No MCP servers yet",
+                "Add a server to give every seat more tools.",
+                cx,
+            )
+            .into_any_element();
         }
         div()
             .children(
@@ -501,7 +507,7 @@ impl Render for McpSettingsView {
             .gap(px(spacing::LG))
             .when_some(self.notice.as_ref(), |body, message| {
                 body.child(
-                    empty_state_note(message.clone(), cx)
+                    muted_note(message.clone(), cx)
                         .id("mcp-settings-notice")
                         .role(gpui::Role::Status)
                         .aria_label(message.clone()),
@@ -536,7 +542,7 @@ impl Render for McpSettingsView {
                     let pending = self.pending_action.clone();
                     let context = self.context.clone();
                     body.child(crate::components::error_row(
-                        empty_state_note(error.clone(), cx)
+                        muted_note(error.clone(), cx)
                             .id("mcp-settings-error")
                             .role(gpui::Role::Status)
                             .aria_label(error.clone()),
@@ -583,49 +589,4 @@ fn safe_server_name(name: Option<&str>) -> String {
     } else {
         trimmed.to_owned()
     }
-}
-
-/// The Learned-style empty state: an icon disc, a title and two centred lines.
-fn render_no_servers(cx: &mut Context<McpSettingsView>) -> gpui::Div {
-    use crate::theme::{ActiveHullTheme as _, BODY_SIZE};
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(spacing::MD))
-        .pt(px(spacing::XXXL))
-        .pb(px(spacing::XXXL))
-        .child(
-            div()
-                .size(px(44.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme.surface)
-                .child(
-                    gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
-                        .text_color(theme.text_muted),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("No MCP servers yet"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .text_size(px(BODY_SIZE))
-                .line_height(px(21.))
-                .text_color(theme.text_muted)
-                .text_center()
-                .child("Add a server to give every seat")
-                .child("more tools."),
-        )
 }

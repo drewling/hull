@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, focus_reveal_region, settings_page, settings_row,
-    settings_row_shell, settings_row_text, settings_section,
+    ActionSize, ActionVariant, action_button, empty_state, focus_reveal_region, settings_page,
+    settings_row, settings_row_shell, settings_row_text, settings_section,
 };
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
@@ -155,7 +155,18 @@ impl SkillsView {
                 )
                 .when(
                     rows.is_empty() && !self.busy && self.snapshot.is_some(),
-                    |list| list.child(empty_skills_message(&query)),
+                    |list| {
+                        if query.is_empty() {
+                            list.child(empty_state(
+                                gpui_kit::assets::IconName::Sparkles,
+                                "No skills found",
+                                "Add a folder in Manage skill folders to make its skills available.",
+                                cx,
+                            ))
+                        } else {
+                            list.child("No skills match your search.")
+                        }
+                    },
                 )
                 .children(list),
             )
@@ -199,14 +210,6 @@ impl SkillsView {
                     .collect()
             })
             .unwrap_or_default()
-    }
-}
-
-fn empty_skills_message(query: &str) -> &'static str {
-    if query.is_empty() {
-        "No skills found. Add a folder in Manage skill folders to make its skills available."
-    } else {
-        "No skills match your search."
     }
 }
 

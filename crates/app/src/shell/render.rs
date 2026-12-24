@@ -1,7 +1,8 @@
 use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
-use super::widgets::{detail_header, empty_state, main_region, sidebar_overlay};
+use super::widgets::{detail_header, main_region, sidebar_overlay};
 use super::*;
+use crate::components::{empty_state, page_column};
 use crate::components::{loading_state, loading_status};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
@@ -422,7 +423,7 @@ impl AppShell {
         ] {
             if let Some(message) = failure {
                 content_panel = content_panel.child(
-                    crate::components::empty_state_note(message.clone(), cx)
+                    crate::components::muted_note(message.clone(), cx)
                         .id(id)
                         .role(gpui::Role::Status)
                         .aria_label(message.clone())
@@ -488,7 +489,7 @@ impl AppShell {
         if !notices.is_empty() {
             let message = notices.join("\n");
             content_panel = content_panel.child(
-                crate::components::empty_state_note(message.clone(), cx)
+                crate::components::muted_note(message.clone(), cx)
                     .id("new-work-notice")
                     .role(gpui::Role::Status)
                     .aria_label(message)
@@ -571,10 +572,14 @@ impl AppShell {
                 .child(routines.clone())
                 .into_any_element();
         }
-        empty_state(
-            "Routines unavailable",
-            "Connect Hull to view project routines.",
-            cx,
+        page_column(
+            None,
+            empty_state(
+                gpui_kit::assets::IconName::CalendarClock,
+                "Routines unavailable",
+                "Connect Hull to view project routines.",
+                cx,
+            ),
         )
         .into_any_element()
     }
@@ -745,10 +750,14 @@ impl AppShell {
         if self.destination == AppDestination::Settings {
             return self.settings_view.as_ref().map_or_else(
                 || {
-                    empty_state(
-                        "Shortcuts unavailable",
-                        "Settings could not be opened. Reopen Hull to try again.",
-                        cx,
+                    page_column(
+                        None,
+                        empty_state(
+                            gpui_kit::assets::IconName::Keyboard,
+                            "Shortcuts unavailable",
+                            "Settings could not be opened. Reopen Hull to try again.",
+                            cx,
+                        ),
                     )
                     .into_any_element()
                 },
@@ -1082,12 +1091,16 @@ impl AppShell {
                     .child(view.clone())
                     .into_any_element()
             } else {
-                empty_state(
-                    "Seat unavailable",
-                    "This seat isn’t available right now. Select another seat from the sidebar.",
-                    cx,
+                page_column(
+                    None,
+                    empty_state(
+                        gpui_kit::assets::IconName::User,
+                        "Seat unavailable",
+                        "This seat isn’t available right now. Select another seat from the sidebar.",
+                        cx,
+                    )
+                    .debug_selector(|| "seat-unavailable".into()),
                 )
-                .debug_selector(|| "seat-unavailable".into())
                 .into_any_element()
             }
         } else {

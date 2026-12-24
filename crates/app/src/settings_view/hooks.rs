@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use super::SettingsView;
 use super::pages::SettingsPage;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, loading_status, select_trigger, settings_page,
-    settings_row, settings_section,
+    ActionSize, ActionVariant, action_button, empty_state, loading_status, select_trigger,
+    settings_page, settings_row, settings_section,
 };
 use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, spacing};
@@ -251,15 +251,12 @@ impl SettingsView {
             let project = self
                 .hooks_project()
                 .map_or("this project", |(_, name)| name.as_str());
-            groups.push(
-                settings_section("Nothing active", None, None, cx).child(settings_row(
-                    format!("No hooks loaded for {project}"),
-                    Some(
-                        "Add a “hooks” section to any file below and it applies from the next run.",
-                    ),
-                    cx,
-                )),
-            );
+            groups.push(empty_state(
+                gpui_kit::assets::IconName::Webhook,
+                format!("No hooks loaded for {project}"),
+                "Add a “hooks” section to any file below and it applies from the next run.",
+                cx,
+            ));
             let rows = hooks.files.iter().enumerate().map(|(index, file)| {
                 let (name, scope, folder) = source_names(file.source);
                 let row = settings_row(
@@ -316,7 +313,13 @@ fn with_open(row: gpui::Div, id: String, source: HookSource, path: Option<PathBu
 
 /// The shared No project state; Open folder runs the same picker as Cmd-O.
 fn no_project(cx: &mut Context<SettingsView>) -> gpui::Div {
-    crate::shell::empty_state("No project open", "Choose a folder to add a project.", cx).child(
+    empty_state(
+        gpui_component::IconName::Folder,
+        "No project open",
+        "Choose a folder to add a project.",
+        cx,
+    )
+    .child(
         action_button(
             "hooks-open-folder",
             ActionVariant::Primary,

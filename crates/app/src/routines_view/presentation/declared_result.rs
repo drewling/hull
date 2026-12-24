@@ -1,5 +1,5 @@
 use crate::components::{ActionSize, ActionVariant, action_button};
-use crate::components::{empty_state_note, error_state_with_button, loading_status};
+use crate::components::{error_state_with_button, loading_status, muted_note};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -168,13 +168,13 @@ fn render_declared_result_value(
             );
         }
         DeclaredResultValue::Text(_) => {
-            content = content.child(empty_state_note("No result text is available.", cx));
+            content = content.child(muted_note("No result text is available.", cx));
         }
         DeclaredResultValue::NoDeclaration => {
-            content = content.child(empty_state_note("No declared result for this run.", cx));
+            content = content.child(muted_note("No declared result for this run.", cx));
         }
         DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-            content = content.child(empty_state_note("No result is linked to this run.", cx));
+            content = content.child(muted_note("No result is linked to this run.", cx));
         }
     }
     content

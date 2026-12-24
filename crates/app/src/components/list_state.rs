@@ -39,8 +39,8 @@ pub(crate) fn loading_status(
         .aria_label(label)
 }
 
-/// A muted, single-line empty state inside an existing list or section.
-pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::App) -> gpui::Div {
+/// A muted one-line notice inside a list or section. Not an empty state: use [`empty_state`].
+pub(crate) fn muted_note(label: impl Into<gpui::SharedString>, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .py(px(spacing::SM))
@@ -49,10 +49,10 @@ pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::
         .child(label.into())
 }
 
-/// An icon, a short title and one sentence on what to do next.
+/// The one empty state: what this is and the next thing to do, left aligned in its column.
 pub(crate) fn empty_state(
     icon: impl Into<Icon>,
-    title: &'static str,
+    title: impl Into<gpui::SharedString>,
     body: &'static str,
     cx: &gpui::App,
 ) -> gpui::Div {
@@ -71,7 +71,7 @@ pub(crate) fn empty_state(
                 .text_size(px(BODY_SIZE))
                 .line_height(px(BODY_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .child(title),
+                .child(title.into()),
         )
         .child(
             div()

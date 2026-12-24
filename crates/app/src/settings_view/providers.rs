@@ -662,7 +662,6 @@ impl ProviderProfiles {
         _window: &mut gpui::Window,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
         let has_route = routes.iter().any(|route| {
@@ -675,13 +674,12 @@ impl ProviderProfiles {
             if !self.rows.is_empty() || has_route {
                 rows = rows.child(render_connection_list(self, routes, _window, cx));
             } else if self.route_management.is_loaded() {
-                rows = rows.child(
-                    div()
-                        .pt(px(spacing::XS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No providers yet. Add one to start."),
-                );
+                rows = rows.child(crate::components::empty_state(
+                    gpui_kit::assets::IconName::Plug,
+                    "No providers yet",
+                    "Add one to start.",
+                    cx,
+                ));
             }
             div()
                 .flex()

@@ -54,10 +54,7 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     seat_view::file_preview::FilePreview,
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
-        spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, TITLE_SIZE, spacing},
 };
 
 actions!(

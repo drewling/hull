@@ -7,9 +7,7 @@ use crate::components::{settings_row, settings_row_shell, settings_section};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, spacing};
 use crate::toast_stack::ToastWindowExt as _;
 
-mod empty;
 mod evidence_text;
-use empty::render_empty_state_body;
 use evidence_text::format_evidence_text;
 
 const FORGET_BUTTON_WIDTH: f32 = 70.0;
@@ -125,7 +123,12 @@ impl UserModelView {
             .gap(px(spacing::LG))
             .child(self.render_learning(profile, cx));
         if profile.text.is_empty() && profile.evidence.is_empty() {
-            body = body.child(self.render_empty_state(cx));
+            body = body.child(crate::components::empty_state(
+                gpui_kit::assets::IconName::Sparkles,
+                "Nothing learned yet",
+                "As you answer questions and override choices, Hull will start to build a profile here.",
+                cx,
+            ));
         } else {
             body = body
                 .child(self.render_summary(profile, window, cx))
@@ -175,17 +178,6 @@ impl UserModelView {
                     .ok();
                 }),
         )
-    }
-
-    /// The approved empty state. There is nothing to rebuild yet, so it offers no Update now.
-    fn render_empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(spacing::SM))
-            .child(render_empty_state_body(cx))
     }
 
     /// The profile text, with Update now beside its heading.

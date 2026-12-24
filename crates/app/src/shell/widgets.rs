@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{page_title, section_heading};
+use crate::components::{empty_state, page_column, page_title, section_heading};
 use crate::format::truncate_seat_name;
 use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
@@ -23,9 +23,7 @@ pub(crate) fn open_folder_bindings() -> [gpui::KeyBinding; 2] {
     ]
 }
 
-pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 848.0 + 2.0 * spacing::LG;
 pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
-const EMPTY_STATE_TITLE_SIZE: f32 = 18.0;
 
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
@@ -92,66 +90,61 @@ fn loading_main(
         .overflow_y_scroll()
         .track_scroll(scroll_handle)
         .bg(theme.bg)
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .py(px(spacing::XL))
-                    .flex()
-                    .flex_col()
-                    .gap(px(PROJECT_HOME_SECTION_GAP))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .gap(px(spacing::XS))
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(spacing::MD))
-                                    .child(page_title(project_name.to_owned()).min_w_0().truncate())
-                                    .child(
-                                        h_flex().items_center().gap(px(spacing::XS)).child(
-                                            crate::components::action_button(
-                                                "project-loading-message-lead",
-                                                crate::components::ActionVariant::Primary,
-                                                crate::components::ActionSize::Default,
-                                            )
-                                            .label("Message lead")
-                                            .on_click(
-                                                move |_, window, cx| {
-                                                    // The view or window may already be closed.
-                                                    weak.update(cx, |shell, cx| {
-                                                        shell.open_lead_chat(window, cx);
-                                                    })
-                                                    .ok();
-                                                },
-                                            ),
+        .child(page_column(
+            None,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(PROJECT_HOME_SECTION_GAP))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(px(spacing::XS))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::MD))
+                                .child(page_title(project_name.to_owned()).min_w_0().truncate())
+                                .child(
+                                    h_flex().items_center().gap(px(spacing::XS)).child(
+                                        crate::components::action_button(
+                                            "project-loading-message-lead",
+                                            crate::components::ActionVariant::Primary,
+                                            crate::components::ActionSize::Default,
+                                        )
+                                        .label("Message lead")
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                // The view or window may already be closed.
+                                                weak.update(cx, |shell, cx| {
+                                                    shell.open_lead_chat(window, cx);
+                                                })
+                                                .ok();
+                                            },
                                         ),
                                     ),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .pt(px(spacing::SM))
-                                    .gap(px(spacing::MD))
-                                    .children([96., 72., 64.].into_iter().map(|width| {
-                                        div()
-                                            .w(px(width))
-                                            .h(px(META_SIZE))
-                                            .bg(theme.skeleton_fill())
-                                    })),
-                            ),
-                    )
-                    .child(loading_active_work(cx)),
-            ),
-        )
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .pt(px(spacing::SM))
+                                .gap(px(spacing::MD))
+                                .children([96., 72., 64.].into_iter().map(|width| {
+                                    div()
+                                        .w(px(width))
+                                        .h(px(META_SIZE))
+                                        .bg(theme.skeleton_fill())
+                                })),
+                        ),
+                )
+                .child(loading_active_work(cx)),
+        ))
 }
 
 pub(super) fn project_active_work_row_frame(
@@ -243,36 +236,24 @@ pub(super) fn main_region(
     let retry_focus = retry_focus.clone();
     let theme = cx.hull_theme();
     let content = if snapshot.project_name.is_none() {
-        no_project_empty_state(project_notice, cx)
+        page_column(None, no_project_empty_state(project_notice, cx))
     } else if snapshot.availability == crate::view_model::RosterAvailability::Loading {
         div()
             .flex_1()
             .h_full()
             .child(loading_main(snapshot, loading_scroll_handle, cx))
     } else if snapshot.availability != crate::view_model::RosterAvailability::Available {
-        centered_shell_state()
-            .gap(px(spacing::XS))
-            .child(
-                div()
-                    .text_size(px(TITLE_SIZE))
-                    .text_color(theme.status_error)
-                    .child(Icon::new(IconName::CircleX).text_color(theme.status_error)),
+        page_column(
+            None,
+            empty_state(
+                IconName::CircleX,
+                "Couldn’t load Hull",
+                "Hull couldn’t read the local workspace.",
+                cx,
             )
-            .child(
-                div()
-                    .id("workspace-roster-unavailable")
-                    .role(gpui::Role::Status)
-                    .aria_label("Couldn’t load Hull. Hull couldn’t read the local workspace.")
-                    .text_size(px(EMPTY_STATE_TITLE_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Couldn’t load Hull"),
-            )
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Hull couldn’t read the local workspace."),
-            )
+            .id("workspace-roster-unavailable")
+            .role(gpui::Role::Status)
+            .aria_label("Couldn’t load Hull. Hull couldn’t read the local workspace.")
             .child(
                 div().track_focus(&retry_focus).tab_stop(false).child(
                     crate::components::action_button(
@@ -297,19 +278,21 @@ pub(super) fn main_region(
                         }
                     })),
                 ),
-            )
-    } else if snapshot.seats.is_empty() {
-        empty_state(
-            "No seats yet",
-            "Seats appear here after they join this project.",
-            cx,
+            ),
         )
     } else {
-        empty_state(
-            "Select a seat",
-            "Choose a seat from the sidebar to view its activity.",
-            cx,
-        )
+        let (title, body) = if snapshot.seats.is_empty() {
+            (
+                "No seats yet",
+                "Seats appear here after they join this project.",
+            )
+        } else {
+            (
+                "Select a seat",
+                "Choose a seat from the sidebar to view its activity.",
+            )
+        };
+        page_column(None, empty_state(IconName::User, title, body, cx))
     };
     div()
         .flex_1()
@@ -328,54 +311,53 @@ pub(super) fn no_project_empty_state(
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
-    empty_state("No project open", "Choose a folder to add a project.", cx)
-        .child(
-            div()
-                .id(NO_PROJECT_OPEN_FOLDER_SCOPE_ID)
-                .flex()
-                .justify_center()
-                .child(
-                    crate::components::action_button(
-                        NO_PROJECT_OPEN_FOLDER_BUTTON_ID,
-                        crate::components::ActionVariant::Primary,
-                        crate::components::ActionSize::Default,
-                    )
-                    .key_context("OpenFolderButton")
-                    .label("Open folder")
-                    .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
-                        button.child(Kbd::new(shortcut))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.create_project_from_picker(cx);
-                    }))
-                    .on_action(cx.listener(
-                        |this, _: &OpenFolder, window, cx| {
-                            window.prevent_default();
-                            this.create_project_from_picker(cx);
-                        },
-                    )),
-                ),
-        )
-        .when_some(project_notice, |state, notice| {
-            state.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(notice.to_owned()),
+    empty_state(
+        IconName::Folder,
+        "No project open",
+        "Choose a folder to add a project.",
+        cx,
+    )
+    .child(
+        div().id(NO_PROJECT_OPEN_FOLDER_SCOPE_ID).child(
+            crate::components::action_button(
+                NO_PROJECT_OPEN_FOLDER_BUTTON_ID,
+                crate::components::ActionVariant::Primary,
+                crate::components::ActionSize::Default,
             )
-        })
-        .child({
-            let settings = cx.entity().downgrade();
-            crate::components::link_action("no-project-provider-settings", "Connect a provider")
-                .on_click(move |_, window, cx| {
-                    // The view or window may already be closed.
-                    settings
-                        .update(cx, |shell, cx| {
-                            shell.open_settings(window, cx);
-                        })
-                        .ok();
-                })
-        })
+            .key_context("OpenFolderButton")
+            .label("Open folder")
+            .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
+                button.child(Kbd::new(shortcut))
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.create_project_from_picker(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
+                window.prevent_default();
+                this.create_project_from_picker(cx);
+            })),
+        ),
+    )
+    .when_some(project_notice, |state, notice| {
+        state.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_error)
+                .child(notice.to_owned()),
+        )
+    })
+    .child({
+        let settings = cx.entity().downgrade();
+        crate::components::link_action("no-project-provider-settings", "Connect a provider")
+            .on_click(move |_, window, cx| {
+                // The view or window may already be closed.
+                settings
+                    .update(cx, |shell, cx| {
+                        shell.open_settings(window, cx);
+                    })
+                    .ok();
+            })
+    })
 }
 
 pub(super) fn detail_header(
@@ -450,37 +432,5 @@ pub(super) fn detail_header(
             .label("Control")
             .disabled(true)
             .accessibility_label("Control unavailable without a live seat"),
-        )
-}
-
-fn centered_shell_state() -> gpui::Div {
-    div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-}
-
-pub(crate) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
-    let theme = cx.hull_theme();
-    centered_shell_state()
-        .gap(px(spacing::MD))
-        .child(
-            div()
-                .max_w_full()
-                .text_center()
-                .text_size(px(EMPTY_STATE_TITLE_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            div()
-                .max_w_full()
-                .text_center()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child(body),
         )
 }

@@ -4,14 +4,14 @@ Primary action: **Open folder** (Cmd-O) opens the project-folder picker.
 
 ## Layout
 ```text
-        No project open
-  Choose a folder to add a project.
-
-        [ Open folder  Cmd-O ]
-   (picker message, inline, error color)
-        Connect a provider   (ghost accent)
+[folder]
+No project open
+Choose a folder to add a project.
+[ Open folder  Cmd-O ]
+(picker message, inline, error color)
+Connect a provider   (ghost accent)
 ```
-Uses the existing empty-state component with no card or illustration. Same copy, order and keys on all three screens. Connect a provider opens Settings.
+Uses the shared [empty state](../ia.md#shared-patterns), left aligned in the page column, with no card or illustration. Same copy, order and keys on all three screens. Connect a provider opens Settings.
 
 ## States
 | State | What shows |

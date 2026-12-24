@@ -2,8 +2,8 @@ use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::{
     components::{
-        CHAT_COLUMN_MAX_WIDTH, ListRow, empty_state, focus_reveal_region, loading_state,
-        page_title, question_row, row_list,
+        ListRow, empty_state, focus_reveal_region, loading_state, page_column, page_title,
+        question_row, row_list,
     },
     theme::{ActiveHullTheme as _, BODY_SIZE, META_LINE_HEIGHT, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
@@ -18,7 +18,6 @@ const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let failure = self
             .briefing_failure
             .clone()
@@ -53,19 +52,7 @@ impl Render for AwayView {
             .h_full()
             .overflow_y_scroll()
             .bg(theme.bg)
-            .child(
-                div().w_full().flex().justify_center().child(
-                    div()
-                        .w_full()
-                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                        .when(narrow, |column| {
-                            column.px(px(spacing::XXS)).pr(px(spacing::SM))
-                        })
-                        .when(!narrow, |column| column.px(px(spacing::LG)))
-                        .py(px(spacing::XL + spacing::XS - spacing::XXXS))
-                        .child(content),
-                ),
-            )
+            .child(page_column(None, content))
     }
 }
 
@@ -309,12 +296,12 @@ impl AwayView {
 }
 
 fn briefing_empty(cx: &gpui::App) -> gpui::Div {
-    div().child(empty_state(
+    empty_state(
         IconName::Inbox,
         "Nothing to show",
         "No recorded updates or waiting items for this time away.",
         cx,
-    ))
+    )
 }
 
 /// A question still waiting on the user; blocked work without one is an update.

@@ -5,7 +5,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
 
-use crate::components::{settings_page, settings_row, settings_section};
+use crate::components::{page_column, settings_page, settings_row, settings_section};
 use crate::theme::ActiveHullTheme as _;
 use crate::voice_preferences::VoicePreferences;
 use crate::{
@@ -71,12 +71,6 @@ fn is_safe_display_character(character: char) -> bool {
             0x200b..=0x200d | 0x2060..=0x2065 | 0xfeff
         )
 }
-
-/// Width of the Settings page column in the approved frames (FigCraft page 03).
-const SETTINGS_COLUMN_WIDTH: f32 = 700.0;
-const SETTINGS_COLUMN_FRAME_WIDTH: f32 = 728.0;
-/// Space from the titlebar to the page title in the approved frames (title top at y 84 under a 38px bar).
-const SETTINGS_PAGE_TOP: f32 = 46.0;
 
 pub(crate) enum SettingsEvent {
     RetryRuntime,
@@ -467,21 +461,7 @@ impl Render for SettingsView {
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.key_down(event, window, cx);
             }))
-            .child(
-                div()
-                    .max_w(px(SETTINGS_COLUMN_FRAME_WIDTH + 2.0 * spacing::LG))
-                    .mx_auto()
-                    .w_full()
-                    .px(px(spacing::LG))
-                    .pt(px(SETTINGS_PAGE_TOP))
-                    .pb(px(spacing::XL))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(SETTINGS_COLUMN_WIDTH))
-                            .child(page_body),
-                    ),
-            )
+            .child(page_column(None, page_body))
     }
 }
 

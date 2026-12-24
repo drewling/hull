@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, settings_page, settings_row, settings_row_shell,
-    settings_row_text, settings_section,
+    ActionSize, ActionVariant, action_button, empty_state, settings_page, settings_row,
+    settings_row_shell, settings_row_text, settings_section,
 };
 use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
@@ -71,7 +71,14 @@ impl Render for DiscoverSkillsView {
         })
         .when(
             self.repositories.is_some() && !no_sources && !has_scans,
-            |page| page.child(render_no_scans(cx)),
+            |page| {
+                page.child(empty_state(
+                    gpui_kit::assets::IconName::Sparkles,
+                    "No scans yet",
+                    "Use Manage repositories to scan a repository when you are ready.",
+                    cx,
+                ))
+            },
         )
         .when(has_scans, |page| {
             page.child(render_candidates(self, candidates, &self.scans, cx))
@@ -142,10 +149,10 @@ fn render_empty_repositories(
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
-        .child(settings_section(
+        .child(empty_state(
+            gpui_kit::assets::IconName::Sparkles,
             "No repositories added",
-            Some("Add a public GitHub repository to find skills."),
-            None,
+            "Add a public GitHub repository to find skills.",
             cx,
         ))
         .when(has_suggestions, |empty| {
@@ -200,15 +207,6 @@ fn render_suggestion(
             }),
         )
         .into_any_element()
-}
-
-fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
-    settings_section(
-        "No scans yet",
-        Some("Use Manage repositories to scan a repository when you are ready."),
-        None,
-        cx,
-    )
 }
 
 fn render_candidates(

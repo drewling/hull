@@ -1,8 +1,8 @@
-use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
+use super::widgets::PROJECT_HOME_SECTION_GAP;
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_title,
-    row_list, section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_column,
+    page_title, row_list, section_heading,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
@@ -95,13 +95,14 @@ pub(super) fn project_home_view(
     } else {
         content = content.child(super::widgets::loading_active_work(cx));
     }
-    page_frame("project-home-scroll", input.scroll, content, cx).into_any_element()
+    page_frame("project-home-scroll", input.scroll, None, content, cx).into_any_element()
 }
 
-/// The scrolling, centred column of a project, mission, slice or result page.
+/// The scrolling page frame of a project, mission, slice or result page.
 pub(super) fn page_frame(
     id: &'static str,
     scroll: &gpui::ScrollHandle,
+    back: Option<gpui_component::button::Button>,
     content: impl IntoElement,
     cx: &gpui::App,
 ) -> impl IntoElement {
@@ -112,16 +113,7 @@ pub(super) fn page_frame(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .bg(cx.hull_theme().bg)
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .py(px(spacing::XL))
-                    .child(content),
-            ),
-        )
+        .child(page_column(back, content))
 }
 
 /// What a mission or slice row says on its right, from the work and deliveries the user can open.
@@ -360,7 +352,7 @@ pub(super) fn project_scope_view(
             )
         });
         if active_empty && !has_slices && delivered.is_none() {
-            content = content.child(crate::components::empty_state_note(
+            content = content.child(crate::components::muted_note(
                 "Nothing running here yet.",
                 cx,
             ));
@@ -405,7 +397,7 @@ pub(super) fn project_scope_view(
             content
         }
     };
-    page_frame("project-scope-scroll", scroll, content, cx).into_any_element()
+    page_frame("project-scope-scroll", scroll, None, content, cx).into_any_element()
 }
 
 fn mission_tree_error(

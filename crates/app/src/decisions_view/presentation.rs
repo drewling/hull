@@ -1,6 +1,6 @@
 use super::*;
-use crate::components::page_title;
 use crate::components::{ActionSize, ActionVariant, action_button, link_action};
+use crate::components::{PAGE_TITLE_TOP, page_title};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
 use gpui_component::{ActiveTheme as _, FocusableExt as _};
 use gpui_kit::base::spring;
@@ -23,14 +23,12 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 
 impl DecisionsView {
     pub(crate) fn render_header() -> gpui::Div {
+        // The title sits where every page title sits.
         div()
             .w_full()
-            .h(px(PAGE_TITLE_LINE + spacing::MD))
             .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .flex()
-            .items_center()
-            .justify_between()
+            .pt(px(PAGE_TITLE_TOP))
+            .pb(px(spacing::XS))
             .child(page_title("Inbox"))
     }
 
