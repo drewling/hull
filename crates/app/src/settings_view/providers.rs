@@ -461,7 +461,7 @@ impl ProviderProfiles {
             });
         settings_row(
             "Reasoning for new seats",
-            Some("Used when a new seat isn’t given a reasoning level of its own."),
+            Some("Used when no effort was chosen. A model’s own effort choice always wins."),
             cx,
         )
         .child(select)
@@ -530,7 +530,7 @@ impl ProviderProfiles {
             });
         settings_row(
             "Auto-compact at",
-            Some("When a chat fills this much of the model’s context, Hull summarises older messages to make room."),
+            Some("Hull compacts before a request reaches this much context so the provider has room to reply."),
             cx,
         )
         .child(select)

@@ -226,16 +226,25 @@ pub(super) fn render_saved_route_row(
         ProviderRouteCredentialMode::Subscription => "Subscription",
     };
     let default = if route.is_default { " · Default" } else { "" };
+    // "OpenRouter" for the only one of its provider, "OpenRouter 2" for the next.
+    let mut title = route
+        .display_name
+        .strip_suffix(" 1")
+        .unwrap_or(&route.display_name)
+        .to_owned();
+    // Told apart from the subscription row of the same provider.
+    if route.credential_mode == ProviderRouteCredentialMode::ApiKey
+        && matches!(route.provider_name, "OpenAI" | "Anthropic")
+    {
+        title.push_str(" · API key");
+    }
     let content = h_flex()
         .w_full()
         .gap(px(spacing::MD))
         .child(provider_tile(route.provider_name, cx))
         .child(settings_row_text(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(crate::model_display::name(&route.model_id)),
-            Some(format!("{} · {mode}{default}", route.display_name)),
+            div().min_w_0().truncate().child(title),
+            Some(format!("{mode}{default}")),
             cx,
         ))
         .child({
