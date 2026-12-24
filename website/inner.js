@@ -8,7 +8,7 @@ if(desk){
   const set=sent=>{
     desk.classList.toggle('waiting',!sent);
     send.textContent=sent?'Start over':'Send to Lead';
-    said.textContent=sent?'Lead split the job three ways.':'Press send to see who picks it up.';
+    said.textContent=sent?'Three agents are working on the announcement.':'Three agents ready.';
     $$('.crew li',desk).forEach(li=>{const line=$('span',li);line.dataset.job??=line.textContent;line.textContent=sent?line.dataset.job:'Ready';$('em',li).textContent=sent?'Working':''});
   };
   send.disabled=false;set(false);
@@ -24,17 +24,18 @@ if(desk){
     // the list keeps its real order, so it reads the same to a screen reader
     if(when==='queue')trail.append(note);else trail.insertBefore(note,$('.now',trail).nextSibling);
     $('span',note).textContent=when==='steer'?'read next':'next turn';
-    explain.textContent=when==='steer'?'Builder finishes the button, reads your note, then carries on.':'Builder finishes the job first, then starts again with your note.';
+    explain.textContent=when==='steer'?'Your note reaches the agent after its current step.':'Your follow-up waits for the agent’s next turn.';
     if(still.matches)return;
     $$('li',trail).forEach(r=>{const by=was.get(r)-r.getBoundingClientRect().top;if(by)r.animate([{transform:`translateY(${by}px)`},{transform:'none'}],{duration:420,easing:'cubic-bezier(.2,.78,.16,1)'})});
   };
   modes.forEach(b=>{b.disabled=false;b.addEventListener('click',()=>place(b.dataset.when))});
 
-  const result=$('[data-result]'),accept=$('.accept',result),state=$('[role=status]',result);
-  accept.disabled=false;
-  accept.addEventListener('click',()=>{
-    const done=result.classList.toggle('accepted');
-    accept.textContent=done?'Undo':'Accept';state.textContent=done?'Accepted':'';
+  const follow=$('.follow-up'),draft=$('#reply-draft');
+  follow.disabled=false;
+  follow.addEventListener('click',()=>{
+    draft.hidden=!draft.hidden;
+    follow.setAttribute('aria-expanded',String(!draft.hidden));
+    follow.textContent=draft.hidden?'Follow up':'Close';
   });
 }
 

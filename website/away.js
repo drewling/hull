@@ -9,7 +9,7 @@ function draw(){
   const answered='answered' in yours.dataset;
   yours.querySelector('.waiting span').textContent=away?'Left for you':'Waiting for you';
   status.textContent=away
-    ? '2 answered for you · '+(answered?'1 answered by you':'1 still yours')
+    ? 'Hull answered 2 · '+(answered?'You answered 1':'1 needs you')
     : (answered?'2 questions waiting for you':'3 questions waiting for you');
 }
 toggle.addEventListener('click',()=>{away=!away;draw()});

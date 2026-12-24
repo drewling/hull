@@ -65,7 +65,7 @@
     <section id="one-brief" class="hero-side wrap" aria-labelledby="teams-h">
       <div class="lede">
         <h1 id="teams-h">One brief.<br>A whole team.</h1>
-        <p>Tell your project’s lead what you need. It splits the job between agents, and they work at the same time.</p>
+        <p>Tell your lead what you need. Your agents split the work and tackle it together.</p>
       </div>
       <div class="desk" data-brief>
         <div class="card compose">
@@ -78,19 +78,19 @@
           <li><svg class="builder" aria-hidden="true"><use href="#hammer"/></svg><div><strong>Builder</strong><span>Building the signup link</span></div><em>Working</em></li>
           <li><svg class="reviewer" aria-hidden="true"><use href="#search"/></svg><div><strong>Reviewer</strong><span>Checking the claims</span></div><em>Working</em></li>
         </ul>
-        <p class="under" role="status">Lead split the job three ways.</p>
+        <p class="under sr" role="status">Lead split the job three ways.</p>
       </div>
     </section>
 
     <section id="steer" class="steer-story wrap" aria-labelledby="steer-h">
       <div class="lede">
         <h2 id="steer-h">Change your mind mid-job.</h2>
-        <p>Open any agent and type. You don’t have to stop it or start again.</p>
+        <p>Send a correction while an agent works, or queue a follow-up for later.</p>
         <div class="seg" role="group" aria-label="When the note arrives" data-mode="steer">
           <button type="button" aria-pressed="true" data-when="steer" disabled>Steer now</button>
           <button type="button" aria-pressed="false" data-when="queue" disabled>Queue it</button>
         </div>
-        <p class="explain" role="status">Builder finishes the button, reads your note, then carries on.</p>
+        <p class="explain" role="status">Your note reaches the agent after its current step.</p>
       </div>
       <div class="run">
         <p class="who"><svg class="builder" aria-hidden="true"><use href="#hammer"/></svg><strong>Builder</strong><em>Working</em></p>
@@ -106,14 +106,14 @@
     </section>
 
     <section id="delivered" class="handback wrap" aria-labelledby="done-h">
-      <div class="lede"><h2 id="done-h">You get back work, not chatter.</h2>
-        <p>Finished results wait in Project Home with their files. Open the file, then accept the work.</p></div>
+      <div class="lede"><h2 id="done-h">Review finished work.</h2>
+        <p>Finished work appears under Delivered, where you can read the result and ask for changes.</p></div>
       <div class="card result" data-result>
         <p class="from"><svg class="reviewer" aria-hidden="true"><use href="#search"/></svg>Reviewer delivered</p>
         <h3>Announcement checked</h3>
         <p>Two claims had no source. Both are fixed in the draft.</p>
         <details><summary><svg aria-hidden="true"><use href="#brief"/></svg>announcement.md</summary><p class="file"><b>Spring launch</b><br>Invite your whole team while you’re still setting up your workspace.</p></details>
-        <div class="acts"><button type="button" class="accept" disabled>Accept</button><span role="status"></span></div>
+        <div class="acts"><button type="button" class="follow-up" aria-expanded="false" aria-controls="reply-draft" disabled>Follow up</button><span id="reply-draft" hidden>Can you show me which two claims changed?</span></div>
       </div>
     </section>
 
@@ -122,14 +122,14 @@
         <div class="mail"><p><b>Sam Ortiz</b> · Pilot team</p><p><mark>Can we invite the rest of our team after setup?</mark></p></div>
         <div class="card entry"><p class="to">To Spring launch</p><blockquote>Can we invite the rest of our team after setup?</blockquote><p class="draft">Draft a reply.<i></i></p></div>
       </div>
-      <div class="lede"><h2 id="any-h">Hand it over from any app.</h2>
-        <p>Select some text and press the shortcut. Hull opens with it quoted. You can dictate the rest.</p>
+      <div class="lede"><h2 id="any-h">Start a task from any app.</h2>
+        <p>Quick Entry brings the text you’ve selected into Hull. Type or dictate what you want done.</p>
         <p class="chord"><span class="sr">Hyper H: Control Option Shift Command H</span><kbd aria-hidden="true" title="Control + Option + Shift + Command">✦ Hyper</kbd><kbd aria-hidden="true">H</kbd></p></div>
     </section>
 
     <section id="project" class="closing-note wrap" aria-labelledby="project-h">
-      <h2 id="project-h">Each project remembers its own.</h2>
-      <p>A project is a folder on your Mac. Its team, instructions, secrets and history stay with it, so you can switch away and pick up where you left off.</p>
+      <h2 id="project-h">Pick up where you left off.</h2>
+      <p>Open a folder on your Mac and Hull remembers the team, instructions and conversations for that project.</p>
       <a class="more" href="https://drewling.github.io/hull/docs/projects-and-data/">Projects and data in the guide<svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
     <div class="onward wrap">
