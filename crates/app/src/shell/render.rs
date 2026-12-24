@@ -873,15 +873,11 @@ impl AppShell {
                     };
                     column.child(
                         div().flex().child(
-                            super::project_home_rendering::scope_back_button(
-                                "scope-inbox-back",
-                                label.to_owned(),
-                            )
-                            .on_click(cx.listener(
-                                move |shell, _, window, cx| {
+                            crate::components::link_action("scope-inbox-back", label.to_owned())
+                                .icon(gpui_component::IconName::ArrowLeft)
+                                .on_click(cx.listener(move |shell, _, window, cx| {
                                     shell.return_to_scope(scope, window, cx)
-                                },
-                            )),
+                                })),
                         ),
                     )
                 })

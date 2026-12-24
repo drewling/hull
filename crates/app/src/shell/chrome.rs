@@ -137,9 +137,10 @@ fn project_files_button(
     window: &Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
-    let button = crate::components::icon_action(
+    let button = crate::components::action_button(
         ("browse-project-files", seat),
-        crate::components::ActionSize::Small,
+        crate::components::ActionVariant::Default,
+        crate::components::ActionSize::SmallIcon,
     )
     .icon(gpui_kit::assets::IconName::Folder)
     .tab_stop(false)

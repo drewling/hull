@@ -12,6 +12,7 @@ use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
+use gpui_component::button::ButtonVariants as _;
 use std::collections::HashMap;
 
 /// The first line of a shell command shown in its row; the full script stays in the call.
@@ -474,7 +475,8 @@ pub(super) fn tool_row_button(
     row: gpui::Div,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Div {
-    let button = crate::components::surface_button(id.clone())
+    let button = gpui_component::button::Button::new(id.clone())
+        .ghost()
         .debug_selector(move || id.clone())
         .accessibility_label(accessibility_label)
         .tooltip(tooltip)

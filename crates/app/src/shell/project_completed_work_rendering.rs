@@ -4,7 +4,7 @@ use super::completed_results::{
     ClearResults, CompletedResults, CompletedResultsPage, ContinuationError, NOTHING_CLEARED,
     OutcomeContentState, words::result_words,
 };
-use super::project_home_rendering::{project_home_section, scope_back_button};
+use super::project_home_rendering::project_home_section;
 use super::{BODY_SIZE, META_SIZE, spacing};
 use crate::components::{
     ActionSize, ActionVariant, ListRow, action_button, error_state, page_title, row_list,
@@ -353,13 +353,15 @@ pub(super) fn result_page(
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
-        .child(h_flex().child(
-            scope_back_button("completed-result-back", back_label).on_click(
-                move |_, window, cx| {
-                    back.update(cx, |results, cx| results.back(window, cx)).ok();
-                },
+        .child(
+            h_flex().child(
+                crate::components::link_action("completed-result-back", back_label)
+                    .icon(gpui_component::IconName::ArrowLeft)
+                    .on_click(move |_, window, cx| {
+                        back.update(cx, |results, cx| results.back(window, cx)).ok();
+                    }),
             ),
-        ))
+        )
         .child(
             h_flex()
                 .w_full()

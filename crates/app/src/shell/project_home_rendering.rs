@@ -1,8 +1,8 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, link_action,
-    page_title, row_list, section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_title,
+    row_list, section_heading,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
@@ -19,14 +19,6 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) lead_read_failure: Option<&'a std::rc::Rc<super::project_events::LeadReadFailure>>,
     pub(super) lead_read_busy: bool,
     pub(super) stop_team: super::stop_team::StopTeamState,
-}
-
-/// The quiet arrow button that returns from a mission or slice view to its parent.
-pub(super) fn scope_back_button(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-) -> gpui_component::button::Button {
-    link_action(id, label).icon(IconName::ArrowLeft)
 }
 
 pub(super) fn project_home_view(
@@ -221,8 +213,9 @@ pub(super) fn project_scope_view(
     );
     let weak = shell.clone();
     let back = h_flex().child(
-        scope_back_button(format!("project-scope-back-{scope:?}"), back_label).on_click(
-            move |_, window, cx| {
+        crate::components::link_action(format!("project-scope-back-{scope:?}"), back_label)
+            .icon(gpui_component::IconName::ArrowLeft)
+            .on_click(move |_, window, cx| {
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
                     if shell.destination == AppDestination::ProjectScope(scope) {
@@ -247,8 +240,7 @@ pub(super) fn project_scope_view(
                     }
                 })
                 .ok();
-            },
-        ),
+            }),
     );
     let mut content = div()
         .flex()

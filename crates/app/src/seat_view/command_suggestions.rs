@@ -3,11 +3,12 @@ use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, px, svg,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::{ElementExt as _, FocusableExt as _, Icon, button::Button};
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandRegistry, is_file_mention_start};
 
-use crate::components::{MenuStyle as _, surface_button};
+use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
@@ -360,7 +361,8 @@ impl SeatView {
         selected: bool,
         cx: &Context<Self>,
     ) -> Button {
-        surface_button(id)
+        gpui_component::button::Button::new(id)
+            .ghost()
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
             .menu_row_style()
@@ -602,7 +604,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let fallback = self.command_fallback.1.get();
-        let manage_skills = surface_button("manage-skills");
+        let manage_skills = gpui_component::button::Button::new("manage-skills").ghost();
         let target = self.target;
         let rendered_draft = text.to_string();
         div()

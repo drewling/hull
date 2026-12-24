@@ -207,7 +207,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         } else {
             crate::components::ActionVariant::Default
         },
-        crate::components::ActionSize::Default,
+        crate::components::ActionSize::Icon,
     )
     .debug_selector(move || selector)
     .accessibility_id(id.clone())
@@ -216,7 +216,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         ButtonContent::Icon(icon) => button.icon(Icon::new(icon)),
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
-    .map(|button| crate::components::round_icon(button, crate::components::ActionSize::Default))
     .border_1()
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())

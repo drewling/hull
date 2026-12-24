@@ -3,6 +3,7 @@ use gpui::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::{
     Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _,
     button::Button,
@@ -362,11 +363,10 @@ fn render_provider_choice(
     weak: gpui::WeakEntity<SettingsView>,
     cx: &App,
 ) -> AnyElement {
-    use crate::components::surface_button;
-
     let theme = cx.hull_theme();
     let keyboard_weak = weak.clone();
-    let button = surface_button(format!("provider-choice-{}", provider.key()))
+    let button = gpui_component::button::Button::new(format!("provider-choice-{}", provider.key()))
+        .ghost()
         .focus_ring(false)
         .focus_visible({
             let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
@@ -661,7 +661,8 @@ fn render_model_choice(
         .get(index)
         .map(|(focus, _, _)| focus.clone());
     let name = crate::model_display::name(model);
-    let button = crate::components::surface_button(format!("provider-model-{index}"))
+    let button = gpui_component::button::Button::new(format!("provider-model-{index}"))
+        .ghost()
         .w_full()
         .small()
         .h(px(28.))

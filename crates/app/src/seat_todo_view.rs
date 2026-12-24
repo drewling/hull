@@ -228,9 +228,10 @@ impl SeatTodoView {
                         ))
                     })
                     .child(
-                        crate::components::icon_action(
+                        crate::components::action_button(
                             "close-seat-work-plan",
-                            crate::components::ActionSize::Default,
+                            crate::components::ActionVariant::Default,
+                            crate::components::ActionSize::Icon,
                         )
                         .accessibility_label("Close work plan")
                         .tooltip("Close work plan")

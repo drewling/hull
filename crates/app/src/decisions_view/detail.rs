@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::components::{ActionSize, ActionVariant, action_button, link_action, surface_action};
+use crate::components::{ActionSize, ActionVariant, action_button, link_action};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
@@ -319,19 +319,23 @@ impl DecisionsView {
                     )
                     .flex()
                     .child(
-                        surface_action("open-requesting-seat", ActionSize::Small)
-                            .accessibility_label(format!("Open {requester}"))
-                            .tooltip(format!("Open {requester}"))
-                            .h(px(ICON_SIZE))
-                            .px_0()
-                            .min_w_0()
-                            .child(source)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(OpenRequestingSeat {
-                                    project: project_id,
-                                    seat: requester_id,
-                                });
-                            })),
+                        action_button(
+                            "open-requesting-seat",
+                            ActionVariant::Plain,
+                            ActionSize::Small,
+                        )
+                        .accessibility_label(format!("Open {requester}"))
+                        .tooltip(format!("Open {requester}"))
+                        .h(px(ICON_SIZE))
+                        .px_0()
+                        .min_w_0()
+                        .child(source)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
+                            });
+                        })),
                     ),
                 )
             } else {

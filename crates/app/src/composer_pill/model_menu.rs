@@ -6,6 +6,7 @@ use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Render, Window, div, list, prelude::*, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable};
@@ -621,7 +622,8 @@ impl ModelMenu {
                     .child(div().min_w_0().truncate().child(message)),
             )
             .child(
-                crate::components::surface_button("model-search-clear")
+                gpui_component::button::Button::new("model-search-clear")
+                    .ghost()
                     .accessibility_label("Clear search")
                     .w_full()
                     .h(px(CONTROL_HEIGHT))

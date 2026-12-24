@@ -1,6 +1,6 @@
 use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, prelude::*, px};
 use gpui_component::{
-    ElementExt as _, Sizable, h_flex,
+    ElementExt as _, h_flex,
     input::{Input, InputState},
     kbd::Kbd,
 };
@@ -22,9 +22,7 @@ use super::{
     SettingsView,
     shortcuts_input::{ShortcutSaveIntent, normalize_query, row_matches_query},
 };
-use crate::components::{
-    ActionSize, ActionVariant, action_button, settings_section, variant_button,
-};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_section};
 use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
@@ -678,12 +676,13 @@ fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl Int
 fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let action = chip.binding.id;
-    variant_button(
+    action_button(
         format!("shortcut-chip-{}", action.key()),
         ActionVariant::Default,
+        ActionSize::Small,
     )
+    .px(px(spacing::ICON_GAP))
     .rounded(px(SHORTCUT_FIELD_RADIUS))
-    .small()
     .compact()
     .tab_stop(chip.focus.chip.is_none())
     .min_w(px(CONTROL_HEIGHT_SM))
@@ -704,7 +703,6 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
             button
                 .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
                 .h(px(CONTROL_HEIGHT_SM))
-                .px(px(spacing::ICON_GAP))
                 .text_color(theme.text)
                 .child(
                     div()

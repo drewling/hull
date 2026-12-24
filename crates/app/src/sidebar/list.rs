@@ -4,6 +4,7 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, WeakEntity,
     Window, div, prelude::*, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{ActiveTheme as _, Disableable, Icon, IconName, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
@@ -359,7 +360,8 @@ impl Sidebar {
             },
         );
         let mark_activate = activate.clone();
-        let name_button = crate::components::surface_button(format!("project-row-{id:?}"));
+        let name_button =
+            gpui_component::button::Button::new(format!("project-row-{id:?}")).ghost();
         let row = HullRow::sidebar(format!("project-row-container-{id:?}"))
             .selected(selected)
             .group(group.clone())

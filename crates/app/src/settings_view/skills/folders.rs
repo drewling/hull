@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, icon_action};
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
@@ -380,9 +380,10 @@ fn render_folder_row(
         })
         .when(source.can_unregister, |row| {
             row.child(
-                icon_action(
+                action_button(
                     format!("remove-skill-source-{}", source_id.0),
-                    ActionSize::Small,
+                    ActionVariant::Default,
+                    ActionSize::SmallIcon,
                 )
                 .icon(gpui_kit::assets::IconName::CircleMinus)
                 .accessibility_label(remove_label.clone())

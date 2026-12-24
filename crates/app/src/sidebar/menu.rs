@@ -3,6 +3,7 @@ use gpui::{
     IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px, svg,
 };
 use gpui_component::button::Button;
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::{
     Disableable, FocusableExt as _, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover,
@@ -447,7 +448,8 @@ fn switcher_button(
     };
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
-    crate::components::surface_button("hull-project-switcher")
+    gpui_component::button::Button::new("hull-project-switcher")
+        .ghost()
         .w(px(trigger_width))
         .h(px(SIDEBAR_HEADER_HEIGHT))
         .pl(px(spacing::XXS))

@@ -17,7 +17,11 @@ const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
 /// A header action: a round button as large as the composer's round controls.
 pub(super) fn header_button(id: &'static str) -> gpui_component::button::Button {
-    crate::components::icon_action(id, crate::components::ActionSize::Default).flex_none()
+    crate::components::action_button(
+        id,
+        crate::components::ActionVariant::Default,
+        crate::components::ActionSize::Icon,
+    )
 }
 
 #[derive(Default, Eq, PartialEq)]

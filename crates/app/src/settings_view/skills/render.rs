@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::{Disableable, Icon, IconName, h_flex, input::Input};
 use hull_runtime::SkillDefinitionView;
 
@@ -425,10 +426,11 @@ fn render_skill_primary(
         .flex()
         .flex_col()
         .child(
-            crate::components::surface_button(format!(
+            gpui_component::button::Button::new(format!(
                 "open-skill-{}-{}",
                 definition.source_id.0, name
             ))
+            .ghost()
             .accessibility_label(format!("View {name} skill details"))
             .w_full()
             .px_0()
