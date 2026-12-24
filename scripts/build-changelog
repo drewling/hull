@@ -74,12 +74,15 @@ def main():
             f'<span>{name}</span><small>{short}</small></a>'
         )
         version_label = f'<span>{safe_version}</span>' if title else ''
+        story = ""
+        if version == "v0.1.1-beta.54":
+            story = (root / "scripts/head-start.html").read_text().strip()
         out.append(
             f'<article class="release" id="{safe_version}" tabindex="-1"><div class="release-meta">'
             f'<h2><a href="#{safe_version}">{name}</a></h2>'
             f'<time datetime="{when}">{when.day} {when:%b %Y}</time>{version_label}'
             f'<a href="{REPO}/releases/tag/{safe_version}">GitHub<svg aria-hidden="true"><use href="#arrow"/></svg></a>'
-            f'</div><div class="release-notes">{groups}</div></article>'
+            f'</div>{story}<div class="release-notes">{groups}</div></article>'
         )
 
     page = (root / "scripts/changelog.template.html").read_text()

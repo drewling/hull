@@ -133,22 +133,6 @@
 .inner .hero-seats>.providers{margin-top:52px}
 .inner .hero-seats>.more{margin-inline:auto}
 
-.shared{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(32px,5vw,72px);align-items:center}
-.hub{display:grid;grid-template-columns:minmax(0,6fr) 56px minmax(0,4fr);align-items:center;min-width:0}
-.inner .tools{list-style:none;padding:6px}
-.tools li+li{border-top:1px solid #ebe8e3}
-.inner .tools button{width:100%;justify-content:space-between;gap:14px;min-height:72px;padding:10px 14px;border-radius:12px;background:none;color:var(--ink);text-align:left;font-weight:400}
-.inner .tools button:hover{background:#f8f7f5}
-.tools strong{display:block;font-size:16px;font-weight:620}.tools small{display:block;font-size:13.5px;color:var(--quiet)}
-.tools i{flex:none;position:relative;width:38px;height:22px;border-radius:11px;background:#d5d0c9;transition:background .2s}
-.tools i:after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:transform .2s var(--ease)}
-.tools [aria-checked=true] i{background:#e85500}.tools [aria-checked=true] i:after{transform:translateX(16px)}
-.wire{height:2px;background:#f0a477;transition:background .2s}.hub.none .wire{background:#e4dfd8}
-.reach{list-style:none;margin:0;padding:8px 0 8px 18px;border-left:2px solid #f0a477;display:grid;gap:14px}
-.hub.none .reach{border-color:#e4dfd8}
-.reach li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;align-items:center;padding:12px 14px;border-radius:14px;background:#f6f4f1}
-.reach svg{grid-row:span 2;font-size:22px}.reach strong{font-size:15px}.reach span{font-size:13px;color:var(--quiet)}
-
 .timer{text-align:center}
 .sentence{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px 12px;max-width:900px;margin:40px auto 36px;font:550 clamp(26px,3.6vw,46px)/1.2 Aspekta,sans-serif;letter-spacing:-.03em}
 .sentence .keep{display:inline-flex;align-items:center;gap:.12em;white-space:nowrap}
@@ -158,15 +142,14 @@
 .inner .timer>.more{margin:18px auto 0}
 
 @media(max-width:900px){
- .hero-side,.steer-story,.anywhere,.shared,.leaving-in{grid-template-columns:minmax(0,1fr)}
+ .hero-side,.steer-story,.anywhere,.leaving-in{grid-template-columns:minmax(0,1fr)}
  .run{justify-self:center}
  .hero-side{gap:8px}
- .hero-side .lede,.steer-story .lede,.anywhere .lede,.shared .lede{text-align:center}
+ .hero-side .lede,.steer-story .lede,.anywhere .lede{text-align:center}
  .inner .lede>p{margin-inline:auto}
  .hero-side .lede{padding-top:8px}
  .inner .desk{width:min(100%,520px);margin-inline:auto}
  .anywhere .scene{order:2;width:min(100%,520px);margin-inline:auto}
- .hub{width:min(100%,600px);margin-inline:auto}
  .leaving-in{text-align:center}
 }
 @media(max-width:700px){
@@ -182,14 +165,10 @@
  .seats{grid-template-columns:minmax(0,1fr);gap:30px}
  .seats li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;text-align:left;padding:18px}
  .seats li>svg{grid-row:span 2;align-self:center;font-size:32px}.inner .seats h2{margin:0;font-size:20px}.inner .seats p{margin:0 0 14px}.seats .pick{grid-column:1/-1}
- .hub{grid-template-columns:minmax(0,1fr)}
- .wire{width:2px;height:32px;justify-self:center}
- .reach{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 0 0;border-left:0;border-top:2px solid #f0a477}
- .reach li{grid-template-columns:minmax(0,1fr);justify-items:center;text-align:center;padding:10px 4px}.reach svg{grid-row:auto}
  .sentence{font-size:25px;gap:14px 8px;margin-block:30px}
  .sentence .pick select{min-height:46px;padding:2px 34px 2px 12px;border-radius:12px}.sentence .pick svg{right:11px;font-size:16px}
  .inner .mail{margin-right:0;padding:18px 18px 110px}.inner .entry{margin:-88px 8px 0 18px}
  .inner .result{padding:20px 18px}
 }
 @media(max-width:420px){.inner .seg button{min-width:112px}.inner .lede>.explain{min-height:4.8em}.inner .run>p{padding-inline:16px}.trail{padding-inline:16px 12px}.trail:before{left:23px}}
-@media(prefers-reduced-motion:reduce){.seg:before,.inner .seg button,.crew li,.tools i,.tools i:after,.inner .result,.wire{transition:none!important}}
+@media(prefers-reduced-motion:reduce){.seg:before,.inner .seg button,.crew li,.inner .result{transition:none!important}}

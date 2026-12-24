@@ -92,17 +92,4 @@ if(box){
     answers.clear();paint();$$('.own',box).forEach(o=>{$('input',o).value='';$('button',o).disabled=true});said.textContent='';show(0,true);
   });
 }
-
-const hub=$('[data-hub]');
-if(hub){
-  const switches=$$('[role=switch]',hub);
-  switches.forEach(s=>{s.disabled=false;s.addEventListener('click',()=>{
-    s.setAttribute('aria-checked',String(s.getAttribute('aria-checked')!=='true'));
-    const n=switches.filter(o=>o.getAttribute('aria-checked')==='true').length;
-    const text=n===1?'1 tool':n+' tools';
-    $$('.reach span',hub).forEach(e=>e.textContent=text);
-    hub.classList.toggle('none',!n);
-    $('[role=status]',hub).textContent='Every agent has '+text;
-  })});
-}
 })();
