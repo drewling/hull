@@ -10,20 +10,17 @@ A routine gives a project seat an instruction at a scheduled time. Use **Once** 
 Open **Routines** in the [Workshop project](/) and choose **New routine**. Give it a name you'll recognize in a list, such as `Check workshop invitation`.
 
 1. Under **Seat**, choose [Reviewer](/seats) if you added one, or the lead. This is who will do the work.
-2. Paste the text below into **Work instruction**. Include the file and the facts so the seat doesn't have to guess which conversation you meant.
+2. Paste the text below into **Work instruction**. The routine can check the latest draft even if you’ve changed it since last week.
 3. Set **Schedule** to **Weekly**, choose Monday and set **Time** to `09:00`. Check the time zone shown.
 4. Turn on **Deliver each report** if you want the results in **Delivered**. Save the routine and check that it says **Active** and shows the next run you expect.
 
 ```text
-Read invite.md. Check that it says the bicycle repair workshop is free,
-on 12 June at 10 am, and gives a confirmed venue. Quote any missing or
-conflicting detail. If the file is missing, report that instead of creating
-it. If all checks pass, reply “Ready for review”. Don't edit or send it.
+Can you check invite.md and flag anything we’re still missing? Mainly where to go and whether people need to book.
 ```
 
 ## Test before Monday
 
-Choose **Run now**. This runs the instruction for real, so test with a read-only task. Check the routine's last run and the seat's reply. If the draft still says “Venue to be confirmed”, the report should flag it. If you've already added East Hall, check that the report reflects that change.
+Choose **Run now**. This runs the instruction for real, so test with a read-only task. Check the routine's last run and the seat's reply. If the draft still says “TBC”, the report should flag the missing venue. If you’ve added East Hall, check that the report reflects that change.
 
 ## Change or stop the schedule
 
