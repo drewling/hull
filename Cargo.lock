@@ -4051,7 +4051,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "dotenvy",
- "futures-util",
  "hull-core",
  "hull-providers",
  "hull-runtime",
