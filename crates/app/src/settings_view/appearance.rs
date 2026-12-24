@@ -7,8 +7,8 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use super::{SettingsEvent, SettingsPage, SettingsView};
 use crate::app_icon::{self, AppIcon};
-use crate::components::settings_section;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::components::{settings_page, settings_row};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, SURFACE_RADIUS, spacing};
 
 const SETTINGS_APPEARANCE_MENU_WIDTH: f32 = 160.0;
 const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
@@ -276,96 +276,54 @@ impl SettingsView {
                 .ok();
             }
         });
-        let muted = cx.hull_theme().text_muted;
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XL))
+        let retry = self
+            .appearance_failure
+            .as_ref()
+            .filter(|failure| failure.get())
+            .cloned()
+            .map(|failure| {
+                let weak = cx.weak_entity();
+                let appearance = self.appearance;
+                crate::components::action_button(
+                    "retry-saving-appearance",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry saving appearance")
+                .w(px(SETTINGS_APPEARANCE_WIDTH))
+                .on_click(move |_, window, cx| {
+                    drop(weak.update(cx, |view, cx| {
+                        if view.page == SettingsPage::Appearance
+                            && view.appearance == appearance
+                            && view.appearance_failure.as_ref().is_some_and(|live| {
+                                std::rc::Rc::ptr_eq(live, &failure) && live.get()
+                            })
+                        {
+                            view.save_appearance(window, cx);
+                            cx.notify();
+                        }
+                    }));
+                })
+            });
+        let rows = div()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::SM))
-                    .child(div().text_size(px(BODY_SIZE)).child("Appearance"))
+                settings_row("Appearance", None::<&str>, cx)
                     .child(select)
-                    .when_some(
-                        self.appearance_failure
-                            .as_ref()
-                            .filter(|failure| failure.get())
-                            .cloned(),
-                        |content, failure| {
-                            let weak = cx.weak_entity();
-                            let appearance = self.appearance;
-                            content.child(
-                                crate::components::action_button(
-                                    "retry-saving-appearance",
-                                    crate::components::ActionVariant::Default,
-                                    crate::components::ActionSize::Small,
-                                )
-                                .label("Retry saving appearance")
-                                .w(px(SETTINGS_APPEARANCE_WIDTH))
-                                .on_click(move |_, window, cx| {
-                                    drop(weak.update(cx, |view, cx| {
-                                        if view.page == SettingsPage::Appearance
-                                            && view.appearance == appearance
-                                            && view.appearance_failure.as_ref().is_some_and(
-                                                |live| {
-                                                    std::rc::Rc::ptr_eq(live, &failure)
-                                                        && live.get()
-                                                },
-                                            )
-                                        {
-                                            view.save_appearance(window, cx);
-                                            cx.notify();
-                                        }
-                                    }));
-                                }),
-                            )
-                        },
-                    ),
+                    .children(retry),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::SM))
-                    .child(div().text_size(px(BODY_SIZE)).child("App icon"))
-                    .child(app_icons),
+                settings_row("App icon", None::<&str>, cx).child(div().w_full().child(app_icons)),
             )
+            .child(settings_row("Increase contrast", None::<&str>, cx).child(contrast))
             .child(
-                div()
-                    .w(px(SETTINGS_APPEARANCE_WIDTH))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_size(px(BODY_SIZE)).child("Increase contrast"))
-                    .child(contrast),
-            )
-            .child(
-                div()
-                    .w(px(SETTINGS_APPEARANCE_WIDTH))
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(BODY_SIZE))
-                                    .child("Keep Mac awake while seats work"),
-                            )
-                            .child(keep_awake),
-                    )
-                    .child(
-                        div().text_size(px(META_SIZE)).text_color(muted).child(
-                            "Only while the Mac is plugged in. The screen can still turn off.",
-                        ),
-                    ),
+                settings_row(
+                    "Keep Mac awake while seats work",
+                    Some("Only while the Mac is plugged in. The screen can still turn off."),
+                    cx,
+                )
+                .child(keep_awake),
             );
-        settings_section("Appearance", "Choose how Hull looks.", None, content, cx)
+        settings_page("Appearance", "Choose how Hull looks.", None, cx).child(rows)
     }
 }
 

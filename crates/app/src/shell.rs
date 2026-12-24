@@ -722,6 +722,20 @@ impl AppShell {
             if destination_changed {
                 shell.persist_current_destination();
             }
+            if shell.destination == AppDestination::Settings
+                && let Some(settings) = &shell.settings_view
+            {
+                let projects = shell
+                    .sidebar
+                    .read(cx)
+                    .projects()
+                    .iter()
+                    .filter(|project| project.archived_at.is_none())
+                    .map(|project| (project.id, project.name.clone()))
+                    .collect();
+                let current = shell.runtime_data.as_ref().map(|data| data.project());
+                settings.update(cx, |view, cx| view.set_projects(projects, current, cx));
+            }
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
                 shell

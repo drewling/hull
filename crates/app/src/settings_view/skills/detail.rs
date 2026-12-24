@@ -1,8 +1,8 @@
 use super::render::{render_skill_toggle, skill_enabled_unavailable};
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_page};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, DETAIL_LABEL_WIDTH, META_SIZE, spacing};
+use crate::theme::{DETAIL_LABEL_WIDTH, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -18,7 +18,6 @@ impl SkillsView {
         let Some(detail) = &self.detail else {
             return div().into_any_element();
         };
-        let theme = cx.hull_theme();
         let reveal_enabled = matches!(detail.identity, SkillDefinitionIdentity::File { .. });
         let context = self.library_context.clone();
         let identity = detail.identity.clone();
@@ -35,26 +34,10 @@ impl SkillsView {
         let actions = self
             .render_detail_actions(reveal_enabled, still_displayed.clone(), cx)
             .into_any_element();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::MD))
-            .child(crate::components::page_title(detail.name.clone()))
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .child(detail.description.clone()),
-            )
+        settings_page(detail.name.clone(), detail.description.clone(), None, cx)
             .child(self.render_detail_metadata(detail, actions, cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
-                page.child(
-                    crate::components::outlined_surface(div(), theme)
-                        .w_full()
-                        .rounded(px(crate::theme::CONTROL_RADIUS))
-                        .p(px(spacing::MD))
-                        .child(detail.body.clone()),
-                )
+                page.child(div().w_full().child(detail.body.clone()))
             })
             .when(
                 detail.can_delete && detail.mode != SkillDetailMode::ConfirmDelete,

@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
-    components::settings_section,
+    components::{settings_page, settings_row},
     runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, spacing},
 };
@@ -276,7 +276,6 @@ impl ProviderProfiles {
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
-        let theme = cx.hull_theme();
         let settings = self
             .data
             .as_ref()
@@ -397,19 +396,9 @@ impl ProviderProfiles {
                 })
                 .into_any_element()
         };
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
-            h_flex()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Default model"),
-                )
-                .child(select),
-        );
+        let unavailable = (selected_route.is_some() && !available)
+            .then_some("Saved default is unavailable. Choose another model.");
+        let mut content = div().child(settings_row("Default model", unavailable, cx).child(select));
         use crate::toast_stack::ToastWindowExt as _;
         if let Some(route) = self.default_retry.clone()
             && !self.default_saving
@@ -426,14 +415,6 @@ impl ProviderProfiles {
                 cx,
             ));
         }
-        if selected_route.is_some() && !available {
-            content = content.child(
-                div()
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Saved default is unavailable. Choose another model."),
-            );
-        }
         content
             .child(self.render_seat_preference(cx))
             .child(self.render_auto_compact_percent(cx))
@@ -447,7 +428,6 @@ impl ProviderProfiles {
             (Balanced, "Balanced"),
             (DeeperReasoning, "Prefer deeper reasoning"),
         ];
-        let theme = cx.hull_theme();
         // Always the saved preference, so a failed save leaves the row showing what is in effect.
         let saved = self
             .data
@@ -479,30 +459,12 @@ impl ProviderProfiles {
                     },
                 )
             });
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Reasoning for new seats"),
-                    )
-                    .child(select),
-            )
-            .child(
-                div()
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Used when a new seat isn’t given a reasoning level of its own."),
-            )
+        settings_row(
+            "Reasoning for new seats",
+            Some("Used when a new seat isn’t given a reasoning level of its own."),
+            cx,
+        )
+        .child(select)
     }
 
     fn save_seat_preference(
@@ -566,32 +528,12 @@ impl ProviderProfiles {
                     },
                 )
             });
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Auto-compact at"),
-                    )
-                    .child(select),
-            )
-            .child(
-                div()
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child(
-                        "When a chat fills this much of the model’s context, Hull summarises older messages to make room.",
-                    ),
-            )
+        settings_row(
+            "Auto-compact at",
+            Some("When a chat fills this much of the model’s context, Hull summarises older messages to make room."),
+            cx,
+        )
+        .child(select)
     }
 
     fn save_auto_compact_percent(
@@ -723,42 +665,38 @@ impl ProviderProfiles {
         let theme = cx.hull_theme();
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
-        let observe = |content: gpui::AnyElement| div().w_full().child(content);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
-
-        if self.data.is_none() {
-            content = content.child(observe(
-                Self::render_runtime_unavailable(runtime_starting, cx).into_any_element(),
-            ));
+        let content = if self.data.is_none() {
+            div().child(Self::render_runtime_unavailable(runtime_starting, cx))
         } else {
-            content = content.child(observe(
-                self.render_default_model(_window, cx).into_any_element(),
-            ));
+            let mut rows = div().child(self.render_default_model(_window, cx));
             if !self.rows.is_empty() || has_route {
-                content = content.child(render_connection_list(self, routes, _window, cx));
+                rows = rows.child(render_connection_list(self, routes, _window, cx));
             } else if self.route_management.is_loaded() {
-                content = content.child(observe(
+                rows = rows.child(
                     div()
+                        .pt(px(spacing::XS))
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child("No providers yet. Add one to start.")
-                        .into_any_element(),
-                ));
+                        .child("No providers yet. Add one to start."),
+                );
             }
-            content = content.child(observe(
-                route_management::render_status(self, _window, cx).into_any_element(),
-            ));
-        }
-        settings_section(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .child(rows)
+                .child(route_management::render_status(self, _window, cx))
+        };
+        settings_page(
             "Providers",
             "Connect providers and manage the models you use.",
             Some(add_provider),
-            content,
             cx,
         )
+        .child(content)
         .into_any_element()
     }
 

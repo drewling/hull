@@ -207,7 +207,11 @@ async fn project_change_refreshes_the_active_hooks_page(test_cx: &mut TestAppCon
         settings.update(cx, |view, cx| {
             view.select_page(SettingsPage::Hooks, cx);
             view.enter(cx);
-            view.set_project_context(Some((project.project(), "Test project".to_owned())), cx);
+            view.set_projects(
+                vec![(project.project(), "Test project".to_owned())],
+                Some(project.project()),
+                cx,
+            );
         });
     });
     window.update(|_, cx| {

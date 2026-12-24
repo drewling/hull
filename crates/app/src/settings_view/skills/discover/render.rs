@@ -1,5 +1,8 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, settings_page, settings_row, settings_row_shell,
+    settings_row_text, settings_section,
+};
 use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
@@ -24,86 +27,57 @@ impl Render for DiscoverSkillsView {
             .as_ref()
             .is_some_and(|repositories| repositories.sources.is_empty());
         let has_scans = !self.scans.is_empty();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::MD))
-            .child(render_heading(self, cx))
-            .child(render_toolbar(self, cx))
-            .when_some(self.error.clone(), |page, error| {
-                page.child(crate::components::error_message(
-                    "discover-skills-error".into(),
-                    error.into(),
-                    cx,
-                ))
-            })
-            .when_some(self.read_error.clone(), |page, identity| {
-                page.child(super::scan_feedback::render_read_retry(self, identity, cx))
-            })
-            .when(self.loading && self.repositories.is_none(), |page| {
-                page.child(crate::components::loading_status(
-                    "discover-repositories-loading",
-                    "Loading repositories…",
-                    cx,
-                ))
-            })
-            .when(
-                !self.loading && self.repositories.is_none() && self.read_error.is_none(),
-                |page| page.child("Hull isn’t ready yet."),
-            )
-            .when(no_sources, |page| {
-                page.child(render_empty_repositories(self, cx))
-            })
-            .when(
-                self.repositories.is_some() && !no_sources && !has_scans,
-                |page| page.child(render_no_scans(cx)),
-            )
-            .when(has_scans, |page| {
-                page.child(render_candidates(self, candidates, &self.scans, cx))
-            })
-            .into_any_element()
+        let weak = cx.weak_entity();
+        let back = action_button(
+            "back-to-skills",
+            ActionVariant::Default,
+            ActionSize::Default,
+        )
+        .label("Back to skills")
+        .disabled(self.install_in_flight())
+        .on_click(move |_, _, cx| {
+            weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
+        });
+        settings_page(
+            "Discover skills",
+            "Browse skills from the GitHub repositories you add.",
+            Some(back.into_any_element()),
+            cx,
+        )
+        .child(render_toolbar(self, cx))
+        .when_some(self.error.clone(), |page, error| {
+            page.child(crate::components::error_message(
+                "discover-skills-error".into(),
+                error.into(),
+                cx,
+            ))
+        })
+        .when_some(self.read_error.clone(), |page, identity| {
+            page.child(super::scan_feedback::render_read_retry(self, identity, cx))
+        })
+        .when(self.loading && self.repositories.is_none(), |page| {
+            page.child(crate::components::loading_status(
+                "discover-repositories-loading",
+                "Loading repositories…",
+                cx,
+            ))
+        })
+        .when(
+            !self.loading && self.repositories.is_none() && self.read_error.is_none(),
+            |page| page.child("Hull isn’t ready yet."),
+        )
+        .when(no_sources, |page| {
+            page.child(render_empty_repositories(self, cx))
+        })
+        .when(
+            self.repositories.is_some() && !no_sources && !has_scans,
+            |page| page.child(render_no_scans(cx)),
+        )
+        .when(has_scans, |page| {
+            page.child(render_candidates(self, candidates, &self.scans, cx))
+        })
+        .into_any_element()
     }
-}
-
-fn render_heading(
-    view: &DiscoverSkillsView,
-    cx: &mut Context<DiscoverSkillsView>,
-) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    let weak = cx.weak_entity();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(spacing::LG))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(crate::components::page_title("Discover skills"))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .child("Browse skills from the GitHub repositories you add."),
-                ),
-        )
-        .child(
-            action_button(
-                "back-to-skills",
-                ActionVariant::Default,
-                ActionSize::Default,
-            )
-            .label("Back to skills")
-            .disabled(view.install_in_flight())
-            .on_click(move |_, _, cx| {
-                weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
-            }),
-        )
 }
 
 fn render_toolbar(
@@ -145,55 +119,46 @@ fn render_empty_repositories(
     view: &DiscoverSkillsView,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> impl IntoElement {
-    let theme = cx.hull_theme();
     let suggestions = view
         .repositories
         .as_ref()
         .map_or_else(Vec::new, |repositories| repositories.suggestions.clone());
     let can_add = view.data.is_some() && !view.busy;
     let has_suggestions = !suggestions.is_empty();
-    let rows = suggestions.iter().map(|suggestion| {
-        render_suggestion(
-            &suggestion.id,
-            cx.weak_entity(),
-            view.install_context.clone(),
-            can_add,
-            theme,
-        )
-    });
+    let rows = suggestions
+        .iter()
+        .map(|suggestion| {
+            render_suggestion(
+                &suggestion.id,
+                cx.weak_entity(),
+                view.install_context.clone(),
+                can_add,
+                cx,
+            )
+        })
+        .collect::<Vec<_>>();
     div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("No repositories added"),
-        )
-        .child(
-            div()
-                .text_color(theme.text_muted)
-                .child("Add a public GitHub repository to find skills."),
-        )
+        .child(settings_section(
+            "No repositories added",
+            Some("Add a public GitHub repository to find skills."),
+            None,
+            cx,
+        ))
         .when(has_suggestions, |empty| {
-            empty
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Suggested repositories"),
+            empty.child(
+                settings_section(
+                    "Suggested repositories",
+                    Some("Suggestions are added only when you choose Add and scan."),
+                    None,
+                    cx,
                 )
-                .child(super::super::render::skill_list(rows, theme))
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Suggestions are added only when you choose Add and scan."),
-                )
+                .children(rows),
+            )
         })
-        .into_any_element()
 }
 
 fn render_suggestion(
@@ -201,19 +166,11 @@ fn render_suggestion(
     weak: WeakEntity<DiscoverSkillsView>,
     context: tokio_util::sync::CancellationToken,
     enabled: bool,
-    theme: crate::theme::Theme,
+    cx: &gpui::App,
 ) -> AnyElement {
     let label = format!("{}/{}", id.owner, id.repo);
     let click_id = id.clone();
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap(px(spacing::MD))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().flex_1().child(label))
+    settings_row(label, None::<&str>, cx)
         .child(
             action_button(
                 format!("add-suggested-repository-{}-{}", id.owner, id.repo),
@@ -246,23 +203,12 @@ fn render_suggestion(
 }
 
 fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::SM))
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child("No scans yet"),
-        )
-        .child(
-            div()
-                .text_color(theme.text_muted)
-                .child("Use Manage repositories to scan a repository when you are ready."),
-        )
+    settings_section(
+        "No scans yet",
+        Some("Use Manage repositories to scan a repository when you are ready."),
+        None,
+        cx,
+    )
 }
 
 fn render_candidates(
@@ -287,13 +233,14 @@ fn render_candidates(
             .child(message)
             .into_any_element();
     }
-    super::super::render::skill_list(
-        candidates
-            .into_iter()
-            .map(|candidate| render_candidate(view, &candidate, theme, cx)),
-        theme,
-    )
-    .into_any_element()
+    div()
+        .w_full()
+        .children(
+            candidates
+                .into_iter()
+                .map(|candidate| render_candidate(view, &candidate, theme, cx)),
+        )
+        .into_any_element()
 }
 
 fn render_candidate(
@@ -302,38 +249,20 @@ fn render_candidate(
     theme: crate::theme::Theme,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> AnyElement {
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap(px(spacing::MD))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .border_b_1()
-        .border_color(theme.border)
+    settings_row_shell(cx)
+        .flex_nowrap()
         .child(super::super::render::skill_icon(theme))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXXS))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(safe_text(&candidate.name)),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(safe_text(&candidate.description)),
-                )
-                .child(super::install::render_candidate_metadata(
-                    candidate, theme, false,
-                )),
-        )
+        .child(settings_row_text(
+            safe_text(&candidate.name),
+            [
+                div()
+                    .child(safe_text(&candidate.description))
+                    .into_any_element(),
+                super::install::render_candidate_metadata(candidate, theme, false)
+                    .into_any_element(),
+            ],
+            cx,
+        ))
         .child(super::install::render_candidate_install_dialog(
             view, candidate, cx,
         ))

@@ -1,21 +1,16 @@
-//! Provider rows: one card per connection with its status line and actions.
+//! Provider rows: one divider row per connection with its status line and actions.
 
 use super::{
     ProfileAction, ProfileActionKind, ProfileFeedback, ProfileStatus, ProviderProfileRow,
     ProviderProfiles, provider_action_context,
 };
 use crate::{
+    components::{settings_row_shell, settings_row_text},
     settings_view::SettingsView,
     theme::{
-        ActiveHullTheme as _, BODY_SIZE, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT,
-        SETTINGS_ROW_TEXT_GAP, STATUS_DOT_SIZE, spacing,
+        ActiveHullTheme as _, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT, STATUS_DOT_SIZE, spacing,
     },
 };
-
-/// Provider-card geometry from the live Providers frame.
-const ROW_PAD_X: f32 = 20.0;
-const ROW_MIN_HEIGHT: f32 = 84.0;
-const NAME_SIZE: f32 = 14.0;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -81,12 +76,6 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
         .into_any_element()
 }
 
-fn compact_header(row: gpui::Div) -> gpui::Div {
-    row.min_h(px(spacing::XXXL - spacing::XXS))
-        .pt(px(spacing::MD + spacing::XXXS))
-        .pb(px(spacing::XXXS))
-}
-
 pub(super) fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
@@ -101,15 +90,21 @@ pub(super) fn render_profile_row(
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
     let actions = h_flex().items_center().gap(px(spacing::XS)).child(action);
 
-    let content = div()
+    let title = h_flex()
+        .min_w_0()
+        .items_baseline()
+        .gap(px(spacing::XS))
+        .child(provider_label(row.option.provider))
+        .children(row.label.clone().map(|label| {
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .child(label)
+        }));
+    let content = h_flex()
         .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .pl(px(ROW_PAD_X))
-        .pr(px(spacing::SM))
-        .py(px(spacing::XS))
-        .when(expanded, compact_header)
-        .flex()
-        .items_center()
         .gap(px(spacing::MD))
         .child(provider_tile(
             match row.option.provider {
@@ -118,35 +113,7 @@ pub(super) fn render_profile_row(
             },
             cx,
         ))
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXXS))
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .items_baseline()
-                        .gap(px(spacing::XS))
-                        .child(
-                            div()
-                                .text_size(px(NAME_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(provider_label(row.option.provider)),
-                        )
-                        .children(row.label.clone().map(|label| {
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(BODY_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(label)
-                        })),
-                )
-                .child(status_line),
-        )
+        .child(settings_row_text(title, Some(status_line), cx))
         .child(actions)
         .when(is_saved, |content| {
             let route = row.option.route_id.clone();
@@ -174,7 +141,7 @@ pub(super) fn render_profile_row(
 
     let waiting_for_code =
         row.busy && row.option.provider == AuthProvider::Anthropic && row.code_input.is_some();
-    let content = div()
+    div()
         .id(row_id.clone())
         .w_full()
         .flex()
@@ -182,8 +149,8 @@ pub(super) fn render_profile_row(
         .child(content)
         .when(waiting_for_code, |column| {
             column.child(render_code_paste(index, &row_id, row, cx))
-        });
-    content.rounded_none().into_any_element()
+        })
+        .into_any_element()
 }
 
 /// Fallback for a blocked callback: paste the code or redirect address shown by the browser.
@@ -200,9 +167,7 @@ fn render_code_paste(
     let empty = input.read(cx).value().trim().is_empty();
     div()
         .w_full()
-        .pl(px(ROW_PAD_X))
-        .pr(px(spacing::SM))
-        .pb(px(spacing::SM))
+        .pt(px(spacing::XS))
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
@@ -254,51 +219,25 @@ pub(super) fn render_saved_route_row(
     expanded: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
     let row_id = format!("settings-provider-route-{index}");
     let mode = match route.credential_mode {
-        ProviderRouteCredentialMode::ApiKey => "API key",
-        ProviderRouteCredentialMode::Keyless => "No key needed",
+        ProviderRouteCredentialMode::ApiKey => "API key saved",
+        ProviderRouteCredentialMode::Keyless => "Endpoint saved",
         ProviderRouteCredentialMode::Subscription => "Subscription",
     };
-    let content = div()
+    let default = if route.is_default { " · Default" } else { "" };
+    let content = h_flex()
         .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .pl(px(ROW_PAD_X))
-        .pr(px(spacing::SM))
-        .py(px(spacing::XS))
-        .when(expanded, compact_header)
-        .flex()
-        .items_center()
         .gap(px(spacing::MD))
         .child(provider_tile(route.provider_name, cx))
-        .child(
+        .child(settings_row_text(
             div()
                 .min_w_0()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(SETTINGS_ROW_TEXT_GAP))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(NAME_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(crate::model_display::name(&route.model_id)),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .child(route.display_name.clone())
-                        .child("·")
-                        .child(mode)
-                        .when(route.is_default, |row| row.child("· Default")),
-                ),
-        )
+                .truncate()
+                .child(crate::model_display::name(&route.model_id)),
+            Some(format!("{} · {mode}{default}", route.display_name)),
+            cx,
+        ))
         .child({
             let route_id = route.route_id.clone();
             crate::components::action_button(
@@ -317,30 +256,16 @@ pub(super) fn render_saved_route_row(
                 view.provider_profiles.open_models(route_id.clone(), cx)
             }))
         });
-    let label = if route.is_default {
-        format!(
-            "{}; {}; {}; default",
-            route.display_name,
-            crate::model_display::name(&route.model_id),
-            mode
-        )
-    } else {
-        format!(
-            "{}; {}; {}",
-            route.display_name,
-            crate::model_display::name(&route.model_id),
-            mode
-        )
-    };
-    theme
-        .list_row(
-            content
-                .id(row_id)
-                .role(gpui::Role::Label)
-                .aria_label(label)
-                .test_support(),
-            false,
-        )
+    let label = format!(
+        "{}; {}; {mode}{default}",
+        route.display_name,
+        crate::model_display::name(&route.model_id),
+    );
+    content
+        .id(row_id)
+        .role(gpui::Role::Label)
+        .aria_label(label)
+        .test_support()
         .into_any_element()
 }
 
@@ -493,12 +418,6 @@ fn render_profile_status_line(
         .min_w_0()
         .flex_1()
         .whitespace_normal()
-        .text_size(px(BODY_SIZE))
-        .text_color(if is_saved && !row.busy {
-            theme.text
-        } else {
-            theme.text_muted
-        })
         .child(status_label);
     let mut line = div()
         .min_w_0()
@@ -685,20 +604,7 @@ pub(super) fn render_connection_list(
                 }),
         )
         .collect::<Vec<_>>();
-    let theme = cx.hull_theme();
-    crate::components::outlined_surface(div(), theme)
-        .w_full()
-        .mt(px(spacing::XXS + spacing::XXXS))
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            div()
-                .w_full()
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(row)
-        }))
-        .into_any_element()
+    div().w_full().children(rows).into_any_element()
 }
 
 fn provider_row_reveal(
@@ -731,10 +637,12 @@ fn render_provider_card(
 ) -> gpui::AnyElement {
     let page = profiles.model_drafts.get(route);
     let expanded = profiles.model_page.as_ref() == Some(route);
-    div()
-        .w_full()
-        .flex()
+    // One divider under the row and its open models.
+    settings_row_shell(cx)
         .flex_col()
+        .flex_nowrap()
+        .items_stretch()
+        .gap(px(0.))
         .child(header)
         // A page the reader has opened stays rendered so it can spring shut; it leaves the tree when
         // settled, taking its controls out of keyboard navigation.

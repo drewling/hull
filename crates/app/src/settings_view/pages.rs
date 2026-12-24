@@ -25,7 +25,7 @@ pub(crate) enum SettingsPage {
     Instructions,
     Skills,
     Shortcuts,
-    Voice,
+    General,
     Mcp,
     Hooks,
     Tools,
@@ -37,7 +37,7 @@ impl SettingsPage {
         Self::Learned,
         Self::Instructions,
         Self::Shortcuts,
-        Self::Voice,
+        Self::General,
         Self::Skills,
         Self::Mcp,
         Self::Hooks,
@@ -53,7 +53,7 @@ impl SettingsPage {
             Self::Instructions => "Instructions",
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
-            Self::Voice => "Input",
+            Self::General => "General",
             Self::Mcp => "MCP",
             Self::Hooks => "Hooks",
             Self::Tools => "Tools",
@@ -68,7 +68,7 @@ impl SettingsPage {
             Self::Instructions => Icon::new(gpui_kit::assets::IconName::ScrollText),
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
-            Self::Voice => Icon::new(IconName::Mic),
+            Self::General => Icon::new(gpui_kit::assets::IconName::SlidersHorizontal),
             Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
             Self::Hooks => Icon::new(gpui_kit::assets::IconName::Webhook),
             Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
@@ -111,6 +111,9 @@ impl SettingsView {
     /// cannot act the next time Settings opens.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
+        // The next visit starts Hooks on the project then open.
+        self.hooks_choice = None;
+        self.hooks = None;
         self.sync_learned_active(cx);
         self.clear_page_state(cx);
     }
@@ -169,7 +172,7 @@ impl SettingsView {
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, cx| {
-                card.set_active(self.visible && self.page == SettingsPage::Voice, cx);
+                card.set_active(self.visible && self.page == SettingsPage::General, cx);
             });
         }
         if let Some(view) = &self.learned {

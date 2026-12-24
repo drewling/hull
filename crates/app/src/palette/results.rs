@@ -668,11 +668,12 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             ],
         ),
         page(
-            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Voice),
-            "Settings: Input",
-            "Busy seat messages, dictation and voice model",
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::General),
+            "Settings: General",
+            "Busy seat messages, dictation and this Mac",
             &[
                 "settings",
+                "general",
                 "input",
                 "steer",
                 "queue",
@@ -697,8 +698,8 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Tools),
             "Settings: Tools",
-            "Choose which tools agents can use",
-            &["settings", "tools", "permissions"],
+            "Web search keys",
+            &["settings", "tools", "web search", "api key"],
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Appearance),

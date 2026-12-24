@@ -5,24 +5,20 @@ use gpui_component::{
     kbd::Kbd,
 };
 
-use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, spacing},
+    theme::{BODY_LINE_HEIGHT, BODY_SIZE, CONTROL_HEIGHT_SM, spacing},
 };
 use gpui_kit::TestSupportExt as _;
-
-/// The label's line, which the row's controls are centred on.
-const LABEL_LINE_HEIGHT: f32 = 20.0;
-/// The frame's 74px detail row includes the group's 1px top border.
-const SHORTCUT_ROW_DETAIL_HEIGHT: f32 = SHORTCUT_ROW_HEIGHT + 29.0;
 
 use super::{
     SettingsView,
     shortcuts_input::{ShortcutSaveIntent, normalize_query, row_matches_query},
 };
-use crate::components::{ActionSize, ActionVariant, action_button, settings_section};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, settings_page, settings_row_text, settings_section,
+};
 use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
@@ -92,25 +88,23 @@ impl SettingsView {
         let conflicts = keymap.conflicts();
         let groups = render_shortcut_groups(self, &keymap, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
-        let trailing = Some(
-            h_flex()
-                .gap(px(spacing::XS))
-                .when(keymap.file_error_line.is_some(), |actions| {
-                    actions.child(
-                        action_button(
-                            "keymap-error-reopen",
-                            ActionVariant::Default,
-                            ActionSize::Small,
-                        )
-                        .label("Keymap error")
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.show_keymap_error_toast(window, cx);
-                        })),
+        let actions = h_flex()
+            .gap(px(spacing::XS))
+            .when(keymap.file_error_line.is_some(), |actions| {
+                actions.child(
+                    action_button(
+                        "keymap-error-reopen",
+                        ActionVariant::Default,
+                        ActionSize::Default,
                     )
-                })
-                .child(open_keymap_file_button(cx))
-                .into_any_element(),
-        );
+                    .label("Keymap error")
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.show_keymap_error_toast(window, cx);
+                    })),
+                )
+            })
+            .child(open_keymap_file_button(cx))
+            .into_any_element();
         let content = div()
             .debug_selector(|| "settings-shortcuts-page".to_owned())
             .w_full()
@@ -151,33 +145,28 @@ impl SettingsView {
                     .tab_stop(true)
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::XL))
+                    .gap(px(spacing::LG))
                     .children(groups),
             );
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::MD))
-            .child(settings_section(
-                "Shortcuts",
-                "Select a shortcut, then press the new keys.",
-                trailing,
-                content,
-                cx,
-            ))
-            .when(keymap.customized(), |page| {
-                page.child(render_restore_defaults(cx))
-            })
-            // A notice about a visible row shows in that row only; one about the page, or about a row
-            // the filter hides, shows here, so a save or refusal message is never lost.
-            .when_some(
-                self.notice
-                    .clone()
-                    .filter(|(id, _)| id.is_none_or(|id| !self.visible_actions(cx).contains(&id))),
-                |page, (id, text)| page.child(render_shortcut_notice(id, text, cx)),
-            )
-            .into_any_element()
+        settings_page(
+            "Shortcuts",
+            "Select a shortcut, then press the new keys.",
+            Some(actions),
+            cx,
+        )
+        .child(content)
+        .when(keymap.customized(), |page| {
+            page.child(render_restore_defaults(cx))
+        })
+        // A notice about a visible row shows in that row only; one about the page, or about a row
+        // the filter hides, shows here, so a save or refusal message is never lost.
+        .when_some(
+            self.notice
+                .clone()
+                .filter(|(id, _)| id.is_none_or(|id| !self.visible_actions(cx).contains(&id))),
+            |page, (id, text)| page.child(render_shortcut_notice(id, text, cx)),
+        )
+        .into_any_element()
     }
 }
 
@@ -209,11 +198,10 @@ pub(super) fn render_shortcut_groups(
     let mut groups = Vec::new();
     for (section, bindings) in ordered_shortcut_sections() {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        let mut visible = bindings
+        let visible = bindings
             .into_iter()
-            .filter(|binding| query.is_empty() || row_matches_query(binding, keymap, &query))
-            .peekable();
-        while let Some(binding) = visible.next() {
+            .filter(|binding| query.is_empty() || row_matches_query(binding, keymap, &query));
+        for binding in visible {
             let display = keymap::display_state_chord(binding.id, keymap)
                 .unwrap_or_else(|| "Add shortcut".to_owned());
             let keystroke = keymap
@@ -242,8 +230,6 @@ pub(super) fn render_shortcut_groups(
                                 .as_deref()
                                 .filter(|_| binding.id == ActionId::QuickEntry)),
                         off: quick_entry_off && binding.id == ActionId::QuickEntry,
-                        first: rows.is_empty(),
-                        last: visible.peek().is_none(),
                     },
                     keymap,
                     weak,
@@ -259,7 +245,7 @@ pub(super) fn render_shortcut_groups(
             );
         }
         if !rows.is_empty() {
-            groups.push(render_group(section, rows, cx));
+            groups.push(settings_section(section, None, None, cx).children(rows));
         }
     }
     groups
@@ -284,7 +270,7 @@ fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
     crate::components::action_button(
         "open-keymap-file",
         crate::components::ActionVariant::Default,
-        crate::components::ActionSize::Small,
+        crate::components::ActionSize::Default,
     )
     .label("Show keymap file in Finder")
     .flex_shrink_0()
@@ -365,29 +351,6 @@ pub(super) fn render_shortcut_notice(
         .child(text)
 }
 
-fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpui::Div {
-    let theme = cx.hull_theme();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(
-            div()
-                .debug_selector(|| format!("shortcut-group-heading-{title}"))
-                .text_size(px(BODY_SIZE))
-                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text)
-                .child(title.to_owned()),
-        )
-        .child(
-            crate::components::outlined_surface(div(), theme)
-                .debug_selector(|| format!("shortcut-group-rows-{title}"))
-                .overflow_hidden()
-                .children(rows),
-        )
-}
-
 struct ShortcutRow<'a> {
     binding: &'static ActionBinding,
     display: String,
@@ -399,8 +362,6 @@ struct ShortcutRow<'a> {
     notice: Option<&'a str>,
     /// The global shortcut is turned off: the row stays, dimmed, with its switch.
     off: bool,
-    first: bool,
-    last: bool,
 }
 
 fn render_row(
@@ -422,32 +383,20 @@ fn render_row(
         keyboard_focus,
         notice,
         off,
-        first,
-        last,
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
     let detail_row = recording || conflict.is_some() || notice.is_some();
     let row_selected = selected && !recording && notice.is_none();
-    let min_height = if detail_row {
-        SHORTCUT_ROW_DETAIL_HEIGHT
-    } else {
-        SHORTCUT_ROW_HEIGHT
-    };
-    // GPUI clips overflow to a rectangle; the row paints inside the group's 1 pt border.
-    let radius = px(crate::theme::SURFACE_RADIUS - 1.);
     let mut row = crate::hull_row::HullRow::new(format!("shortcut-row-{}", binding.id.key()))
         .selected(row_selected)
         .keyboard_focused(keyboard_focus == Some(id))
-        .min_h(px(min_height))
         .px(px(spacing::SM))
-        .py(px(spacing::SM))
-        .items_start()
-        .gap(px(spacing::SM))
-        .border_color(theme.border)
-        .when(first, |row| row.rounded_t(radius))
-        .when(last, |row| row.rounded_b(radius))
-        .when(!first, gpui::Styled::border_t_1)
+        .py(px(spacing::XS))
+        .gap(px(spacing::MD))
+        .items_center()
+        // A detail row keeps its controls level with the label while the lines below it grow.
+        .when(detail_row, gpui::Styled::items_start)
         .on_click({
             let weak = (*weak).clone();
             move |_, window, cx| {
@@ -461,15 +410,12 @@ fn render_row(
         let other_label = keymap::binding(other).map_or("Unknown action", |binding| binding.label);
         row = row.tooltip(format!("Also bound to {other_label}"));
     }
-    // Detail rows keep their first line aligned with the resting row and grow below it.
     let result = row.child(description);
-    // The controls share the label's centre line, so they stay level with the label while the hint line
-    // appears under it.
     let mut controls = div()
         .flex()
         .items_center()
         .gap(px(spacing::SM))
-        .h(px(LABEL_LINE_HEIGHT));
+        .h(px(BODY_LINE_HEIGHT));
     if customized && !recording {
         let weak = (*weak).clone();
         controls = controls.child(
@@ -509,7 +455,12 @@ fn render_row(
     if conflict.is_some() {
         controls = controls.child(div().text_color(theme.status_error).child("Conflict"));
     }
-    result.child(controls)
+    // The hover fill reaches past the column so the text stays on the column edge.
+    div()
+        .w_full()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(div().mx(px(-spacing::SM)).child(result.child(controls)))
 }
 
 fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoElement + use<> {
@@ -531,67 +482,33 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
         .collect::<Vec<_>>();
     let has_detail = !details.is_empty();
     let status = format!("{}: {}", binding.label, details.join(" "));
-    let context = if row.off {
-        "Turn on to open Quick Entry from any app."
-    } else {
-        binding.context
-    };
-    let label = div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXXS))
-        .child(
-            div()
-                .h(px(LABEL_LINE_HEIGHT))
-                .text_size(px(BODY_SIZE))
-                .child(binding.label),
+    let context = (binding.context != "Anywhere").then(|| {
+        if row.off {
+            "Turn on to open Quick Entry from any app."
+        } else {
+            binding.context
+        }
+    });
+    let help = context
+        .map(|context| div().child(context.to_owned()))
+        .into_iter()
+        .chain(
+            conflict
+                .as_deref()
+                .into_iter()
+                .chain(row.notice)
+                .map(|text| div().text_color(theme.status_error).child(text.to_owned())),
         )
-        .when(binding.context != "Anywhere", |this| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
-                    .text_color(theme.text_muted)
-                    .child(context),
-            )
-        });
+        .chain(row.recording.then(|| div().child(recording)));
     div()
         .id(format!("shortcut-feedback-{}", id.key()))
         .when(has_detail, |this| {
             this.role(gpui::Role::Status).aria_label(status)
         })
         .flex_1()
+        .min_w_0()
         .when(row.off, |this| this.opacity(OFF_OPACITY))
-        .flex()
-        .flex_col()
-        .gap(px(if has_detail {
-            spacing::SM
-        } else {
-            spacing::XXXS
-        }))
-        .child(label)
-        .children(
-            conflict
-                .as_deref()
-                .into_iter()
-                .chain(row.notice)
-                .map(|text| {
-                    div()
-                        .text_size(px(META_SIZE))
-                        .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
-                        .text_color(theme.status_error)
-                        .child(text.to_owned())
-                }),
-        )
-        .when(row.recording, |this| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
-                    .text_color(theme.text_muted)
-                    .child(recording),
-            )
-        })
+        .child(settings_row_text(binding.label, help, cx))
         .test_support()
 }
 

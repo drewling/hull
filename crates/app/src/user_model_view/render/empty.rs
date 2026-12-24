@@ -2,8 +2,7 @@ use gpui::{Context, div, prelude::*, px};
 use gpui_component::Icon;
 
 use super::super::UserModelView;
-use super::heading;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, TITLE_SIZE, spacing};
 
 const EMPTY_ICON_TOP_INSET: f32 = 70.0;
 const EMPTY_ICON_TITLE_GAP: f32 = 20.0;
@@ -27,7 +26,10 @@ pub(super) fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::
         .items_center()
         .gap(px(spacing::ICON_GAP))
         .child(
-            heading("Nothing learned yet")
+            div()
+                .text_size(px(TITLE_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Nothing learned yet")
                 .relative()
                 .left(px(EMPTY_TITLE_LEFT_SHIFT)),
         )

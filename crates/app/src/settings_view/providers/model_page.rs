@@ -5,11 +5,12 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     Task, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{ElementExt as _, h_flex};
+use gpui_component::ElementExt as _;
 use hull_runtime::{HostProviderRouteSettings, ProviderModel, RouteId};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
+use crate::components::settings_row_shell;
 use crate::model_catalog;
 use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::base::CheckboxState;
@@ -162,7 +163,8 @@ impl ModelPage {
             let (id, route) = (model.id.clone(), route.clone());
             let weak = cx.weak_entity();
             let focus = self.focus.as_ref().filter(|target| target.model == id);
-            h_flex()
+            settings_row_shell(cx)
+                .flex_nowrap()
                 .when_some(focus, |row, focus| {
                     row.on_prepaint(crate::components::reveal_focused(
                         focus.list.clone(),
@@ -170,11 +172,7 @@ impl ModelPage {
                         focus.row_revealed.clone(),
                     ))
                 })
-                .w_full()
                 .min_h(px(ROW_HEIGHT))
-                .px(px(spacing::MD))
-                .py(px(spacing::XS))
-                .gap(px(spacing::XL))
                 .child(
                     div()
                         .flex_1()
@@ -218,9 +216,7 @@ impl ModelPage {
         });
         let mut page = div()
             .w_full()
-            .px(px(spacing::MD))
             .pt(px(spacing::XS))
-            .pb(px(spacing::MD))
             .flex()
             .flex_col()
             .gap(px(spacing::SM));
@@ -241,7 +237,7 @@ impl ModelPage {
             ));
         }
         page.child(
-            crate::components::outlined_surface(div(), theme)
+            div()
                 .id("provider-model-list")
                 .w_full()
                 .max_h(px(LIST_MAX_HEIGHT))

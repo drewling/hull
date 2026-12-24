@@ -14,7 +14,7 @@ use hull_runtime::{
 };
 
 use super::{SettingsEvent, SettingsView, safe_path_text};
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_row};
 use crate::dialogs::WindowDialogExt as _;
 use crate::hull_row::HullRow;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
@@ -530,16 +530,8 @@ fn summary_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    use super::tools::{
-        settings_row_meta, settings_row_shell, settings_row_stack, settings_row_title,
-    };
-    settings_row_shell(0., cx)
+    settings_row(title, Some(detail), cx)
         .id(id)
-        .child(
-            settings_row_stack()
-                .child(settings_row_title(title, cx))
-                .child(settings_row_meta(detail, cx)),
-        )
         .children(trailing)
         .into_any_element()
 }

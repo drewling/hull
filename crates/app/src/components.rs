@@ -424,6 +424,7 @@ mod list_state;
 mod menu_style;
 mod resize_divider;
 mod row_list;
+mod settings;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState, enter_progress};
 pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
@@ -441,6 +442,9 @@ pub(crate) use resize_divider::{
     ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
 };
 pub(crate) use row_list::{ListRow, row_list};
+pub(crate) use settings::{
+    settings_page, settings_row, settings_row_shell, settings_row_text, settings_section,
+};
 
 pub(crate) fn text_input_state(
     input: Input,
@@ -825,54 +829,6 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
         .line_height(px(crate::theme::PAGE_TITLE_LINE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
-}
-
-pub(crate) fn settings_section(
-    title: impl IntoElement,
-    subtitle: impl IntoElement,
-    trailing: Option<gpui::AnyElement>,
-    children: impl IntoElement,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::LG))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(crate::theme::spacing::XS))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::XS))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(crate::theme::PAGE_TITLE_SIZE))
-                                .line_height(px(crate::theme::PAGE_TITLE_LINE))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child(title),
-                        )
-                        .when_some(trailing, gpui::ParentElement::child),
-                )
-                .child(
-                    div()
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .child(subtitle),
-                ),
-        )
-        .child(children)
 }
 
 pub(crate) fn section_heading(

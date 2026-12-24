@@ -10,10 +10,9 @@ use gpui_component::{
 };
 use hull_runtime::HullInstructions;
 
-use super::tools::tool_group;
 use crate::components::{
     ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
-    settings_section,
+    settings_page, settings_row, settings_section,
 };
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
 use crate::theme::{ActiveHullTheme as _, spacing};
@@ -227,22 +226,15 @@ impl Render for InstructionsView {
                             })),
                         ),
                 )
-                .child(tool_group(
-                    "Also included",
-                    vec![(
-                        "Project instructions".to_owned(),
-                        "AGENTS.md and CLAUDE.md in each project folder".to_owned(),
-                    )],
-                    cx,
-                ))
+                .child(
+                    settings_section("Also included", None, None, cx).child(settings_row(
+                        "Project instructions",
+                        Some("AGENTS.md and CLAUDE.md in each project folder"),
+                        cx,
+                    )),
+                )
                 .into_any_element()
         };
-        settings_section(
-            "Instructions",
-            "Every seat starts with these.",
-            None,
-            body,
-            cx,
-        )
+        settings_page("Instructions", "Every seat starts with these.", None, cx).child(body)
     }
 }
