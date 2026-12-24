@@ -1,7 +1,8 @@
-use super::{ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status};
+use super::{ToolResult, div, px, tool_call_status};
 use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 
 pub(super) fn skill_call_title(
     call: &hull_core::ToolCall,
@@ -33,171 +34,133 @@ pub(super) fn skill_call_title(
     }
 }
 
-pub(super) fn render_collapsed_success_tool_row(
-    id: &str,
-    name: &str,
-    count: Option<&str>,
-    expanded: bool,
-    trailing: Option<gpui::AnyElement>,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let title = count.map_or_else(|| name.to_owned(), |count| format!("{name} · {count}"));
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::ICON_GAP))
-        .child(div().flex_none().child(
-            gpui_component::Icon::new(gpui_component::IconName::Check).text_color(theme.text_muted),
-        ))
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .text_left()
-                .text_size(px(crate::theme::BODY_SIZE))
-                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(title),
-        )
-        .children(trailing)
-        .child(
-            div().flex_none().child(
-                crate::components::DisclosureChevron::new(
-                    gpui::ElementId::Name(format!("tool-chevron-{id}").into()),
-                    expanded,
-                    crate::theme::ICON_SIZE,
-                )
-                .color(theme.text_muted),
-            ),
-        )
+/// The one activity row in chat: icon, label, optional trailing content and a chevron. It has no
+/// box, so its icon and chevron sit on the edges of the message text.
+pub(in crate::transcript) struct ActivityRow {
+    pub id: String,
+    pub icon: gpui::AnyElement,
+    pub label: String,
+    /// How much of the label, from its start, names what went wrong; it stays red in every state.
+    pub problem: usize,
+    /// A second, smaller text beside the label.
+    pub preview: Option<String>,
+    pub trailing: Option<gpui::AnyElement>,
+    pub open: bool,
+    pub accessibility_label: String,
+    pub tooltip: &'static str,
 }
 
-fn render_tool_card_title(
-    name: &str,
-    quiet_from: Option<usize>,
-    preview: Option<&str>,
-    title_color: gpui::Rgba,
-    failed_or_denied: bool,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let mut title = div()
-        .min_w_0()
-        .flex_1()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::XXS))
-        .text_left()
-        .text_size(px(crate::theme::BODY_SIZE))
-        .font_weight(if failed_or_denied {
-            gpui::FontWeight::MEDIUM
-        } else {
-            gpui::FontWeight::NORMAL
-        })
-        .text_color(title_color)
-        .child(
-            div()
-                .min_w_0()
-                .when(!failed_or_denied, |title| {
-                    title.line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                })
-                .text_ellipsis()
-                .child(
-                    gpui::StyledText::new(name.to_owned()).with_highlights(quiet_from.map(
-                        |from| {
-                            let quiet = gpui::HighlightStyle {
-                                color: Some(theme.text_muted.into()),
-                                font_weight: Some(gpui::FontWeight::NORMAL),
-                                ..Default::default()
-                            };
-                            (from..name.len(), quiet)
-                        },
+impl ActivityRow {
+    /// The row, inset like message text. A click or Return on it calls `on_click`.
+    pub(in crate::transcript) fn render(
+        self,
+        on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+        cx: &gpui::App,
+    ) -> gpui::Div {
+        let theme = cx.hull_theme();
+        let strong = theme.text;
+        let rest = if self.open { strong } else { theme.text_muted };
+        let problem = gpui::HighlightStyle {
+            color: Some(theme.status_error.into()),
+            font_weight: Some(gpui::FontWeight::MEDIUM),
+            ..Default::default()
+        };
+        let label = gpui::StyledText::new(self.label)
+            .with_highlights((self.problem > 0).then_some((0..self.problem, problem)));
+        let content = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(crate::theme::spacing::ICON_GAP))
+            .text_left()
+            .text_size(px(crate::theme::BODY_SIZE))
+            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+            .font_weight(gpui::FontWeight::NORMAL)
+            // One slot for every icon and the loader, so a label never shifts when a call ends.
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(crate::theme::ICON_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(self.icon),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::XXS))
+                    .child(div().min_w_0().text_ellipsis().child(label))
+                    .children(self.preview.map(|preview| {
+                        div()
+                            .min_w_0()
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(theme.text_muted)
+                            .text_ellipsis()
+                            .child(preview)
+                    })),
+            )
+            .children(self.trailing)
+            .child(
+                div()
+                    .flex_none()
+                    .child(crate::components::DisclosureChevron::new(
+                        gpui::ElementId::Name(format!("{}-chevron", self.id).into()),
+                        self.open,
+                        crate::theme::ICON_SIZE,
                     )),
-                ),
-        );
-
-    if let Some(preview) = preview {
-        title = title.child(
-            div()
-                .min_w_0()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(preview.to_owned()),
-        );
+            );
+        let id = self.id;
+        let button = Button::new(id.clone())
+            // Text colour is the whole hover, pressed and open state: there is no fill.
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(rest.into())
+                    .hover_foreground(strong.into()),
+            )
+            .active(move |style| style.text_color(strong.opacity(0.7)))
+            .debug_selector(move || id.clone())
+            .accessibility_label(self.accessibility_label)
+            .tooltip(self.tooltip)
+            .child(content)
+            .on_click(on_click)
+            .w_full()
+            .min_w_0()
+            .h(px(crate::theme::LIST_ROW_HEIGHT))
+            .px_0();
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(crate::theme::spacing::MD))
+            .child(button)
     }
-    title
 }
 
-/// `pending` is how the loader moves while there is no result; `None` means the result is on a
-/// page not loaded yet. `quiet_from` is where a name that leads with a problem returns to the usual text colour.
-#[expect(clippy::too_many_arguments, reason = "one row for calls and stretches")]
-pub(super) fn render_tool_call_row(
-    id: &str,
-    name: &str,
-    quiet_from: Option<usize>,
-    file_details: Option<&ToolFileCardDetails>,
+/// The icon leading a call's row. `pending` is how the loader moves while there is no result;
+/// `None` means the result is on a page not loaded yet.
+pub(super) fn status_icon(
     result: Option<&ToolResult>,
     pending: Option<LoaderMode>,
-    expanded: bool,
     cx: &gpui::App,
-) -> gpui::Div {
-    let (_, status_color) = tool_call_status(result, cx);
-    let failed_or_denied = is_failure_or_denied(result);
-    let title_color = if failed_or_denied {
-        status_color
-    } else {
-        cx.hull_theme().text_muted
-    };
-    let status_icon = match (result, pending) {
+) -> gpui::AnyElement {
+    let muted = cx.hull_theme().text_muted;
+    match (result, pending) {
         (Some(result), _) => gpui_component::Icon::new(tool_call_status_icon(result))
-            .text_color(status_color)
+            .text_color(tool_call_status(Some(result), cx).1)
             .into_any_element(),
         (None, None) => gpui_component::Icon::new(gpui_kit::assets::IconName::Ellipsis)
-            .text_color(cx.hull_theme().text_muted)
+            .text_color(muted)
             .into_any_element(),
         (None, Some(mode)) => {
             crate::hull_spinner::hull_spinner_for(mode, crate::theme::ICON_SIZE, true, cx)
         }
-    };
-    let disclosure_icon = crate::components::DisclosureChevron::new(
-        gpui::ElementId::Name(format!("tool-chevron-{id}").into()),
-        expanded,
-        crate::theme::ICON_SIZE,
-    )
-    .color(cx.hull_theme().text_muted);
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        // Same gap and icon slot as a finished row, so the title never shifts when a call ends.
-        .gap(px(crate::theme::spacing::ICON_GAP))
-        .child(
-            div()
-                .flex_none()
-                .size(px(crate::theme::ICON_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(status_icon),
-        )
-        .child(render_tool_card_title(
-            name,
-            quiet_from,
-            file_details.and_then(|details| details.preview.as_deref()),
-            title_color,
-            failed_or_denied,
-            cx,
-        ))
-        .child(div().flex_none().child(disclosure_icon))
+    }
 }
 
-pub(super) fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
+fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
     match result.outcome() {
         hull_core::ToolOutcome::Success { content }
             if super::research_result_from_content(content)

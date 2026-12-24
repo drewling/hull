@@ -1738,5 +1738,16 @@ async fn images_an_agent_looked_at_stay_in_the_activity_row(test_cx: &mut gpui::
         .executor()
         .timer(std::time::Duration::from_millis(500))
         .await;
-    assert_eq!(labelled(window, "Open image").len(), 4);
+    let thumbnails = labelled(window, "Open image");
+    assert_eq!(thumbnails.len(), 4);
+    // They line up with the row's title, past its icon.
+    let title = toggle.left() + gpui::px(crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP);
+    assert_eq!(
+        thumbnails
+            .iter()
+            .map(|b| b.left())
+            .filter(|left| *left == title)
+            .count(),
+        1
+    );
 }

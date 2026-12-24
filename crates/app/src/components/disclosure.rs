@@ -1,4 +1,4 @@
-use gpui::{App, ElementId, IntoElement, RenderOnce, Rgba, Styled as _, Window, px};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Styled as _, Window, px};
 use gpui_component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::base::spring;
 
@@ -8,7 +8,6 @@ pub(crate) struct DisclosureChevron {
     id: ElementId,
     open: bool,
     size: f32,
-    color: Option<Rgba>,
 }
 
 impl DisclosureChevron {
@@ -17,13 +16,7 @@ impl DisclosureChevron {
             id: id.into(),
             open,
             size,
-            color: None,
         }
-    }
-
-    pub(crate) fn color(mut self, color: Rgba) -> Self {
-        self.color = Some(color);
-        self
     }
 }
 
@@ -40,13 +33,10 @@ impl RenderOnce for DisclosureChevron {
             window,
             cx,
         );
-        let icon = Icon::new(IconName::ChevronDown)
+        // It takes the text colour around it.
+        Icon::new(IconName::ChevronDown)
             .rotate(gpui::Radians(turn))
-            .size(px(self.size));
-        match self.color {
-            Some(color) => icon.text_color(color),
-            None => icon,
-        }
+            .size(px(self.size))
     }
 }
 

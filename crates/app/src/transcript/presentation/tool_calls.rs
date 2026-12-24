@@ -1,5 +1,7 @@
 mod row;
 
+pub(super) use row::ActivityRow;
+
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, ToolCallId, ToolFileCardDetails, ToolResult,
@@ -12,7 +14,6 @@ use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
-use gpui_component::button::ButtonVariants as _;
 use std::collections::HashMap;
 
 /// The first line of a shell command shown in its row; the full script stays in the call.
@@ -327,27 +328,37 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
     };
     let outcomes = tool_group_outcomes(&calls, now.is_some());
     let summary = || tool_group_summary(thoughts, &calls);
-    let (label, row) = if let Some((now, pending)) = now {
+    let (label, problem, icon) = if let Some((now, pending)) = now {
         let label = join_present(&[&now, &outcomes]);
-        let row = row::render_tool_call_row(&id, &label, None, None, None, pending, open, cx);
-        (label, row)
+        (label, 0, row::status_icon(None, pending, cx))
     } else if let Some(result) = leading_problem(&calls) {
         let label = join_present(&[&outcomes, &summary()]);
-        let quiet = Some(outcomes.len());
-        let row = row::render_tool_call_row(&id, &label, quiet, None, Some(result), None, open, cx);
-        (label, row)
+        let problem = if is_failure_or_denied(Some(result)) {
+            outcomes.len()
+        } else {
+            0
+        };
+        (label, problem, row::status_icon(Some(result), None, cx))
     } else {
-        let label = summary();
-        let row = row::render_collapsed_success_tool_row(&id, &label, None, open, None, cx);
-        (label, row)
+        let icon = gpui_component::Icon::new(gpui_component::IconName::Check)
+            .text_color(cx.hull_theme().text_muted)
+            .into_any_element();
+        (summary(), 0, icon)
     };
     let action = if open { "Hide" } else { "Show" };
     let weak = render_context.weak.clone();
-    tool_row_button(
+    ActivityRow {
         id,
-        format!("{action} {} steps: {label}", thoughts + calls.len()),
-        if open { "Hide steps" } else { "Show steps" },
-        row,
+        icon,
+        accessibility_label: format!("{action} {} steps: {label}", thoughts + calls.len()),
+        label,
+        problem,
+        preview: None,
+        trailing: None,
+        open,
+        tooltip: if open { "Hide steps" } else { "Show steps" },
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
@@ -369,6 +380,7 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
                 cx.notify();
             });
         },
+        cx,
     )
 }
 
@@ -485,33 +497,6 @@ fn join_present(parts: &[&str]) -> String {
         .filter(|part| !part.is_empty())
         .collect();
     present.join(" · ")
-}
-
-/// A quiet, full-width transcript row control: one per tool call or group.
-pub(super) fn tool_row_button(
-    id: String,
-    accessibility_label: String,
-    tooltip: &'static str,
-    row: gpui::Div,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> gpui::Div {
-    let button = gpui_component::button::Button::new(id.clone())
-        .ghost()
-        .debug_selector(move || id.clone())
-        .accessibility_label(accessibility_label)
-        .tooltip(tooltip)
-        .child(row)
-        .on_click(on_click)
-        .w_full()
-        .min_w_0()
-        .h(px(crate::theme::LIST_ROW_HEIGHT))
-        .px(px(crate::theme::spacing::XS));
-    // Same inset as message text, so a row's edges line up with the text around it.
-    div()
-        .w_full()
-        .min_w_0()
-        .px(px(crate::theme::spacing::MD))
-        .child(button)
 }
 
 /// A row's title: what the call did, or is doing.
@@ -792,10 +777,12 @@ fn render_tool_call_card(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
         );
-    let preview = file_details
-        .as_ref()
-        .and_then(|details| details.preview.as_deref());
-    let count = collapsed_success_preview(call.name(), preview);
+    let count = collapsed_success_preview(
+        call.name(),
+        file_details
+            .as_ref()
+            .and_then(|details| details.preview.as_deref()),
+    );
     let expanded_count = expanded
         && count.is_some()
         && matches!(
@@ -826,44 +813,38 @@ fn render_tool_call_card(
                 .into_any_element()
         });
     let accessible_title = visible_tool_call_title(&name, result);
-    let row = if collapsed_success || message_success || expanded_count {
-        row::render_collapsed_success_tool_row(
-            &format!("{:?}", call_key),
-            &name,
-            count,
-            expanded,
-            open_recipient,
-            cx,
-        )
-    } else {
-        row::render_tool_call_row(
-            &format!("{:?}", call_key),
-            &accessible_title,
-            None,
-            file_details
-                .as_ref()
-                .filter(|_| !expanded || !failed_or_denied),
-            result,
-            (!unloaded).then_some(LoaderMode::Working),
-            expanded,
-            cx,
-        )
+    // A success that needs no more words than its title and, for lists, how many it found.
+    let settled = collapsed_success || message_success || expanded_count;
+    let label = match count {
+        Some(count) if settled => format!("{name} · {count}"),
+        _ => accessible_title.clone(),
     };
+    let preview = file_details
+        .as_ref()
+        .filter(|_| !settled && (!expanded || !failed_or_denied))
+        .and_then(|details| details.preview.clone());
     let action = if expanded { "Hide" } else { "Show" };
     let accessibility_label = if failed_or_denied {
         format!("{action} details for {accessible_title}")
     } else {
         format!("{action} details for {accessible_title}, status {status}")
     };
-    let mut card = tool_row_button(
+    let mut card = ActivityRow {
         id,
+        icon: row::status_icon(result, (!unloaded).then_some(LoaderMode::Working), cx),
+        problem: if failed_or_denied { label.len() } else { 0 },
+        label,
+        preview,
+        trailing: open_recipient,
+        open: expanded,
         accessibility_label,
-        if expanded {
+        tooltip: if expanded {
             "Hide tool details"
         } else {
             "Show tool details"
         },
-        row,
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
@@ -887,6 +868,7 @@ fn render_tool_call_card(
                     cx.notify();
                 });
         },
+        cx,
     );
     let images = looked_at(result);
     let mut thumbnails = render_context
@@ -904,10 +886,7 @@ fn render_tool_call_card(
         .map(|thumbnails| {
             // Level with the row's title.
             thumbnails
-                .pl(px(crate::theme::spacing::MD
-                    + crate::theme::spacing::XS
-                    + crate::theme::ICON_SIZE
-                    + crate::theme::spacing::ICON_GAP))
+                .pl(px(crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP))
                 .py(px(crate::theme::spacing::XS))
         });
     // In an opened stretch they sit under their call; a lone call's row is the activity row, so
