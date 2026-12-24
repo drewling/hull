@@ -2,6 +2,29 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.55 (2026-12-24) — Clear View
+
+### New
+
+- Pick a theme from previews of System, Light and Dark.
+- Increase contrast and Reduce transparency are in Settings > Appearance. Both follow macOS until you change them.
+
+### Improved
+
+- Every Settings page has the same layout and plainer words. Input is now General, and Hooks lets you pick which project it shows.
+- Buttons look like buttons before you point at them.
+- A waiting question looks the same in the Inbox, on the project page and in the Away briefing. Select it to open it.
+- Pages and empty screens line up, so titles stay put as you move between them.
+- The project page puts seats that need you first, and one click opens them.
+- Cost and pull request status appear only when there is something to show.
+- Icons are one size, the sidebar's edges line up, its highlight picks up the background and its tooltips no longer cover the rows.
+- The working loader is a little larger.
+
+### Fixed
+
+- Keyboard shortcuts keep working after the item you had selected leaves the screen.
+- The Inbox no longer warns about earlier attempts or asks you to run a question again.
+
 ## v0.1.1-beta.54 (2026-12-23) — Head Start
 
 ### Improved
