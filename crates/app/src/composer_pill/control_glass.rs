@@ -157,11 +157,16 @@ pub(crate) fn underlay(
     let tint: gpui::Rgba = tint.into();
     canvas(
         move |bounds, window, cx| {
+            let theme = crate::theme::ActiveHullTheme::hull_theme(&*cx);
             let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
             let radius = radius.min(diameter / 2.);
+            if theme.reduce_transparency {
+                // A glass view kept from before is dropped by not asking for it again.
+                return (false, radius, Some(theme));
+            }
             let zoom = window.zoom();
             let Some(view) = native_view(window) else {
-                return (false, radius);
+                return (false, radius, None);
             };
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
@@ -172,7 +177,7 @@ pub(crate) fn underlay(
             if let Some(glass) = glass.read(cx).0 {
                 // The glass rim draws a couple of points outside the control, so the
                 // overlay mask is outset or it cuts the circle's left and right edges.
-                let dark = crate::theme::ActiveHullTheme::hull_theme(&*cx).dark;
+                let dark = theme.dark;
                 let mask = native(window.content_mask().bounds, window);
                 let bounds = native(bounds, window);
                 let clip = bounds.intersect(&mask);
@@ -206,14 +211,25 @@ pub(crate) fn underlay(
                         radius * zoom,
                     );
                 }
-                (visible, radius)
+                (visible, radius, None)
             } else {
-                (false, radius)
+                (false, radius, None)
             }
         },
-        move |bounds, (visible, radius), window, _| {
+        move |bounds, (visible, radius, solid), window, _| {
             if visible {
                 window.paint_glass_cutout(bounds, gpui::px(radius));
+            }
+            // Reduce transparency: the same shape, filled with the tint over a solid surface.
+            if let Some(theme) = solid {
+                let corners = gpui::Corners::all(gpui::px(radius));
+                let fill = |color| gpui::fill(bounds, color).corner_radii(corners);
+                window.paint_quad(fill(theme.raised));
+                window.paint_quad(
+                    fill(tint)
+                        .border_widths(gpui::px(1.))
+                        .border_color(theme.border),
+                );
             }
         },
     )

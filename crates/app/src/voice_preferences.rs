@@ -33,6 +33,10 @@ static FILE_WRITE: Mutex<()> = Mutex::new(());
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub appearance: Option<gpui::WindowAppearance>,
+    /// `None` follows macOS.
+    pub increase_contrast: Option<bool>,
+    /// `None` follows macOS.
+    pub reduce_transparency: Option<bool>,
     pub app_icon: AppIcon,
     /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
     pub keep_awake: bool,
@@ -83,6 +87,12 @@ impl VoicePreferences {
         Self {
             hold_to_talk: flag("hold_to_talk", true),
             appearance,
+            increase_contrast: preferences
+                .get("increase_contrast")
+                .and_then(serde_json::Value::as_bool),
+            reduce_transparency: preferences
+                .get("reduce_transparency")
+                .and_then(serde_json::Value::as_bool),
             app_icon: preferences
                 .get("app_icon")
                 .and_then(serde_json::Value::as_str)
@@ -203,30 +213,40 @@ impl VoicePreferences {
         saved
     }
 
+    /// The Appearance setters keep the choice for this session even when saving it fails.
     pub(crate) fn set_appearance(
         &mut self,
         appearance: Option<gpui::WindowAppearance>,
     ) -> Result<(), String> {
+        self.appearance = appearance;
         let value = match appearance {
             None => "system",
             Some(gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight) => "light",
             Some(gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark) => "dark",
         };
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("appearance".to_owned(), value.into());
-            Ok(())
-        })?;
-        self.appearance = appearance;
-        Ok(())
+        self.save_value("appearance", value.into())
+    }
+
+    pub(crate) fn set_increase_contrast(&mut self, enabled: bool) -> Result<(), String> {
+        self.increase_contrast = Some(enabled);
+        self.save_value("increase_contrast", enabled.into())
+    }
+
+    pub(crate) fn set_reduce_transparency(&mut self, enabled: bool) -> Result<(), String> {
+        self.reduce_transparency = Some(enabled);
+        self.save_value("reduce_transparency", enabled.into())
     }
 
     pub(crate) fn set_app_icon(&mut self, icon: AppIcon) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("app_icon".to_owned(), icon.name().into());
-            Ok(())
-        })?;
         self.app_icon = icon;
-        Ok(())
+        self.save_value("app_icon", icon.name().into())
+    }
+
+    fn save_value(&self, key: &str, value: serde_json::Value) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert(key.to_owned(), value);
+            Ok(())
+        })
     }
 
     pub(crate) fn set_hold_to_talk(&mut self, enabled: bool) -> Result<(), String> {
@@ -353,6 +373,8 @@ mod tests {
         fs::write(&path, br#"{"hold_to_talk":false,"unrelated":"keep"}"#).unwrap();
         let mut preferences = VoicePreferences::load(Some(root.path()));
         assert_eq!(preferences.appearance, None);
+        assert_eq!(preferences.increase_contrast, None);
+        assert_eq!(preferences.reduce_transparency, None);
         for appearance in [
             Some(gpui::WindowAppearance::Dark),
             Some(gpui::WindowAppearance::Light),
@@ -360,9 +382,13 @@ mod tests {
         ] {
             preferences.set_appearance(appearance).unwrap();
             preferences.set_app_icon(AppIcon::Ember).unwrap();
+            preferences.set_increase_contrast(true).unwrap();
+            preferences.set_reduce_transparency(false).unwrap();
             let reopened = VoicePreferences::load(Some(root.path()));
             assert_eq!(reopened.appearance, appearance);
             assert_eq!(reopened.app_icon, AppIcon::Ember);
+            assert_eq!(reopened.increase_contrast, Some(true));
+            assert_eq!(reopened.reduce_transparency, Some(false));
             assert!(!reopened.hold_to_talk);
         }
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();

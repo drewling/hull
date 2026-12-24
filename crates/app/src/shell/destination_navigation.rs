@@ -366,9 +366,6 @@ impl AppShell {
                     shell.handle_settings_event(event, window, cx);
                 }),
             );
-        view.update(cx, |view, cx| {
-            view.set_appearance(self.ui.appearance_override, cx)
-        });
         self.settings_view = Some(view);
     }
 
@@ -400,7 +397,6 @@ impl AppShell {
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
                 view.enter(cx);
-                view.set_appearance(self.ui.appearance_override, cx);
                 view.set_runtime_state(provider_data, self.runtime_bootstrap_task.is_some(), cx);
                 if opening {
                     view.focus_page_entry(window, cx);
@@ -443,16 +439,6 @@ impl AppShell {
                     self.sidebar_toggle_focus.focus(window, cx);
                     cx.notify();
                 }
-            }
-            crate::settings_view::SettingsEvent::AppearanceChanged(appearance) => {
-                self.ui.appearance_override = *appearance;
-                self.apply_theme(cx);
-                cx.notify();
-            }
-            crate::settings_view::SettingsEvent::ContrastChanged(increase) => {
-                self.ui.increase_contrast = *increase;
-                self.apply_theme(cx);
-                cx.notify();
             }
         }
     }

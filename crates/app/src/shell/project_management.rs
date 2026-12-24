@@ -377,16 +377,6 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn apply_theme(&self, cx: &mut Context<Self>) {
-        crate::theme::Theme::set_active(
-            self.ui
-                .appearance_override
-                .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance(), cx)),
-            self.ui.increase_contrast,
-            cx,
-        );
-    }
-
     pub(super) fn reset_project_event_consumer(&mut self) {
         drop(self.project_home_task.take());
     }

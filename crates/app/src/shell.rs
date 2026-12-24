@@ -241,8 +241,6 @@ pub struct AppShell {
 
 #[derive(Default)]
 struct ShellUiState {
-    increase_contrast: bool,
-    appearance_override: Option<gpui::WindowAppearance>,
     roster: RosterUiState,
     palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,
@@ -498,17 +496,19 @@ impl AppShell {
         // Coming back to Hull counts as seeing the open chat.
         cx.observe_window_activation(window, |shell, window, cx| shell.see_open_chat(window, cx))
             .detach();
-        let appearance_subscription =
-            cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
+        let appearance_subscription = cx.observe_window_appearance(window, |_, _, cx| {
+            apply_theme(cx.window_appearance(), cx);
+        });
+        // Reduce transparency also changes the window behind the sidebar.
+        cx.observe_global_in::<crate::theme::Theme>(window, |_, window, cx| {
+            crate::configure_sidebar_material(window, cx);
+        })
+        .detach();
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
         Self::install_notification_response(window, cx);
         zoom::restore_zoom(window, cx);
-        let increase_contrast = current_increase_contrast(cx);
-        let appearance_override = cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .and_then(|preferences| preferences.appearance);
         let (contrast_observer, contrast_task) = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
@@ -671,8 +671,6 @@ impl AppShell {
             _contrast_observer: contrast_observer,
             _contrast_task: contrast_task,
             ui: ShellUiState {
-                increase_contrast,
-                appearance_override,
                 ..Default::default()
             },
             focus_handle,
@@ -744,7 +742,7 @@ impl AppShell {
             }
         })
         .detach();
-        shell.apply_theme(cx);
+        apply_theme(cx.window_appearance(), cx);
         shell.sync_sidebar(cx);
         shell
     }
@@ -955,18 +953,28 @@ fn selected_seat_unavailability(
     (!snapshot.seats.iter().any(|seat| seat.seat == seat_id)).then_some("Seat was removed")
 }
 
-#[cfg(target_os = "macos")]
-fn system_increase_contrast_enabled() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_increase_contrast_enabled() -> bool {
-    false
-}
-
-pub(crate) fn current_increase_contrast(cx: &gpui::App) -> bool {
-    cx.try_global::<crate::theme::AppearanceOverrides>()
+/// Applies the theme from the saved Appearance choices. What was never chosen follows macOS.
+pub(crate) fn apply_theme(system: gpui::WindowAppearance, cx: &mut gpui::App) {
+    #[cfg(target_os = "macos")]
+    let (system_contrast, system_transparency) = {
+        let workspace = NSWorkspace::sharedWorkspace();
+        (
+            workspace.accessibilityDisplayShouldIncreaseContrast(),
+            workspace.accessibilityDisplayShouldReduceTransparency(),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (system_contrast, system_transparency) = (false, false);
+    let preferences = cx.try_global::<crate::voice_preferences::VoicePreferences>();
+    let appearance = preferences.and_then(|preferences| preferences.appearance);
+    let contrast = cx
+        .try_global::<crate::theme::AppearanceOverrides>()
         .and_then(|overrides| overrides.increase_contrast)
-        .unwrap_or_else(system_increase_contrast_enabled)
+        .or_else(|| preferences.and_then(|preferences| preferences.increase_contrast))
+        .unwrap_or(system_contrast);
+    let transparency = preferences
+        .and_then(|preferences| preferences.reduce_transparency)
+        .unwrap_or(system_transparency);
+    let appearance = appearance.unwrap_or_else(|| crate::theme::effective_appearance(system, cx));
+    crate::theme::Theme::set_active(appearance, contrast, transparency, cx);
 }

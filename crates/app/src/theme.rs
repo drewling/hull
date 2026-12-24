@@ -101,6 +101,8 @@ pub(crate) fn inset_focus_shadow(cx: &gpui::App, width: gpui::Pixels) -> gpui::B
 pub struct Theme {
     pub dark: bool,
     pub increase_contrast: bool,
+    /// The sidebar and buttons are solid.
+    pub reduce_transparency: bool,
     pub bg: Rgba,
     pub surface: Rgba,
     pub raised: Rgba,
@@ -139,10 +141,18 @@ impl ActiveHullTheme for gpui::App {
 }
 
 impl Theme {
-    /// Make `appearance` and contrast the active theme and push it into the kit.
+    /// Make `appearance`, contrast and transparency the active theme and push it into the kit.
     /// This is the only place the global changes.
-    pub fn set_active(appearance: WindowAppearance, increase_contrast: bool, cx: &mut gpui::App) {
-        let theme = Self::for_appearance(appearance, increase_contrast);
+    pub fn set_active(
+        appearance: WindowAppearance,
+        increase_contrast: bool,
+        reduce_transparency: bool,
+        cx: &mut gpui::App,
+    ) {
+        let theme = Self {
+            reduce_transparency,
+            ..Self::for_appearance(appearance, increase_contrast)
+        };
         cx.set_global(theme);
         theme.apply_to_kit(cx);
         cx.refresh_windows();
@@ -186,10 +196,17 @@ impl Theme {
     /// The theme for rows in a sidebar: tinted fills, or the solid ones under Increase contrast and
     /// Reduce transparency.
     pub(crate) fn on_sidebar(mut self) -> Self {
-        if !self.increase_contrast && crate::sidebar_material_enabled() {
+        if !self.increase_contrast && self.sidebar_material() {
             (self.hover, self.selected) = self.sidebar_tints();
         }
         self
+    }
+
+    /// Whether the sidebar shows the native window material. Offscreen captures cannot render it;
+    /// they show the solid surface FigCraft draws.
+    pub(crate) fn sidebar_material(self) -> bool {
+        cfg!(all(target_os = "macos", not(feature = "offscreen-capture")))
+            && !self.reduce_transparency
     }
 
     /// Fill for loading placeholder bars. Dark mode uses a distinct neutral
@@ -214,6 +231,7 @@ impl Theme {
             Self {
                 dark,
                 increase_contrast,
+                reduce_transparency: false,
                 bg: rgb(0x000f_0f10),
                 surface: rgb(0x0016_1618),
                 raised: rgb(0x001c_1c1f),
@@ -251,6 +269,7 @@ impl Theme {
             Self {
                 dark,
                 increase_contrast,
+                reduce_transparency: false,
                 bg: rgb(0x00ff_ffff),
                 surface: rgb(0x00f4_f4f5),
                 raised: rgb(0x00ff_ffff),
@@ -529,7 +548,7 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::seat_view::file_preview::file_tree_bindings());
     cx.bind_keys(crate::seat_view::file_preview::pdf_viewer_bindings());
     cx.bind_keys(crate::components::error_row_bindings());
-    Theme::set_active(WindowAppearance::Light, false, cx);
+    Theme::set_active(WindowAppearance::Light, false, false, cx);
 }
 
 #[cfg(test)]

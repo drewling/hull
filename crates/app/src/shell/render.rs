@@ -112,7 +112,7 @@ impl Render for AppShell {
             .size_full()
             .flex()
             .flex_col()
-            .when(!crate::sidebar_material_enabled(), |root| root.bg(theme.bg))
+            .when(!theme.sidebar_material(), |root| root.bg(theme.bg))
             .child(titlebar)
             .child(body);
         if let Some(palette) = self
@@ -310,7 +310,7 @@ impl AppShell {
             .w_full()
             .flex()
             .flex_row()
-            .when(!crate::sidebar_material_enabled(), |body| body.bg(theme.bg))
+            .when(!theme.sidebar_material(), |body| body.bg(theme.bg))
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .font_family(if self.destination == AppDestination::Settings {

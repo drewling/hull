@@ -705,7 +705,16 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Appearance),
             "Settings: Appearance",
             "Theme and display options",
-            &["settings", "appearance", "theme", "dark", "light"],
+            &[
+                "settings",
+                "appearance",
+                "theme",
+                "dark",
+                "light",
+                "contrast",
+                "transparency",
+                "icon",
+            ],
         ),
         action(
             PaletteCommandId::SetAppearance(AppearanceChoice::Light),

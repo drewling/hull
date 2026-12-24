@@ -84,8 +84,6 @@ pub(crate) enum SettingsEvent {
     ProviderCredentialsChanged,
     ReturnToContext,
     PageSelected,
-    AppearanceChanged(Option<gpui::WindowAppearance>),
-    ContrastChanged(bool),
 }
 
 impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
@@ -131,10 +129,9 @@ pub(crate) struct SettingsView {
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
     visible: bool,
-    appearance: Option<gpui::WindowAppearance>,
-    appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     /// The app icon choices are one Tab stop; arrows move within them.
     app_icon_focus: FocusHandle,
+    theme_focus: FocusHandle,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
     nav_scroll: gpui::ScrollHandle,
@@ -227,9 +224,8 @@ impl SettingsView {
             scroll,
             page: SettingsPage::Providers,
             visible: false,
-            appearance: None,
-            appearance_failure: None,
             app_icon_focus: cx.focus_handle().tab_stop(true),
+            theme_focus: cx.focus_handle().tab_stop(true),
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
             nav_scroll: gpui::ScrollHandle::new(),
@@ -238,15 +234,6 @@ impl SettingsView {
 
     pub(crate) fn add_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mcp.update(cx, |mcp, cx| mcp.open_editor(window, cx));
-    }
-
-    pub(crate) fn set_appearance(
-        &mut self,
-        appearance: Option<gpui::WindowAppearance>,
-        cx: &mut Context<Self>,
-    ) {
-        self.appearance = appearance;
-        cx.notify();
     }
 
     pub(crate) fn set_runtime_state(
@@ -527,6 +514,7 @@ impl SettingsView {
         let preferences = cx.try_global::<VoicePreferences>();
         let steer = preferences.is_none_or(|preferences| preferences.steer_busy_messages);
         let hold = preferences.is_none_or(|preferences| preferences.hold_to_talk);
+        let keep_awake = preferences.is_some_and(|preferences| preferences.keep_awake);
         let rows = div()
             .child(preference_row(
                 (
@@ -546,6 +534,16 @@ impl SettingsView {
                 ),
                 hold,
                 VoicePreferences::set_hold_to_talk,
+                cx,
+            ))
+            .child(preference_row(
+                (
+                    "settings-keep-awake",
+                    "Keep Mac awake while seats work",
+                    "Only while plugged in. The display can still sleep.",
+                ),
+                keep_awake,
+                VoicePreferences::set_keep_awake,
                 cx,
             ));
         let page =

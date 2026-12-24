@@ -482,12 +482,10 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
         .collect::<Vec<_>>();
     let has_detail = !details.is_empty();
     let status = format!("{}: {}", binding.label, details.join(" "));
-    let context = (binding.context != "Anywhere").then(|| {
-        if row.off {
-            "Turn on to open Quick Entry from any app."
-        } else {
-            binding.context
-        }
+    let context = (binding.context != "Anywhere").then_some(if row.off {
+        "Turn on to open Quick Entry from any app."
+    } else {
+        binding.context
     });
     let help = context
         .map(|context| div().child(context.to_owned()))

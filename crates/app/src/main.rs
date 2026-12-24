@@ -280,11 +280,7 @@ fn main() {
                 cx.set_global(capture.scenario.appearance);
                 cx.set_global(capture.scenario);
             }
-            theme::Theme::set_active(
-                theme::effective_appearance(cx.window_appearance(), cx),
-                shell::current_increase_contrast(cx),
-                cx,
-            );
+            shell::apply_theme(cx.window_appearance(), cx);
             #[cfg_attr(
                 not(feature = "offscreen-capture"),
                 expect(
@@ -322,25 +318,9 @@ fn main() {
         });
 }
 
-fn sidebar_material_enabled() -> bool {
-    // Offscreen captures cannot render the native material; show the solid surface FigCraft draws.
-    #[cfg(feature = "offscreen-capture")]
-    {
-        false
-    }
-    #[cfg(all(target_os = "macos", not(feature = "offscreen-capture")))]
-    {
-        !objc2_app_kit::NSWorkspace::sharedWorkspace()
-            .accessibilityDisplayShouldReduceTransparency()
-    }
-    #[cfg(all(not(target_os = "macos"), not(feature = "offscreen-capture")))]
-    {
-        false
-    }
-}
-
 fn configure_sidebar_material(window: &mut Window, cx: &mut App) {
-    let enabled = sidebar_material_enabled();
+    use theme::ActiveHullTheme as _;
+    let enabled = cx.hull_theme().sidebar_material();
     window.set_background_appearance(if enabled {
         gpui::WindowBackgroundAppearance::Blurred
     } else {

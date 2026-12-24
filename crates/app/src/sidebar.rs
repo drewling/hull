@@ -346,7 +346,7 @@ impl Sidebar {
 /// The one sidebar surface decision: material beside the content, solid as an overlay or under Reduce Transparency.
 pub(crate) fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
     let surface = cx.hull_theme().surface;
-    if !overlay && crate::sidebar_material_enabled() {
+    if !overlay && cx.hull_theme().sidebar_material() {
         surface.opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
     } else {
         surface
