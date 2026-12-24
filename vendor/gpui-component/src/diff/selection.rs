@@ -229,16 +229,27 @@ fn is_word_character(character: char) -> bool {
     ) && (character.is_alphanumeric()
         || bidi_class(character) == BidiClass::NSM);
 
+    // Greek and Greek Extended letters, digits and combining marks. Their
+    // punctuation, such as the Greek question mark, still breaks words.
+    let greek = matches!(character, '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}')
+        && (character.is_alphanumeric() || bidi_class(character) == BidiClass::NSM);
+
+    // Latin and Cyrillic letters and combining marks. Their signs, such as
+    // `×` and `÷`, still break words.
+    let latin_or_cyrillic = matches!(
+        character,
+        '\u{00C0}'..='\u{024F}'
+            | '\u{0400}'..='\u{04FF}'
+            | '\u{1E00}'..='\u{1EFF}'
+            | '\u{0300}'..='\u{036F}'
+    ) && (character.is_alphanumeric()
+        || bidi_class(character) == BidiClass::NSM);
+
     character == '_'
         || character.is_ascii_alphanumeric()
-        || matches!(
-            character,
-            '\u{00C0}'..='\u{024F}'
-                | '\u{0400}'..='\u{04FF}'
-                | '\u{1E00}'..='\u{1EFF}'
-                | '\u{0300}'..='\u{036F}'
-        )
+        || latin_or_cyrillic
         || hebrew_or_arabic
+        || greek
         || matches!(
             character,
             '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}'

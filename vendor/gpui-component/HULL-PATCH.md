@@ -1,7 +1,6 @@
-# Hull patch to gpui-component 0.13.0
+# Hull patch to gpui-component 1.1.0
 
-`gpui-component` 0.13.0 from GPUI Kit at `87be3e5d4378743fe1880587c22800a93be1d9f6` (the pinned git revision, built on standalone `gpui` 0.3.0) plus `Button::underlay` (about 30 lines) and the dialog surface overlay below. `Button::underlay` is in
-`src/button/button.rs`. The manifest is the normalized one `cargo vendor` writes, with `gpui-base` pointed at `../gpui-base` and `gpui-component-macros` / `gpui-kit-assets` at the same GPUI Kit revision.
+The published `gpui-component` 1.1.0 crate from crates.io (GPUI Kit `v1.1.0`, built on standalone `gpui` 0.3.0) plus the changes below. The manifest is the published one with `gpui-base` pointed at `../gpui-base` and the `speech` feature split (below); `Cargo.lock`, `Cargo.toml.orig` and `README.md` are dropped.
 
 Hull draws native glass behind a button. A glass layer added with `Button::child` lands inside the
 clipped, padded `content` row, so it shrinks to the label, and it makes `children.is_empty()` false,
@@ -50,10 +49,6 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
 
 `styled::MENU_RADIUS` (14 px) rounds popup menus, selects and comboboxes; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`, `src/combobox.rs`).
 
-## Dialog footer Enter
-
-`lib.rs` binds Enter to `NoAction` in `DialogFooter > Button` (the footer gains that key context and `Button` a `Button` context), so Enter on a focused footer button activates that button instead of the dialog's default action.
-
 ## Hyper key symbol
 
 `Kbd::format` shows Shift, Control, Option and Command together as `✦` on macOS, so every shortcut hint Hull draws (`Kbd` tags, palette, tooltips) agrees. Other combinations are unchanged. Drop it when upstream offers an equivalent.
@@ -70,3 +65,11 @@ slow device (Bluetooth) woke. `src/speech/microphone.rs` now opens it on a threa
 stream until the subscription drops; open failures arrive through the sink. A recognizer should
 call `SpeechSink::ready` from its first `push_audio`, so the state stays `Connecting` until audio
 flows. Drop this patch when upstream offers an equivalent.
+
+## Capture without system recognition
+
+The `speech` feature is split into `speech-capture` (the microphone, through cpal) and `speech-system` (the platform recognizer), so Hull records audio for its own recognizer without linking Apple's Speech framework (`Cargo.toml`, `src/speech/mod.rs`, `src/speech/system/macos.rs`). Drop it when upstream splits them.
+
+## Closing a dialog, then acting
+
+`WindowExt::close_dialog_then` closes the newest dialog and runs a callback after its exit (`src/window_ext.rs`, `src/root.rs`), where callers clear the state the dialog's builder reads.

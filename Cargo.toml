@@ -124,8 +124,6 @@ sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 # Pinned GPUI and GPUI Kit plus small Hull patches; see HULL-PATCH.md in each directory.
 gpui = { path = "vendor/gpui" }
 gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
-
-[patch."https://github.com/longbridge/gpui-kit"]
 gpui-component = { path = "vendor/gpui-component" }
 gpui-base = { path = "vendor/gpui-base" }
 

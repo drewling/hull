@@ -65,6 +65,8 @@ fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
+    // Opened steps are read at once; a reveal at progress 0 paints nothing.
+    test_cx.update(|cx| cx.set_reduce_motion(true));
     let root = tempfile::tempdir().unwrap();
     let mut messages = Vec::new();
     let path = "notes sk-fixture-path-token.txt";

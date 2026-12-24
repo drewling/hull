@@ -1,6 +1,10 @@
 //! `SFSpeechRecognizer`, recognizing on the device only.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use anyhow::anyhow;
 use block2::RcBlock;
@@ -25,12 +29,21 @@ const USAGE_DESCRIPTION_KEY: &str = "NSSpeechRecognitionUsageDescription";
 const NO_SPEECH_DOMAIN: &str = "kAFAssistantErrorDomain";
 const NO_SPEECH_CODE: isize = 1110;
 
+/// How long `is_available` trusts its last answer. The speech button asks on
+/// every render, and answering asks tccd over XPC for the authorization
+/// status (about 4 ms on an M1 Max) and the recognizer whether it is
+/// available on the device; asking again now and then still notices access
+/// the user grants in System Settings while the application runs.
+const AVAILABILITY_TTL: Duration = Duration::from_secs(2);
+
 pub(super) struct PlatformRecognizer {
     /// `None` when the locale has no recognizer or the application cannot ask
     /// for access.
     recognizer: Option<Retained<SFSpeechRecognizer>>,
     /// Each request's `contextualStrings`.
     expected_phrases: Retained<NSArray<NSString>>,
+    /// `is_available`'s last answer and when it was read.
+    available: Cell<Option<(bool, Instant)>>,
 }
 
 impl PlatformRecognizer {
@@ -49,6 +62,7 @@ impl PlatformRecognizer {
             return Self {
                 recognizer: None,
                 expected_phrases,
+                available: Cell::new(None),
             };
         }
 
@@ -76,6 +90,7 @@ impl PlatformRecognizer {
         Self {
             recognizer,
             expected_phrases,
+            available: Cell::new(None),
         }
     }
 
@@ -96,7 +111,14 @@ impl SpeechRecognizer for PlatformRecognizer {
     }
 
     fn is_available(&self, _: &App) -> bool {
-        self.on_device().is_some() && !is_speech_denied(speech_authorization())
+        if let Some((available, read)) = self.available.get()
+            && read.elapsed() < AVAILABILITY_TTL
+        {
+            return available;
+        }
+        let available = self.on_device().is_some() && !is_speech_denied(speech_authorization());
+        self.available.set(Some((available, Instant::now())));
+        available
     }
 
     fn start(

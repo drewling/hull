@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::{
-    ActiveTheme as _, Icon, IconName, Sizable, Size, StyledExt as _, ThemeStyled as _, h_flex,
-    styled::is_focus_visible,
+    ActiveTheme as _, Icon, IconName, Sizable, Size, StyledExt as _, h_flex,
+    styled::{focus_ring_inside, is_focus_visible},
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_base::{
@@ -362,7 +362,9 @@ impl RenderOnce for AccordionItem {
                     })
                 })
             })
-            .when(focus_visible, |this| this.focus_ring_style(window, cx));
+            // The card clips its items, so the ring is drawn inside the
+            // header; the outside band would be cut off on every edge.
+            .when(focus_visible, |this| focus_ring_inside(this, window, cx));
 
         div().flex_1().child(
             BaseAccordionItem::new()
@@ -382,12 +384,21 @@ impl RenderOnce for AccordionItem {
                         // settled spring returns exactly 0, and `!=` keeps a
                         // bouncy theme spring mounted while it dips below 0.
                         // Reduced motion reopens straight to full progress, which
-                        // needs the reveal's height from a mounted frame.
+                        // needs the reveal's height from a mounted frame. The
+                        // collapsed reveal only measures its content, so the
+                        // closed panel stays out of Tab order (#4847).
                         .keep_mounted(progress != 0. || cx.reduce_motion())
                         .w_full()
                         .child(MotionReveal::new(
                             ("content", self.index),
-                            progress,
+                            // An opening spring starts at exactly 0, where the
+                            // reveal skips painting; keep that frame painted so
+                            // content focused on open stays in the frame.
+                            if self.open {
+                                progress.max(f32::MIN_POSITIVE)
+                            } else {
+                                progress
+                            },
                             div()
                                 .map(|this| match self.size {
                                     Size::XSmall => this.pb_1().px_1p5(),
@@ -510,6 +521,75 @@ mod tests {
         );
     }
 
+    struct Reopen {
+        open: bool,
+        next_y: Rc<RefCell<Vec<gpui::Pixels>>>,
+    }
+
+    impl Render for Reopen {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let next_y = self.next_y.clone();
+            // A plain parent and `h_auto` so the items do not stretch to
+            // fill the window.
+            div().child(
+                Accordion::new("accordion-reopen")
+                    .w(px(240.))
+                    .h_auto()
+                    .item(|item| item.open(self.open).title("Item").child(div().h(px(60.))))
+                    .item(|item| {
+                        // Records where the next header lands on every frame.
+                        item.title(
+                            gpui::canvas(
+                                move |bounds, _, _| next_y.borrow_mut().push(bounds.origin.y),
+                                |_, _, _, _| {},
+                            )
+                            .size(px(10.)),
+                        )
+                    }),
+            )
+        }
+    }
+
+    /// Reopening a panel that unmounted after a settled close starts the
+    /// reveal from 0; no frame lays it out at full height first.
+    #[gpui::test]
+    fn reopening_an_unmounted_panel_starts_collapsed(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        let next_y = Rc::new(RefCell::new(Vec::new()));
+        let (view, cx) = cx.add_window_view({
+            let next_y = next_y.clone();
+            move |_, _| Reopen { open: true, next_y }
+        });
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        let open = *next_y.borrow().last().unwrap();
+
+        view.update(cx, |view, cx| {
+            view.open = false;
+            cx.notify();
+        });
+        for _ in 0..100 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| crate::test_redraw(window, cx));
+        }
+        let closed = *next_y.borrow().last().unwrap();
+        assert!(open - closed >= px(60.));
+
+        next_y.borrow_mut().clear();
+        view.update(cx, |view, cx| {
+            view.open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        let opening = next_y.borrow().clone();
+        assert!(!opening.is_empty());
+        for y in opening {
+            assert!(
+                y - closed < px(1.),
+                "an opening frame jumped to full height: {y:?} (closed {closed:?})"
+            );
+        }
+    }
+
     struct KeyboardHarness {
         disabled: bool,
         toggled: Rc<RefCell<Vec<usize>>>,
@@ -607,6 +687,145 @@ mod tests {
         assert!(
             cx.debug_bounds("focus-ring").is_some(),
             "keyboard focus must be visible"
+        );
+    }
+
+    struct ReducedMotionHarness {
+        open: bool,
+        inner: gpui::FocusHandle,
+    }
+
+    impl Render for ReducedMotionHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Accordion::new("accordion-reduced-motion")
+                .w(px(240.))
+                .item(|item| {
+                    item.open(self.open).title("First").child(
+                        div()
+                            .id("inner-button")
+                            .debug_selector(|| "inner-content".into())
+                            .track_focus(&self.inner.clone().tab_stop(true))
+                            .h(px(40.)),
+                    )
+                })
+                .item(|item| item.title("Second"))
+        }
+    }
+
+    /// With reduced motion the closed panel stays mounted to keep its height
+    /// for the instant reopen, but its controls must not be Tab stops (#4847).
+    #[gpui::test]
+    fn a_closed_panel_with_reduced_motion_is_not_in_tab_order(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (view, cx) = cx.add_window_view(|_, cx| ReducedMotionHarness {
+            open: false,
+            inner: cx.focus_handle(),
+        });
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        let inner = view.read_with(cx, |view, _| view.inner.clone());
+
+        cx.update(|window, cx| window.focus_next(cx));
+        let first = cx.update(|window, cx| window.focused(cx));
+        assert!(first.is_some(), "Tab must reach the first header");
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.update(|window, cx| {
+            let second = window.focused(cx);
+            assert!(second.is_some(), "Tab must reach the second header");
+            assert_ne!(second, first);
+            assert_ne!(
+                second.as_ref(),
+                Some(&inner),
+                "Tab entered the closed panel"
+            );
+        });
+        assert!(cx.debug_bounds("inner-content").is_none());
+
+        // Reopening still shows the full content on the first frame.
+        view.update(cx, |view, cx| {
+            view.open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        assert_eq!(
+            cx.debug_bounds("inner-content").map(|b| b.size.height),
+            Some(px(40.))
+        );
+        cx.update(|window, cx| {
+            window.focus_prev(cx);
+            assert_eq!(window.focused(cx).as_ref(), Some(&inner));
+        });
+    }
+
+    #[cfg(not(feature = "gpui-fast"))]
+    fn same_color(left: gpui::Hsla, right: gpui::Hsla) -> bool {
+        (left.h - right.h).abs() < 0.001
+            && (left.s - right.s).abs() < 0.001
+            && (left.l - right.l).abs() < 0.001
+            && (left.a - right.a).abs() < 0.001
+    }
+
+    /// The header's ring must survive the clipping of the accordion card and
+    /// of the item, so every edge of it is painted.
+    ///
+    /// GPUI Fast composites the clipped card into a layer of its own, whose
+    /// quads `Window::painted_quads` does not list, so this reads the scene
+    /// on the default backend only.
+    #[cfg(not(feature = "gpui-fast"))]
+    #[gpui::test]
+    fn a_keyboard_focused_header_paints_its_whole_focus_ring(cx: &mut TestAppContext) {
+        let (_, cx) = keyboard_harness(cx, false);
+
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_keystrokes("down");
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+
+        let ring_color =
+            cx.update(|_, cx| cx.theme().ring.alpha(crate::styled::FOCUS_RING_OPACITY));
+        let (ring, mask) = cx.update(|window, _| {
+            let mut ring: Option<(f32, f32, f32, f32)> = None;
+            let mut mask: Option<(f32, f32, f32, f32)> = None;
+            for quad in window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| same_color(quad.border_color, ring_color))
+            {
+                let bounds = quad.bounds;
+                let (left, top) = (bounds.origin.x.0, bounds.origin.y.0);
+                let (right, bottom) = (left + bounds.size.width.0, top + bounds.size.height.0);
+                ring = Some(match ring {
+                    None => (left, top, right, bottom),
+                    Some((l, t, r, b)) => (l.min(left), t.min(top), r.max(right), b.max(bottom)),
+                });
+
+                let clip = quad.content_mask.bounds;
+                let (clip_left, clip_top) = (clip.origin.x.0, clip.origin.y.0);
+                let (clip_right, clip_bottom) =
+                    (clip_left + clip.size.width.0, clip_top + clip.size.height.0);
+                mask = Some(match mask {
+                    None => (clip_left, clip_top, clip_right, clip_bottom),
+                    Some((l, t, r, b)) => (
+                        l.min(clip_left),
+                        t.min(clip_top),
+                        r.max(clip_right),
+                        b.max(clip_bottom),
+                    ),
+                });
+            }
+            (
+                ring.expect("the focused header paints a focus ring"),
+                mask.unwrap(),
+            )
+        });
+        let (left, top, right, bottom) = ring;
+        let (clip_left, clip_top, clip_right, clip_bottom) = mask;
+        assert!(
+            clip_left <= left + 0.5
+                && clip_top <= top + 0.5
+                && clip_right >= right - 0.5
+                && clip_bottom >= bottom - 0.5,
+            "the focus ring ({left},{top})-({right},{bottom}) is clipped to \
+             ({clip_left},{clip_top})-({clip_right},{clip_bottom})"
         );
     }
 }
