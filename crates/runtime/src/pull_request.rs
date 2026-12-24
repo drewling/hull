@@ -51,9 +51,20 @@ impl Runtime {
     /// user's `gh` once with a timeout and never retries. Anything short of a pull request,
     /// including a missing or signed-out `gh`, is `None`.
     pub async fn seat_pull_request(&self, project: ProjectId, seat: SeatId) -> Option<PullRequest> {
-        let folder = self.seat_working_directory(project, seat).await.ok()?;
-        let environment = self.inner.shell_environment.current()?;
-        parse(&run_gh(&folder, environment.values.clone()).await?)
+        let found = async {
+            let folder = self
+                .seat_working_directory(project, seat)
+                .await
+                .map_err(|_| "no checkout folder")?;
+            let environment = self.inner.shell_environment.current();
+            let environment = environment.ok_or("no shell environment")?;
+            parse(&run_gh(&folder, environment.values.clone()).await?)
+        };
+        // The header stays quiet; the log says why.
+        found
+            .await
+            .inspect_err(|failure| tracing::debug!(failure, "no pull request to show"))
+            .ok()
     }
 }
 
@@ -78,14 +89,14 @@ struct Check {
     state: Option<String>,
 }
 
-fn parse(output: &[u8]) -> Option<PullRequest> {
-    let raw = serde_json::from_slice::<Raw>(output).ok()?;
+fn parse(output: &[u8]) -> Result<PullRequest, &'static str> {
+    let raw = serde_json::from_slice::<Raw>(output).map_err(|_| "unreadable gh output")?;
     let state = match (raw.state.as_str(), raw.is_draft) {
         ("OPEN", true) => PullRequestState::Draft,
         ("OPEN", false) => PullRequestState::Open,
         ("MERGED", _) => PullRequestState::Merged,
         ("CLOSED", _) => PullRequestState::Closed,
-        _ => return None,
+        _ => return Err("unknown pull request state"),
     };
     let review = match raw.review_decision.as_deref() {
         Some("APPROVED") => Some(PullRequestReview::Approved),
@@ -107,7 +118,7 @@ fn parse(output: &[u8]) -> Option<PullRequest> {
         };
         *outcome += 1;
     }
-    Some(PullRequest {
+    Ok(PullRequest {
         number: raw.number,
         title: raw.title,
         branch: raw.head_ref_name,
@@ -119,7 +130,10 @@ fn parse(output: &[u8]) -> Option<PullRequest> {
 }
 
 /// Runs `gh pr view` in the checkout.
-async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Option<Vec<u8>> {
+async fn run_gh(
+    folder: &Path,
+    environment: Vec<(OsString, OsString)>,
+) -> Result<Vec<u8>, &'static str> {
     let mut child = Command::new("gh")
         .args([
             "pr",
@@ -138,8 +152,8 @@ async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Option
         .kill_on_drop(true)
         .process_group(0)
         .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
+        .map_err(|_| "gh did not start")?;
+    let stdout = child.stdout.take().ok_or("gh output unavailable")?;
     let result = tokio::time::timeout(TIMEOUT, async {
         tokio::try_join!(
             child.wait(),
@@ -151,8 +165,14 @@ async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Option
         if let Some(id) = child.id() {
             terminate_process_group(&mut child, id).await;
         }
-        return None;
+        return Err("gh timed out");
     };
-    let (status, (output, truncated)) = result.ok()?;
-    (status.success() && !truncated).then_some(output)
+    let (status, (output, truncated)) = result.map_err(|_| "gh output could not be read")?;
+    if !status.success() {
+        return Err("gh exited with an error: signed out, offline or no pull request");
+    }
+    if truncated {
+        return Err("gh output too large");
+    }
+    Ok(output)
 }

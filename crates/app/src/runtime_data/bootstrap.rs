@@ -287,6 +287,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move { runtime.seat_pull_request(project, seat).await })
             .await
+            .inspect_err(|error| tracing::debug!(%error, "pull request lookup task failed"))
             .ok()
             .flatten()
     }

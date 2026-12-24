@@ -525,7 +525,7 @@ fn render_server_fields(
                     .text_size(px(META_SIZE))
                     .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
-                    .child("Use HTTPS, or HTTP on localhost or 127.0.0.1 with a port."),
+                    .child("Use HTTPS, or HTTP on localhost or 127.0.0.1 with a port. No credentials, query, or fragment."),
             )
             .into_any_element(),
     )
