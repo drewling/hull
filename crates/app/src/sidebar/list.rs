@@ -623,7 +623,7 @@ fn seat_row(
     label.extend(unread.then_some("Unread reply"));
     let label = label.join(", ");
     // Only what the row does not already show: its status and how long ago it was active.
-    let word = super::rows::status_word(status);
+    let word = status.label();
     let tooltip = match age.as_str() {
         "" | "now" => word.to_owned(),
         "Not started" => age,

@@ -24,7 +24,7 @@ pub enum AppSeatStatus {
 impl AppSeatStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Running => "Running",
+            Self::Running => "Working",
             Self::Waiting => "Waiting",
             Self::Idle => "Idle",
             Self::Failed => "Failed",

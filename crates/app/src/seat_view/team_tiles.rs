@@ -778,7 +778,7 @@ impl TeamTiles {
         let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
         let status = app_seat_status_for_view(seat);
         let (label, color) = match status {
-            AppSeatStatus::Running => ("Working", theme.status_running),
+            AppSeatStatus::Running => (status.label(), theme.status_running),
             AppSeatStatus::Waiting | AppSeatStatus::Stale => (status.label(), theme.status_waiting),
             AppSeatStatus::Failed | AppSeatStatus::ModelUnavailable => {
                 (status.label(), theme.status_error)

@@ -157,53 +157,35 @@ impl VoicePreferences {
     /// Hides the briefing for this session even when saving it fails.
     pub(crate) fn dismiss_away_briefing(&mut self, interval: String) -> Result<(), String> {
         self.dismissed_away_briefing = Some(interval.clone());
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("dismissed_away_briefing".to_owned(), interval.into());
-            Ok(())
-        })
+        self.save_value("dismissed_away_briefing", interval.into())
     }
 
     pub(crate) fn set_ui_zoom(&mut self, zoom: f32) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("ui_zoom".to_owned(), zoom.into());
-            Ok(())
-        })?;
+        self.save_value("ui_zoom", zoom.into())?;
         self.ui_zoom = zoom;
         Ok(())
     }
 
     pub(crate) fn set_quick_entry_shortcut(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("quick_entry_shortcut".to_owned(), enabled.into());
-            Ok(())
-        })?;
+        self.save_value("quick_entry_shortcut", enabled.into())?;
         self.quick_entry_shortcut = enabled;
         Ok(())
     }
 
     pub(crate) fn set_hull_mcp_server(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("hull_mcp_server".to_owned(), enabled.into());
-            Ok(())
-        })?;
+        self.save_value("hull_mcp_server", enabled.into())?;
         self.hull_mcp_server = enabled;
         Ok(())
     }
 
     pub(crate) fn set_steer_busy_messages(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("steer_busy_messages".to_owned(), enabled.into());
-            Ok(())
-        })?;
+        self.save_value("steer_busy_messages", enabled.into())?;
         self.steer_busy_messages = enabled;
         Ok(())
     }
 
     pub(crate) fn set_keep_awake(&mut self, enabled: bool) -> Result<(), String> {
-        let saved = update_preferences(&self.path, |preferences| {
-            preferences.insert("keep_awake".to_owned(), enabled.into());
-            Ok(())
-        });
+        let saved = self.save_value("keep_awake", enabled.into());
         if saved.is_ok() {
             self.keep_awake = enabled;
         }
@@ -250,12 +232,8 @@ impl VoicePreferences {
     }
 
     pub(crate) fn set_hold_to_talk(&mut self, enabled: bool) -> Result<(), String> {
-        let previous = self.hold_to_talk;
+        self.save_value("hold_to_talk", enabled.into())?;
         self.hold_to_talk = enabled;
-        if let Err(error) = save_hold_to_talk(&self.path, enabled) {
-            self.hold_to_talk = previous;
-            return Err(error);
-        }
         Ok(())
     }
 }
@@ -279,13 +257,6 @@ pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
         || PathBuf::from("preferences.json"),
         |home| PathBuf::from(home).join(".config/hull/preferences.json"),
     )
-}
-
-fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
-    update_preferences(path, |preferences| {
-        preferences.insert("hold_to_talk".to_owned(), serde_json::Value::Bool(enabled));
-        Ok(())
-    })
 }
 
 /// Drafts that versions before the Store saved here, keyed by a path that ends in the seat ID.

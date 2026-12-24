@@ -356,10 +356,16 @@ pub(crate) fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
 /// A kit button on a sidebar row. The kit's own fills are solid grey blocks on the see-through
 /// sidebar, so it fills with `fill` instead: nothing for a row's own button, the tint for an icon.
 fn row_button(button: Button, fill: gpui::Rgba, cx: &App) -> Button {
+    // A row's own button has no fill: the row shows the press.
+    let pressed = if fill.a > 0. {
+        gpui::Hsla::from(cx.hull_theme().border_strong).opacity(0.3)
+    } else {
+        fill.into()
+    };
     let style = ButtonCustomVariant::new(cx)
         .foreground(cx.hull_theme().text.into())
         .hover(fill.into())
-        .active(fill.into());
+        .active(pressed);
     button
         .custom(style)
         // A custom button adds an inner focus line, so it takes Hull's inset ring alone.

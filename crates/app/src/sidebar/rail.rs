@@ -6,7 +6,6 @@ use gpui::{
 
 use super::{Active, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
-// Seat symbols draw at the inline icon size inside their 20px (list) or 24px (rail) slot.
 use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
@@ -249,7 +248,7 @@ fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
     let status = app_seat_status_for_view(seat);
     (
         format!("{name}, {} status", status.label().to_lowercase()),
-        format!("{name} · {}", super::rows::status_word(status)),
+        format!("{name} · {}", status.label()),
     )
 }
 

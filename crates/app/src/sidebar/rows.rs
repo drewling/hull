@@ -73,14 +73,6 @@ pub(super) fn hull_chat_row(
         })
 }
 
-/// The status a row's tooltip adds, in the sidebar's words.
-pub(super) fn status_word(status: AppSeatStatus) -> &'static str {
-    match status {
-        AppSeatStatus::Running => "Working",
-        status => status.label(),
-    }
-}
-
 /// Marks a chat, or a closed project holding one, with a reply the user has not seen.
 pub(super) fn unread_dot(cx: &gpui::App) -> Div {
     div()
