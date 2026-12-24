@@ -56,7 +56,8 @@ impl HullRow {
         }
     }
 
-    /// A row in a sidebar: its tooltip opens to the side, clear of the rows below it.
+    /// A row in a sidebar: tinted over the see-through surface, with its tooltip to the side, clear
+    /// of the rows below it.
     pub(crate) fn sidebar(id: impl Into<ElementId>) -> Self {
         Self {
             sidebar: true,
@@ -152,7 +153,11 @@ impl RenderOnce for HullRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let button = self.on_click.is_some() && self.radio_checked.is_none();
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
-        let theme = cx.hull_theme();
+        let theme = if self.sidebar {
+            cx.hull_theme().on_sidebar()
+        } else {
+            cx.hull_theme()
+        };
         let base = div().id(self.id).flex().items_start().test_support();
         let mut row = if !self.interaction_feedback {
             base.w_full().rounded_none()

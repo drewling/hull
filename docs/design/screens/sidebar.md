@@ -27,6 +27,7 @@ A single 38px title row holds traffic lights, sidebar toggle and the project swi
 |---|---|
 | Counts | Inbox: global open-question count; the open project row: one rolled-up count. Zero or unknown shows nothing. |
 | Briefing | When a previous Away interval is available, Briefing is a separate footer row; on load failure it says Retry. The collapsed rail shows the briefing icon. |
+| Highlight | Hover, pressed and selected rows in the sidebar and Settings sidebar are a translucent tint, so the blur shows through: black 4% / 7.5% in light, white 5.5% / 12.5% in dark (`Theme::sidebar_tints`). Over the solid surface (compact overlay) they land on the solid hover and selected colours. Increase contrast and Reduce transparency use the solid colours. Buttons on a row add no grey of their own. Lists on solid backgrounds, popups and the title row stay solid. |
 | Trailing edge | Every count, dot and the Away switch ends 10px inside its row; an icon button's glyph ("...", close briefing, add project) ends there too. Selecting or hovering a row moves nothing: "..." sits to the left of a project row's count, dot or "Archived", and takes the edge only when the row has none. |
 | Text | Every row is body size (13px), project names included; counts and task text are meta size. |
 | Row tooltips | Seat and rail rows open their tooltip to the right of the row, never over the rows below. A wide seat row's tooltip says only its status and how long ago it was active ("Working", "Idle, 2h", "Not started"); a rail row, which shows only the icon, gives name and status. |

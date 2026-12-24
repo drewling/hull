@@ -39,6 +39,8 @@ use gpui::{
     ParentElement, Pixels, Render, ScrollHandle, Styled, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use gpui_component::FocusableExt as _;
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use hull_core::ProjectId;
 use hull_core::ProjectListItem;
 use menu::SwitcherMenu;
@@ -349,6 +351,20 @@ pub(crate) fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
     } else {
         surface
     }
+}
+
+/// A kit button on a sidebar row. The kit's own fills are solid grey blocks on the see-through
+/// sidebar, so it fills with `fill` instead: nothing for a row's own button, the tint for an icon.
+fn row_button(button: Button, fill: gpui::Rgba, cx: &App) -> Button {
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(cx.hull_theme().text.into())
+        .hover(fill.into())
+        .active(fill.into());
+    button
+        .custom(style)
+        // A custom button adds an inner focus line, so it takes Hull's inset ring alone.
+        .focus_ring(false)
+        .focus_visible(crate::theme::inset_focus_ring(cx))
 }
 
 /// The sidebar while it opens or closes: the expanded panel and the rail share one clipped frame

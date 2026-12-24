@@ -295,21 +295,22 @@ pub(super) fn briefing_row(
     .focus(focus);
     if shown {
         let (open, clear) = (weak.clone(), weak.clone());
+        let button = crate::components::action_button(
+            "away-briefing-clear",
+            crate::components::ActionVariant::QuietIcon,
+            crate::components::ActionSize::Small,
+        );
         item = item
             .on_click(move |_, cx| Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx))
             .trailing(
-                crate::components::action_button(
-                    "away-briefing-clear",
-                    crate::components::ActionVariant::QuietIcon,
-                    crate::components::ActionSize::Small,
-                )
-                .icon(IconName::Close)
-                .tooltip("Clear briefing")
-                .accessibility_label("Clear briefing")
-                .on_click(move |_, _, cx| {
-                    Sidebar::send(&clear, SidebarEvent::ClearAwayBriefing, cx);
-                    cx.stop_propagation();
-                }),
+                super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
+                    .icon(IconName::Close)
+                    .tooltip("Clear briefing")
+                    .accessibility_label("Clear briefing")
+                    .on_click(move |_, _, cx| {
+                        Sidebar::send(&clear, SidebarEvent::ClearAwayBriefing, cx);
+                        cx.stop_propagation();
+                    }),
                 SIDEBAR_TRAILING_BUTTON_INSET,
             );
     }

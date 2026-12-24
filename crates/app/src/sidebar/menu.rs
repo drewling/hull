@@ -196,45 +196,50 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    crate::components::variant_button(
+    let button = crate::components::variant_button(
         format!("project-menu-{id:?}"),
         crate::components::ActionVariant::Quiet,
-    )
-    .flex_none()
-    .accessibility_label("Project actions")
-    .tooltip("Project actions")
-    .small()
-    .size(px(CONTROL_HEIGHT_SM))
-    .px_0()
-    .rounded(px(CONTROL_RADIUS))
-    .child(if busy {
-        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
+    );
+    super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
+        .flex_none()
+        .accessibility_label("Project actions")
+        .tooltip("Project actions")
+        .small()
+        .size(px(CONTROL_HEIGHT_SM))
+        .px_0()
+        .rounded(px(CONTROL_RADIUS))
+        .child(if busy {
+            crate::hull_spinner::hull_spinner(
+                crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                true,
+                cx,
+            )
             .into_any_element()
-    } else {
-        Icon::new(IconName::Ellipsis).into_any_element()
-    })
-    .disabled(busy)
-    .selected(open)
-    .group_hover(row_group.to_owned(), |style| style.opacity(1.))
-    .focus(|style| style.opacity(1.))
-    .opacity(if open || selected { 1. } else { 0. })
-    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
-        project_actions_menu(popup, menu.clone(), &menu_weak, None, window, cx)
-    })
-    .on_open_change(move |open, _, cx| {
-        let open = *open;
-        // The view or window may already be closed.
-        open_weak
-            .update(cx, |sidebar, cx| {
-                if open {
-                    sidebar.menu_project = Some(id);
-                } else if sidebar.menu_project == Some(id) {
-                    sidebar.menu_project = None;
-                }
-                cx.notify();
-            })
-            .ok();
-    })
+        } else {
+            Icon::new(IconName::Ellipsis).into_any_element()
+        })
+        .disabled(busy)
+        .selected(open)
+        .group_hover(row_group.to_owned(), |style| style.opacity(1.))
+        .focus(|style| style.opacity(1.))
+        .opacity(if open || selected { 1. } else { 0. })
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+            project_actions_menu(popup, menu.clone(), &menu_weak, None, window, cx)
+        })
+        .on_open_change(move |open, _, cx| {
+            let open = *open;
+            // The view or window may already be closed.
+            open_weak
+                .update(cx, |sidebar, cx| {
+                    if open {
+                        sidebar.menu_project = Some(id);
+                    } else if sidebar.menu_project == Some(id) {
+                        sidebar.menu_project = None;
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
 }
 
 pub(super) fn project_actions_menu(

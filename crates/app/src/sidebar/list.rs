@@ -359,6 +359,10 @@ impl Sidebar {
             },
         );
         let mark_activate = activate.clone();
+        let name_button = crate::components::variant_button(
+            format!("project-row-{id:?}"),
+            crate::components::ActionVariant::Quiet,
+        );
         let row = HullRow::sidebar(format!("project-row-container-{id:?}"))
             .selected(selected)
             .group(group.clone())
@@ -367,45 +371,41 @@ impl Sidebar {
             .items_center()
             .rounded(px(CONTROL_RADIUS))
             .child(
-                crate::components::variant_button(
-                    format!("project-row-{id:?}"),
-                    crate::components::ActionVariant::Quiet,
-                )
-                .rounded(px(CONTROL_RADIUS))
-                .h(px(PROJECT_LIST_ROW_HEIGHT))
-                .flex_1()
-                .min_w_0()
-                .pl(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
-                .pr(px(spacing::XXS))
-                .justify_start()
-                .focus_visible(crate::theme::inset_focus_ring(cx))
-                .accessibility_label(label)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
-                        .child(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .size(px(ICON_SIZE))
-                                .child(Icon::new(IconName::Folder).text_color(theme.text_faint))
-                                .when(working, |icon| icon.child(super::rows::running_dot(cx))),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                // The button's own content size is smaller than the other rows'.
-                                .text_size(px(BODY_SIZE))
-                                .font_weight(FontWeight::NORMAL)
-                                .child(project.name.clone())
-                                .when(!active, |name| name.text_color(theme.text_muted)),
-                        ),
-                )
-                .on_click(move |event, window, cx| activate(event, window, cx)),
+                super::row_button(name_button, gpui::transparent_black().into(), cx)
+                    .rounded(px(CONTROL_RADIUS))
+                    .h(px(PROJECT_LIST_ROW_HEIGHT))
+                    .flex_1()
+                    .min_w_0()
+                    .pl(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
+                    .pr(px(spacing::XXS))
+                    .justify_start()
+                    .accessibility_label(label)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .size(px(ICON_SIZE))
+                                    .child(Icon::new(IconName::Folder).text_color(theme.text_faint))
+                                    .when(working, |icon| icon.child(super::rows::running_dot(cx))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    // The button's own content size is smaller than the other rows'.
+                                    .text_size(px(BODY_SIZE))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .child(project.name.clone())
+                                    .when(!active, |name| name.text_color(theme.text_muted)),
+                            ),
+                    )
+                    .on_click(move |event, window, cx| activate(event, window, cx)),
             )
             .child(
                 div()
@@ -476,35 +476,36 @@ fn project_header(
         .child("PROJECTS")
         .when(!loading, |header| {
             let add = weak.clone();
+            let button = crate::components::action_button(
+                "new-project",
+                crate::components::ActionVariant::QuietIcon,
+                crate::components::ActionSize::Small,
+            );
             header.child(
-                crate::components::action_button(
-                    "new-project",
-                    crate::components::ActionVariant::QuietIcon,
-                    crate::components::ActionSize::Small,
-                )
-                .small()
-                .icon(IconName::Plus)
-                .accessibility_label("Add project")
-                .tooltip("Add project")
-                .when(!empty, |button| {
-                    button
-                        .opacity(0.)
-                        .group_hover("projects-header", |style| style.opacity(1.))
-                        .focus(|style| style.opacity(1.))
-                })
-                .disabled(busy)
-                .on_click(move |_, _, cx| {
-                    add.update(cx, |sidebar, cx| {
-                        if sidebar
-                            .props
-                            .as_ref()
-                            .is_some_and(|props| !props.command_busy)
-                        {
-                            cx.emit(SidebarEvent::AddProject);
-                        }
+                super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
+                    .small()
+                    .icon(IconName::Plus)
+                    .accessibility_label("Add project")
+                    .tooltip("Add project")
+                    .when(!empty, |button| {
+                        button
+                            .opacity(0.)
+                            .group_hover("projects-header", |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
                     })
-                    .ok();
-                }),
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| {
+                        add.update(cx, |sidebar, cx| {
+                            if sidebar
+                                .props
+                                .as_ref()
+                                .is_some_and(|props| !props.command_busy)
+                            {
+                                cx.emit(SidebarEvent::AddProject);
+                            }
+                        })
+                        .ok();
+                    }),
             )
         })
 }

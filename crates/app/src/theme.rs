@@ -173,6 +173,25 @@ impl Theme {
             .active(move |style| style.bg(self.selected))
     }
 
+    /// Hover and selected tints for rows on the see-through sidebar, so the blur shows through
+    /// them. Over the solid surface they land on the solid hover and selected colours.
+    pub(crate) fn sidebar_tints(self) -> (Rgba, Rgba) {
+        if self.dark {
+            (rgba(0xffff_ff0e), rgba(0xffff_ff20))
+        } else {
+            (rgba(0x0000_000a), rgba(0x0000_0013))
+        }
+    }
+
+    /// The theme for rows in a sidebar: tinted fills, or the solid ones under Increase contrast and
+    /// Reduce transparency.
+    pub(crate) fn on_sidebar(mut self) -> Self {
+        if !self.increase_contrast && crate::sidebar_material_enabled() {
+            (self.hover, self.selected) = self.sidebar_tints();
+        }
+        self
+    }
+
     /// Fill for loading placeholder bars. Dark mode uses a distinct neutral
     /// shade, with the stronger border token for increased-contrast displays.
     pub fn skeleton_fill(self) -> Rgba {
