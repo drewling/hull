@@ -41,13 +41,16 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
   `window.last_input_was_keyboard()`. A control focused by a click, or by a dialog opening after one,
   shows nothing until the next key press, as Hull's own `focus_ring_on` already does.
 
+A focused `Input` keeps a border colour the caller set, such as the invalid state, instead of the
+ring colour (`src/input/input.rs`).
+
 ## Dialog close action width
 
 `DialogClose` wraps its trigger in a `flex_none` div instead of `size_full`, so a lone Done or Cancel button keeps its size and sits at the footer's end edge.
 
 ## Menu radius
 
-`styled::MENU_RADIUS` (14 px) rounds popup menus, selects and comboboxes; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`, `src/combobox.rs`).
+`styled::MENU_RADIUS` (14 px) rounds popup menus and selects; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`).
 
 ## Hyper key symbol
 

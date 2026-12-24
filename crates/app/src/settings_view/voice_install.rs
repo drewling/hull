@@ -18,13 +18,12 @@ use crate::toast_stack::{Notice, ToastWindowExt as _};
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
 
-/// Card geometry from the approved frames: 20px inset, a 36px icon tile with a 24px glyph, and text
-/// lines of 17px (title) and 15px (status and detail).
+/// Row geometry from the approved frames: a 36px icon tile with a 24px glyph.
 const ICON_TILE: f32 = 36.0;
 const ICON_GLYPH: f32 = 24.0;
 const PROGRESS_WIDTH: f32 = 380.0;
 
-/// Decimal megabytes, as the approved card shows them (487,211,443 bytes is 487 MB).
+/// Decimal megabytes, as the approved frames show them (487,211,443 bytes is 487 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -50,14 +49,14 @@ pub(super) struct VoiceInstall {
     failure_dismissed: bool,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
-    /// The card itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
-    /// back by focusing the card and moving on to the next tab stop, which is the button.
+    /// The row itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
+    /// back by focusing the row and moving on to the next tab stop, which is the button.
     focus_anchor: FocusHandle,
     /// Set when Cancel was used from the keyboard: the next render that draws the button puts focus back.
     pub(super) restore_focus: bool,
 }
 
-/// Where the card stands from what is on disk. Only a folder Hull can show it wrote is offered for
+/// Where the row stands from what is on disk. Only a folder Hull can show it wrote is offered for
 /// replacement, and only when the person presses Download again, never on render; any other folder is
 /// shown as left untouched from the start.
 fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
@@ -225,7 +224,7 @@ impl VoiceInstall {
         }
         self.state = match outcome {
             Ok(Ok(_)) => InstallState::Installed,
-            // A stop is not an error: the card goes back to where it began, which is what is on disk
+            // A stop is not an error: the row goes back to where it began, which is what is on disk
             // (a stopped replacement leaves the incomplete model exactly as it was).
             Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),
             Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Blocked,
@@ -334,7 +333,7 @@ impl VoiceInstall {
         );
     }
 
-    /// Status line, detail line and the action button's label, from the approved card states.
+    /// Status line, detail line and the action button's label, from the approved row states.
     fn copy(&self) -> (&'static str, String, Option<&'static str>) {
         match self.state {
             InstallState::NotInstalled => (

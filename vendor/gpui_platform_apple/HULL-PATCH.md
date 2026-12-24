@@ -16,5 +16,8 @@ Published `gpui_platform_apple` 0.3.0 (standalone GPUI `v0.3.0`) plus the render
   buffers after GPU completion. Larger frames use the existing growth path up to 256 MiB.
 - `src/metal_atlas.rs` uses 256 × 256 pages for glyphs and icons. Small images share 512 × 512
   pages (1 MiB of BGRA pixels). Images over 512 pixels and glyphs or icons over 256 pixels get dedicated textures.
+- `src/metal_renderer.rs`: the layer is also translucent while a cutout quad is in the scene, not
+  only while native views are; on an opaque layer the cleared pixels show black.
+- `src/keychain.rs`: `delete_credentials` treats a missing item as success.
 
 Drop the cutout patch when upstream gains an equivalent.

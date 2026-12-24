@@ -41,3 +41,8 @@ so it does not come to rest under an edge fade.
 ## Hover card focus and reveal preview
 
 `HoverCard::open_on_focus` opens a card when its trigger gains keyboard focus, and Escape closes it (`src/hover_card.rs`, `src/lib.rs`). `MotionReveal::collapsed_height` leaves the start of closed content visible, and such a preview is still painted at progress 0, where upstream skips painting (`src/motion/reveal.rs`).
+
+## Gutter first line number
+
+`InputBaseState::first_line_number` numbers the gutter from a given line, for a page of a longer
+file (`src/input/base/state.rs`, `src/input/base/element.rs`).

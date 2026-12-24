@@ -474,7 +474,7 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenUserModel),
             "Navigation",
-            "What Hull has learned".to_owned(),
+            "Learned".to_owned(),
             "Inspect and correct the answers Hull has learned from you".to_owned(),
             &["learned", "user model", "preferences", "corrections"],
             None,

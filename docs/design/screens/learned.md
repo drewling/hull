@@ -1,4 +1,4 @@
-# What Hull has learned
+# Learned
 
 Job: See the global profile Hull has learned from answers and corrections, and control what it retains.
 
@@ -15,7 +15,7 @@ confirmation before forgetting all evidence and clearing the profile.
 | State | What shows |
 |---|---|
 | Loading | "Loading profile…" |
-| Empty | With no profile and no evidence: the sparkles icon in the rose seat tone, "Nothing learned yet" and "As you answer questions and override choices, Hull will start to build a profile here."; there is nothing to rebuild, so no Update now is shown, and Reset profile is disabled. With only one of the two present, the empty half reads "No profile yet." (in the profile card) or "No evidence yet." (in the evidence list). |
+| Empty | With no profile and no evidence: the shared empty state with the sparkles icon, "Nothing learned yet" and "As you answer questions and override choices, Hull will start to build a profile here."; there is nothing to rebuild, so no Update now is shown, and Reset profile is disabled. With only one of the two present, the empty half reads "No profile yet." (under Profile) or "No evidence yet." (under Evidence). |
 | Learning paused | One muted line: "Learning is off, so this profile can’t be updated." Update now is disabled. |
 | Rebuild needed | When learning is on: "Hull won’t use this profile until you update it." |
 | Updating | "Updating profile…" while the change runs; prevent another mutation. |

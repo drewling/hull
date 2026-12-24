@@ -20,7 +20,7 @@ I'm away                          [switch]
 Briefing
 Settings
 ```
-A single 38px title row holds traffic lights, sidebar toggle and the project switcher (project name chip from 960px, mark and chevron only below); the switcher never moves into the rail or overlay; sidebar fill and divider start below it, with page headers in the content. The sidebar is either expanded or collapsed to the 48px rail, at every width, and never hides entirely. Drag the expanded edge from 220px to 360px while leaving 480px for content; double-click resets; the width is kept for the session while collapsed. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; What Hull has learned is in the palette.
+A single 38px title row holds traffic lights, sidebar toggle and the project switcher (project name chip from 960px, mark and chevron only below); the switcher never moves into the rail or overlay; sidebar fill and divider start below it, with page headers in the content. The sidebar is either expanded or collapsed to the 48px rail, at every width, and never hides entirely. Drag the expanded edge from 220px to 360px while leaving 480px for content; double-click resets; the width is kept for the session while collapsed. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; Learned is in the palette.
 
 ## States
 | State | What shows |

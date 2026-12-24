@@ -203,7 +203,7 @@ impl<T: Styled + Sized> ThemeStyled for T {
     }
 }
 
-/// Corner radius of menu, select and combobox popups; the app's `MENU_RADIUS` is this value.
+/// Corner radius of menu and select popups; the app's `MENU_RADIUS` is this value.
 pub const MENU_RADIUS: f32 = 14.;
 
 /// The box of an icon in a row, button, menu or input; the app's `ICON_SIZE` is this value.

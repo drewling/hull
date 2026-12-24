@@ -109,7 +109,7 @@ pub(crate) type TableActionsFn =
 
 pub(crate) type ImageSourceFn = dyn Fn(&gpui::SharedUri) -> gpui::ImageSource + Send + Sync;
 
-/// Draws an image laid out as its own block, not flowed within a line; `None` keeps the default.
+/// Draws an unlinked image, inline with any text around it; `None` keeps the default.
 pub(crate) type ImageElementFn =
     dyn Fn(&gpui::SharedUri, &SharedString, &App) -> Option<AnyElement> + Send + Sync;
 
@@ -458,9 +458,8 @@ impl TextView {
         self
     }
 
-    /// Draws an image laid out as its own block (not flowed within a line of text), given its URL
-    /// and alt text, as the returned element: a focusable thumbnail, say. `None` draws it the
-    /// default way.
+    /// Draws an unlinked image, given its URL and alt text, as the returned element inline with any
+    /// text around it: a focusable thumbnail, say. `None` draws it the default way.
     pub fn image_element<F>(mut self, render: F) -> Self
     where
         F: Fn(&gpui::SharedUri, &SharedString, &App) -> Option<AnyElement> + Send + Sync + 'static,

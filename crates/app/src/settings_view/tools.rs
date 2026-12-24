@@ -60,7 +60,6 @@ impl SettingsView {
             return;
         }
         let Some(dir) = self.runtime_data.as_ref().and_then(|data| data.data_dir()) else {
-            self.web_search_task = None;
             return;
         };
         let dir = dir.to_path_buf();
