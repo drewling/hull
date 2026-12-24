@@ -66,7 +66,7 @@
   input.addEventListener('input', filter);
   jump.addEventListener('toggle', () => {
     if (jump.open) {
-      if (compact.matches && summary.getBoundingClientRect().bottom > innerHeight - 260)
+      if (compact.matches && summary.getBoundingClientRect().bottom > innerHeight - 330)
         jump.scrollIntoView({block:'start'});
       fit(); reveal();
     } else {

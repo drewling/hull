@@ -37,7 +37,7 @@
  .log-jump summary span{margin-left:auto;font:400 13px system-ui;color:var(--quiet)}
  .log-jump[open] summary svg{transform:rotate(180deg)}
  .log-jump[open] summary{color:var(--action)}
- .log-jump[open] .log-panel{position:relative;margin-top:8px;padding:10px 6px 6px;background:white;border-radius:17px;box-shadow:0 0 0 1px #38200c14,0 4px 10px #2612000c,0 16px 44px -10px #34230f40;max-height:min(60vh,490px);max-height:min(60dvh,490px,var(--room,60dvh))}
+ .log-jump[open] .log-panel{position:relative;margin-top:8px;padding:10px 6px 6px;background:white;border-radius:17px;box-shadow:0 0 0 1px #38200c14,0 4px 10px #2612000c,0 16px 44px -10px #34230f40;max-height:min(60vh,467px);max-height:min(60dvh,467px,var(--room,60dvh))}
  .log-find input{font-size:16px}
  .release{scroll-margin-top:78px}
  .release+.release{margin-top:52px}
@@ -45,10 +45,10 @@
  .log-index a small:only-child{grid-column:1/-1}
  .log-index a span+small{white-space:nowrap}
  .log-layout{overflow-anchor:none}
- .log-jump[open].enhanced::before{content:"";position:absolute;z-index:-1;inset:0 -5px auto;height:100dvh;background:#fff}
+ .log-jump[open].enhanced::before{content:"";position:absolute;z-index:-1;inset:0 -5px auto;height:100dvh;background:#fff;pointer-events:none}
  .log-jump[open].enhanced{box-shadow:0 16px 0 0 #fff}
- .log-index{scroll-snap-type:y proximity}
- .log-index a{scroll-snap-align:start}
+ /* Size the initial list to whole touch rows below the search and month. */
+ .log-jump[open].enhanced .log-index{max-height:calc(29px + round(down,calc(min(60dvh,467px,var(--room,467px)) - 101px),46px));min-height:46px}
  .log-jump:not(.enhanced){position:static}
 }
 .release-meta a{display:inline-flex;align-items:center;min-height:32px;text-decoration:underline;text-decoration-color:#bbbab5}
