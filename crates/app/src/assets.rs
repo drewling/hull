@@ -36,7 +36,8 @@ gpui_kit::assets::icon_assets!(
         Webhook,
         LayoutGrid,
         FileOutput,
-        FileInput
+        FileInput,
+        SlidersHorizontal
     ]
 );
 
