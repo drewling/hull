@@ -19,7 +19,7 @@ Frames: overview `98784255212` / `9972914062104` (760: `9972914062323` / `987842
 ## Layout
 ```
 {project}                                        [Stop team] [Message lead]
-1 waiting on you · 1 failed · 1 working · $0.12
+Builder waiting on you  Reviewer failed  Hull  3 seats · 1 working  Cost $0.12
 If older data was moved aside, show its backup name in a persistent inline strip below the header with a keyboard-accessible Dismiss action; never cover the primary action.
 (one muted project notice line, only when something is wrong)
 NEEDS YOU
@@ -41,7 +41,7 @@ DELIVERED                                          Clear all
 ```
 Missions sit above Delivered so a growing result list never pushes them out of sight. Words are for a person: never "wake", "admission", "recovery", "lease" or "obligation".
 
-**Header facts.** Show only what helps: "{n} waiting on you" (accent link), "{n} failed" (error link, includes interrupted), "{n} working" (muted), then cost. A link opens the first seat in that state. Leave out idle seats, the seat count and zero parts. Cost appears only from $0.01: "$0.12", or "At least $0.12" when some responses had no price; "Cost unknown", "Tokens only", "$0.00" and "No cost yet" are not shown. A quiet project has no line at all.
+**Header facts.** Seats that need the user lead, as quiet buttons in their status colour: "{seat} waiting on you", "{seat} failed" or "{seat} interrupted" ("{n} failed" for several); each opens the first of them. Then the folder, "{n} seats" with the non-zero "working", "queued" and "status unknown" counts, and cost. Idle seats are not mentioned. Cost shows only when there is an amount: "Cost $0.12", or "At least $0.12" when some responses had no price; never "$0.00", "Cost unknown", "Tokens only" or "No cost yet".
 
 ## States
 | State | What shows |
@@ -49,8 +49,7 @@ Missions sit above Delivered so a growing result list never pushes them out of s
 | Loading | Real header name; skeleton rows per section, including three Delivered rows and a focusable "Loading results…" status |
 | Error | "Couldn't load this project" with ghost Retry in place of sections; a failed section shows it alone. A Delivered read failure says "Couldn't load results" with Retry. |
 | Empty | A section with nothing in it is left out, heading included. A project with nothing at all shows the shared [empty state](../ia.md#shared-patterns): "Nothing here yet" / "Message the lead to start some work." |
-| Live status unconfirmed | One muted "Live status is unconfirmed." line in place of the working count. |
-| Seat status | Running = working; an open question = waiting; failed or interrupted = failed. Idle, queued and stale seats are not listed in the header. |
+| Live status unconfirmed | One muted "Live status is unconfirmed." line; the header keeps the seat count without status counts or attention buttons. |
 | Project not ready | Status "Paused"; one notice: "Hull is getting this project ready. Scheduled work is paused while Hull retries." or "This project is unavailable. Scheduled work is on hold."; retry failure "Couldn't get this project ready. Try again." |
 | Underway row | The first seat's icon, title and seat names, with the status word on the right; seat names appear once each ("Builder 1, Builder 2" for twins); recorded-only status reads "Running (last seen {age} ago)". A row opens its seat and is inert when no seat is known. |
 | Delivered | Five results, newest first, then one "Show more" button that appends five more; no pager and no automatic loading on scroll. It shows the Hull spinner while loading and "Couldn't load more results." with Retry on failure, keeping what is shown. The title is the first sentence of the result and the muted line the next one, without headings, Markdown or file paths. No schema holds either. The result page shows the whole report and its files; a long report scrolls with the page. Accepted results keep showing. A failed clear says so under the list, or beside Clear on the result page. |
