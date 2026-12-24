@@ -658,3 +658,30 @@ async fn lead_navigation_uses_current_designation_without_project_home(
     window.run_until_parked();
     window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Settings));
 }
+
+/// Keys go to the focused element, so every screen depends on the shell taking focus back when
+/// that element is no longer drawn.
+#[gpui::test]
+async fn shortcuts_still_work_after_the_focused_element_leaves_the_screen(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (shell, window, _root) = mount_roster_shell(test_cx).await;
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
+    };
+    draw(window);
+    // Held, as a view holds the handle of an element it has stopped drawing.
+    let hidden = window.update(|window, cx| {
+        let hidden = cx.focus_handle();
+        hidden.focus(window, cx);
+        hidden
+    });
+    draw(window);
+    window.simulate_keystrokes("cmd-i");
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Inbox));
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| assert!(shell.read(cx).palette_is_open(cx)));
+    drop(hidden);
+}

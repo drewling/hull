@@ -526,6 +526,11 @@ impl AppShell {
             .detach();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        // Shortcuts follow focus: if the focused element leaves the screen, the shell takes it.
+        cx.on_focus_lost(window, |shell, window, cx| {
+            shell.focus_handle.focus(window, cx)
+        })
+        .detach();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| match event {
             InputEvent::Change => {
