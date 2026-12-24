@@ -282,12 +282,13 @@ impl RuntimeHostData {
         &self,
         project: ProjectId,
         seat: SeatId,
-    ) -> hull_runtime::PullRequestLookup {
+    ) -> Option<hull_runtime::PullRequest> {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.seat_pull_request(project, seat).await })
             .await
-            .unwrap_or(hull_runtime::PullRequestLookup::NoPullRequest)
+            .ok()
+            .flatten()
     }
 
     pub(crate) async fn remove_project_folder(

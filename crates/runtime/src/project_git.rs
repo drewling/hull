@@ -143,7 +143,7 @@ async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, 
     }))
 }
 
-pub(crate) async fn git(
+async fn git(
     root: &Path,
     args: &[&str],
     path: Option<&Path>,

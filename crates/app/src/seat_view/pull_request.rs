@@ -1,7 +1,7 @@
 //! The header chip for the GitHub pull request of the branch the seat's checkout is on.
 
 use gpui::{Context, IntoElement as _, div, prelude::*, px};
-use hull_runtime::{PullRequest, PullRequestLookup, PullRequestReview, PullRequestState};
+use hull_runtime::{PullRequest, PullRequestReview, PullRequestState};
 
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{ICON_SIZE, META_SIZE, spacing};
@@ -30,7 +30,7 @@ impl SeatView {
             self.pull_request_task = Some(cx.spawn(async move |this, cx| {
                 let lookup = data.seat_pull_request(project, seat).await;
                 this.update(cx, |this, cx| {
-                    this.pull_request = Some(lookup);
+                    this.pull_request = lookup;
                     cx.notify();
                 })
                 .ok();
@@ -43,16 +43,10 @@ impl SeatView {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        let pull_request = self.pull_request.as_ref()?;
         let theme = cx.hull_theme();
         // A narrow header keeps its room for the seat name; the tooltip still has the title.
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
-        let icon = |tone| {
-            gpui::svg()
-                .path("seat/git-pull-request.svg")
-                .size(px(ICON_SIZE))
-                .flex_none()
-                .text_color(tone)
-        };
         let label = |text: String, color| {
             div()
                 .flex_none()
@@ -60,91 +54,70 @@ impl SeatView {
                 .text_color(color)
                 .child(text)
         };
-        let row = || {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .px(px(spacing::XS))
-        };
-        match self.pull_request.as_ref()? {
-            PullRequestLookup::Found(pull_request) => {
-                let title = crate::format::without_control_and_bidi(&pull_request.title);
-                let (tone, state) = match pull_request.state {
-                    PullRequestState::Open => (theme.status_running, "Open"),
-                    PullRequestState::Draft => (theme.text_faint, "Draft"),
-                    PullRequestState::Merged => {
-                        (crate::seat_symbol::seat_tone(&theme, MERGED_TONE), "Merged")
-                    }
-                    PullRequestState::Closed => (theme.status_error, "Closed"),
-                };
-                let attention = if pull_request.checks.failed > 0 {
-                    Some("Checks failing")
-                } else if pull_request.review == Some(PullRequestReview::ChangesRequested) {
-                    Some("Changes requested")
-                } else {
-                    None
-                };
-                let description = describe(pull_request, &title, state);
-                let url = pull_request.url.clone();
-                Some(
-                    crate::components::action_button(
-                        "seat-pull-request",
-                        crate::components::ActionVariant::Quiet,
-                        crate::components::ActionSize::Small,
-                    )
-                    .flex_shrink_0()
-                    .accessibility_label(format!("Open pull request on GitHub: {description}"))
-                    .tooltip(format!("Open on GitHub: {description}"))
-                    .child(
-                        row()
-                            .child(icon(tone))
-                            .child(
-                                label(format!("#{}", pull_request.number), theme.text)
-                                    .font_weight(gpui::FontWeight::MEDIUM),
-                            )
-                            .children((!narrow).then(|| {
-                                div()
-                                    .debug_selector(|| "seat-pull-request-title".into())
-                                    .max_w(px(TITLE_MAX_WIDTH))
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(title)
-                            }))
-                            .child(label(state.to_owned(), theme.text_muted))
-                            .children(
-                                attention.map(|text| label(text.to_owned(), theme.status_error)),
-                            ),
-                    )
-                    .on_click(move |_, _, cx| {
-                        crate::transcript::links::open_browser(url.clone(), cx);
-                    })
-                    .into_any_element(),
-                )
+        let title = crate::format::without_control_and_bidi(&pull_request.title);
+        let (tone, state) = match pull_request.state {
+            PullRequestState::Open => (theme.status_running, "Open"),
+            PullRequestState::Draft => (theme.text_faint, "Draft"),
+            PullRequestState::Merged => {
+                (crate::seat_symbol::seat_tone(&theme, MERGED_TONE), "Merged")
             }
-            PullRequestLookup::SignInRequired => Some(
-                crate::components::action_button(
-                    "seat-pull-request",
-                    crate::components::ActionVariant::Quiet,
-                    crate::components::ActionSize::Small,
-                )
-                .flex_shrink_0()
-                .accessibility_label("Sign in to GitHub")
-                .tooltip("Runs gh auth login in a new terminal tab.")
-                .child(
-                    row()
-                        .child(icon(theme.text_faint))
-                        .child(label("Sign in to GitHub".into(), theme.text_muted)),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.sign_in_to_github(window, cx)))
-                .into_any_element(),
-            ),
-            PullRequestLookup::NoPullRequest => None,
-        }
+            PullRequestState::Closed => (theme.status_error, "Closed"),
+        };
+        let attention = if pull_request.checks.failed > 0 {
+            Some("Checks failing")
+        } else if pull_request.review == Some(PullRequestReview::ChangesRequested) {
+            Some("Changes requested")
+        } else {
+            None
+        };
+        let description = describe(pull_request, &title, state);
+        let url = pull_request.url.clone();
+        Some(
+            crate::components::action_button(
+                "seat-pull-request",
+                crate::components::ActionVariant::Quiet,
+                crate::components::ActionSize::Small,
+            )
+            .flex_shrink_0()
+            .accessibility_label(format!("Open pull request on GitHub: {description}"))
+            .tooltip(format!("Open on GitHub: {description}"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .px(px(spacing::XS))
+                    .child(
+                        gpui::svg()
+                            .path("seat/git-pull-request.svg")
+                            .size(px(ICON_SIZE))
+                            .flex_none()
+                            .text_color(tone),
+                    )
+                    .child(
+                        label(format!("#{}", pull_request.number), theme.text)
+                            .font_weight(gpui::FontWeight::MEDIUM),
+                    )
+                    .children((!narrow).then(|| {
+                        div()
+                            .debug_selector(|| "seat-pull-request-title".into())
+                            .max_w(px(TITLE_MAX_WIDTH))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(title)
+                    }))
+                    .child(label(state.to_owned(), theme.text_muted))
+                    .children(attention.map(|text| label(text.to_owned(), theme.status_error))),
+            )
+            .on_click(move |_, _, cx| {
+                crate::transcript::links::open_browser(url.clone(), cx);
+            })
+            .into_any_element(),
+        )
     }
 }
 
