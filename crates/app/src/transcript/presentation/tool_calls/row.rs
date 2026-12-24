@@ -3,6 +3,7 @@ use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::shimmer::ShimmerText;
 
 pub(super) fn skill_call_title(
     call: &hull_core::ToolCall,
@@ -46,6 +47,8 @@ pub(in crate::transcript) struct ActivityRow {
     pub preview: Option<String>,
     pub trailing: Option<gpui::AnyElement>,
     pub open: bool,
+    /// What it names is running now, so its label shimmers.
+    pub running: bool,
     pub accessibility_label: String,
     pub tooltip: &'static str,
 }
@@ -65,8 +68,17 @@ impl ActivityRow {
             font_weight: Some(gpui::FontWeight::MEDIUM),
             ..Default::default()
         };
-        let label = gpui::StyledText::new(self.label)
-            .with_highlights((self.problem > 0).then_some((0..self.problem, problem)));
+        // The shimmer asks for a frame on every refresh, so only a running row may have one.
+        let label = if self.running && !theme.increase_contrast {
+            // A fixed id: the default is the text, and a new count would restart the sweep.
+            ShimmerText::new(self.label)
+                .id(gpui::ElementId::Name(format!("{}-shimmer", self.id).into()))
+                .into_any_element()
+        } else {
+            gpui::StyledText::new(self.label)
+                .with_highlights((self.problem > 0).then_some((0..self.problem, problem)))
+                .into_any_element()
+        };
         let content = div()
             .w_full()
             .flex()
