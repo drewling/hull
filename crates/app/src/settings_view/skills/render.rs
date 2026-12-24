@@ -1,15 +1,15 @@
 use super::*;
 use crate::components::{
     ActionSize, ActionVariant, action_button, empty_state, focus_reveal_region, settings_page,
-    settings_row, settings_row_shell, settings_row_text, settings_section,
+    settings_row, settings_row_text, settings_section,
 };
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::button::ButtonVariants as _;
 use gpui_component::{Disableable, Icon, IconName, h_flex, input::Input};
 use hull_runtime::SkillDefinitionView;
 
@@ -300,7 +300,7 @@ fn render_skill_row(
         meta.push_str(" · Update available");
     }
     let weak = cx.weak_entity();
-    let primary = render_skill_primary(definition, (weak.clone(), view.library_context.clone()));
+    let open = open_skill_row(definition, (weak.clone(), view.library_context.clone()));
     let toggle = render_skill_toggle(
         definition,
         view.busy,
@@ -308,18 +308,34 @@ fn render_skill_row(
         view.library_context.clone(),
         cx,
     );
-    let row = settings_row_shell(cx)
-        .flex_nowrap()
+    let row = open
         .child(skill_icon(theme))
         .child(settings_row_text(
-            primary,
+            div().truncate().child(definition.name.clone()),
             [definition.description.clone(), meta]
                 .into_iter()
                 .map(|line| div().child(line)),
             cx,
         ))
-        .child(toggle)
-        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+        .child(
+            div()
+                .flex_shrink_0()
+                // The switch's own clicks and keys must not also open the row.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_key_down(|event, _, cx| {
+                    if crate::components::is_plain_activation(event) {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(toggle),
+        )
+        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)));
+    // The hover fill reaches past the column so the text stays on the column edge.
+    let row = div()
+        .w_full()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(div().mx(px(-spacing::SM)).child(row))
         .into_any_element();
     if let Some((focus, was_focused)) = view.row_focus.get(&definition.identity) {
         focus_reveal_region(view.scroll.clone(), focus, was_focused)
@@ -342,10 +358,11 @@ pub(super) fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
         .child(Icon::new(gpui_kit::assets::IconName::Sparkles))
 }
 
-fn render_skill_primary(
+/// The whole row, which opens the skill's details.
+fn open_skill_row(
     definition: &SkillDefinitionView,
     (weak, context): (WeakEntity<SkillsView>, tokio_util::sync::CancellationToken),
-) -> impl IntoElement {
+) -> HullRow {
     let name = definition.name.clone();
     let description = definition.description.clone();
     let request = SkillDetail {
@@ -358,22 +375,13 @@ fn render_skill_primary(
         mode: SkillDetailMode::Summary,
     };
     let from_github = definition.github.is_some();
-    gpui_component::button::Button::new(format!("open-skill-{}-{}", definition.source_id.0, name))
-        .ghost()
+    HullRow::new(format!("open-skill-{}-{}", definition.source_id.0, name))
         .accessibility_label(format!("View {name} skill details"))
-        .w_full()
-        .h(px(crate::theme::BODY_LINE_HEIGHT))
-        .px_0()
-        .child(
-            h_flex().w_full().items_center().child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(name.clone()),
-            ),
-        )
+        .focusable()
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .gap(px(spacing::MD))
+        .items_center()
         .on_click(move |_, _, cx| {
             weak.update(cx, |view, cx| {
                 if !context.is_cancelled()
