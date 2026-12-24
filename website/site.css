@@ -41,7 +41,8 @@ nav a[aria-current]{color:var(--action)}
 .features[open] summary svg{transform:rotate(180deg)}
 .features:not([open]) .feature-links{display:none}
 .feature-links{position:absolute;top:100%;left:-16px;width:206px;max-height:calc(100dvh - 90px);overflow:auto;padding:5px;background:var(--paper);border-radius:17px;box-shadow:0 0 0 1px #38200c14,0 4px 10px #2612000c,0 16px 44px -10px #34230f40}
-.feature-links a{gap:10px;padding:0 11px;border-radius:12px;font-size:15px}
+.feature-links a{min-height:42px;gap:10px;padding:0 11px;border-radius:12px;font-size:15px}
+.feature-links a+a{margin-top:2px}
 /* Inline Lucide artwork, https://lucide.dev — see lucide-LICENSE.txt.
    website.figcraft 12884901889 / 12884901985: keep the icon slot fixed. */
 .feature-links a svg{width:18px;height:18px;flex:none;stroke-width:2}

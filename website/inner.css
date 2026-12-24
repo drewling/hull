@@ -58,7 +58,14 @@
 
 .handback{display:grid;justify-items:center;text-align:center}
 .handback .lede>p{margin-inline:auto}
-.inner .result{width:min(100%,560px);margin-top:40px;padding:26px 28px;text-align:left;transition:box-shadow .3s}
+/* Delivered work sits inside a tabbed file, as on Project Home. */
+.handback{isolation:isolate}
+.handback .result{position:relative}
+.handback .result::before,.handback .result::after{content:'';position:absolute;pointer-events:none;z-index:-1;background:url(img/linen.webp) center/420px 420px #eee0c9}
+.handback .result::before{inset:-14px -16px -16px;border-radius:20px;box-shadow:0 1px 1px #65431855,0 16px 24px -16px #48260840}
+.handback .result::after{left:0;top:-29px;width:33%;height:16px;border-radius:10px 10px 0 0;transform:perspective(90px) rotateX(24deg);transform-origin:bottom}
+@media(max-width:620px){.handback .result::before{inset:-10px}.handback .result::after{top:-25px;width:44%}}
+.inner .result{box-shadow:0 1px 3px #39200026,0 8px 12px -8px #402b1645;width:min(100%,560px);margin-top:40px;padding:26px 28px;text-align:left;transition:box-shadow .3s}
 .inner .result h3{margin-top:10px;font-size:26px}.inner .result>p:not(.from){margin-top:.4em;font-size:16px}
 .acts{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:18px;border-top:1px solid #ebe8e3}
 .acts span{color:#247047;font-size:15px}

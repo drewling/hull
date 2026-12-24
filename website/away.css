@@ -15,10 +15,11 @@
 .away-switch:focus-visible{outline:3px solid #c43e00;outline-offset:6px}
 #away .away-status{text-wrap:balance;font-size:16px;color:var(--body);font-variant-numeric:tabular-nums}
 
-.calls{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
-.call{display:flex;flex-direction:column;padding:22px;border-radius:24px;
- background:radial-gradient(ellipse at 56% 80%,#fff 4%,#fcfbf9 55%,#f4f1ed 96%);
- box-shadow:inset 0 1px 0 #fff,inset 0 -2px 3px #c6c0b64d,0 0 0 1px #e8e3dc,0 3px 0 #ddd6ce,0 4px 0 #c9bfb3,0 7px 0 #ff8a24,0 10px 0 #ef4b00,0 11px 0 #b33500,0 20px 30px -8px #e4500070;
+/* A single linen desk blotter. Answered slips settle into it. */
+.calls{position:relative;isolation:isolate;list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.call{display:flex;flex-direction:column;padding:22px;border-radius:14px;
+ background:linear-gradient(120deg,#fffef9,#fffaf2);
+ box-shadow:0 0 0 1px #6644191c,0 2px 1px #c7b798,0 5px 7px -3px #44250c35,0 14px 18px -10px #43290942;
  transition:transform .4s var(--ease),box-shadow .4s var(--ease),background-color .4s}
 .asker{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--quiet)}.asker svg{font-size:19px}
 .call h3{min-height:2.44em;margin:14px 0 20px;font:550 clamp(20px,1.75vw,23px)/1.22 Aspekta,sans-serif;letter-spacing:-.028em;text-wrap:balance}
@@ -42,8 +43,9 @@
 .calls .yours[data-answered] .done{opacity:1;visibility:visible;transform:none}
 .calls[data-away=off] .call:not(.yours) .waiting{opacity:1;visibility:visible;transform:none}
 .calls[data-away=off] .settled,.calls[data-away=off] .yours .ask>.basis{opacity:0;visibility:hidden}
-.calls[data-away=on] .call:not(.yours),.calls .call[data-answered]{transform:translateY(8px);background-color:#f4f2ee;background-image:none;
- box-shadow:inset 0 2px 6px #5a3c1e17,inset 0 0 0 transparent,0 0 0 1px #e4dfd8,0 0 0 #ddd6ce,0 0 0 #c9bfb3,0 0 0 #ff8a24,0 0 0 #ef4b00,0 0 0 #b33500,0 0 0 -8px #e4500000}
+.calls[data-away=on] .call:not(.yours),.calls .call[data-answered]{transform:translateY(8px);background:#ffffff61;
+ box-shadow:inset 0 1px 4px #58340921,0 0 0 1px #6237101f}
+
 .calls[data-away=on] .call:nth-child(2),.calls[data-away=on] .call:nth-child(2) .outcome>*{transition-delay:.15s}
 #away .away-note{margin-top:34px;font-size:13px;color:var(--quiet);text-align:right}
 @media(max-width:800px){
@@ -52,10 +54,14 @@
  .away-head{grid-template-columns:1fr;gap:16px;text-align:center}.away-head p,.away-head .more{margin-inline:auto}
  .away-bar{flex-direction:column;margin:36px 0 20px}
  #away .away-status{text-align:center;min-height:3em}
- .calls{grid-template-columns:1fr;gap:22px}.call{padding:18px;border-radius:20px}.call h3{min-height:0;margin:10px 0 14px;font-size:20px}
+ .calls{grid-template-columns:1fr;gap:22px}.call{padding:18px}.call h3{min-height:0;margin:10px 0 14px;font-size:20px}
  #away .basis{min-height:0}
  #away .away-note{text-align:center}
 }
 @media(prefers-reduced-motion:reduce){.call,.outcome>*,.track,.track i{transition:none!important}}
 /* Three narrow keys: tighten so both answers stay on one line. */
 @media(min-width:801px) and (max-width:1000px){.calls{gap:14px}.call{padding:18px 15px}.choices{gap:8px}#away .choices button{padding:0 15px}}
+
+.calls::before{content:'';position:absolute;pointer-events:none;z-index:-1;inset:-13px -16px -20px;border-radius:22px;
+ background:url(img/linen.webp) center/420px 420px #eee0c9;box-shadow:inset 0 1px 1px #fff9,0 1px 1px #6f4b1952,0 12px 20px -16px #4b331940}
+@media(max-width:800px){.calls::before{inset:-12px -10px -18px;border-radius:20px}}
