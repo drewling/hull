@@ -55,7 +55,7 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
-    /// Reads a page of newest completed work without exposing the lookahead row.
+    /// Reads the newest `limit` results Delivered shows, leaving out dismissed ones.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -64,9 +64,9 @@ impl Runtime {
     pub async fn project_completed_work_page(
         &self,
         project: ProjectId,
-        offset: usize,
+        limit: usize,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.store_call(move |store| store.project_completed_work(project, offset))
+        self.store_call(move |store| store.project_completed_work(project, limit))
             .await
     }
 

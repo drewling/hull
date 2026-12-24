@@ -34,13 +34,13 @@ pub(crate) struct ProjectHomeLoadOutcome {
 impl RuntimeProjectData {
     pub async fn completed_work_page(
         &self,
-        offset: usize,
+        limit: usize,
     ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime.project_completed_work_page(project, offset).await
+                runtime.project_completed_work_page(project, limit).await
             })
             .await
             .map_err(ProjectLoadError::from)?

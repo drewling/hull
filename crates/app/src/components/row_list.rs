@@ -117,7 +117,7 @@ impl ListRow {
         self
     }
 
-    /// A second control on the row, shown on hover and keyboard focus.
+    /// A second control on the row. It takes the detail's place on hover and keyboard focus.
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
         self
@@ -152,7 +152,7 @@ impl ListRow {
     }
 }
 
-/// Room the revealed action takes to the right of the detail.
+/// Room an action takes at the right of its row.
 const ACTION_SPACE: f32 = 28.0;
 
 /// `scroll` is the page's, so a row focused by keyboard is scrolled into view.
@@ -213,15 +213,15 @@ fn render_row(
         .read(cx)
         .clone();
     let has_action = row.action.is_some();
+    let pinned = row.action_pinned;
     let action_shown = has_action
-        && (row.action_pinned
+        && (pinned
             || window.last_input_was_keyboard() && wrapper_focus.contains_focused(window, cx));
     // The list's border sits outside the rows, so their corners are one pixel tighter.
     let radius = px(SURFACE_RADIUS - 1.0);
     let tooltip = row.tooltip.unwrap_or_else(|| row.title.clone());
     let mut hull_row = HullRow::new(row.id)
         .accessibility_label(row.label)
-        .group(group.clone())
         .w_full()
         .items_center()
         .gap(px(spacing::SM))
@@ -273,9 +273,15 @@ fn render_row(
                 .flex_none()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .when(action_shown, |detail| detail.mr(px(ACTION_SPACE)))
-                .when(has_action, |detail| {
-                    detail.group_hover(group.clone(), |style| style.mr(px(ACTION_SPACE)))
+                .when(pinned, |detail| detail.mr(px(ACTION_SPACE)))
+                // Only paint changes on hover, so the swapped-in action moves nothing.
+                .when(has_action && !pinned, |detail| {
+                    let detail = detail.min_w(px(ACTION_SPACE)).flex().justify_end();
+                    if action_shown {
+                        detail.opacity(0.)
+                    } else {
+                        detail.group_hover(group.clone(), |style| style.opacity(0.))
+                    }
                 })
                 .child(detail)
         }))

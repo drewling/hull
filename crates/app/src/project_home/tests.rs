@@ -127,7 +127,7 @@ fn home_outcome(
         active_work: Ok(empty_active_work(selection.project())),
         completed_work: Ok(hull_runtime::ProjectCompletedWorkPage {
             items: Vec::new(),
-            next_offset: None,
+            has_more: false,
         }),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),

@@ -76,7 +76,7 @@ pub(super) fn delivered_section(
                         state.busy(),
                         move |_, _, cx| {
                             retry
-                                .update(cx, |results, cx| results.load_page(results.offset, cx))
+                                .update(cx, |results, cx| results.load(results.shown, cx))
                                 .ok();
                         },
                         cx,
@@ -88,20 +88,21 @@ pub(super) fn delivered_section(
         }
         CompletedResultsPage::Ready(page) => page,
     };
-    let (items, next_offset) = (page.items.clone(), page.next_offset);
-    let (offset, busy, notice, failed_offset) = (
-        state.offset,
+    let (items, has_more) = (page.items.clone(), page.has_more);
+    let (shown, busy, notice, loading, failed) = (
+        state.shown,
         state.busy(),
         state.notice,
-        state.failed_offset,
+        state.loading,
+        state.failed,
     );
+    let loading_more = loading.is_some_and(|count| count > shown);
     let undo = state.undo.is_some();
     let row_focus = state.row_focus.clone();
     if items.is_empty()
         && !undo
         && notice.is_none()
-        && failed_offset.is_none()
-        && offset == 0
+        && failed.is_none()
         && !focus.is_focused(window)
     {
         return None;
@@ -203,59 +204,54 @@ pub(super) fn delivered_section(
     if !rows.is_empty() {
         section = section.child(row_list(rows, Some(scroll), window, cx));
     }
-    if let Some(failed) = failed_offset {
+    let more = shown + hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
+    if let Some(failed) = failed {
         let retry = results.downgrade();
         section = section.child(error_state(
             "retry-completed-results",
-            "Couldn’t load results.",
+            if failed > shown {
+                "Couldn’t load more results."
+            } else {
+                "Couldn’t load results."
+            },
             busy,
             move |_, _, cx| {
                 retry
-                    .update(cx, |results, cx| results.load_page(failed, cx))
+                    .update(cx, |results, cx| results.load(failed, cx))
                     .ok();
             },
             cx,
         ));
-    }
-    if offset > 0 || next_offset.is_some() {
-        let page_button = |id: &'static str, label: &'static str, target: Option<usize>| {
-            let results = results.downgrade();
-            let focus = focus.clone();
-            let enabled = target.is_some() && !busy;
-            action_button(id, ActionVariant::Default, ActionSize::Small)
-                .debug_selector(move || id.to_owned())
-                .label(label)
-                .disabled(!enabled)
-                .tab_stop(enabled)
-                .on_click(move |_, window, cx| {
-                    let Some(target) = target else { return };
-                    focus.focus(window, cx);
-                    results
-                        .update(cx, |results, cx| results.load_page(target, cx))
-                        .ok();
-                })
-        };
+    } else if loading_more {
+        section = section.child(h_flex().child(crate::hull_spinner::hull_spinner(
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+            true,
+            cx,
+        )));
+    } else if has_more {
+        let show_more = results.downgrade();
+        let focus = focus.clone();
         section = section.child(
-            h_flex()
-                .gap(px(spacing::SM))
-                .child(page_button(
-                    "completed-results-previous",
-                    "Previous results",
-                    (offset != 0).then(|| {
-                        offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
-                    }),
-                ))
-                .child(page_button(
-                    "completed-results-next",
-                    "More results",
-                    next_offset,
-                )),
+            h_flex().child(
+                action_button(
+                    "completed-results-more",
+                    ActionVariant::Default,
+                    ActionSize::Small,
+                )
+                .debug_selector(|| "completed-results-more".to_owned())
+                .label("Show more")
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    focus.focus(window, cx);
+                    show_more
+                        .update(cx, |results, cx| results.load(more, cx))
+                        .ok();
+                }),
+            ),
         );
     }
-    let status = notice.unwrap_or(if results.read(cx).loading_offset.is_some() {
+    let status = notice.unwrap_or(if loading_more {
         "Loading results…"
-    } else if items.is_empty() && offset > 0 {
-        "No more results"
     } else {
         ""
     });

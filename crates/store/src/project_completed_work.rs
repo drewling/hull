@@ -1,7 +1,7 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
 use hull_core::{
-    Actor, PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    ProjectCompletedWorkItem, ProjectCompletedWorkPage, Scope, TaskId,
+    Actor, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, ProjectCompletedWorkItem,
+    ProjectCompletedWorkPage, Scope, TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
 
@@ -37,7 +37,7 @@ pub(crate) const DELIVERIES: &str = "deliveries AS (
      WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))";
 
 impl Store {
-    /// Reads bounded result previews, newest delivery first, for Project Home.
+    /// Reads the newest `limit` result previews, newest delivery first, for Project Home.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -46,13 +46,13 @@ impl Store {
     pub fn project_completed_work(
         &self,
         project: ProjectId,
-        offset: usize,
+        limit: usize,
     ) -> Result<ProjectCompletedWorkPage, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let items = load_completed_work_page(&transaction, project, offset)?;
+            let items = load_completed_work_page(&transaction, project, limit)?;
             transaction.commit()?;
             Ok(items)
         })
@@ -62,11 +62,11 @@ impl Store {
 fn load_completed_work_page(
     transaction: &Transaction<'_>,
     project: ProjectId,
-    offset: usize,
+    limit: usize,
 ) -> Result<ProjectCompletedWorkPage, StoreError> {
-    let limit = |value: usize| {
-        i64::try_from(value).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))
-    };
+    // One more than asked says whether there is more to show.
+    let lookahead = i64::try_from(limit.saturating_add(1))
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     let rows = {
         let mut statement = transaction.prepare(&format!(
             "WITH {DELIVERIES}, visible AS (
@@ -80,42 +80,34 @@ fn load_completed_work_page(
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,
                     tasks.mission_id,tasks.slice_id,tasks.outcome_path_context
              FROM visible JOIN tasks ON tasks.rowid=task_row
-             ORDER BY tasks.outcome_declared_at DESC,tasks.id DESC LIMIT ?2 OFFSET ?3",
+             ORDER BY tasks.outcome_declared_at DESC,tasks.id DESC LIMIT ?2",
         ))?;
         statement
-            .query_map(
-                params![
-                    project.to_string(),
-                    limit(PROJECT_COMPLETED_WORK_PAGE_SIZE + 1)?,
-                    limit(offset)?,
-                ],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                        row.get(9)?,
-                        row.get(10)?,
-                        row.get(11)?,
-                    ))
-                },
-            )?
+            .query_map(params![project.to_string(), lookahead], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                    row.get(11)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?
     };
     let mut items = rows
         .into_iter()
         .map(|row| parse_completed_work_row(transaction, project, row))
         .collect::<Result<Vec<_>, _>>()?;
-    let next_offset = (items.len() > PROJECT_COMPLETED_WORK_PAGE_SIZE)
-        .then(|| offset.saturating_add(PROJECT_COMPLETED_WORK_PAGE_SIZE));
-    items.truncate(PROJECT_COMPLETED_WORK_PAGE_SIZE);
-    Ok(ProjectCompletedWorkPage { items, next_offset })
+    let has_more = items.len() > limit;
+    items.truncate(limit);
+    Ok(ProjectCompletedWorkPage { items, has_more })
 }
 
 pub(crate) fn parse_completed_work_row(
@@ -246,6 +238,7 @@ pub(crate) fn read_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId, SeatId};
 
     #[test]
@@ -387,7 +380,9 @@ mod tests {
         deliver(worker, SeatId::HULL_LEAD, None, false, false);
         deliver(lead, worker, Some(request), true, false);
         deliver(worker, SeatId::HULL_LEAD, None, true, false);
-        let page = store.project_completed_work(project, 0).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
         assert_eq!(page.items.len(), 2);
         assert!(
             page.items
@@ -419,12 +414,15 @@ mod tests {
                 )
                 .unwrap();
         };
-        let page = store.project_completed_work(project, 0).unwrap();
-        assert!(!page.items.iter().any(|item| item.task == request));
-        let next = store
-            .project_completed_work(project, page.next_offset.unwrap())
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap();
-        assert!(next.items.iter().any(|item| item.task == request));
+        assert!(!page.items.iter().any(|item| item.task == request));
+        assert!(page.has_more);
+        let more = store
+            .project_completed_work(project, 2 * PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(more.items.iter().any(|item| item.task == request));
         dismiss(request, true);
         assert!(
             store
@@ -450,7 +448,9 @@ mod tests {
             .unwrap();
         let continuation = deliver(lead, worker, Some(assignment), false, false);
         let reply = deliver(lead, worker, Some(assignment), true, false);
-        let page = store.project_completed_work(project, 0).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
         assert!(page.items.iter().any(|item| item.task == continuation));
         assert!(!page.items.iter().any(|item| item.task == reply));
 
@@ -479,7 +479,9 @@ mod tests {
             })
             .unwrap();
         deliver(lead, SeatId::HULL_LEAD, None, false, false);
-        let page = store.project_completed_work(project, 0).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
         let mut cards = page.items.iter().filter(|item| item.scope == list);
         let card = cards.next().unwrap();
         assert_eq!(card.task, update);
@@ -488,7 +490,7 @@ mod tests {
         dismiss(update, true);
         assert!(
             store
-                .project_completed_work(project, 0)
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
                 .unwrap()
                 .items
                 .iter()
@@ -505,7 +507,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let page = store.project_completed_work(project, 0).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
         assert!(!page.items.iter().any(|item| item.task == original));
         store
             .with_connection(|connection| {
@@ -516,11 +520,15 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let through = store.project_completed_work(project, 0).unwrap().items[0].latest_delivery;
+        let through = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap()
+            .items[0]
+            .latest_delivery;
         store.dismiss_delivered_through(project, through).unwrap();
         assert!(
             store
-                .project_completed_work(project, 0)
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
                 .unwrap()
                 .items
                 .is_empty()
@@ -538,7 +546,9 @@ mod tests {
         let second_reply = deliver(lead, worker, Some(second_request), true, false);
         // Results through `through` are dismissed, so older ones cannot push these off.
         let replies_shown = || {
-            let page = store.project_completed_work(project, 0).unwrap();
+            let page = store
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                .unwrap();
             [first_reply, second_reply]
                 .map(|reply| page.items.iter().any(|item| item.task == reply))
         };
@@ -637,7 +647,9 @@ mod tests {
         finish(internal, worker);
         finish(accepted_legacy, lead);
         store.accept_task(accepted_legacy, Actor::User).unwrap();
-        let page = store.project_completed_work(project, 0).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
         assert!(page.items.iter().any(|item| item.task == requested));
         assert!(page.items.iter().any(|item| item.task == lead_delegation));
         assert!(page.items.iter().any(|item| item.task == delegated));
