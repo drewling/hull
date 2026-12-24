@@ -1,0 +1,61 @@
+/* Away. A question that needs you is a raised key on the team deck's orange; answering presses it flat. */
+#away{width:min(100% - 2*clamp(20px,5vw,72px),1060px);margin:auto;padding:clamp(20px,3vw,48px) 0 clamp(88px,9vw,140px)}
+.away-head{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,5vw,80px);align-items:end}
+#away h2{font-size:clamp(38px,3.5vw,54px)}
+.away-head p{font-size:clamp(16px,1.15vw,18px);max-width:25em}.away-head .more{margin-top:.5em;font-size:16px}
+.away-bar{display:flex;align-items:center;gap:8px 28px;flex-wrap:wrap;margin:clamp(40px,4.4vw,64px) 0 22px}
+.away-switch{display:flex;align-items:center;gap:10px;margin:0;padding:0;min-height:44px;background:none;color:var(--ink);border-radius:10px;font:550 19px Aspekta,sans-serif;letter-spacing:-.02em}
+.away-switch:hover,.away-switch:active,.away-switch:disabled{background:none;color:var(--ink)}
+.away-switch>svg{font-size:20px}
+.track{position:relative;width:68px;height:38px;margin-left:6px;border-radius:20px;background:#dcd8d3;box-shadow:inset 0 2px 4px #3a28181f;transition:background .25s}
+.track i{position:absolute;top:3px;left:3px;width:32px;height:30px;border-radius:15px;background:radial-gradient(ellipse at 55% 75%,#fff 10%,#f6f4f1 60%,#e8e4de);box-shadow:inset 0 1px 0 #fff,0 2px 0 #cfc8bf,0 4px 7px #3a18084a;transform:translateY(-1px);transition:transform .32s var(--ease)}
+[aria-checked=true] .track{background:linear-gradient(118deg,#ff5200,#ff8a2a 35%,#ff5200 75%,#f04800);box-shadow:inset 0 2px 4px #8a22004d}
+[aria-checked=true] .track i{transform:translate(30px,-1px)}
+.away-switch:hover .track i{box-shadow:inset 0 1px 0 #fff,0 2px 0 #cfc8bf,0 5px 11px #3a180866}
+.away-switch:focus-visible{outline:3px solid #c43e00;outline-offset:6px}
+#away .away-status{text-wrap:balance;font-size:16px;color:var(--body);font-variant-numeric:tabular-nums}
+
+.calls{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.call{display:flex;flex-direction:column;padding:22px;border-radius:24px;
+ background:radial-gradient(ellipse at 56% 80%,#fff 4%,#fcfbf9 55%,#f4f1ed 96%);
+ box-shadow:inset 0 1px 0 #fff,inset 0 -2px 3px #c6c0b64d,0 0 0 1px #e8e3dc,0 3px 0 #ddd6ce,0 4px 0 #c9bfb3,0 7px 0 #ff8a24,0 10px 0 #ef4b00,0 11px 0 #b33500,0 20px 30px -8px #e4500070;
+ transition:transform .4s var(--ease),box-shadow .4s var(--ease),background-color .4s}
+.asker{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--quiet)}.asker svg{font-size:19px}
+.call h3{min-height:2.44em;margin:14px 0 20px;font:550 clamp(20px,1.75vw,23px)/1.22 Aspekta,sans-serif;letter-spacing:-.028em;text-wrap:balance}
+.outcome{display:grid}
+.outcome>*{grid-area:1/1;align-self:start;transition:opacity .22s var(--ease),transform .3s var(--ease),visibility 0s}
+.outcome p{margin:0;font-size:15px;line-height:1.4;letter-spacing:-.008em}
+.waiting,.answer-line{display:flex;align-items:center;gap:9px;min-height:23px}
+#away .waiting{color:var(--action);font-weight:600}
+.waiting i{flex:none;width:8px;height:8px;border-radius:50%;background:#f45100;box-shadow:0 0 0 3px #ff5a0024}
+#away .answer-line{color:var(--ink);font-weight:600;font-size:16px;align-items:start}.answer-line svg{font-size:17px;stroke-width:2.2;margin-top:2px}
+#away .basis{margin-top:6px;color:#55524f;min-height:2.8em;text-wrap:pretty}
+.choices{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.choices button,.again{margin:0;font-size:15px;padding:0 20px}
+.choices button+button,.again{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px #bdb7ae}
+.choices button+button:hover,.again:hover{background:#efebe5}
+.choices button:disabled{background:#eceae8;color:#5a5754;box-shadow:none}
+.again{margin-top:14px}
+#away button:focus-visible{outline:3px solid #c43e00;outline-offset:3px}
+.waiting,.settled,.done,.ask{min-width:0}
+.call:not(.yours) .waiting,.calls .done,.calls .yours[data-answered] .ask{opacity:0;visibility:hidden;transform:translateY(4px)}
+.calls .yours[data-answered] .done{opacity:1;visibility:visible;transform:none}
+.calls[data-away=off] .call:not(.yours) .waiting{opacity:1;visibility:visible;transform:none}
+.calls[data-away=off] .settled,.calls[data-away=off] .yours .ask>.basis{opacity:0;visibility:hidden}
+.calls[data-away=on] .call:not(.yours),.calls .call[data-answered]{transform:translateY(8px);background-color:#f4f2ee;background-image:none;
+ box-shadow:inset 0 2px 6px #5a3c1e17,inset 0 0 0 transparent,0 0 0 1px #e4dfd8,0 0 0 #ddd6ce,0 0 0 #c9bfb3,0 0 0 #ff8a24,0 0 0 #ef4b00,0 0 0 #b33500,0 0 0 -8px #e4500000}
+.calls[data-away=on] .call:nth-child(2),.calls[data-away=on] .call:nth-child(2) .outcome>*{transition-delay:.15s}
+#away .away-note{margin-top:34px;font-size:13px;color:var(--quiet);text-align:right}
+@media(max-width:800px){
+ #away h2{font-size:clamp(32px,8.8vw,42px)}
+ #away{width:min(100% - 40px,460px);padding-top:24px}
+ .away-head{grid-template-columns:1fr;gap:16px;text-align:center}.away-head p,.away-head .more{margin-inline:auto}
+ .away-bar{flex-direction:column;margin:36px 0 20px}
+ #away .away-status{text-align:center;min-height:3em}
+ .calls{grid-template-columns:1fr;gap:22px}.call{padding:18px;border-radius:20px}.call h3{min-height:0;margin:10px 0 14px;font-size:20px}
+ #away .basis{min-height:0}
+ #away .away-note{text-align:center}
+}
+@media(prefers-reduced-motion:reduce){.call,.outcome>*,.track,.track i{transition:none!important}}
+/* Three narrow keys: tighten so both answers stay on one line. */
+@media(min-width:801px) and (max-width:1000px){.calls{gap:14px}.call{padding:18px 15px}.choices{gap:8px}#away .choices button{padding:0 15px}}

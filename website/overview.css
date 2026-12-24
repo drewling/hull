@@ -1,0 +1,67 @@
+/* Features overview only: one job in three steps, each with one way further. */
+.overview .opening-line{text-align:center;padding:clamp(52px,6vw,88px) 0 clamp(36px,4.5vw,60px)}
+.overview .opening-line h1{font-size:clamp(42px,5.4vw,72px)}
+.overview .opening-line p{max-width:29em;margin:.9em auto 0;font-size:clamp(17px,1.45vw,20px);text-wrap:balance}
+
+.overview .journey{list-style:none;padding:0;margin-block:0}
+.overview .step{position:relative;display:grid;grid-template-columns:44px minmax(0,5fr) minmax(0,6fr);column-gap:clamp(24px,3.6vw,48px);align-items:start;padding-bottom:clamp(48px,6vw,80px)}
+/* the thread that makes three steps one job */
+.overview .step:not(:last-child):before{content:'';position:absolute;left:21px;top:56px;bottom:12px;width:2px;border-radius:1px;background:#f0d9ca}
+.overview .n{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;font:650 19px Aspekta,sans-serif;background:radial-gradient(ellipse at 56% 80%,#fff 4%,#fbfaf8 55%,#efece7);box-shadow:inset 0 1px 0 #fff,0 0 0 1px #e4dfd8,0 3px 0 #ff8a24,0 6px 0 #ef4b00,0 12px 16px -6px #e4500066}
+.overview .say{padding-top:4px}
+.overview .say h2{font-size:clamp(28px,2.8vw,40px)}
+.overview .say p{max-width:23em;margin-top:.8em}
+
+.overview .show{margin:0;min-width:0;padding:clamp(20px,3vw,36px);border-radius:24px;background:linear-gradient(165deg,#f8f6f3,#efebe6)}
+.overview .card{margin:0;padding:6px 20px;border-radius:16px;background:#fff;box-shadow:0 0 0 1px #e9e5df,0 1px 2px #4411010f,0 24px 44px -20px #63220542}
+.overview .you{width:fit-content;max-width:100%;margin:0 0 16px auto;padding:10px 16px 12px;border-radius:16px 16px 4px 16px;background:var(--ink);color:#fff;font-size:16px}
+.overview .you span{display:block;font-size:12.5px;color:#c9c5bf}
+
+.overview .crew{list-style:none}
+.overview .crew li{display:flex;align-items:center;gap:14px;min-height:68px;padding:8px 0;border-top:1px solid #ebe8e3}
+.overview .crew li:first-child{border-top:0}
+.overview .crew li>svg{flex:none;font-size:22px}
+.overview .crew div{flex:1;min-width:0;line-height:1.35}
+.overview .crew strong{display:block;font-size:16px;font-weight:620}
+.overview .crew span{display:block;font-size:14.5px;color:var(--quiet)}
+.overview .crew em{flex:none;font-style:normal;font-size:13.5px}
+.overview .busy{color:#247047}
+.overview .ask{color:#b23c00;background:#fff0e6;border-radius:20px;padding:3px 11px}
+.overview .runs div{flex:1 0 auto}
+.overview .runs span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.overview .runs b{min-width:0;font-weight:500;font-size:14px;text-align:right;border:1px solid #dedad4;border-radius:20px;padding:6px 13px;line-height:1.35}
+.overview .designer>svg{color:#9a3f8c}
+.overview .builder>svg{color:#2b56c4}
+.overview .reviewer>svg,.overview .from.reviewer svg{color:#14795f}
+
+.overview .question{padding:20px}
+.overview .from{display:flex;align-items:center;gap:8px;margin:0;font-size:13.5px;color:var(--quiet)}
+.overview .q{margin:8px 0 16px;font:650 clamp(19px,1.7vw,23px)/1.3 Aspekta,sans-serif;letter-spacing:-.022em;text-wrap:balance}
+.overview .question ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.overview .question li{display:flex;align-items:center;gap:10px;min-height:48px;padding:10px 14px 10px 40px;border-radius:10px;background:#f6f4f1;color:var(--quiet);font-size:15.5px;line-height:1.35}
+.overview .question li.picked{padding-left:14px;background:#fff4ec;color:var(--ink);box-shadow:inset 0 0 0 1px #e85a0c}
+.overview .picked svg{flex:none;width:16px;color:#d44700}
+.overview .sent{margin:18px 0 0;text-align:center;font-size:14.5px;color:var(--quiet)}
+
+.overview .finish{display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(40px,5vw,64px) 0 clamp(56px,6vw,80px)}
+.overview .finish p{margin-top:16px;font-size:15px;color:var(--quiet)}
+.overview .finish p a{text-decoration:underline;text-decoration-color:#bbbab5;color:var(--ink)}
+
+@media(max-width:860px){
+ .overview .step{grid-template-columns:minmax(0,1fr);text-align:center;justify-items:center;padding-bottom:56px}
+ .overview .step:not(:last-child):before{display:none}
+ .overview .say{padding-top:22px}.overview .say p{margin-inline:auto}.overview .say .more{display:flex;width:fit-content;margin-inline:auto}
+ .overview .show{width:min(100%,480px);margin-top:28px;text-align:left}
+}
+@media(max-width:400px){
+ .overview .show{padding:16px 12px}
+ .overview .card{padding-inline:14px}
+ .overview .question{padding:16px 14px}
+ .overview .crew li{gap:10px}.overview .crew em{font-size:12.5px}.overview .runs b{font-size:13px;padding-inline:10px}
+}
+
+/* A brief on uncoated stock, with the same fibres as the Inbox folder. */
+.overview .journey>.step:first-child .show{
+  background:linear-gradient(155deg,#fffaf26e,#f5ecdb26),url(img/linen.webp) center/420px 420px #eee0c9;
+  box-shadow:inset 0 1px 1px #fff8,0 1px 1px #65431840,0 12px 20px -16px #4b33192b;
+}
