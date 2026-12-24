@@ -257,9 +257,9 @@ pub(super) fn render_saved_route_row(
     let theme = cx.hull_theme();
     let row_id = format!("settings-provider-route-{index}");
     let mode = match route.credential_mode {
-        ProviderRouteCredentialMode::ApiKey => "API key route",
-        ProviderRouteCredentialMode::Keyless => "Keyless route",
-        ProviderRouteCredentialMode::Subscription => "Subscription route",
+        ProviderRouteCredentialMode::ApiKey => "API key",
+        ProviderRouteCredentialMode::Keyless => "No key needed",
+        ProviderRouteCredentialMode::Subscription => "Subscription",
     };
     let content = div()
         .w_full()
@@ -319,7 +319,7 @@ pub(super) fn render_saved_route_row(
         });
     let label = if route.is_default {
         format!(
-            "{}; {}; {}; default route",
+            "{}; {}; {}; default",
             route.display_name,
             crate::model_display::name(&route.model_id),
             mode
@@ -611,10 +611,10 @@ pub(super) fn status_presentation(status: ProfileStatus) -> String {
         }) => "Provider settings are invalid. Check this provider's settings.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::LocalMetadataUnavailable,
-        }) => "Local connection details are unavailable. Retry.",
+        }) => "Couldn't read this connection. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::ProviderLookupUnavailable,
-        }) => "Provider connection could not be inspected. Retry.",
+        }) => "Couldn't check this connection. Retry.",
         ProfileStatus::Unavailable => "Couldn't check connection status. Retry.",
     }
     .to_owned()

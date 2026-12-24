@@ -258,13 +258,13 @@ impl VoiceInstall {
     fn failed_state(&self) -> InstallState {
         use hull_voice::ModelState;
         let status = if hull_voice::model_installed(&self.artifact_root) {
-            "Model files present"
+            "Downloaded"
         } else {
             match hull_voice::model_state(&self.artifact_root) {
                 None => "Not installed",
                 Some(ModelState::IncompleteManaged) => "Installation incomplete",
                 Some(ModelState::Foreign) => "Model folder unavailable",
-                Some(ModelState::Complete) => "Model files present",
+                Some(ModelState::Complete) => "Downloaded",
             }
         };
         InstallState::Failed(Arc::new(()), status)
@@ -344,7 +344,7 @@ impl VoiceInstall {
         match self.state {
             InstallState::NotInstalled => (
                 "Not installed",
-                "487 MB download · NVIDIA · CC BY 4.0".into(),
+                "487 MB download".into(),
                 Some("Download voice model"),
             ),
             InstallState::Installing(InstallPhase::Downloading { bytes }) => (
@@ -386,8 +386,8 @@ impl VoiceInstall {
                 None,
             ),
             InstallState::Installed => (
-                "Model files present",
-                "NVIDIA · CC BY 4.0".into(),
+                "Downloaded",
+                String::new(),
                 None,
             ),
         }

@@ -393,14 +393,10 @@ impl RouteManagement {
         flow.previewing = false;
         match result {
             Ok(ProviderRoutePreviewOutcome::Models(preview)) => {
-                flow.message = Some(match preview.completeness {
-                    ModelListCompleteness::Complete => {
-                        "The provider finished listing models. Availability is checked when a request runs."
-                    }
-                    ModelListCompleteness::Incomplete => {
-                        "The model list may be incomplete. Availability is checked when a request runs."
-                    }
-                });
+                flow.message = match preview.completeness {
+                    ModelListCompleteness::Complete => None,
+                    ModelListCompleteness::Incomplete => Some("This model list may be incomplete."),
+                };
                 flow.message_is_error = false;
                 if preview.model_ids.is_empty() {
                     flow.message =
@@ -421,9 +417,7 @@ impl RouteManagement {
                 flow.preview = Some(preview);
             }
             Ok(ProviderRoutePreviewOutcome::CatalogLimit) => {
-                flow.message = Some(
-                    "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links.",
-                );
+                flow.message = Some("This provider’s model list is too long for Hull to load.");
                 flow.message_is_error = true;
             }
             Ok(ProviderRoutePreviewOutcome::Failed) | Err(_) => {

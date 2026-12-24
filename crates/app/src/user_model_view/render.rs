@@ -13,7 +13,6 @@ mod evidence_text;
 use empty::render_empty_state_body;
 use evidence_text::format_evidence_text;
 
-const LEARNING_HELPER_TOP_SHIFT: f32 = 1.0;
 const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
 const EVIDENCE_TEXT_INSET: f32 = 20.0;
 const FORGET_BUTTON_WIDTH: f32 = 70.0;
@@ -150,14 +149,10 @@ impl UserModelView {
             .child(self.render_learning(profile, cx));
         if !learning || profile.rewrite_required {
             let message = match (learning, self.reload_error.is_some()) {
-                (true, true) => "This profile needed rebuilding when it last loaded.",
-                (false, true) => "Learning was paused when this profile last loaded.",
-                (true, false) => {
-                    "The profile needs rebuilding before it can be used for decisions."
-                }
-                (false, false) => {
-                    "Learning is paused. Update now is unavailable until learning resumes."
-                }
+                (true, true) => "This profile was out of date when it last loaded.",
+                (false, true) => "Learning was off when this profile last loaded.",
+                (true, false) => "Hull won’t use this profile until you update it.",
+                (false, false) => "Learning is off, so this profile can’t be updated.",
             };
             body = body.child(
                 div()
@@ -204,32 +199,20 @@ impl UserModelView {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XXXS))
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Learn from answers and overrides"),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(LEARNING_HELPER_TOP_SHIFT))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Pause learning to stop new updates to this profile."),
-                    ),
+                div().flex().flex_col().gap(px(spacing::XXXS)).child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Learn from answers and corrections"),
+                ),
             )
             .child(
                 crate::components::toggle("profile-learning", learning, self.busy, cx)
                     .self_start()
                     .accessibility_label(if self.reload_error.is_some() {
-                        "Learn from answers and overrides (last loaded setting)"
+                        "Learn from answers and corrections (last loaded setting)"
                     } else {
-                        "Learn from answers and overrides"
+                        "Learn from answers and corrections"
                     })
                     .on_change(move |_, _, _, cx| {
                         weak.update(cx, |view, cx| {
@@ -290,12 +273,6 @@ impl UserModelView {
                             cx.listener(|this, _, _, cx| this.change(ProfileChange::Rewrite, cx)),
                         ),
                     ),
-            )
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("The summary Hull uses to inform its decisions."),
             )
             .child(
                 div()
@@ -434,12 +411,6 @@ impl UserModelView {
                                 if count == 1 { "item" } else { "items" }
                             )),
                     ),
-            )
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Answers and overrides that inform this profile."),
             )
             .child(
                 crate::components::outlined_surface(div(), theme)

@@ -6,7 +6,7 @@ mod tests;
 
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
 use gpui_component::{Disableable as _, tooltip::Tooltip};
-use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport};
+use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary};
 use std::{collections::HashMap, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
@@ -289,7 +289,7 @@ impl McpSettingsView {
                             .child(
                                 super::tools::settings_row_stack().child(
                                     super::tools::settings_row_meta(
-                                        "Add this to the other app’s MCP settings. It starts the installed Hull app, so no shell PATH is needed. Hull must be open for the other app to connect.",
+                                        "Add this to the other app’s MCP settings. Hull must be open for it to connect.",
                                         cx,
                                     ),
                                 ),
@@ -363,17 +363,6 @@ impl McpSettingsView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let transport = match server.transport {
-            HostMcpTransport::Stdio => "stdio",
-            HostMcpTransport::Http => "Streamable HTTP",
-            HostMcpTransport::Unknown => "Unknown transport",
-        };
-        let status = match server.status {
-            HostMcpRecordedStatus::NotObserved => "Not observed",
-            HostMcpRecordedStatus::ToolsListed => "Registered",
-            HostMcpRecordedStatus::Skipped => "Skipped",
-            HostMcpRecordedStatus::NeedsSignIn => "Sign in needed",
-        };
         let name = safe_server_name(Some(&server.name));
         let name_tooltip = name.clone();
         let failed = self
@@ -387,7 +376,15 @@ impl McpSettingsView {
                 .get(&server.name)
                 .is_some_and(|result| result.needs_sign_in);
         let status_label = self.test_results.get(&server.name).map_or_else(
-            || format!("Last recorded: {status} · {transport}"),
+            || match server.status {
+                HostMcpRecordedStatus::NotObserved => "Not checked yet".to_owned(),
+                HostMcpRecordedStatus::ToolsListed => "Connected".to_owned(),
+                HostMcpRecordedStatus::Skipped => format!(
+                    "Couldn’t connect. {}",
+                    server.failure.as_deref().unwrap_or_default()
+                ),
+                HostMcpRecordedStatus::NeedsSignIn => "Sign in needed".to_owned(),
+            },
             |result| result.line.clone(),
         );
         let status_tooltip = status_label.clone();
@@ -581,13 +578,7 @@ impl Render for McpSettingsView {
                     ))
                 },
             );
-        settings_section(
-            "MCP servers",
-            "Available to every seat. Status is last recorded.",
-            None,
-            content,
-            cx,
-        )
+        settings_section("MCP servers", "Available to every seat.", None, content, cx)
     }
 }
 

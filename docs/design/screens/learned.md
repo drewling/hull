@@ -1,6 +1,6 @@
 # What Hull has learned
 
-Job: See the global profile Hull has learned from answers and overrides, and control what it retains.
+Job: See the global profile Hull has learned from answers and corrections, and control what it retains.
 
 ## Layout
 
@@ -16,8 +16,8 @@ confirmation before forgetting all evidence and clearing the profile.
 |---|---|
 | Loading | "Loading profile…" |
 | Empty | With no profile and no evidence: the sparkles icon in the rose seat tone, "Nothing learned yet" and "As you answer questions and override choices, Hull will start to build a profile here."; there is nothing to rebuild, so no Update now is shown, and Reset profile is disabled. With only one of the two present, the empty half reads "No profile yet." (in the profile card) or "No evidence yet." (in the evidence list). |
-| Learning paused | One muted line: "Learning is paused. Update now is unavailable until learning resumes." Update now is disabled. |
-| Rebuild needed | When learning is on, explain that the profile needs rebuilding before it can be used for decisions. |
+| Learning paused | One muted line: "Learning is off, so this profile can’t be updated." Update now is disabled. |
+| Rebuild needed | When learning is on: "Hull won’t use this profile until you update it." |
 | Updating | "Updating profile…" while the change runs; prevent another mutation. |
 | Failure | Show the actual operation failure or "Could not load the profile. Try again." |
 | Forget | Keep the selected evidence text beside its Confirm and Cancel controls; another row is not implicitly selected. |

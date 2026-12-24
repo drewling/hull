@@ -21,7 +21,7 @@ pub(in crate::settings_view::providers) fn render_status(
     if route_management.is_loading() {
         status = status.child(loading_status(
             "configured-providers-loading",
-            "Loading configured providers…",
+            "Loading providers…",
             cx,
         ));
     }
@@ -30,7 +30,7 @@ pub(in crate::settings_view::providers) fn render_status(
             let host = profiles.data.clone();
             status = status.child(error_state(
                 "settings-provider-profiles-content-retry",
-                "Couldn’t load provider profiles.",
+                "Couldn’t load providers.",
                 false,
                 cx.listener(move |view, _, _, cx| {
                     let profiles = &mut view.provider_profiles;
@@ -52,7 +52,7 @@ pub(in crate::settings_view::providers) fn render_status(
         let host = route_management.data.clone();
         status = status.child(error_state(
             "settings-provider-routes-retry",
-            "Configured providers could not be loaded.",
+            "Couldn’t load providers.",
             false,
             cx.listener(move |view, _, _, cx| {
                 let routes = &mut view.provider_profiles.route_management;

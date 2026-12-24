@@ -116,11 +116,11 @@ impl HostMcpTestFailure {
     pub(crate) fn reason(&self) -> &'static str {
         match self {
             Self::NeedsSignIn => SIGN_IN_NEEDED,
-            Self::CommandNotFound(_) => "MCP server command was not found.",
-            Self::InvalidConfig => "MCP server configuration is invalid.",
-            Self::TimedOut => "MCP server did not answer in time.",
-            Self::CouldNotConnect => "MCP server could not connect.",
-            Self::NoValidTools => "MCP server could not list valid tools.",
+            Self::CommandNotFound(_) => "Its command was not found.",
+            Self::InvalidConfig => "Its settings in mcp.json are invalid.",
+            Self::TimedOut => "It didn’t answer in time.",
+            Self::CouldNotConnect => "Check its command or URL.",
+            Self::NoValidTools => "It listed no usable tools.",
         }
     }
 }

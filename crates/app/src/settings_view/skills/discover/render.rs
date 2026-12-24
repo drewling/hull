@@ -50,7 +50,7 @@ impl Render for DiscoverSkillsView {
             })
             .when(
                 !self.loading && self.repositories.is_none() && self.read_error.is_none(),
-                |page| page.child("Connect Hull to discover skills."),
+                |page| page.child("Hull isn’t ready yet."),
             )
             .when(no_sources, |page| {
                 page.child(render_empty_repositories(self, cx))
@@ -279,7 +279,7 @@ fn render_candidates(
         let message = if complete {
             "No skills found in scanned repositories."
         } else {
-            "No candidates were returned. Results may be incomplete."
+            "No skills found, but the scan didn’t finish."
         };
         return div()
             .w_full()
@@ -492,11 +492,6 @@ fn render_manage_button(
                 .title("Repositories")
                 .width(px(crate::components::STANDARD_DIALOG_WIDTH))
                 .close_button(false)
-                .child(
-                    div()
-                        .text_color(theme.text_muted)
-                        .child("Skills are discovered from repositories you add."),
-                )
                 .when(current && empty, |dialog| {
                     dialog.child("No repositories added yet.")
                 })
@@ -625,9 +620,12 @@ fn repository_label(repository: &GitHubSkillRepository) -> String {
 
 fn scan_status_text(scan: &GitHubSkillScan) -> String {
     match scan.status {
-        GitHubSkillScanStatus::Complete => format!("Complete · {} skills", scan.candidates.len()),
+        GitHubSkillScanStatus::Complete => format!("{} skills", scan.candidates.len()),
         GitHubSkillScanStatus::Incomplete(_) => {
-            format!("Incomplete · {} returned", scan.candidates.len())
+            format!(
+                "{} skills found; the scan didn’t finish",
+                scan.candidates.len()
+            )
         }
     }
 }

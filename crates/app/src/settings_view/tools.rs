@@ -6,11 +6,9 @@ use gpui_component::{
     input::{Input, InputContentType, InputEvent, InputState},
 };
 use hull_runtime::WebSearchProvider;
-use std::{cell::Cell, rc::Rc};
 
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-struct ToolsCatalogToast;
 struct WebSearchToast;
 
 pub(super) struct WebSearchRow {
@@ -59,33 +57,7 @@ use crate::theme::{
 };
 
 const ROW_MIN_HEIGHT: f32 = 52.0;
-const TOOL_ROW_MIN_HEIGHT: f32 = 36.0;
 const KEY_INPUT_WIDTH: f32 = 220.0;
-
-fn tool_category(name: &str) -> &'static str {
-    match name {
-        "shell" | "web_search" | "web_fetch" | "project.read_file" | "project.write_file"
-        | "project.edit" | "project.grep" | "project.glob" | "project.list_dir" => "Files and web",
-        "skill" | "github_skill_install" | "mcp_servers" | "code_mode" => "Skills and integrations",
-        _ if name.starts_with("project.") => "Project seats",
-        _ => "Hull",
-    }
-}
-
-fn tool_title(name: &str) -> String {
-    name.rsplit('.')
-        .next()
-        .unwrap_or(name)
-        .split('_')
-        .map(|word| {
-            let mut characters = word.chars();
-            characters.next().map_or_else(String::new, |first| {
-                format!("{}{rest}", first.to_uppercase(), rest = characters.as_str())
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 pub(super) fn tool_group(
     title: &'static str,
@@ -284,26 +256,10 @@ impl SettingsView {
     }
 
     fn render_web_search(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::SM))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(crate::components::section_heading("Web search keys", None, cx))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                            .text_color(theme.text_muted)
-                            .child("Hull tries the model’s own search first, then each provider with a key in this order, then Firecrawl’s free tier."),
-                    ),
-            )
             .child(div().w_full().flex().flex_col().children(
                 self.web_search_keys.iter().enumerate().map(|(index, row)| {
                     let label = row.provider.label();
@@ -328,23 +284,27 @@ impl SettingsView {
                             .flex_shrink_0()
                             .accessibility_label(format!("Remove {name} key"))
                             .disabled(busy)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.save_web_search_key(index, false, window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.save_web_search_key(index, false, window, cx);
+                                },
+                            )),
                         );
                     }
                     row_element
-                        .child(div().w(px(KEY_INPUT_WIDTH)).flex_shrink_0().child(
-                            crate::components::text_input_state(
-                                Input::new(&row.input)
-                                    .w_full()
-                                    .aria_label(format!("{name} API key"))
-                                    .content_type(InputContentType::Password),
-                                busy,
-                                false,
-                                cx,
+                        .child(
+                            div().w(px(KEY_INPUT_WIDTH)).flex_shrink_0().child(
+                                crate::components::text_input_state(
+                                    Input::new(&row.input)
+                                        .w_full()
+                                        .aria_label(format!("{name} API key"))
+                                        .content_type(InputContentType::Password),
+                                    busy,
+                                    false,
+                                    cx,
+                                ),
                             ),
-                        ))
+                        )
                         .child(
                             crate::components::action_button(
                                 gpui::SharedString::from(format!("save-web-search-{label}")),
@@ -355,232 +315,22 @@ impl SettingsView {
                             .flex_shrink_0()
                             .accessibility_label(format!("Save {name} key"))
                             .disabled(busy)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.save_web_search_key(index, true, window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.save_web_search_key(index, true, window, cx);
+                                },
+                            )),
                         )
                 }),
             ))
     }
 
-    pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
-        if self.builtin_tools.is_some() || self.builtin_tools_task.is_some() {
-            return;
-        }
-        let Some(host) = self.runtime_data.clone() else {
-            Self::schedule_tools_toast(cx);
-            return;
-        };
-        self.builtin_tools_task = Some(cx.spawn(async move |this, cx| {
-            let result = host.builtin_tools().await;
-            this.update(cx, |view, cx| {
-                view.builtin_tools_task = None;
-                view.builtin_tools_failed = result.is_err().then(|| Rc::new(Cell::new(false)));
-                match result {
-                    Ok(names) => view.builtin_tools = Some(names),
-                    Err(error) => tracing::warn!(%error, "built-in tools unavailable"),
-                }
-                Self::schedule_tools_toast(cx);
-                cx.notify();
-            })
-            .ok();
-        }));
-        Self::schedule_tools_toast(cx);
-        cx.notify();
-    }
-
-    pub(super) fn schedule_tools_toast(cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
-        cx.defer(move |cx| {
-            if let Some(view) = view.upgrade() {
-                let handle = view.read(cx).window_handle;
-                handle
-                    .update(cx, |_, window, cx| {
-                        view.update(cx, |view, cx| view.sync_tools_toast(window, cx));
-                    })
-                    .ok();
-            }
-        });
-    }
-
-    fn sync_tools_toast(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(failure) = self.builtin_tools_failed.as_ref().filter(|failure| {
-            self.visible
-                && self.page == super::SettingsPage::Tools
-                && self.builtin_tools_task.is_none()
-                && !failure.get()
-        }) else {
-            window.remove_toast::<ToolsCatalogToast>(cx);
-            return;
-        };
-        let view = cx.weak_entity();
-        let dismiss_view = view.clone();
-        let dismiss_failure = failure.clone();
-        let failure = failure.clone();
-        window.push_toast(
-            Notice::error()
-                .id::<ToolsCatalogToast>()
-                .message("Couldn’t load built-in tools.")
-                .with_dismiss("dismiss-tools-catalog-error")
-                .on_dismiss(move |window, cx| {
-                    dismiss_view
-                        .update(cx, |view, cx| {
-                            if view
-                                .builtin_tools_failed
-                                .as_ref()
-                                .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
-                            {
-                                dismiss_failure.set(true);
-                                if view.visible
-                                    && view.page == super::SettingsPage::Tools
-                                    && window.last_input_was_keyboard()
-                                {
-                                    view.focus_page_entry(window, cx);
-                                }
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                })
-                .action(move |_, _| {
-                    let view = view.clone();
-                    let failure = failure.clone();
-                    crate::components::toast_retry("retry-tools-catalog").on_click(
-                        move |_, window, cx| {
-                            view.update(cx, |view, cx| {
-                                if !failure.get() {
-                                    view.retry_builtin_tools(&failure, window, cx);
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
-            cx,
-        );
-    }
-
-    fn retry_builtin_tools(
-        &mut self,
-        failure: &Rc<Cell<bool>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.visible
-            || self.page != super::SettingsPage::Tools
-            || self.builtin_tools_task.is_some()
-            || !self
-                .builtin_tools_failed
-                .as_ref()
-                .is_some_and(|live| Rc::ptr_eq(live, failure))
-        {
-            return;
-        }
-        failure.set(true);
-        if window.last_input_was_keyboard() {
-            self.focus_page_entry(window, cx);
-        }
-        self.load_builtin_tools(cx);
-    }
-
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let tools = self.builtin_tools.as_deref().unwrap_or_default();
-        let mut groups = std::collections::BTreeMap::<&str, Vec<String>>::new();
-        for tool in tools {
-            let mut title = tool_title(&tool.name);
-            if tool.seat_only {
-                title.push_str(" (project seat)");
-            }
-            groups
-                .entry(tool_category(&tool.name))
-                .or_default()
-                .push(title);
-        }
-        let theme = cx.hull_theme();
-        let builtin = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::LG))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(crate::components::section_heading(
-                        "Built-in tools",
-                        None,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                            .text_color(theme.text_muted)
-                            .child("Every seat can use these. Add more with MCP servers."),
-                    ),
-            )
-            .when_some(
-                self.builtin_tools_failed
-                    .as_ref()
-                    .filter(|failure| failure.get() && self.builtin_tools.is_none())
-                    .cloned(),
-                |content, failure| {
-                    let checking = self.builtin_tools_task.is_some();
-                    content.child(
-                        crate::components::action_button(
-                            "retry-builtin-tools",
-                            crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Default,
-                        )
-                        .self_start()
-                        .label(if checking {
-                            "Checking…"
-                        } else {
-                            "Retry loading tools"
-                        })
-                        .disabled(checking)
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                view.retry_builtin_tools(&failure, window, cx);
-                            },
-                        )),
-                    )
-                },
-            )
-            .when(
-                self.builtin_tools.is_none() && self.builtin_tools_task.is_some(),
-                |content| {
-                    content.child(crate::components::loading_status(
-                        "builtin-tools-loading",
-                        "Reading built-in tools…",
-                        cx,
-                    ))
-                },
-            )
-            .children(groups.into_iter().map(|(group, titles)| {
-                // Names only: schema descriptions are written for agents, not the user.
-                settings_group(
-                    group,
-                    titles.into_iter().map(|title| {
-                        settings_row_shell(TOOL_ROW_MIN_HEIGHT, cx)
-                            .child(settings_row_title(title, cx))
-                    }),
-                    cx,
-                )
-            }));
-        let content = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::LG))
-            .child(self.render_web_search(cx))
-            .child(builtin);
         settings_section(
             "Tools",
-            "Web search keys and the built-in tools every seat can use.",
+            "Hull uses a model’s own web search when it has one. Otherwise it uses the keys below in order, then Firecrawl’s free tier.",
             None,
-            content,
+            self.render_web_search(cx),
             cx,
         )
         .relative()
@@ -592,23 +342,5 @@ impl SettingsView {
             },
         ))
         .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{tool_category, tool_title};
-
-    #[test]
-    fn registered_project_tools_keep_a_readable_title_and_group() {
-        assert_eq!(
-            tool_category("project.read_routine_status"),
-            "Project seats"
-        );
-        assert_eq!(tool_category("project.read_file"), "Files and web");
-        assert_eq!(
-            tool_title("project.read_routine_status"),
-            "Read Routine Status"
-        );
     }
 }

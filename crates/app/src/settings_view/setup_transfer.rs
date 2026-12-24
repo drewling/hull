@@ -595,7 +595,7 @@ fn review_body(
             let detail = match (&chosen, &folder.used_by) {
                 (Some(path), _) => format!("Uses {}.", home_relative(path, home.as_deref())),
                 (None, SetupFolderUse::SkillSource) => {
-                    "This skill source folder isn’t on this Mac.".to_owned()
+                    "This skill folder isn’t on this Mac.".to_owned()
                 }
                 (None, SetupFolderUse::McpServer(name)) => {
                     format!("{name} runs in this folder, which isn’t on this Mac.")

@@ -230,7 +230,7 @@ fn install_dialog_display(
         _ => None,
     });
     let message = state.map(install_state_message).unwrap_or_else(|| {
-        "Check the Runtime-resolved destination before adding this skill. Existing folders are never overwritten.".to_owned()
+        "Check where this skill will go before adding it. Existing folders are never overwritten.".to_owned()
     });
     InstallDialogDisplay {
         sources,
@@ -286,75 +286,83 @@ fn render_install_content(
     ] = focus;
     let theme = cx.hull_theme();
     let body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(safe_text(&candidate.name)),
+        )
+        .child(
+            crate::components::focus_reveal_region(scroll.clone(), source_focus, source_seen)
+                .w_full()
+                .child(render_candidate_metadata(candidate, theme, true)),
+        )
+        .child(div().h(px(1.)).bg(theme.border))
+        .child(div().child("Add to"))
+        .child(
+            crate::components::focus_reveal_region(
+                scroll.clone(),
+                destination_focus,
+                destination_seen,
+            )
             .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::MD))
-            .child(
+            .child(render_destination_picker(
+                display.sources.clone(),
+                display.selected.as_ref().map(|source| &source.id),
+                candidate.clone(),
+                (weak, host, project, context),
+                (display.busy, cx),
+            )),
+        )
+        .when_some(display.target.clone(), |content, path| {
+            let tooltip = path.clone();
+            content.child(
                 div()
-                    .text_size(px(BODY_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(safe_text(&candidate.name)),
-            )
-            .child(
-                crate::components::focus_reveal_region(scroll.clone(), source_focus, source_seen)
                     .w_full()
-                    .child(render_candidate_metadata(candidate, theme, true)),
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Destination"),
+                    )
+                    .child(
+                        div()
+                            .id("skill-install-destination")
+                            .role(gpui::Role::Label)
+                            .aria_label(path.clone())
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
+                            .whitespace_normal()
+                            .child(path)
+                            .test_support(),
+                    ),
             )
-            .child(div().h(px(1.)).bg(theme.border))
-            .child(div().child("Add to"))
-            .child(
-                crate::components::focus_reveal_region(scroll.clone(), destination_focus, destination_seen)
-                    .w_full()
-                    .child(render_destination_picker(
-                        display.sources.clone(),
-                        display.selected.as_ref().map(|source| &source.id),
-                        candidate.clone(),
-                        (weak, host, project, context),
-                        (display.busy, cx),
-                    )),
-            )
-            .when_some(display.target.clone(), |content, path| {
-                let tooltip = path.clone();
-                content.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XXS))
-                        .child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Destination"),
-                        )
-                        .child(
-                            div()
-                                .id("skill-install-destination")
-                                .role(gpui::Role::Label)
-                                .aria_label(path.clone())
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text)
-                                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                                .whitespace_normal()
-                                .child(path)
-                                .test_support(),
-                        ),
-                )
-            })
-            .when(display.sources.is_empty(), |content| {
-                content.child(
-                    div()
-                        .text_color(theme.status_waiting)
-                        .child("No User or current project Skills folders are registered. Add a folder in Skills settings first."),
-                )
-            })
-            .child(div().text_color(theme.text_muted).child(display.message.clone()));
+        })
+        .when(display.sources.is_empty(), |content| {
+            content.child(div().text_color(theme.status_waiting).child(
+                "There’s no skills folder to add this to. Add one in Skills settings first.",
+            ))
+        })
+        .child(
+            div()
+                .text_color(theme.text_muted)
+                .child(display.message.clone()),
+        );
     content
         .min_h_0()
         .overflow_hidden()
@@ -402,9 +410,8 @@ pub(super) fn render_candidate_metadata(
             }),
         );
     } else {
-        let commit = candidate.commit_sha.chars().take(8).collect::<String>();
         let path = safe_text(&candidate.skill_path);
-        metadata = metadata.child(format!("{repository} · {path} · {commit}"));
+        metadata = metadata.child(format!("{repository} · {path}"));
     }
     div()
         .w_full()
@@ -560,7 +567,7 @@ fn install_state_message(state: &CandidateInstallState) -> String {
     match state {
         CandidateInstallState::Previewing => "Checking destination…".to_owned(),
         CandidateInstallState::Ready { .. } => {
-            "Copies this skill folder and its resources to the selected location. Existing folders are never overwritten.".to_owned()
+            "Copies this skill’s folder to the place you chose. Existing folders are never overwritten.".to_owned()
         }
         CandidateInstallState::Conflict(_) => {
             "An item already exists here. Choose another destination; Hull will not overwrite it.".to_owned()
@@ -585,23 +592,21 @@ pub(in crate::settings_view::skills) fn install_issue_message(
 ) -> &'static str {
     match issue {
         GitHubSkillInstallIssue::SourceNotAdded => {
-            "This repository is no longer registered. Refresh Discover before adding."
+            "This repository was removed. Refresh this page before adding."
         }
         GitHubSkillInstallIssue::CandidateChanged => {
-            "The candidate changed since it was scanned. Scan the repository again."
+            "This skill changed since the last scan. Scan the repository again."
         }
         GitHubSkillInstallIssue::RepositoryUnavailable => "The GitHub repository is unavailable.",
         GitHubSkillInstallIssue::AccessDenied => "GitHub denied access to this repository.",
-        GitHubSkillInstallIssue::RateLimited => "GitHub rate-limited the request; try again later.",
+        GitHubSkillInstallIssue::RateLimited => "GitHub is limiting requests. Try again later.",
         GitHubSkillInstallIssue::NetworkUnavailable => "The network is unavailable.",
         GitHubSkillInstallIssue::RequestTimedOut => "The GitHub request timed out.",
         GitHubSkillInstallIssue::InvalidResponse => "GitHub returned an invalid response.",
-        GitHubSkillInstallIssue::ResponseTooLarge => "The candidate exceeded the response limit.",
-        GitHubSkillInstallIssue::TreeTruncated => "The repository file tree was truncated.",
-        GitHubSkillInstallIssue::UnsafePackage => "The candidate contains unsafe paths.",
-        GitHubSkillInstallIssue::PackageLimitExceeded => {
-            "The candidate package exceeded size limits."
-        }
+        GitHubSkillInstallIssue::ResponseTooLarge => "This skill is too large to download.",
+        GitHubSkillInstallIssue::TreeTruncated => "GitHub didn’t return the whole repository.",
+        GitHubSkillInstallIssue::UnsafePackage => "This skill has unsafe file paths.",
+        GitHubSkillInstallIssue::PackageLimitExceeded => "This skill is too large to add.",
         GitHubSkillInstallIssue::DestinationUnavailable => {
             "Destination unavailable. Choose another destination or check the selected Skills folder."
         }
@@ -609,7 +614,7 @@ pub(in crate::settings_view::skills) fn install_issue_message(
             "The destination changed. Choose a destination and preview again."
         }
         GitHubSkillInstallIssue::AtomicNoReplaceUnsupported => {
-            "This filesystem cannot safely add a skill without replacing files."
+            "This disk can’t add a skill without the risk of replacing files."
         }
         GitHubSkillInstallIssue::FilesystemFailure => {
             "Hull could not safely write the skill to this destination."

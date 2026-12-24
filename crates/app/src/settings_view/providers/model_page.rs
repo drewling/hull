@@ -336,7 +336,7 @@ impl ProviderProfiles {
                     Ok(models) => page.apply_live(models),
                     Err(error) => {
                         page.error =
-                            Some(format!("Couldn’t fetch the live list ({}).", error.message));
+                            Some(format!("Couldn’t get the model list ({}).", error.message));
                         if error.sign_in_required
                             && let Some(row) = view
                                 .provider_profiles

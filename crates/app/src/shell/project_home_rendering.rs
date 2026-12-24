@@ -79,7 +79,10 @@ pub(super) fn project_home_view(
             .when(!model.mcp_failures.is_empty(), |content| {
                 content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
                     model.mcp_failures.iter().enumerate().map(|(index, failure)| {
-                        let message = format!("MCP server {}: {}", failure.server, failure.reason);
+                        let message = format!(
+                            "Couldn’t connect MCP server {}. {}",
+                            failure.server, failure.reason
+                        );
                         div()
                             .id(("project-home-mcp-warning", index))
                             .role(gpui::Role::Status)

@@ -40,10 +40,9 @@ fn issue_text(issue: HookIssue) -> String {
                 .to_owned()
         }
         HookIssue::Unreadable => "Hull couldn’t read this file.".to_owned(),
-        HookIssue::NoHooksObject => "Has no hooks object.".to_owned(),
+        HookIssue::NoHooksObject => "Has no “hooks” section.".to_owned(),
         HookIssue::UnsupportedMatcher => {
-            "Has a matcher Hull never sends for its event, so those hooks don’t run in Hull."
-                .to_owned()
+            "Has a matcher that nothing in Hull can match, so those hooks never run.".to_owned()
         }
         HookIssue::Entry(message) => {
             let mut chars = message.chars();
@@ -111,7 +110,7 @@ impl SettingsView {
         };
         settings_section(
             "Hooks",
-            "Commands Hull runs around seat activity. Hull reads these files again before each run.",
+            "Commands Hull runs on this Mac while seats work. Changes to these files apply from the next run.",
             None,
             content,
             cx,
@@ -161,21 +160,16 @@ impl SettingsView {
                 continue;
             };
             let rows = chunk.iter().map(|(index, handler)| {
-                let mut meta = match &handler.matcher {
-                    Some(matcher) => format!("Matcher {}", without_control_and_bidi(matcher)),
-                    None => "No matcher".to_owned(),
-                };
-                meta.push_str(" · ");
-                meta.push_str(&source_label(handler.source));
+                let mut meta = source_label(handler.source);
+                if let Some(matcher) = &handler.matcher {
+                    meta = format!("Matcher {} · {meta}", without_control_and_bidi(matcher));
+                }
                 let timeout = handler.timeout.as_secs();
                 if timeout != DEFAULT_TIMEOUT_SECONDS {
                     meta.push_str(&format!(" · {timeout}s timeout"));
                 }
                 let skipped = handler.skipped_duplicates.iter().map(|source| {
-                    div().child(format!(
-                        "Same hook in {} was skipped as a duplicate.",
-                        source_label(*source)
-                    ))
+                    div().child(format!("Also in {}; it runs once.", source_label(*source)))
                 });
                 with_open(
                     settings_row(
@@ -199,7 +193,7 @@ impl SettingsView {
                 "Nothing active",
                 [settings_row(
                     format!("No hooks loaded for {project}"),
-                    "Hull reads a hooks object from the files below. Add one to any of them and it applies from the next run.",
+                    "Add a “hooks” section to any file below and it applies from the next run.",
                     cx,
                 )],
                 cx,

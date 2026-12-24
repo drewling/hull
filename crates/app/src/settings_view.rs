@@ -124,9 +124,6 @@ pub(crate) struct SettingsView {
     /// An export or import in progress; the sidebar's setup actions wait for it.
     setup_task: Option<gpui::Task<()>>,
     setup_review: Option<setup_transfer::SetupReview>,
-    builtin_tools: Option<Vec<hull_runtime::BuiltinTool>>,
-    builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    builtin_tools_task: Option<gpui::Task<()>>,
     web_search_keys: Vec<tools::WebSearchRow>,
     web_search_task: Option<gpui::Task<()>>,
     web_search_loaded: bool,
@@ -222,9 +219,6 @@ impl SettingsView {
             hooks_task: None,
             setup_task: None,
             setup_review: None,
-            builtin_tools: None,
-            builtin_tools_failed: None,
-            builtin_tools_task: None,
             web_search_keys: tools::web_search_rows(window, cx),
             web_search_task: None,
             web_search_loaded: false,
@@ -268,9 +262,6 @@ impl SettingsView {
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
         if !same_host {
-            self.builtin_tools_task.take();
-            self.builtin_tools = None;
-            self.builtin_tools_failed = None;
             self.web_search_task.take();
             self.web_search_loaded = false;
         }
@@ -327,12 +318,7 @@ impl SettingsView {
 
     pub(super) fn load_active_page_data(&mut self, cx: &mut Context<Self>) {
         match self.page {
-            SettingsPage::Tools => {
-                self.refresh_web_search_status(cx);
-                if self.builtin_tools_failed.is_none() {
-                    self.load_builtin_tools(cx);
-                }
-            }
+            SettingsPage::Tools => self.refresh_web_search_status(cx),
             SettingsPage::Instructions => {
                 let data = self.runtime_data.clone();
                 self.instructions
@@ -399,7 +385,7 @@ impl SettingsView {
     fn render_learned(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         settings_section(
             "What Hull has learned",
-            "A global profile learned from your answers and overrides.",
+            "Learned from your answers and corrections, and used in every project.",
             None,
             self.learned.as_ref().map_or_else(
                 || {
@@ -577,7 +563,7 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                     div()
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Tap still toggles dictation."),
+                        .child("A tap still starts and stops dictation."),
                 ),
         )
         .child(
@@ -631,13 +617,13 @@ fn render_busy_message_preference(cx: &mut Context<SettingsView>) -> impl IntoEl
                         .mt(px(spacing::XXS))
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Send at the next model call. Turn off to queue a separate turn."),
+                        .child("A busy seat reads it at its next step. Turn off to wait until it finishes."),
                 )
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child("⌘↩ sends once with the other choice."),
+                        .child("⌘↩ does the other one for a single message."),
                 ),
         )
         .child(
@@ -689,7 +675,7 @@ impl SettingsView {
                             .text_size(px(META_SIZE))
                             .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
-                            .child("Audio stays on this Mac. Download only when you choose."),
+                            .child("Audio stays on this Mac."),
                     )
                     .child(div().mt(px(spacing::SM)).child(card))
                     .child(

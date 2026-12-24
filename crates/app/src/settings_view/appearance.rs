@@ -99,7 +99,7 @@ impl SettingsView {
         use crate::toast_stack::ToastWindowExt as _;
         window.remove_toast::<AppIconToast>(cx);
         let failure = if !app_icon::apply(icon) {
-            Some("This build has no artwork for that icon.")
+            Some("That icon isn’t available.")
         } else if cx
             .global_mut::<crate::voice_preferences::VoicePreferences>()
             .set_app_icon(icon)
@@ -359,10 +359,11 @@ impl SettingsView {
                             )
                             .child(keep_awake),
                     )
-                    .child(div().text_size(px(META_SIZE)).text_color(muted).child(
-                        "Prevents idle sleep while a seat is working and the Mac is plugged in. \
-                         The display can still sleep.",
-                    )),
+                    .child(
+                        div().text_size(px(META_SIZE)).text_color(muted).child(
+                            "Only while the Mac is plugged in. The screen can still turn off.",
+                        ),
+                    ),
             );
         settings_section("Appearance", "Choose how Hull looks.", None, content, cx)
     }

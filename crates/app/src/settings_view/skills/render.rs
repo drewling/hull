@@ -132,12 +132,12 @@ impl SkillsView {
             .when(!complete && self.snapshot.is_some(), |page| {
                 page.child(crate::components::error_message(
                     "skills-partial-scan".into(),
-                    "Some skill folders could not be scanned. Results may be incomplete.".into(),
+                    "Some skill folders couldn’t be read, so this list may be incomplete.".into(),
                     cx,
                 ))
             })
             .when(!has_rows && !self.busy && self.snapshot.is_some(), |page| {
-                page.child(empty_skills_message(&query, complete, count))
+                page.child(empty_skills_message(&query))
             })
             .when(has_rows, |page| page.child(list))
             .child(
@@ -220,10 +220,8 @@ pub(super) fn skill_list(
         .children(rows)
 }
 
-fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static str {
-    if !complete && count == 0 {
-        "No candidates were returned."
-    } else if query.is_empty() {
+fn empty_skills_message(query: &str) -> &'static str {
+    if query.is_empty() {
         "No skills found. Add a folder in Manage skill folders to make its skills available."
     } else {
         "No skills match your search."
@@ -250,7 +248,7 @@ fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>)
                 .id("skill-install-setting-message")
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child("Only from repositories you add, to an authorised destination."),
+                .child("Only from repositories you add, into your skill folders."),
         );
     if let Some(failure) = view.agent_install_error.clone() {
         let host = view.data.clone();
@@ -341,20 +339,19 @@ fn render_skill_row(
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
     let theme = cx.hull_theme();
-    let mut meta = format!(
-        "{} · {}",
-        skill_source_scope(view, definition),
-        skill_definition_status(view, definition)
-    );
-    if let Some(github) = &definition.github {
-        meta.push_str(" · GitHub ");
-        meta.push_str(&short_commit(&github.candidate.commit_sha));
-        if matches!(
+    // The switch already says whether it is on, so the line only adds what the switch can't.
+    let mut meta = skill_source_scope(view, definition);
+    if let Some(note) = skill_definition_note(view, definition) {
+        meta.push_str(" · ");
+        meta.push_str(&note);
+    }
+    if definition.github.is_some()
+        && matches!(
             view.updates.get(&definition.identity),
             Some(SkillUpdateState::Available { .. })
-        ) {
-            meta.push_str(" · Update available");
-        }
+        )
+    {
+        meta.push_str(" · Update available");
     }
     let weak = cx.weak_entity();
     let primary = render_skill_primary(
@@ -564,9 +561,9 @@ pub(super) fn skill_source_scope(view: &SkillsView, definition: &SkillDefinition
         )
 }
 
-fn skill_definition_status(view: &SkillsView, definition: &SkillDefinitionView) -> String {
+fn skill_definition_note(view: &SkillsView, definition: &SkillDefinitionView) -> Option<String> {
     match definition.status {
-        SkillDefinitionStatus::Active => "Enabled · Active".to_owned(),
+        SkillDefinitionStatus::Active | SkillDefinitionStatus::Disabled => None,
         SkillDefinitionStatus::Shadowed => {
             let scope = definition
                 .shadowed_by
@@ -580,12 +577,11 @@ fn skill_definition_status(view: &SkillsView, definition: &SkillDefinitionView) 
                 })
                 .and_then(|source| source.scope)
                 .map_or("another folder", |scope| match scope {
-                    SkillSourceScope::User => "user folder",
-                    SkillSourceScope::Project(_) => "project",
+                    SkillSourceScope::User => "your user folder",
+                    SkillSourceScope::Project(_) => "this project",
                 });
-            format!("Enabled · Shadowed by {scope}")
+            Some(format!("Not used: {scope} has one with the same name"))
         }
-        SkillDefinitionStatus::Disabled => "Disabled".to_owned(),
-        SkillDefinitionStatus::Indeterminate => "Status unknown".to_owned(),
+        SkillDefinitionStatus::Indeterminate => Some("Status unknown".to_owned()),
     }
 }

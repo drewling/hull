@@ -501,9 +501,7 @@ impl ProviderProfiles {
                 div()
                     .text_size(px(crate::theme::META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(
-                        "Used when no effort was chosen. A model’s own effort choice always wins.",
-                    ),
+                    .child("Used when a new seat isn’t given a reasoning level of its own."),
             )
     }
 
@@ -591,7 +589,7 @@ impl ProviderProfiles {
                     .text_size(px(crate::theme::META_SIZE))
                     .text_color(cx.hull_theme().text_muted)
                     .child(
-                        "Hull compacts before a request reaches this much context so the provider has room to reply.",
+                        "When a chat fills this much of the model’s context, Hull summarises older messages to make room.",
                     ),
             )
     }
@@ -746,7 +744,7 @@ impl ProviderProfiles {
                     div()
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child("No provider routes are configured yet. Add a provider or connect a subscription below.")
+                        .child("No providers yet. Add one to start.")
                         .into_any_element(),
                 ));
             }
@@ -1058,12 +1056,12 @@ async fn complete_profile_action(
         ProfileAction::SignOut => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
-                    message: "Disconnected from this profile. Your model choice was left unchanged.",
+                    message: "Disconnected. Your model choice is unchanged.",
                     is_error: false,
                     retry_sign_in: false,
                 },
                 Err(_) => ProfileFeedback {
-                    message: "Could not confirm sign-out. Check the profile status before retrying.",
+                    message: "Couldn’t confirm sign-out. Check whether it still says Connected before trying again.",
                     is_error: true,
                     retry_sign_in: false,
                 },

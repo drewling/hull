@@ -236,7 +236,7 @@ fn render_submit_action(
         } else if display.models.is_empty() {
             "Check provider models"
         } else {
-            "Add selected provider route"
+            "Add this provider"
         })
         .when(display.previewing, |button| button.role(gpui::Role::Status));
     (button, action)
@@ -322,11 +322,6 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(
-            div()
-                .text_color(theme.text_muted)
-                .child("Choose an API-key or keyless route."),
-        )
         .child(div().w_full().flex().flex_col().children(rows))
         .into_any_element()
 }
@@ -445,18 +440,7 @@ fn render_setup(
     cx: &mut App,
 ) -> AnyElement {
     let busy = display.previewing;
-    let mut basic_fields = div().w_full().flex().flex_col().gap(px(spacing::LG)).when(
-        matches!(provider, ProviderRouteSetupKind::OpenAiCompatible) && display.models.is_empty(),
-        |form| {
-            form.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child("Connect a local server or compatible API."),
-            )
-        },
-    );
+    let mut basic_fields = div().w_full().flex().flex_col().gap(px(spacing::LG));
     if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
         basic_fields = basic_fields.child(server_fields);
     }
@@ -529,27 +513,29 @@ fn render_server_fields(
                     .child("Server URL"),
             )
             .child(
-                div().w_full().on_prepaint(reveal_focused(
-                    display.scroll.clone(),
-                    server.read(cx).focus_handle(cx),
-                    display.server_was_focused.clone(),
-                ))
-                .child(crate::components::text_input_state(
-                    Input::new(server)
-                        .w_full()
-                        .aria_label("Server URL")
-                        .content_type(InputContentType::Url),
-                    busy,
-                    false,
-                    cx,
-                )),
+                div()
+                    .w_full()
+                    .on_prepaint(reveal_focused(
+                        display.scroll.clone(),
+                        server.read(cx).focus_handle(cx),
+                        display.server_was_focused.clone(),
+                    ))
+                    .child(crate::components::text_input_state(
+                        Input::new(server)
+                            .w_full()
+                            .aria_label("Server URL")
+                            .content_type(InputContentType::Url),
+                        busy,
+                        false,
+                        cx,
+                    )),
             )
             .child(
                 div()
                     .text_size(px(META_SIZE))
                     .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
-                    .child("Use HTTPS, or HTTP on localhost or 127.0.0.1 with a port. No credentials, query, or fragment."),
+                    .child("Use HTTPS, or HTTP on localhost or 127.0.0.1 with a port."),
             )
             .into_any_element(),
     )

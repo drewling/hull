@@ -229,23 +229,17 @@ impl Render for InstructionsView {
                 )
                 .child(tool_group(
                     "Also included",
-                    vec![
-                        (
-                            "Hull’s built-in prompt".to_owned(),
-                            "Always included.".to_owned(),
-                        ),
-                        (
-                            "Project instructions".to_owned(),
-                            "AGENTS.md and CLAUDE.md in each project folder".to_owned(),
-                        ),
-                    ],
+                    vec![(
+                        "Project instructions".to_owned(),
+                        "AGENTS.md and CLAUDE.md in each project folder".to_owned(),
+                    )],
                     cx,
                 ))
                 .into_any_element()
         };
         settings_section(
             "Instructions",
-            "Every seat starts with these. Saved as AGENTS.md in Hull’s data folder.",
+            "Every seat starts with these.",
             None,
             body,
             cx,

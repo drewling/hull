@@ -482,34 +482,6 @@ impl RuntimeHostData {
         Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
     }
 
-    pub(crate) async fn builtin_tools(&self) -> Result<Vec<hull_runtime::BuiltinTool>, String> {
-        #[cfg(feature = "offscreen-capture")]
-        {
-            let mode = std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR");
-            if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-                && matches!(mode.as_deref(), Ok("1" | "hold"))
-                && let Some(root) = self
-                    .data_dir()
-                    .filter(|path| crate::offscreen_capture::is_marked_scratch(path))
-            {
-                if mode.as_deref() == Ok("hold") {
-                    let marker = root.join(".hull-tools-catalog-failed");
-                    if marker.exists() {
-                        std::future::pending::<()>().await;
-                    }
-                    std::fs::write(marker, "").map_err(|error| error.to_string())?;
-                }
-                return Err("Could not read built-in tools: scratch catalog fault".to_owned());
-            }
-        }
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.builtin_tools().await })
-            .await
-            .map_err(|error| format!("Could not read built-in tools: {error}"))?
-            .map_err(|error| format!("Could not read built-in tools: {error}"))
-    }
-
     pub(crate) async fn project_hooks(
         &self,
         project: ProjectId,

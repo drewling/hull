@@ -455,9 +455,7 @@ pub enum ProviderError {
     Protocol,
     #[error("Hull could not identify the ChatGPT account. Sign in again.")]
     CodexAccountUnavailable,
-    #[error(
-        "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links."
-    )]
+    #[error("This provider’s model list is too long for Hull to load.")]
     ModelCatalogLimit,
     /// An HTTP error response with the provider's own message, scrubbed and dropped when it
     /// echoes the request's secret. HTTP 429 also says when to try again.

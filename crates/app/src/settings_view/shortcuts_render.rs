@@ -78,7 +78,7 @@ impl SettingsView {
         window.push_toast(
             Notice::error()
                 .id::<KeymapFileErrorToast>()
-                .message("Keymap error. Defaults active; reopen after fixing.")
+                .message("The keymap file has an error, so the default shortcuts are on. Fix it and reopen Hull.")
                 .with_dismiss("dismiss-keymap-file-error"),
             cx,
         );
@@ -531,7 +531,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
     let has_detail = !details.is_empty();
     let status = format!("{}: {}", binding.label, details.join(" "));
     let context = if row.off {
-        "Off. Turn on to open Quick Entry from any app."
+        "Turn on to open Quick Entry from any app."
     } else {
         binding.context
     };
