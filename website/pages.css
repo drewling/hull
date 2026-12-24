@@ -4,59 +4,64 @@
 .doc-head h1{font-size:clamp(36px,5vw,64px);line-height:1.06;margin-left:-.04em;text-wrap:balance}
 .doc-head p{margin-top:.9em;font-size:clamp(17px,1.4vw,20px);max-width:34em}
 
-/* Changelog only. Versions are links, not a second copy of the notes. */
-.log-layout{display:grid;grid-template-columns:clamp(202px,21vw,254px) minmax(0,1fr);gap:clamp(40px,7vw,106px);align-items:start;padding-bottom:80px}
-.log-jump{position:sticky;top:24px;z-index:2;background:white;min-width:0}
-.log-jump summary{list-style:none;display:none}
-.log-jump summary::-webkit-details-marker{display:none}
-.log-jump [hidden]{display:none}
-.log-panel{display:flex;flex-direction:column;max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);gap:12px}
-.log-find{position:relative;color:var(--quiet);margin:2px 6px}
-.log-find svg{position:absolute;top:50%;left:12px;transform:translateY(-50%);pointer-events:none}
-.log-find input{appearance:none;width:100%;height:40px;border:1px solid var(--rule);border-radius:12px;background:#fff;color:var(--ink);font:400 15px system-ui;padding:0 9px 0 36px;cursor:text}
-.log-index{display:block;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ddd9d3 transparent;min-height:0;scroll-padding-block:8px}
-.log-index .log-month{display:block;margin:22px 12px 7px;font:550 13px/1.5 Aspekta,sans-serif;color:var(--quiet)}
-.log-index .log-month:first-child{margin-top:2px}
-.log-index a{display:grid;align-content:center;min-height:44px;gap:2px;padding:8px 12px;color:var(--body);border-radius:10px;font:550 15px/1.3 Aspekta,sans-serif;overflow-wrap:anywhere}
-.log-index a small{font:400 13px/1.45 system-ui;font-variant-numeric:tabular-nums}
-.log-index a span+small{color:var(--quiet);font-size:12px}
-.log-index a:hover,.log-index a:focus-visible{background:#f6f4f1;color:var(--ink)}
-.log-index a[aria-current]{color:var(--action);background:#fff1e6}
+/* Reading column and quiet companion index. */
+.journal main{overflow:visible}
+.journal main>.wrap{max-width:1060px}
+.journal h1{font-size:clamp(38px,4vw,54px);margin:clamp(44px,6vw,86px) 0 clamp(36px,4.6vw,68px);letter-spacing:-.046em}
+.log-layout{display:grid;grid-template-columns:clamp(224px,22vw,254px) minmax(0,660px);gap:clamp(60px,8vw,120px);align-items:start;padding-bottom:110px}
+.log-jump{position:sticky;top:30px;min-width:0}
+.log-jump [hidden],.log-toggle{display:none}
+.log-panel{display:flex;flex-direction:column;gap:22px;max-height:calc(100dvh - 72px)}
+.log-find{position:relative;flex:none;margin:0 3px;color:var(--quiet)}
+.log-find svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);pointer-events:none}
+.log-find input{appearance:none;width:100%;height:40px;background:#f6f5f3;border:0;border-radius:11px;color:var(--ink);font:400 15px system-ui;cursor:text;padding:0 12px 0 37px}
+.log-index{display:block;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#dedbd6 transparent;scroll-padding:8px;min-height:0;font:400 14px/1.4 system-ui}
+.log-month{display:block;margin:22px 12px 9px 17px;font:550 13px Aspekta,sans-serif;color:var(--quiet)}
+.log-month:first-child{margin-top:0}
+.log-index a{position:relative;justify-content:space-between;gap:8px;min-height:38px;padding:7px 10px 7px 17px;color:#4e4c48;border-radius:8px;letter-spacing:-.015em;overflow-wrap:anywhere}
+.log-index small{font-size:12px;white-space:nowrap;color:#706e69;font-variant-numeric:tabular-nums}
+.log-index a:hover,.log-index a:focus-visible{background:#f7f6f4;color:var(--ink)}
 .log-index a:focus-visible{outline:2px solid var(--action);outline-offset:-2px}
-.log-panel [role=status]{font-size:14px;padding:8px 12px}
-.releases{min-width:0}
-.release{scroll-margin-top:32px}
-.release+.release{margin-top:72px}
-.release:focus{outline:none}
-.release-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 18px;margin-bottom:20px;font-size:14px;color:var(--quiet)}
-.release-meta h2{width:100%;margin:0;font:650 19px/1.35 Aspekta,sans-serif;letter-spacing:-.02em;color:var(--ink);overflow-wrap:anywhere}
-@media(max-width:800px){
+.log-index a[aria-current]{color:var(--ink);font-weight:600}
+.log-index a[aria-current]::before{content:'';position:absolute;left:3px;width:6px;height:6px;border-radius:50%;background:#f45100}
+.log-panel [role=status]{padding:0 12px;font-size:14px}
+.release{scroll-margin-top:38px;outline:none}
+.release+.release{margin-top:clamp(62px,7vw,100px)}
+.release-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 0;font-size:14px;line-height:1.5;color:var(--quiet);font-variant-numeric:tabular-nums;margin-bottom:26px}
+.journal .release-meta h2{width:100%;margin:0 0 5px;font:650 clamp(28px,2.6vw,36px)/1.12 Aspekta,sans-serif;letter-spacing:-.035em;color:var(--ink);overflow-wrap:anywhere}
+.release-meta span::before,.release-meta>a::before{content:'·';margin:0 .7em;color:#8a8782}
+.release-meta>a{display:inline-flex;align-items:center;min-height:30px}
+.release-meta svg{transform:rotate(-45deg);margin-left:3px;font-size:13px}
+.release-notes section+section{margin-top:30px}
+.journal .release-notes h3{font:550 18px/1.35 Aspekta,sans-serif;letter-spacing:-.016em;margin:0 0 10px}
+.release-notes ul{margin:0;padding-left:1.08em;color:#363633;font-size:17px;line-height:1.62;letter-spacing:-.009em;overflow-wrap:anywhere}
+.release-notes li{padding-left:.22em;text-wrap:pretty}
+.release-notes li+li{margin-top:12px}
+.release-notes li::marker{color:#96928b;font-size:.75em}
+@media(max-width:900px){
+ .journal main>.wrap{max-width:660px}
+ .journal h1{margin-bottom:26px}
  .log-layout{display:block}
- .log-jump{top:0;margin-bottom:20px;padding:8px 0;z-index:5}
- .log-jump summary{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font:550 15px/1.3 Aspekta,sans-serif;background:#f6f5f3;padding:0 14px;border-radius:12px}
- .log-jump summary span{margin-left:auto;font:400 13px system-ui;color:var(--quiet)}
- .log-jump[open] summary svg{transform:rotate(180deg)}
- .log-jump[open] summary{color:var(--action)}
- .log-jump[open] .log-panel{position:relative;margin-top:8px;padding:10px 6px 6px;background:white;border-radius:17px;box-shadow:0 0 0 1px #38200c14,0 4px 10px #2612000c,0 16px 44px -10px #34230f40;max-height:min(60vh,467px);max-height:min(60dvh,467px,var(--room,60dvh))}
- .log-find input{font-size:16px}
- .release{scroll-margin-top:78px}
- .release+.release{margin-top:52px}
- .log-index a{grid-template-columns:minmax(0,1fr) auto;gap:10px;min-height:46px}
- .log-index a small:only-child{grid-column:1/-1}
- .log-index a span+small{white-space:nowrap}
- .log-layout{overflow-anchor:none}
- .log-jump[open].enhanced::before{content:"";position:absolute;z-index:-1;inset:0 -5px auto;height:100dvh;background:#fff;pointer-events:none}
- .log-jump[open].enhanced{box-shadow:0 16px 0 0 #fff}
- /* Size the initial list to whole touch rows below the search and month. */
- .log-jump[open].enhanced .log-index{max-height:calc(29px + round(down,calc(min(60dvh,467px,var(--room,467px)) - 101px),46px));min-height:46px}
- .log-jump:not(.enhanced){position:static}
+ .log-jump{position:static;margin-bottom:26px}
+ .log-jump.enhanced{position:sticky;top:0;background:white;z-index:2;padding:8px 0}
+ .log-toggle{margin:0;display:flex;align-items:center;gap:8px;min-height:44px;width:100%;border-radius:11px;padding:0 14px;font:550 15px Aspekta,sans-serif}
+ .log-toggle,.log-toggle:hover,.log-toggle:active{background:#f6f5f3;color:var(--ink)}
+ .log-toggle span{margin-left:auto;color:var(--quiet);font:400 13px system-ui}
+ #release-picker{position:fixed;width:min(92vw,490px);max-width:none;max-height:calc(100dvh - 40px);margin:clamp(16px,10dvh,85px) auto 0;border:0;border-radius:18px;padding:14px 10px 10px;box-shadow:0 15px 60px #25180820;color:var(--ink)}
+ #release-picker::backdrop{background:#241c1544;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)}
+ html:has(#release-picker[open]){overflow:hidden}
+ .log-panel{max-height:min(73dvh,598px);gap:14px}
+ .log-find{margin-right:48px}.log-find input{height:44px;font-size:16px}
+ .log-close{position:absolute;top:14px;right:6px;width:44px;padding:0;margin:0;display:grid;place-items:center;background:white;color:var(--ink);font-size:19px}
+ .log-close:hover,.log-close:active{color:var(--ink);background:#f6f5f3}
+ .log-index a{min-height:46px;font-size:15px}
+ .log-index small{font-size:13px}
+ .release{scroll-margin-top:86px}
+ .release-notes ul{font-size:16px}
+ .release-meta{font-size:13px;margin-bottom:20px}
+ .release-meta span::before,.release-meta>a::before{margin:0 .48em}
 }
-.release-meta a{display:inline-flex;align-items:center;min-height:32px;text-decoration:underline;text-decoration-color:#bbbab5}
-.release-notes{max-width:42em;min-width:0}
-.release-notes section+section{margin-top:26px}
-.release-notes h3{margin:0 0 10px;font:550 16px/1.4 Aspekta,sans-serif}
-.release-notes ul{margin:0;padding-left:1.15em;color:var(--body);font-size:16px;line-height:1.6}
-.release-notes li+li{margin-top:8px}.release-notes li::marker{color:#f45100}
+@media(max-width:359px){.release-meta{letter-spacing:-.015em}.release-meta span::before,.release-meta>a::before{margin:0 5px}}
 .release-notes code,.prose code{font:.9em ui-monospace,SFMono-Regular,Menlo,monospace;background:#f4f2ef;border-radius:5px;padding:.08em .32em;overflow-wrap:anywhere}
 .release-notes a,.prose p a,.sources a{text-decoration:underline;text-decoration-color:#bbbab5}
 
@@ -76,8 +81,6 @@
 @media(max-width:370px){.doc-head h1{font-size:32px}}
 /* The site's page rules are more specific than the reading styles above; restate them. */
 .page .doc-head p{font-size:clamp(17px,1.4vw,20px)}
-.page .release-meta h2{font-size:clamp(21px,2vw,26px);line-height:1.35;letter-spacing:-.02em;text-wrap:wrap}
-.page .release-notes h3{font:550 16px/1.4 Aspekta,sans-serif;letter-spacing:0}
 .page .prose h2{margin:40px 0 12px;font-size:20px;line-height:1.3;letter-spacing:-.02em}
 .page .prose p{font-size:17.5px;line-height:1.66;margin:0 0 1.15em}
 .page .prose .note{margin-top:2em;font-size:14.5px!important;text-align:left}
@@ -88,4 +91,10 @@
 
 /* On narrow reading pages a fixed badge would sit on top of the text. */
 @media(max-width:1340px){.page:has(.log-layout) .footer .made-with{position:static;grid-column:1/-1;justify-self:end}}
-.log-find input::placeholder{color:#66635f;opacity:1}
+
+.log-find input::placeholder{color:#686662;opacity:1}
+.journal .releases{scroll-margin-top:86px;outline:none}
+.journal main .skip{position:fixed;z-index:6}
+.journal .release-meta a:focus-visible{outline-offset:2px}
+.journal .release-meta> a:focus-visible{scroll-margin-top:96px}
+@media(max-width:900px){.journal main a{scroll-margin-top:86px}}

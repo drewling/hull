@@ -1,34 +1,50 @@
 ---
 title: Get started
-description: Install Hull, connect a provider, open a project, give the lead a task and find the team's answer.
+description: Turn a few notes into a workshop invitation, check the draft and ask for a change.
 ---
 
-Hull is beta software. It runs a team of AI agents on your Mac: you talk to one lead, watch every seat work and answer the team's questions in one inbox.
+Start with a small job you can check yourself. In this example, you'll give Hull three facts about a workshop and one detail nobody knows yet. You'll finish with a draft on your Mac, ready for review.
 
 ## Download and start
 
-Choose **Download** for the newest build. Hull requires Apple silicon and macOS 26 or later. The [changelog](https://drewling.github.io/hull/changelog.html) lists releases newest first.
-
-Since beta.10, Hull is signed with a Developer ID Application certificate. Starting with beta.11, releases are notarized by Apple, so macOS does not flag them as from an unidentified developer. If macOS still blocks a download, check its checksum before overriding.
-
-To install by hand, download the zip and `SHA256SUMS.txt`, verify the checksum, then extract. Quit Hull and back up your data before replacing it.
-
-Hull checks for a newer release at launch and from **About > Check for updates**. It downloads the update, verifies the checksum and signature, and restarts into it once agents are idle. This applies to release builds only: a build from source never updates, and an app opened straight from Downloads must be moved to Applications first.
-
-When a release changes how Hull stores data, its notes say so. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it. Databases from before the beta baseline are set aside instead, so start fresh or import the project again.
+[Download Hull for Mac](https://drewling.github.io/hull/), unzip it, move Hull to Applications and open it. You'll need Apple silicon and macOS 26 or later. Release builds are signed and notarized. If macOS blocks the download, check it against `SHA256SUMS.txt` from the same release before proceeding.
 
 ## Connect a provider
 
-Open **Settings** and sign in to a provider. For OpenRouter and web search keys, see [Providers and search](/providers).
+Press **⌘,** and choose **Providers**. Sign in and check that a model is available. If you're using an API key or can't find your model, follow [Connect a provider](/providers).
 
 ## Open a project
 
-Choose **Open folder** (⌘O) and pick a project folder, then select the project in the sidebar. Press ⌘K to find seats, app actions, commands and skills.
+In Finder, make an empty folder called `Workshop`. In Hull, press **⌘O** or choose **Open folder**, pick `Workshop`, then select it in the sidebar. No Git repository or setup file is required.
+
+The folder gives your team a place to read and write files. For your first try, use sample details rather than private notes. Your model provider can receive text from the files the team reads.
 
 ## Give the lead a task
 
-Press ⌘N or choose **Message lead**, describe the task, choose **Run now** or **Schedule**, then send. With no project selected, ⌘N opens Hull chat. The lead delegates the work to its seats. See [Work with seats](/seats).
+With the project selected, press **⌘N** or choose **Message lead**. Check that you're talking to the Workshop lead. Without a project selected, **⌘N** opens Hull chat instead.
+
+Send this for immediate work rather than scheduling it:
+
+```text
+We're running a free bicycle repair workshop on 12 June at 10 am.
+The venue is undecided. Write an invitation under 80 words in invite.md.
+Say “Venue to be confirmed”. Don't invent a location or send anything.
+Reply with a link to the draft and tell me what's still missing.
+```
 
 ## Find the answer
 
-Select a seat to watch it work and read its reply. When a seat needs a decision from you, it lands in **Inbox** (⌘I). See [Inbox and Away](/inbox-and-away).
+Read the lead's reply and click `invite.md` to open it in the file viewer. Check the date, time and price. The venue should still be open. If the team needs a decision, look in [Inbox](/inbox-and-away) with **⌘I**.
+
+If you see a draft in chat but no file, ask the lead to check what happened before it tries again:
+
+```text
+Check whether invite.md exists in the Workshop folder. If it does,
+link to it without rewriting it. If not, save the draft there now.
+```
+
+Once the draft looks right, [ask a second seat to review it](/seats) or [schedule a weekly check](/routines).
+
+## Update Hull
+
+Open **About Hull → Check for updates**. Release builds also check at launch and wait for agents to be idle before restarting. Before replacing the app by hand, quit Hull and back up your [project files and Hull data](/projects-and-data). Check the [release notes](https://github.com/drewling/hull/releases) for storage changes.
