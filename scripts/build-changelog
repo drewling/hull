@@ -55,12 +55,14 @@ def main():
     releases = release_sections(changelog, tags, "--all" in sys.argv)
 
     out = []
+    days = {}
     for version, when, title, body in releases:
         groups = "".join(
             f"<section><h3>{html.escape(name)}</h3><ul>" + "".join(f"<li>{inline(i)}</li>" for i in re.findall(r"^- (.+)$", items, flags=re.M)) + "</ul></section>"
             for name, items in re.findall(r"^### ([^\n]+)\n(.*?)(?=^### |\Z)", body, flags=re.M | re.S)
         )
         safe_version = html.escape(version, quote=True)
+        days.setdefault(when, []).append(safe_version)
         heading = safe_version + (f" — {html.escape(title)}" if title else "")
         out.append(
             f'<article class="release" id="{safe_version}"><div class="release-meta"><h2>{heading}</h2>'
@@ -68,7 +70,19 @@ def main():
             f'<a href="{REPO}/releases/tag/{safe_version}">View on GitHub</a></div><div class="release-notes">{groups}</div></article>'
         )
 
-    page = (root / "scripts/changelog.template.html").read_text().replace("<!--RELEASES-->", "\n".join(out))
+    index = []
+    month = None
+    for when, versions in days.items():
+        if month != (when.year, when.month):
+            month = (when.year, when.month)
+            index.append(f'<span class="log-month">{when:%B %Y}</span>')
+        count = len(versions)
+        label = f"{when.day} {when:%B %Y}, {count} release{'s' if count != 1 else ''}"
+        index.append(
+            f'<a href="#{versions[0]}" aria-label="{label}">{when:%b} {when.day}<span>{count}</span></a>'
+        )
+    page = (root / "scripts/changelog.template.html").read_text()
+    page = page.replace("<!--RELEASE-INDEX-->", "\n".join(index)).replace("<!--RELEASES-->", "\n".join(out))
     (root / "website/changelog.html").write_text(page)
     print(f"website/changelog.html: {len(releases)} releases")
 
