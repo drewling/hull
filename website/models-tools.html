@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="inner.css">
   <link rel="stylesheet" href="pickers.css">
   <script defer src="navigation.js"></script>
+  <link rel="stylesheet" href="editorial.css">
 </head>
 <body class="page inner models-tools-page">
   <a class="skip" href="#main">Skip to content</a>
@@ -78,16 +79,25 @@
       <a class="more" href="https://drewling.github.io/hull/docs/providers/">Set up a provider<svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
 
-    <section id="tools" class="shared wrap" aria-labelledby="tools-h">
-      <div class="lede"><h2 id="tools-h">Connect a tool once.</h2>
-        <p>Every agent can use the tools you connect. Hull also includes browser and computer use.</p>
-        <a class="more" href="https://drewling.github.io/hull/docs/mcp/">Connect a tool<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-      <div class="hub" data-hub>
-        <ul class="card tools"><li><button type="button" role="switch" aria-checked="true" data-tool="web" disabled><span><strong>Browser</strong><small>Open and use web pages</small></span><i></i></button></li><li><button type="button" role="switch" aria-checked="true" data-tool="mac" disabled><span><strong>Your Mac</strong><small>Work in native apps</small></span><i></i></button></li><li><button type="button" role="switch" aria-checked="true" data-tool="docs" disabled><span><strong>Docs server</strong><small>An MCP server you added</small></span><i></i></button></li></ul>
-        <div class="wire" aria-hidden="true"></div>
-        <ul class="reach"><li><svg class="designer" aria-hidden="true"><use href="#palette"/></svg><strong>Designer</strong><span>3 tools</span></li><li><svg class="builder" aria-hidden="true"><use href="#hammer"/></svg><strong>Builder</strong><span>3 tools</span></li><li><svg class="reviewer" aria-hidden="true"><use href="#search"/></svg><strong>Reviewer</strong><span>3 tools</span></li></ul>
-        <p class="sr" role="status"></p>
-      </div>
+    <section id="tools" class="connections wrap" aria-labelledby="tools-h">
+      <h2 id="tools-h">Connect the apps you use.</h2>
+      <ul class="app-line" aria-label="Examples of apps you can connect">
+        <li><img src="img/integrations/slack-icon.svg" alt="" width="48" height="48">Slack</li>
+        <li><img src="img/integrations/google-drive.svg" alt="" width="48" height="48">Google Drive</li>
+        <li><img src="img/integrations/notion-icon.svg" alt="" width="48" height="48">Notion</li>
+        <li><img src="img/integrations/linear-icon.svg" alt="" width="48" height="48">Linear</li>
+        <li><img src="img/integrations/github-icon.svg" alt="" width="48" height="48">GitHub</li>
+        <li><img src="img/integrations/figma.svg" alt="" width="48" height="48">Figma</li>
+      </ul>
+      <figure class="launch-check" aria-label="Example launch check">
+        <blockquote>“What’s still blocking the launch?”</blockquote>
+        <div class="launch-answer">
+          <div><svg aria-hidden="true" class="lead"><use href="#lead"/></svg>Lead · Spring launch</div>
+          <p><strong>One thing left: test signup on an iPhone.</strong></p>
+          <p>The fix is merged on GitHub. In Slack, Sam confirmed it works on Android. The Linear issue is still open for iOS.</p>
+        </div>
+      </figure>
+      <a class="more" href="https://drewling.github.io/hull/docs/mcp/">Connect apps with MCP<svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
 
     <section id="routines" class="timer wrap" aria-labelledby="rout-h">
@@ -124,7 +134,6 @@
     <nav aria-label="Open source"><h2>Open source</h2><a href="https://github.com/drewling/hull">GitHub</a><a href="https://github.com/drewling/hull/blob/main/LICENSE">License</a></nav>
     <span class="made-with"><span aria-hidden="true"><img src="img/hull-logo.svg" width="46" height="18" alt=""></span>Made with Hull</span>
   </footer>
-<script src="inner.js"></script>
 <script src="pickers.js"></script>
 </body>
 </html>
