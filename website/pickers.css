@@ -1,0 +1,45 @@
+/* The same picker is used for models and the sample routine. */
+.inner .pick .choice,.planner .pick select{width:100%;min-width:0;justify-content:space-between;text-align:left;gap:8px;padding:0 34px 0 14px;min-height:44px;background:white;color:var(--ink);font:500 15px/1.25 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.015em;border:1px solid #dedbd6;border-radius:14px;transition:border-color .15s,box-shadow .15s}
+.inner .pick .choice:hover{border-color:#aaa59e}
+.inner .pick .choice[aria-expanded=true]{border-color:#f97330;box-shadow:0 0 0 3px #ff69001a}
+/* one ring at a time: the keyboard ring replaces the open glow */
+.inner .pick .choice:focus-visible{outline:2px solid var(--action);outline-offset:2px;box-shadow:none;border-color:#dedbd6}
+.inner .pick svg{right:13px;color:#615e58;transition:transform .16s var(--ease)}
+.pick:has(.choice[aria-expanded=true]) svg{transform:rotate(180deg)}
+.pick select[hidden],.options-pop[hidden]{display:none}
+.options-pop{position:fixed;z-index:1000;box-sizing:border-box;margin:0;padding:5px;list-style:none;background:white;color:var(--ink);border-radius:17px;box-shadow:0 0 0 1px #38200c14,0 4px 10px #2612000c,0 16px 44px -10px #34230f40;overflow:auto;overscroll-behavior:contain;font:500 15px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.015em}
+.options-pop [role=option]{min-height:44px;padding:9px 12px;display:flex;align-items:center;gap:12px;border-radius:12px;cursor:pointer;text-align:left;user-select:none}
+.options-pop [aria-selected=true]{font-weight:620;color:#a53500}
+.options-pop [role=option].active{background:#f4f2ef}
+.options-pop [aria-selected=true].active{background:#fff1e7}
+.options-pop svg{margin-left:auto;font-size:17px;stroke-width:2.4;visibility:hidden}
+.options-pop [aria-selected=true] svg{visibility:visible}
+.options-pop [role=option]+[data-start]{margin-top:5px;position:relative}
+.options-pop [data-start]:before{content:'';position:absolute;left:10px;right:10px;top:-3px;background:var(--rule);height:1px}
+.inner .timer{display:grid;grid-template-columns:minmax(0,1fr) minmax(420px,1.15fr);gap:clamp(42px,6vw,104px);align-items:center;text-align:left}
+/* Routine example: Overview’s request and team sheet. */
+.timer .planner{min-width:0;padding:clamp(20px,3vw,36px);border-radius:20px;
+ background:url(img/linen.webp) center/420px 420px #eee0c9;
+ box-shadow:inset 0 1px 1px #fff9,0 1px 1px #65431850,0 12px 24px -18px #40291544}
+.timer .request{width:fit-content;max-width:100%;margin:0 0 16px auto;padding:10px 16px 12px;border-radius:16px 16px 4px 16px;background:var(--ink);color:#fff;font-size:16px}
+.timer .request span{display:block;font-size:12.5px;color:#c9c5bf}
+.timer .request b{display:block;font-weight:400;text-wrap:balance}
+.timer .fields{padding:6px 20px;border-radius:16px;background:#fff;box-shadow:0 0 0 1px #e9e5df,0 1px 2px #4411010f,0 10px 18px -10px #40291540}
+.timer .field{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:68px;padding:8px 0}
+.timer .field+.field{border-top:1px solid #ebe8e3}
+.timer .field>span:first-child{display:flex;align-items:center;gap:12px;font-size:16px;font-weight:600}
+.timer .field>span:first-child svg{font-size:21px}
+.timer .field .pick{width: min(58%, 205px)}
+@media(max-width:880px){.inner .timer{grid-template-columns:minmax(0,1fr);text-align:center}.timer .lede>p,.timer .lede .more{margin-inline:auto}.timer .planner{width:min(100%,490px);margin:auto;text-align:left}}
+@media(max-width:420px){
+ .timer .planner{padding:16px 12px}
+ .timer .fields{padding-inline:12px}
+ .timer .field{min-height:62px;gap:6px}
+ .timer .field>span:first-child{gap:6px;font-size:14px}
+ .timer .field>span:first-child svg{font-size:17px}
+ .timer .field .pick{width:63%}
+ .timer .field .pick :is(.choice,select){font-size:14px;padding-inline:9px 23px}
+ .timer .field .pick svg{right:8px}
+}
+@media(max-width:380px){.timer .request{max-width:94%}.timer .request b{min-height:3.1em}}
+@media(prefers-reduced-motion:reduce){.inner .pick .choice,.inner .pick svg{transition:none}}

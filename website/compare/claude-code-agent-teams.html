@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="form-action 'none'; connect-src 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Hull and Claude Code agent teams</title>
   <meta name="description" content="Claude Code agent teams and Hull both coordinate several agents. Where each one fits, checked against the Claude Code docs.">
   <meta property="og:title" content="Hull and Claude Code agent teams">
@@ -11,29 +12,58 @@
   <meta property="og:url" content="https://drewling.github.io/hull/compare/claude-code-agent-teams.html">
   <meta property="og:image" content="https://drewling.github.io/hull/og.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#fafaf9">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="../img/favicon.png">
-  <link rel="preload" href="../fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../styles.css">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../fonts/aspekta-650.woff2">
+  <link rel="stylesheet" href="../base.css">
+  <link rel="stylesheet" href="../pages.css">
+  <link rel="stylesheet" href="../site.css">
+  <script defer src="../navigation.js"></script>
 </head>
-<body class="page">
+<body class="page ">
   <a class="skip" href="#main">Skip to content</a>
-  <header class="bar scrolled">
-    <div class="nav wrap">
-    <a class="brand" href="../" aria-label="Hull"><img src="../img/hull-logo.svg" alt="" width="61" height="24"></a>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="symbols" aria-hidden="true">
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M7.4 20.2 2 22l1.8-5.4a9.4 9.4 0 1 1 3.6 3.6Z"/></symbol>
+    <symbol id="inbox" viewBox="0 0 24 24"><path d="m2 13 4-8h12l4 8v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM2 13h6l1.6 3h4.8l1.6-3h6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="lead" viewBox="0 0 24 24"><path d="M11.5 2.5c1.4 7 1.6 7.3 8.5 8.5-7 1.5-7.1 1.6-8.5 8.5C10 12.6 10 12.5 3 11c7-1.2 7-1.5 8.5-8.5ZM18 4h4m-2-2v4M2 19h4m-2-2v4"/></symbol>
+    <symbol id="compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/></symbol>
+    <symbol id="palette" viewBox="0 0 24 24"><path d="M22 11.6a9.8 9.8 0 1 0-10 10.2c2.2 0 2.9-1.7 1.9-3.2-1.8-2.6-.1-4.4 2.4-3.9 3.7.8 5.7-.8 5.7-3.1Z"/><path d="M6.6 12h.2M8.5 8h.2M13 6h.2M17.5 9h.2" stroke-width="2.9"/></symbol>
+    <symbol id="hammer" viewBox="0 0 24 24"><path d="M9 3h5l7 7-3 3-2-2-2 2-6-6 2-2-2-2ZM10 10l-8 9 3 3 8-9"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m3 12 6 6L21 6"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="swap" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></symbol>
+    <symbol id="sidebar" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21.4 13A9.8 9.8 0 1 1 11 2.6 7.6 7.6 0 0 0 21.4 13Z"/></symbol>
+    <symbol id="brief" viewBox="0 0 24 24"><path d="M5 2h10l5 6v12a2 2 0 0 1-2 2H5zM14 2v7h6M9 13h7m-7 4h7"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="M15 4.6 13.9 2h-3.8L9 4.6l-2 .9L4 5l-2 3.5 2 2v3l-2 2L4 19l3-.5 2 .9 1.1 2.6h3.8l1.1-2.6 2-.9 3 .5 2-3.5-2-2v-3l2-2L20 5l-3 .5z"/><circle cx="12" cy="12" r="3.2"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="options" viewBox="0 0 24 24"><path d="M5 12h.1m7 0h.1m7 0h.1" stroke-width="3"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  </svg>
+  <header class="site-header wrap">
+    <a class="brand" href="../index.html" aria-label="Hull home"><img class="logo" src="../img/hull-logo.svg" alt="Hull" width="106" height="42"></a>
     <nav aria-label="Main">
-      <a class="link" href="https://github.com/drewling/hull">GitHub</a>
-      <a class="link" href="https://drewling.github.io/hull/docs/">Docs</a>
-      <a class="btn btn-primary btn-sm" href="https://github.com/drewling/hull/releases">Download</a>
+      <details class="features">
+        <summary>Features<svg aria-hidden="true"><use href="#down"/></svg></summary>
+        <div class="feature-links">
+          <a href="../features.html"><svg class="nav-layout-dashboard" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>Overview</a>
+          <a href="../teams.html"><svg class="nav-users" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><path d="M16 3.128a4 4 0 0 1 0 7.744" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><circle cx="9" cy="7" r="4" /></svg>Teams</a>
+          <a href="../inbox-away.html"><svg class="nav-inbox" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11" /></svg>Inbox &amp; Away</a>
+          <a href="../models-tools.html"><svg class="nav-sliders-horizontal" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" /></svg>Models &amp; Tools</a>
+        </div>
+      </details>
+      <a href="https://drewling.github.io/hull/docs/">Docs</a>
+      <a href="../changelog.html">Changelog</a>
+      <a href="https://github.com/drewling/hull" data-wide>GitHub<svg class="external" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a class="get" href="../download.html">Download<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17.5 1a5.8 5.8 0 0 1-1.3 3.8C15.2 6 14 6.6 12.6 6.5c-.1-1.3.5-2.7 1.4-3.7A6.3 6.3 0 0 1 17.5 1ZM21 8.4c-1.8 1.2-2.6 2.7-2.6 4.5 0 2 1.1 3.7 3.2 4.6-.6 1.6-1.2 2.7-2.1 3.9-1.1 1.4-1.8 2.1-3.1 2.1-1.2 0-2.1-.8-3.8-.8-1.6 0-2.6.8-3.8.8-1.3 0-2.3-.9-3.3-2.3-1.6-2.3-2.8-5.3-2.8-8.1 0-3.9 2.5-6.6 5.8-6.6 1.7 0 3 1 4.1 1 1 0 2.5-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2Z"/></svg></a>
     </nav>
-    </div>
   </header>
-
-  <main id="main" class="doc wrap">
-    <p class="badge glass">Comparison</p>
-    <h1>Hull and <em>Claude Code agent teams</em></h1>
-    <p class="lede">Claude Code agent teams and Hull both let one lead agent hand work to others. The difference is where the team lives.</p>
-
+  <main id="main">
+    <div class="wrap"><div class="doc-head"><h1>Hull and Claude Code agent teams</h1><p>Claude Code agent teams and Hull both let one lead agent hand work to others. The difference is where the team lives.</p></div>
+    <article class="prose">
     <p>If you use Claude Code you may already know it has agent teams: one session acts as the lead, and teammates share a task list, pick up work and message each other.<sup><a href="#s-teams">1</a></sup> You can talk to any of them, and they can split a problem up, say by each chasing a different theory about a bug. They run in your terminal or in tmux or iTerm2 panes. It is a Claude Code feature, so there is nothing to install, but it is still experimental, it is off by default, and it burns a lot more tokens than a single session.<sup><a href="#s-teams">1</a></sup></p>
 
     <p>Hull comes at the same idea from the app side. The seats are in a sidebar, their questions go to one inbox, and Away mode answers the routine ones while you are gone and briefs you when you get back. Each seat gets its own provider and model. Any seat can add and brief other seats too, where a Claude Code team has one fixed lead and teammates cannot start their own.<sup><a href="#s-limits">2</a></sup></p>
@@ -49,21 +79,16 @@
       <li id="s-teams"><a href="https://code.claude.com/docs/en/agent-teams">Claude Code docs: Orchestrate teams of Claude Code sessions</a></li>
       <li id="s-limits"><a href="https://code.claude.com/docs/en/agent-teams">The same page, Limitations section</a></li>
     </ol>
-
-      <div class="ctas">
-        <a class="btn btn-primary" href="https://github.com/drewling/hull/releases">Download for Mac</a>
-        <a class="btn btn-secondary" href="https://github.com/drewling/hull">View on GitHub</a>
-      </div>
+    <div class="ctas"><a class="download" href="https://github.com/drewling/hull/releases">Download for Mac<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17.5 1a5.8 5.8 0 0 1-1.3 3.8C15.2 6 14 6.6 12.6 6.5c-.1-1.3.5-2.7 1.4-3.7A6.3 6.3 0 0 1 17.5 1ZM21 8.4c-1.8 1.2-2.6 2.7-2.6 4.5 0 2 1.1 3.7 3.2 4.6-.6 1.6-1.2 2.7-2.1 3.9-1.1 1.4-1.8 2.1-3.1 2.1-1.2 0-2.1-.8-3.8-.8-1.6 0-2.6.8-3.8.8-1.3 0-2.3-.9-3.3-2.3-1.6-2.3-2.8-5.3-2.8-8.1 0-3.9 2.5-6.6 5.8-6.6 1.7 0 3 1 4.1 1 1 0 2.5-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2Z"/></svg></a><a class="more" href="../features.html">See what Hull does<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
+    </article></div>
   </main>
-
-  <footer class="footer wrap">
-    <span>© 2026 Hull</span>
-    <nav aria-label="Footer">
-      <a href="conductor.html">Hull and Conductor</a>
-      <a href="claude-code-agent-teams.html">Hull and Claude Code agent teams</a>
-      <a href="https://github.com/drewling/hull">GitHub</a>
-      <a href="https://github.com/drewling/hull/releases">Releases</a>
-    </nav>
+  <footer class="footer">
+    <a class="brand" href="../index.html" aria-label="Hull home"><img class="logo" src="../img/hull-logo.svg" alt="Hull" width="106" height="42"></a>
+    <nav aria-label="Features"><h2>Features</h2><a href="../features.html">Overview</a><a href="../teams.html">Teams and projects</a><a href="../inbox-away.html">Inbox and Away</a><a href="../models-tools.html">Models and tools</a></nav>
+    <nav aria-label="Get Hull"><h2>Get Hull</h2><a href="../download.html">Download and set up</a><a href="https://drewling.github.io/hull/docs/">Guide</a><a href="https://drewling.github.io/hull/docs/providers/">Providers</a><a href="../changelog.html">Changelog</a><a href="https://github.com/drewling/hull/releases">Releases</a></nav>
+    <nav aria-label="Compare"><h2>Compare</h2><a href="../compare/conductor.html">Conductor</a><a href="../compare/claude-code-agent-teams.html">Claude Code agent teams</a></nav>
+    <nav aria-label="Open source"><h2>Open source</h2><a href="https://github.com/drewling/hull">GitHub</a><a href="https://github.com/drewling/hull/blob/main/LICENSE">License</a></nav>
+    <span class="made-with"><span aria-hidden="true"><img src="../img/hull-logo.svg" width="46" height="18" alt=""></span>Made with Hull</span>
   </footer>
 </body>
 </html>
