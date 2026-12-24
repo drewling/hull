@@ -11,7 +11,6 @@ Use this when the user asks how something works in Hull, or when a feature would
 - Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
 - Settings > General > Steer messages to busy seats sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once.
 - Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
-- Settings > Appearance: theme, app icon, contrast and transparency. Keep Mac awake: Settings > General or the menu bar.
 - Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Shortcuts are editable in place; Cmd-K opens the command palette.
 
 ## Questions and the Inbox

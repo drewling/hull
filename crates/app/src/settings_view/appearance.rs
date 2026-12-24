@@ -101,35 +101,35 @@ impl SettingsView {
         let app_icon = preferences
             .map(|preferences| preferences.app_icon)
             .unwrap_or_default();
-        let ring = |selected: bool| {
-            div()
-                .border_2()
-                .rounded(px(SURFACE_RADIUS + spacing::XXXS))
-                .border_color(if selected {
-                    theme.accent
-                } else {
-                    gpui::transparent_black().into()
-                })
-        };
         let themes = [
             (None, "System"),
             (Some(WindowAppearance::Light), "Light"),
             (Some(WindowAppearance::Dark), "Dark"),
         ]
         .map(|(choice, label)| {
-            let picture = ring(choice == appearance)
-                .child(theme_preview(choice).border_1().border_color(theme.border));
+            let picture = theme_preview(choice)
+                .border_1()
+                .border_color(theme.border)
+                .when(choice == appearance, |preview| {
+                    preview.border_2().border_color(theme.accent)
+                });
             (choice, label, picture)
         });
         let icons = AppIcon::ALL.map(|icon| {
             let side = px(app_icon::PREVIEW_SIZE);
-            let picture =
-                ring(icon == app_icon)
-                    .p(px(spacing::XXS))
-                    .child(match app_icon::preview(icon) {
-                        Some(image) => img(image).size(side).into_any_element(),
-                        None => div().size(side).into_any_element(),
-                    });
+            let picture = div()
+                .border_2()
+                .rounded(px(SURFACE_RADIUS + spacing::XXXS))
+                .border_color(if icon == app_icon {
+                    theme.accent
+                } else {
+                    gpui::transparent_black().into()
+                })
+                .p(px(spacing::XXS))
+                .child(match app_icon::preview(icon) {
+                    Some(image) => img(image).size(side).into_any_element(),
+                    None => div().size(side).into_any_element(),
+                });
             (icon, icon.label(), picture)
         });
         let themes = radio_choices(
@@ -213,7 +213,7 @@ fn radio_choices<T: Copy + PartialEq + 'static, const N: usize>(
                 .role(gpui::Role::RadioButton)
                 .aria_toggled(gpui::Toggled::from(value == selected))
                 .aria_label(name)
-                .min_w(px(app_icon::PREVIEW_SIZE + spacing::MD))
+                .min_w(px(app_icon::PREVIEW_SIZE + spacing::SM))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -234,7 +234,7 @@ fn radio_choices<T: Copy + PartialEq + 'static, const N: usize>(
         .aria_label(label)
         .flex()
         .flex_wrap()
-        .gap(px(spacing::SM))
+        .gap(px(spacing::MD))
         .children(items)
         .on_key_down(
             cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
@@ -256,14 +256,20 @@ fn radio_choices<T: Copy + PartialEq + 'static, const N: usize>(
     crate::theme::focus_ring_on(group, focus, window, cx)
 }
 
-/// A small window drawn in a theme's own colours; System shows half of each.
+/// A small window drawn in a theme's own colours; System is light on the left, dark on the right.
 fn theme_preview(appearance: Option<WindowAppearance>) -> gpui::Div {
     let radius = px(SURFACE_RADIUS - 1.0);
     let (first, second) = match appearance {
         Some(appearance) => (appearance, None),
         None => (WindowAppearance::Light, Some(WindowAppearance::Dark)),
     };
-    let sidebar = if second.is_some() { 22.0 } else { 36.0 };
+    let split = second.is_some();
+    // The sidebar width and the two text bars' share of the page, as drawn.
+    let (sidebar, long, short) = if split {
+        (24.0, 1.0, 1.0)
+    } else {
+        (36.0, 0.9, 0.63)
+    };
     let page = |appearance| {
         let colors = Theme::for_appearance(appearance, false);
         let bar = |share| {
@@ -273,34 +279,31 @@ fn theme_preview(appearance: Option<WindowAppearance>) -> gpui::Div {
                 .rounded_full()
                 .bg(colors.selected)
         };
+        let pill = if colors.dark {
+            colors.raised
+        } else {
+            colors.surface
+        };
         div()
             .flex_1()
             .h_full()
             .flex()
             .flex_col()
             .justify_between()
-            .px(px(spacing::SM))
-            .py(px(spacing::COMPACT))
+            .pl(px(spacing::SM))
+            .pr(px(spacing::COMPACT))
+            .pt(px(spacing::SM))
+            .pb(px(spacing::COMPACT))
             .bg(colors.bg)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .child(bar(1.0))
-                    .child(bar(0.7)),
+                    .child(bar(long))
+                    .child(bar(short)),
             )
-            .child(
-                div()
-                    .w_full()
-                    .h(px(14.0))
-                    .rounded_full()
-                    .bg(if colors.dark {
-                        colors.raised
-                    } else {
-                        colors.surface
-                    }),
-            )
+            .child(div().w_full().h(px(14.0)).rounded_full().bg(pill))
     };
     div()
         .w(px(PREVIEW_WIDTH))
@@ -315,7 +318,14 @@ fn theme_preview(appearance: Option<WindowAppearance>) -> gpui::Div {
                 .rounded_l(radius)
                 .bg(Theme::for_appearance(first, false).surface),
         )
-        .child(page(first).when(second.is_none(), |page| page.rounded_r(radius)))
+        .child(
+            page(first)
+                // The light half ends at the middle of the preview.
+                .when(split, |page| {
+                    page.flex_none().w(px(PREVIEW_WIDTH / 2.0 - sidebar))
+                })
+                .when(!split, |page| page.rounded_r(radius)),
+        )
         .children(second.map(|appearance| page(appearance).rounded_r(radius)))
 }
 

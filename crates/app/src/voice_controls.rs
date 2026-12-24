@@ -31,7 +31,7 @@ pub(crate) enum DictateKeyPhase {
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
 pub(crate) const MODEL_MISSING_MESSAGE: &str =
-    "To record, download the voice model in Settings > Input.";
+    "To record, download the voice model in Settings > General.";
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
@@ -190,7 +190,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     handler.as_ref()?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
-    // With no model the record button stays live: its handler opens Settings > Input instead.
+    // With no model the record button stays live: its handler opens Settings > General instead.
     let active_handler = handler;
     let key_handler = (!props.interactions_disabled)
         .then(|| active_handler.clone())
