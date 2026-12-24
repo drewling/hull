@@ -77,6 +77,9 @@ nav a[aria-current]{color:var(--action)}
 /* Footer */
 .footer{width:min(100% - 2*clamp(20px,5vw,72px),1160px);margin-inline:auto;display:grid;grid-template-columns:1.4fr repeat(4,minmax(0,1fr));gap:24px;padding:48px 0 64px}
 .footer .brand{align-self:start}
+.footer .made-with{grid-column:1/-1;justify-self:end;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:#f6f5f3;color:#353431;font:550 13px/18px Aspekta,sans-serif;letter-spacing:-.01em}
+.made-with>span{display:block;width:11px;height:18px;overflow:hidden}
+.made-with img{display:block;width:auto;max-width:none;height:18px}
 .footer nav{display:flex;flex-direction:column;align-items:start;gap:0;font-size:14.5px}
 .footer h2{margin:0 0 6px;font:550 14px/1.4 Aspekta,sans-serif;letter-spacing:0;color:var(--ink)}
 .footer nav a{display:flex;align-items:center;min-height:32px;color:#55524f;font-family:inherit;font-weight:400}.footer nav a:hover{color:var(--action)}
