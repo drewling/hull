@@ -1,15 +1,44 @@
-// Native details handles activation and remains usable without JavaScript.
+// Keep the same links and native disclosures for both layouts.
 (() => {
-  const features = document.querySelector('.site-header .features');
+  const header = document.querySelector('.site-header');
+  const toggle = header.querySelector('.menu-switch');
+  const button = toggle.querySelector('summary');
+  const panel = header.querySelector('.main-links');
+  const features = header.querySelector('.features');
+  const download = header.querySelector('.get');
+  const small = matchMedia('(max-width:900px)');
+  function sync() {
+    panel.inert = small.matches && !toggle.open;
+    if (toggle.open) panel.scrollTop = 0;
+  }
+  function layout() {
+    const focused = panel.contains(document.activeElement) || document.activeElement === button;
+    toggle.open = false;
+    features.open = small.matches;
+    if (small.matches) toggle.before(download);
+    else panel.after(download);
+    sync();
+    if (focused) (small.matches ? button : features.querySelector('summary')).focus({preventScroll:true});
+  }
+  header.classList.add('menu-ready');
+  layout();
+  small.addEventListener('change', layout);
+  // Inert follows the attribute immediately, including rapid reversals.
+  new MutationObserver(sync).observe(toggle, {attributes:true, attributeFilter:['open']});
   function dismiss(event) {
-    if (features.open && !features.contains(event.target)) features.open = false;
+    if (small.matches) {
+      if (!toggle.open || toggle.contains(event.target) || panel.contains(event.target)) return;
+      toggle.open = false;
+      if (panel.contains(document.activeElement)) button.focus({preventScroll:true});
+    } else if (features.open && !features.contains(event.target)) features.open = false;
   }
   document.addEventListener('click', dismiss);
   document.addEventListener('focusin', dismiss);
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && features.open) {
-      features.open = false;
-      features.querySelector('summary').focus();
+    const menu = small.matches ? toggle : features;
+    if (event.key === 'Escape' && menu.open) {
+      menu.open = false;
+      menu.querySelector('summary').focus({preventScroll:true});
     }
   });
 })();
