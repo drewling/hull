@@ -96,7 +96,7 @@ const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 58.0;
 
-fn join_question_punctuation(question: String) -> String {
+pub(crate) fn join_question_punctuation(question: String) -> String {
     let mut joined = String::with_capacity(question.len());
     let mut previous = None;
     let mut characters = question.chars().peekable();

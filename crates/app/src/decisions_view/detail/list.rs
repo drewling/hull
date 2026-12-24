@@ -1,17 +1,14 @@
 use super::*;
-
-const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
-const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
-const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
+use crate::components::{flat_row, question_row};
 
 impl DecisionsView {
-    pub(in crate::decisions_view) fn render_decision_row(
+    fn render_decision_row(
         &self,
         id: DecisionId,
         index: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let theme = cx.hull_theme();
         let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
         let request = &snapshot.request;
         let requester = seat_name(
@@ -25,93 +22,37 @@ impl DecisionsView {
                 .get(&project)
                 .map_or("Unknown project", String::as_str)
         });
-        let question = join_question_punctuation(
-            crate::components::plain_text(&request.question)
-                .replace("\r\n", " ")
-                .replace(['\r', '\n'], " "),
-        );
-        let answered = self.state.filter == InboxTab::Answered;
-        let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
-        let row = crate::components::outlined_surface(
-            HullRow::new(("decision", index)).selected(selected),
-            theme,
-        );
-        let mut row = row
-            .border_color(if selected {
-                theme.focus.opacity(INBOX_SELECTED_BORDER_OPACITY)
-            } else {
-                theme.border
-            })
-            .bg(theme.bg)
-            .when(selected, |row| row.hover_background(theme.bg))
-            .accessibility_label(request.question.clone())
-            .tooltip(format!(
-                "{}\n{}",
-                request.question,
-                inbox_keyboard_hint_for(cx.try_global::<crate::keymap::KeymapState>()),
-            ))
-            .w_full()
-            .min_h(px(INBOX_ROW_MIN_HEIGHT))
-            .px(px(spacing::SM + spacing::XXXS))
-            .py(px(spacing::XS + spacing::XXXS))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XXS))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(requester_icon(
-                        request.scope.project(),
-                        request.origin.requester,
-                        &self.state.seat_names,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(LABEL_SIZE))
-                            .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
-                            .text_color(theme.text_muted)
-                            .child(format!("{requester} · {project}")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(LABEL_SIZE))
-                            .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
-                            .text_color(theme.text_faint)
-                            .child(age),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .mt(px(spacing::XXS))
-                    .pl(px(ICON_SIZE + spacing::XS))
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .text_size(px(BODY_SIZE))
-                    .line_height(px(INBOX_ROW_QUESTION_LINE_HEIGHT))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(if answered {
-                        theme.text_muted
-                    } else {
-                        theme.text
-                    })
-                    .child(question),
-            );
+        let weak = cx.weak_entity();
+        let mut row = question_row(
+            ("decision", index),
+            &request.question,
+            Some(source_label(requester, project)),
+            request.created_at,
+        )
+        .label(request.question.clone())
+        .tooltip(format!(
+            "{}\n{}",
+            request.question,
+            inbox_keyboard_hint_for(cx.try_global::<crate::keymap::KeymapState>()),
+        ))
+        .icon(requester_icon(
+            request.scope.project(),
+            request.origin.requester,
+            &self.state.seat_names,
+            cx,
+        ))
+        .muted(self.state.filter == InboxTab::Answered)
+        .selected(selected)
+        .on_click(move |window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |view, cx| view.select(id, true, window, cx))
+                .ok();
+        });
         if selected {
-            row = row.track_focus(&self.row_focus_handle).focusable();
+            row = row.focus(&self.row_focus_handle);
         }
-        row = row.on_click(cx.listener(move |this, _, window, cx| {
-            this.select(id, true, window, cx);
-        }));
+        let row = flat_row(row, index, window, cx);
         let reveal = self.reveal_selected_row.clone();
         let scroll = self.list_scroll.clone();
         Some(
@@ -119,7 +60,6 @@ impl DecisionsView {
                 .id(format!("inbox-row-reveal-{id}"))
                 .w_full()
                 .px(px(spacing::MD))
-                .py(px(spacing::XXS))
                 .debug_selector(|| "inbox-waiting-row".to_owned())
                 .on_prepaint(move |bounds, window, _| {
                     if !selected || !reveal.replace(false) {
@@ -147,7 +87,7 @@ impl DecisionsView {
 
     pub(in crate::decisions_view) fn render_list(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let theme = cx.hull_theme();
@@ -248,14 +188,14 @@ impl DecisionsView {
                 .into_iter()
                 .flat_map(|(_, ids)| ids)
                 .enumerate()
-                .filter_map(|(index, id)| self.render_decision_row(id, index, cx))
+                .filter_map(|(index, id)| self.render_decision_row(id, index, window, cx))
                 .collect::<Vec<_>>();
             let scroll_list = div()
                 .id("inbox-list")
                 .flex_1()
                 .overflow_y_scroll()
                 .track_scroll(&self.list_scroll)
-                .pt(px(spacing::SM))
+                .pt(px(spacing::MD))
                 .children(rows);
             list = list.child(scroll_list);
         }

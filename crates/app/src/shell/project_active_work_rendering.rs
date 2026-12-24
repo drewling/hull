@@ -5,7 +5,7 @@ use super::{
     AppDestination, AppShell, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection, spacing,
 };
 
-use crate::components::{ListRow, row_list};
+use crate::components::{ListRow, question_row, row_list};
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
@@ -67,19 +67,13 @@ pub(super) fn project_home_needs_you(
                 .map(|seat| &seat.view),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         };
-        let title = crate::components::plain_text(&question.request.question);
-        let label = requester.map_or_else(
-            || title.clone(),
-            |seat| format!("{title}, {}", seat.display_name),
-        );
         let view = view.clone();
-        let mut list_row = ListRow::new(
+        let mut list_row = question_row(
             format!("project-home-question-{}", question.request.id),
-            title,
+            &question.request.question,
+            requester.map(|seat| seat.display_name.clone()),
+            question.request.created_at,
         )
-        .label(label)
-        .subtitle(requester.map(|seat| seat.display_name.clone()))
-        .detail(div().text_color(theme.accent).child("Answer"))
         .focus(focus)
         .on_click(move |_, cx| {
             // The view or window may already be closed.

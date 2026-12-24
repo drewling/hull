@@ -1,4 +1,5 @@
-//! The one bordered list behind Needs you, Underway, Delivered, Missions, Slices, Files and Links.
+//! The one list row: bordered lists (Needs you, Underway, Delivered, Missions, Files, the Away
+//! briefing) and the flat Inbox list.
 
 use crate::hull_row::HullRow;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
@@ -25,6 +26,32 @@ pub(crate) struct ListRow {
     chevron: bool,
     focus: Option<FocusHandle>,
     on_click: Option<Rc<RowClick>>,
+    tooltip: Option<SharedString>,
+    question: bool,
+    muted: bool,
+    selected: bool,
+}
+
+/// The one waiting-question row (FigCraft `Inbox / Question row`), used by the Inbox, Project home
+/// and the Away briefing: the question on up to two lines over who asked, its age at the right.
+pub(crate) fn question_row(
+    id: impl Into<ElementId>,
+    question: &str,
+    source: Option<String>,
+    asked_at: hull_core::Timestamp,
+) -> ListRow {
+    let title = crate::decisions_view::join_question_punctuation(
+        crate::components::plain_text(question).replace('\n', " "),
+    );
+    let label = source
+        .as_ref()
+        .map_or_else(|| title.clone(), |source| format!("{title}, {source}"));
+    let mut row = ListRow::new(id, title)
+        .label(label)
+        .subtitle(source)
+        .detail(crate::format::relative_age_since(asked_at));
+    row.question = true;
+    row
 }
 
 impl ListRow {
@@ -41,7 +68,28 @@ impl ListRow {
             chevron: false,
             focus: None,
             on_click: None,
+            tooltip: None,
+            question: false,
+            muted: false,
+            selected: false,
         }
+    }
+
+    /// What the title's tooltip says instead of the title.
+    pub(crate) fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// A title that no longer needs attention, such as an answered question.
+    pub(crate) fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
+    pub(crate) fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
     }
 
     /// What assistive technology reads instead of the title.
@@ -104,15 +152,27 @@ pub(crate) fn row_list(
         .flex()
         .flex_col();
     for (index, row) in rows.into_iter().enumerate() {
-        list = list.child(render_row(row, index, count, scroll, window, cx));
+        list = list.child(render_row(row, index, Some(count), scroll, window, cx));
     }
     list
 }
 
+/// A row of a list with no surface of its own, which moves its selection itself: only a row given
+/// a focus handle is a tab stop.
+pub(crate) fn flat_row(
+    row: ListRow,
+    index: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    render_row(row, index, None, None, window, cx)
+}
+
+/// `count` is the number of rows in the bordered surface around this one, if there is one.
 fn render_row(
     row: ListRow,
     index: usize,
-    count: usize,
+    count: Option<usize>,
     scroll: Option<&ScrollHandle>,
     window: &mut Window,
     cx: &mut App,
@@ -120,15 +180,18 @@ fn render_row(
     let theme = cx.hull_theme();
     let group = SharedString::from(format!("list-row-{}", row.id));
     let focus = row.on_click.is_some().then(|| {
-        row.focus.clone().unwrap_or_else(|| {
-            window
-                .use_keyed_state(format!("{group}-focus"), cx, |_, cx| {
-                    cx.focus_handle().tab_stop(true)
-                })
-                .read(cx)
-                .clone()
+        row.focus.clone().or_else(|| {
+            count.map(|_| {
+                window
+                    .use_keyed_state(format!("{group}-focus"), cx, |_, cx| {
+                        cx.focus_handle().tab_stop(true)
+                    })
+                    .read(cx)
+                    .clone()
+            })
         })
     });
+    let focus = focus.flatten();
     let wrapper_focus = window
         .use_keyed_state(format!("{group}-within"), cx, |_, cx| cx.focus_handle())
         .read(cx)
@@ -139,7 +202,7 @@ fn render_row(
         && wrapper_focus.contains_focused(window, cx);
     // The list's border sits outside the rows, so their corners are one pixel tighter.
     let radius = px(SURFACE_RADIUS - 1.0);
-    let title = row.title.clone();
+    let tooltip = row.tooltip.unwrap_or_else(|| row.title.clone());
     let mut hull_row = HullRow::new(row.id)
         .accessibility_label(row.label)
         .group(group.clone())
@@ -148,8 +211,11 @@ fn render_row(
         .gap(px(spacing::SM))
         .px(px(spacing::MD))
         .py(px(spacing::SM))
-        .when(index == 0, |row| row.rounded_tl(radius).rounded_tr(radius))
-        .when(index + 1 == count, |row| {
+        .selected(row.selected)
+        .when(count.is_some() && index == 0, |row| {
+            row.rounded_tl(radius).rounded_tr(radius)
+        })
+        .when(count == Some(index + 1), |row| {
             row.rounded_bl(radius).rounded_br(radius)
         })
         .children(row.icon.map(|icon| div().flex_none().child(icon)))
@@ -163,9 +229,19 @@ fn render_row(
                 .child(
                     div()
                         .id(SharedString::from(format!("{group}-title")))
-                        .truncate()
+                        .map(|title| {
+                            if row.question {
+                                title
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                            } else {
+                                title.truncate()
+                            }
+                        })
+                        .when(row.muted, |title| title.text_color(theme.text_muted))
                         .text_size(px(BODY_SIZE))
-                        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                         .child(row.title),
                 )
                 .children(row.subtitle.map(|subtitle| {
@@ -194,8 +270,9 @@ fn render_row(
             )
         });
     if let Some(on_click) = row.on_click {
+        // A selected row keeps the selected fill under the pointer.
         hull_row = hull_row
-            .hover_background(theme.hover)
+            .when(!row.selected, |row| row.hover_background(theme.hover))
             .cursor_pointer()
             .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx));
     } else {
@@ -213,7 +290,7 @@ fn render_row(
     }
     div()
         .group(group.clone())
-        .track_focus(&wrapper_focus)
+        .when(has_action, |row| row.track_focus(&wrapper_focus))
         .relative()
         .w_full()
         .when(index > 0, |row| row.border_t_1().border_color(theme.border))

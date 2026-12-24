@@ -441,7 +441,7 @@ pub(crate) use menu_style::MenuStyle;
 pub(crate) use resize_divider::{
     ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
 };
-pub(crate) use row_list::{ListRow, row_list};
+pub(crate) use row_list::{ListRow, flat_row, question_row, row_list};
 pub(crate) use settings::{
     settings_page, settings_row, settings_row_shell, settings_row_text, settings_section,
 };
