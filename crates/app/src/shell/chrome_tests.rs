@@ -768,6 +768,10 @@ async fn project_header_opens_the_seat_that_needs_attention(test_cx: &mut gpui::
             .debug_bounds("project-home-attention-interrupted")
             .is_none()
     );
+    assert!(
+        button.size.width > button.size.height,
+        "the label is not clipped to an icon button"
+    );
     window.simulate_click(button.center(), Modifiers::default());
     window.update(|_, cx| {
         let shell = shell.read(cx);

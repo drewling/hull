@@ -1,8 +1,8 @@
 use super::widgets::PROJECT_HOME_SECTION_GAP;
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_column,
-    page_title, row_list, section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, back_button, empty_state,
+    error_state_with_button, page_column, page_title, row_list, section_heading,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
@@ -199,40 +199,35 @@ pub(super) fn project_scope_view(
     let parent_scope = scope
         .slice()
         .and_then(|_| hull_core::Scope::new(scope.project(), scope.mission(), None).ok());
-    let back_label = parent_scope.map_or_else(
-        || format!("Back to {project_name}"),
-        |_| "Back to mission".to_owned(),
-    );
+    let back_name = parent_scope.map_or(project_name, |_| "mission");
     let weak = shell.clone();
-    let back = h_flex().child(
-        crate::components::link_action(format!("project-scope-back-{scope:?}"), back_label)
-            .icon(gpui_component::IconName::ArrowLeft)
-            .on_click(move |_, window, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |shell, cx| {
-                    if shell.destination == AppDestination::ProjectScope(scope) {
-                        if let Some(parent_scope) = parent_scope {
-                            shell.return_to_scope(parent_scope, window, cx);
-                            if shell.destination == AppDestination::ProjectScope(parent_scope)
-                                && let Some(focus) =
-                                    shell.project_home_view.read(cx).slice_focus.clone()
-                            {
-                                focus.focus(window, cx);
-                            }
-                        } else {
-                            shell.show_project_home(cx);
-                            let home = shell.project_home_view.read(cx);
-                            scope
-                                .mission()
-                                .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
-                                .unwrap_or(&home.title_focus)
-                                .clone()
-                                .focus(window, cx);
+    let back = back_button(format!("project-scope-back-{scope:?}"), back_name).on_click(
+        move |_, window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |shell, cx| {
+                if shell.destination == AppDestination::ProjectScope(scope) {
+                    if let Some(parent_scope) = parent_scope {
+                        shell.return_to_scope(parent_scope, window, cx);
+                        if shell.destination == AppDestination::ProjectScope(parent_scope)
+                            && let Some(focus) =
+                                shell.project_home_view.read(cx).slice_focus.clone()
+                        {
+                            focus.focus(window, cx);
                         }
+                    } else {
+                        shell.show_project_home(cx);
+                        let home = shell.project_home_view.read(cx);
+                        scope
+                            .mission()
+                            .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
+                            .unwrap_or(&home.title_focus)
+                            .clone()
+                            .focus(window, cx);
                     }
-                })
-                .ok();
-            }),
+                }
+            })
+            .ok();
+        },
     );
     let mut content = div()
         .flex()
@@ -271,15 +266,7 @@ pub(super) fn project_scope_view(
                     )
                 },
             );
-        let mut content = content.child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(px(spacing::LG))
-                .child(back)
-                .child(heading),
-        );
+        let mut content = content.child(heading);
         if needs_you_count > 0 {
             let label = format!("{needs_you_count} waiting on you");
             let weak = shell.clone();
@@ -352,8 +339,10 @@ pub(super) fn project_scope_view(
             )
         });
         if active_empty && !has_slices && delivered.is_none() {
-            content = content.child(crate::components::muted_note(
-                "Nothing running here yet.",
+            content = content.child(empty_state(
+                gpui_kit::assets::IconName::Target,
+                "Nothing running here yet",
+                "Ask your lead to start work on it.",
                 cx,
             ));
         }
@@ -363,7 +352,6 @@ pub(super) fn project_scope_view(
         }
         content
     } else {
-        let content = content.child(back);
         let content = if loading {
             content.child(
                 crate::components::loading_status(
@@ -397,7 +385,7 @@ pub(super) fn project_scope_view(
             content
         }
     };
-    page_frame("project-scope-scroll", scroll, None, content, cx).into_any_element()
+    page_frame("project-scope-scroll", scroll, Some(back), content, cx).into_any_element()
 }
 
 fn mission_tree_error(
