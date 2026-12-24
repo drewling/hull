@@ -77,7 +77,8 @@ nav a[aria-current]{color:var(--action)}
 /* Footer */
 .footer{width:min(100% - 2*clamp(20px,5vw,72px),1160px);margin-inline:auto;display:grid;grid-template-columns:1.4fr repeat(4,minmax(0,1fr));gap:24px;padding:48px 0 64px}
 .footer .brand{align-self:start}
-.footer .made-with{grid-column:1/-1;justify-self:end;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:#f6f5f3;color:#353431;font:550 13px/18px Aspekta,sans-serif;letter-spacing:-.01em}
+.footer .made-with{position:fixed;z-index:3;--inset:20px;right:calc(var(--inset) + env(safe-area-inset-right,0px));bottom:calc(var(--inset) + env(safe-area-inset-bottom,0px));pointer-events:none;user-select:none;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:#faf9f7f5;box-shadow:0 1px 3px #23180515,0 4px 16px #23180512;color:#353431;font:550 13px/18px Aspekta,sans-serif;letter-spacing:-.01em}
+@media(max-width:600px){.footer .made-with{--inset:12px;gap:6px;padding:6px 11px;font-size:12px}}
 .made-with>span{display:block;width:11px;height:18px;overflow:hidden}
 .made-with img{display:block;width:auto;max-width:none;height:18px}
 .footer nav{display:flex;flex-direction:column;align-items:start;gap:0;font-size:14.5px}
