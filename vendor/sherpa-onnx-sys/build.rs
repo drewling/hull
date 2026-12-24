@@ -12,13 +12,17 @@ use tar::Archive;
 
 type DynError = Box<dyn Error>;
 
-const VERSION: &str = "2.0.0";
+const VERSION: &str = "2.0.4";
 const STATIC_LIBS: &[&str] = &[
     "sherpa-onnx-c-api",
     "sherpa-onnx-core",
+    "kaldi-hmm-gmm-core",
+    "kaldi-native-io-core",
     "kaldi-decoder-core",
     "sherpa-onnx-kaldifst-core",
     "sherpa-onnx-fstfar",
+    "sherpa-onnx-fstlookahead",
+    "sherpa-onnx-fstngram",
     "sherpa-onnx-fst",
     "kaldi-native-fbank-core",
     "kissfft-float",
@@ -68,11 +72,11 @@ fn pinned_archive() -> Result<(String, &'static str), DynError> {
     match (os.as_str(), arch.as_str()) {
         ("macos", "aarch64") => Ok((
             format!("sherpa-onnx-v{VERSION}-osx-arm64-static-lib.tar.bz2"),
-            "5e5bdce1d7fc834857278d8bb26f878de6a55c7085e589ed1e41a00baca643ec",
+            "9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e",
         )),
         ("macos", "x86_64") => Ok((
             format!("sherpa-onnx-v{VERSION}-osx-x64-static-lib.tar.bz2"),
-            "a6096bb89cb92e071f5fca4a9a869f7251587b707dd52852adc1a8ad6ace9051",
+            "70a47de34c8a1708d80720940b3f197fefef690fd6837e1cbb1772527041a9a2",
         )),
         _ => Err(format!(
             "sherpa-onnx-sys supports macOS only (got os={os}, arch={arch}); set SHERPA_ONNX_LIB_DIR to a trusted build"
@@ -103,13 +107,14 @@ fn download_prebuilt_libs() -> Result<PathBuf, DynError> {
                     "https://github.com/k2-fsa/sherpa-onnx/releases/download/v{VERSION}/{archive_name}"
                 );
                 eprintln!("Downloading sherpa-onnx libs from {url}");
-                let response = ureq::builder()
-                    .try_proxy_from_env(true)
-                    .build()
-                    .get(&url)
+                // ureq reads the proxy environment variables by default.
+                let response = ureq::get(&url)
                     .call()
                     .map_err(|e| format!("Failed to download {url}: {e}"))?;
-                io::copy(&mut response.into_reader(), &mut File::create(&part)?)?;
+                io::copy(
+                    &mut response.into_body().into_reader(),
+                    &mut File::create(&part)?,
+                )?;
             }
         }
         let actual = sha256_hex(&part)?;
