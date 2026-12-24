@@ -1,7 +1,7 @@
 use super::{Store, StoreError, parse_id, seat_view::timestamp_text};
 use hull_core::{
-    MissionId, ProjectId, ResponseUsage, RunId, SeatId, Timestamp, TokenUsage, UsageBy,
-    UsageSubject, UsageTotals,
+    ProjectId, ResponseUsage, RunId, SeatId, Timestamp, TokenUsage, UsageBy, UsageSubject,
+    UsageTotals,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -114,24 +114,7 @@ impl Store {
         project: ProjectId,
         by: UsageBy,
     ) -> Result<Vec<UsageTotals>, StoreError> {
-        self.with_connection(|connection| usage_totals_in(connection, project, by, None))
-    }
-
-    /// Sums usage for one mission in the selected project, or returns zero totals.
-    ///
-    /// # Errors
-    /// Returns a database or decoding error.
-    pub fn mission_usage_totals(
-        &self,
-        project: ProjectId,
-        mission: MissionId,
-    ) -> Result<UsageTotals, StoreError> {
-        self.with_connection(|connection| {
-            let mut totals = usage_totals_in(connection, project, UsageBy::Mission, Some(mission))?;
-            Ok(totals
-                .pop()
-                .unwrap_or(UsageTotals::empty(UsageSubject::Mission(mission))))
-        })
+        self.with_connection(|connection| usage_totals_in(connection, project, by))
     }
 }
 
@@ -139,32 +122,28 @@ pub(crate) fn usage_totals_in(
     connection: &Connection,
     project: ProjectId,
     by: UsageBy,
-    mission: Option<MissionId>,
 ) -> Result<Vec<UsageTotals>, StoreError> {
     let column = match by {
         UsageBy::Seat => "seat_id",
         UsageBy::Mission => "mission_id",
     };
     let mut statement = connection.prepare(&format!(
-        "SELECT {column},SUM(input_tokens),SUM(output_tokens),SUM(cache_read_tokens),SUM(cache_write_tokens),COALESCE(SUM(cost_microusd),0),COUNT(*),COUNT(cost_microusd) FROM usage WHERE project_id=?1 AND {column} IS NOT NULL AND (?2 IS NULL OR mission_id=?2) GROUP BY {column}"
+        "SELECT {column},SUM(input_tokens),SUM(output_tokens),SUM(cache_read_tokens),SUM(cache_write_tokens),COALESCE(SUM(cost_microusd),0),COUNT(*),COUNT(cost_microusd) FROM usage WHERE project_id=?1 AND {column} IS NOT NULL GROUP BY {column}"
     ))?;
-    let rows = statement.query_map(
-        params![project.to_string(), mission.map(|id| id.to_string())],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                [
-                    row.get::<_, i64>(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                ],
-            ))
-        },
-    )?;
+    let rows = statement.query_map(params![project.to_string()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            [
+                row.get::<_, i64>(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+            ],
+        ))
+    })?;
     let mut totals = Vec::new();
     for row in rows {
         let (key, sums) = row?;

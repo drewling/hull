@@ -96,11 +96,10 @@ impl AppShell {
         &mut self,
         selection: ProjectSelection,
         failed_read: ProjectSelection,
-        destination: AppDestination,
         cx: &mut Context<Self>,
     ) {
         self.retry_project_section(
-            (selection, failed_read, destination),
+            (selection, failed_read, AppDestination::ProjectHome),
             |home| (&mut home.mission_tree_read, &mut home.mission_tree),
             |shell| &mut shell.project_mission_tree_task,
             |data| async move { data.load_project_mission_tree().await },
@@ -240,22 +239,16 @@ impl AppShell {
         &mut self,
         data: &RuntimeProjectData,
         selection: ProjectSelection,
-        scope: Option<hull_core::Scope>,
         cx: &mut Context<Self>,
     ) {
-        let scope = scope.unwrap_or_else(|| hull_core::Scope::of_project(selection.project()));
         if let Some(results) = &self.completed_results
             && results.read(cx).reads(data)
         {
-            results.update(cx, |results, cx| {
-                results.set_scope(scope, cx);
-                results.refresh(cx);
-            });
+            results.update(cx, |results, cx| results.refresh(cx));
             return;
         }
         let results = cx
             .new(|cx| super::completed_results::CompletedResults::new(data.clone(), selection, cx));
-        results.update(cx, |results, cx| results.set_scope(scope, cx));
         self.set_completed_results(results, cx);
     }
 
@@ -275,11 +268,7 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
-        let scope = self
-            .destination
-            .scope()
-            .filter(|scope| scope.project() == data.project());
-        let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
+        let selection = ProjectSelection::new(data.project(), CommandId::new());
         drop(self.lead_read_retry_task.take());
         self.lead_read_failure = self.lead_read_failure.take().and_then(|failure| {
             (failure.selection.project() == selection.project()
@@ -302,10 +291,9 @@ impl AppShell {
             }
             None => ProjectHomeModel::new(selection, data.project_name().to_owned()),
         };
-        self.show_completed_results(&data, selection, scope, cx);
+        self.show_completed_results(&data, selection, cx);
         self.project_home = Some(home);
         self.sync_project_home_rows(cx);
-        self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
         let window_handle = self.window_handle;
         // This load supersedes any in flight, and reads what was waiting to be read again.
@@ -485,139 +473,6 @@ impl AppShell {
             }));
         });
         self.lead_read_retry_task = Some((task_id, task));
-        cx.notify();
-    }
-
-    pub(super) fn sync_mission_usage_toast(&self, cx: &mut Context<Self>) {
-        let window = self.window_handle;
-        let weak = cx.weak_entity();
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |shell, cx| shell.show_mission_usage_toast(window, cx))
-                        .ok();
-                })
-                .ok();
-        });
-    }
-
-    fn show_mission_usage_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("mission-usage", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let (Some(scope), Some(failure), Some(home)) = (
-            self.destination.scope(),
-            self.mission_usage_failure.clone(),
-            self.project_home.as_ref(),
-        ) else {
-            return;
-        };
-        if scope.slice().is_some()
-            || home.project != scope.project()
-            || home.mission_usage_mission != scope.mission()
-            || !matches!(
-                home.mission_usage,
-                crate::project_home::ProjectHomeSection::Failed(_)
-            )
-        {
-            return;
-        }
-        let selection = home.selection;
-        let weak = cx.weak_entity();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t load mission usage.")
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let failure = failure.clone();
-                    crate::components::toast_retry("mission-usage-retry").on_click(
-                        move |_, _, cx| {
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination.scope() == Some(scope)
-                                    && shell
-                                        .mission_usage_failure
-                                        .as_ref()
-                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
-                                    && shell.project_home.as_ref().is_some_and(|home| {
-                                        home.selection == selection
-                                            && home.mission_usage_mission == scope.mission()
-                                            && matches!(
-                                                home.mission_usage,
-                                                crate::project_home::ProjectHomeSection::Failed(_)
-                                            )
-                                    })
-                                {
-                                    shell.refresh_selected_mission_usage(cx);
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
-            cx,
-        );
-    }
-
-    pub(super) fn refresh_selected_mission_usage(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.destination.scope() else {
-            return;
-        };
-        if scope.slice().is_some() {
-            return;
-        }
-        let project = scope.project();
-        let Some(mission) = scope.mission() else {
-            return;
-        };
-        let Some(data) = self
-            .runtime_data
-            .as_ref()
-            .filter(|data| data.project() == project)
-            .cloned()
-        else {
-            return;
-        };
-        let Some(model) = self
-            .project_home
-            .as_mut()
-            .filter(|model| model.project == project)
-        else {
-            return;
-        };
-        if !self.mission_usage_refresh.request() {
-            return;
-        }
-        let selection = model.selection;
-        model.begin_mission_usage_load(mission);
-        self.mission_usage_failure = None;
-        self.sync_mission_usage_toast(cx);
-        self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_mission_usage(mission).await;
-            let failed = result.is_err();
-            // The view may have been closed.
-            this.update(cx, |shell, cx| {
-                let is_current = shell.destination.scope().is_some_and(|current| {
-                    current.project() == project
-                        && current.mission() == Some(mission)
-                        && current.slice().is_none()
-                });
-                let applied = is_current
-                    && shell.project_home.as_mut().is_some_and(|model| {
-                        model.apply_mission_usage(&selection, mission, result)
-                    });
-                drop(shell.mission_usage_task.take());
-                if applied {
-                    shell.mission_usage_failure = failed.then(|| Rc::new(()));
-                    shell.sync_mission_usage_toast(cx);
-                    cx.notify();
-                }
-                if shell.mission_usage_refresh.finish() {
-                    shell.refresh_selected_mission_usage(cx);
-                }
-            })
-            .ok();
-        }));
         cx.notify();
     }
 

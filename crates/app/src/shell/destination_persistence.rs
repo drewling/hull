@@ -54,7 +54,14 @@ pub(super) fn read_destination(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
         Err(_) => return Err("The last screen could not be read.".to_owned()),
     };
-    match serde_json::from_slice(&bytes) {
+    let saved = serde_json::from_slice::<serde_json::Value>(&bytes).and_then(|mut saved| {
+        // Earlier versions had mission and slice pages; their project's page lists missions now.
+        if saved["destination"].get("ProjectScope").is_some() {
+            saved["destination"] = "ProjectHome".into();
+        }
+        serde_json::from_value(saved)
+    });
+    match saved {
         Ok(saved) => Ok((Some(saved), None)),
         Err(_) => {
             let backup = format!("last-destination.invalid-{}.json", uuid::Uuid::now_v7());

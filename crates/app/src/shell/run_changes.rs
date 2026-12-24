@@ -205,7 +205,6 @@ impl AppShell {
         if change.is_some_and(|change| change.project != Some(project)) {
             return None;
         }
-        self.refresh_selected_mission_usage(cx);
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| {
                 view.refresh_after_run_terminal_event(project, cx)

@@ -100,3 +100,25 @@ async fn second_app_cannot_overwrite_the_owning_apps_last_screen(
     );
     crate::runtime_data::test_support::shutdown_test_host(&mut owner);
 }
+
+#[test]
+fn a_saved_mission_page_opens_its_project() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        serde_json::json!({
+            "destination": {"ProjectScope": {"project": project}},
+            "project": project,
+            "seat": null,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let saved = SavedDestination {
+        destination: AppDestination::ProjectHome,
+        project: Some(project),
+        seat: None,
+    };
+    assert_eq!(read_destination(root.path()), Ok((Some(saved), None)));
+}

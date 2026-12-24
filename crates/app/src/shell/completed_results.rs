@@ -43,12 +43,13 @@ pub(super) enum ClearResults {
 pub(super) struct OpenResult {
     pub(super) item: hull_core::ProjectCompletedWorkItem,
     pub(super) report: OutcomeContinuation,
+    /// The row that opened it, which Back returns to.
+    back: Option<FocusHandle>,
 }
 
 /// The project's Delivered results: the list on its pages and the one result that is open.
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
-    pub(super) scope: hull_core::Scope,
     pub(super) data: RuntimeProjectData,
     pub(super) items: CompletedResultsPage,
     pub(super) offset: usize,
@@ -105,7 +106,6 @@ impl CompletedResults {
     ) -> Self {
         Self {
             selection,
-            scope: hull_core::Scope::of_project(selection.project()),
             data,
             items: CompletedResultsPage::Loading,
             offset: 0,
@@ -138,8 +138,7 @@ impl CompletedResults {
         result: &Result<hull_runtime::ProjectCompletedWorkPage, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
-        if self.scope.mission().is_none()
-            && self.task.is_none()
+        if self.task.is_none()
             && self.offset == 0
             && matches!(self.items, CompletedResultsPage::Loading)
         {
@@ -173,6 +172,7 @@ impl CompletedResults {
             self.open = Some(OpenResult {
                 item,
                 report: OutcomeContinuation::default(),
+                back: self.open.take().and_then(|open| open.back),
             });
             self.load_report(cx);
         }
@@ -190,9 +190,22 @@ impl CompletedResults {
         let Some(item) = page.items.iter().find(|item| item.task == task) else {
             return;
         };
+        let back = self.row_focus.get(&task).cloned();
+        self.open_item(item.clone(), back, window, cx);
+    }
+
+    /// Shows a result's page, whether or not Delivered still lists it.
+    pub(super) fn open_item(
+        &mut self,
+        item: hull_core::ProjectCompletedWorkItem,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open = Some(OpenResult {
-            item: item.clone(),
+            item,
             report: OutcomeContinuation::default(),
+            back,
         });
         self.notice = None;
         self.scroll = gpui::ScrollHandle::new();
@@ -211,11 +224,7 @@ impl CompletedResults {
 
     /// Returns to the list at the row that was open.
     pub(super) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self
-            .open
-            .as_ref()
-            .and_then(|open| self.row_focus.get(&open.item.task))
-        {
+        if let Some(focus) = self.open.as_ref().and_then(|open| open.back.as_ref()) {
             focus.focus(window, cx);
         }
         self.close(cx);
@@ -354,23 +363,6 @@ impl CompletedResults {
         self.request_page(self.offset, cx);
     }
 
-    pub(super) fn set_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
-        if self.scope == scope {
-            return;
-        }
-        // A page read belongs to its old scope.
-        drop(self.task.take());
-        self.scope = scope;
-        self.items = CompletedResultsPage::Loading;
-        self.offset = 0;
-        self.open = None;
-        self.notice = None;
-        self.undo = None;
-        self.refresh_pending = false;
-        self.refresh(cx);
-        cx.notify();
-    }
-
     fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.failed_offset = None;
         self.loading_offset = Some(offset);
@@ -379,16 +371,12 @@ impl CompletedResults {
             self.items = CompletedResultsPage::Loading;
         }
         let selection = self.selection;
-        let scope = self.scope;
         let data = self.data.clone();
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.completed_work_page(scope, offset).await;
+            let result = data.completed_work_page(offset).await;
             this.update(cx, |view, cx| {
-                if view.selection != selection
-                    || view.scope != scope
-                    || view.loading_offset != Some(offset)
-                {
+                if view.selection != selection || view.loading_offset != Some(offset) {
                     return;
                 }
                 view.loading_offset = None;

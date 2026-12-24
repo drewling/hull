@@ -199,7 +199,7 @@ fn seat_view_page_in_transaction(
             ))
         },
     )?;
-    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat, None)?;
+    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat)?;
     let mut seats = Vec::with_capacity(limit);
     let mut next_cursor = None;
     let mut has_more = false;

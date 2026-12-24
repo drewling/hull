@@ -42,7 +42,7 @@ fn dismissal(item: &hull_core::ProjectCompletedWorkItem) -> hull_core::WorkDismi
     }
 }
 
-/// The Delivered section of a project, mission or slice page; nothing when there is nothing in it.
+/// Project home's Delivered section; nothing when there is nothing in it.
 pub(super) fn delivered_section(
     results: &Entity<CompletedResults>,
     model: Option<&ProjectHomeModel>,
@@ -95,7 +95,7 @@ pub(super) fn delivered_section(
         state.notice,
         state.failed_offset,
     );
-    let (scoped, undo) = (state.scope.mission().is_some(), state.undo.is_some());
+    let undo = state.undo.is_some();
     let row_focus = state.row_focus.clone();
     if items.is_empty()
         && !undo
@@ -124,16 +124,9 @@ pub(super) fn delivered_section(
     let header = if undo {
         Some(header_action("Undo", ClearResults::Undo))
     } else {
-        items.first().map(|first| {
-            if scoped {
-                header_action(
-                    "Clear shown",
-                    ClearResults::Items(items.iter().map(dismissal).collect()),
-                )
-            } else {
-                header_action("Clear all", ClearResults::Through(first.latest_delivery))
-            }
-        })
+        items
+            .first()
+            .map(|first| header_action("Clear all", ClearResults::Through(first.latest_delivery)))
     };
 
     let rows = items
@@ -318,14 +311,16 @@ pub(super) fn result_page(
         report.content == OutcomeContentState::Missing,
     );
     let evidence = report.evidence.clone();
-    let (focus, scroll, busy, notice, scope) = (
+    let (focus, scroll, busy, notice) = (
         state.focus.clone(),
         state.scroll.clone(),
         state.busy(),
         state.notice,
-        state.scope,
     );
     let project = state.selection.project();
+    // A result opened from its mission may already be cleared, so it has nothing to clear.
+    let listed = matches!(&state.items, CompletedResultsPage::Ready(page)
+        if page.items.iter().any(|listed| listed.task == item.task));
     let (title, _) = result_words(&item);
     let delivered_by = seat(model, item.delivered_by);
     let age = crate::format::age_label(item.delivered_at);
@@ -333,13 +328,7 @@ pub(super) fn result_page(
         || age.clone(),
         |seat| format!("{} · {age}", seat.display_name),
     );
-    let back_name = if scope.slice().is_some() {
-        "slice"
-    } else if scope.mission().is_some() {
-        "mission"
-    } else {
-        model.map_or("project", ProjectHomeModel::project_name)
-    };
+    let back_name = model.map_or("project", ProjectHomeModel::project_name);
     let back = results.downgrade();
     let back = back_button("completed-result-back", back_name).on_click(move |_, window, cx| {
         back.update(cx, |results, cx| results.back(window, cx)).ok();
@@ -389,29 +378,31 @@ pub(super) fn result_page(
                     h_flex()
                         .flex_none()
                         .gap(px(spacing::XS))
-                        .child(
-                            action_button(
-                                "completed-result-clear",
-                                ActionVariant::Default,
-                                ActionSize::Default,
+                        .when(listed, |actions| {
+                            actions.child(
+                                action_button(
+                                    "completed-result-clear",
+                                    ActionVariant::Default,
+                                    ActionSize::Default,
+                                )
+                                .label("Clear")
+                                .accessibility_label(format!("Clear {title}"))
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    clear
+                                        .update(cx, |results, cx| {
+                                            results.focus.focus(window, cx);
+                                            results.clear(
+                                                ClearResults::Items(
+                                                    std::iter::once(cleared.clone()).collect(),
+                                                ),
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }),
                             )
-                            .label("Clear")
-                            .accessibility_label(format!("Clear {title}"))
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                clear
-                                    .update(cx, |results, cx| {
-                                        results.focus.focus(window, cx);
-                                        results.clear(
-                                            ClearResults::Items(
-                                                std::iter::once(cleared.clone()).collect(),
-                                            ),
-                                            cx,
-                                        );
-                                    })
-                                    .ok();
-                            }),
-                        )
+                        })
                         .when(item.delivered_by.is_some(), |actions| {
                             actions.child(
                                 action_button(

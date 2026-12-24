@@ -473,7 +473,7 @@ impl AppShell {
             active: match destination {
                 AppDestination::HullConversation => Active::HullChat,
                 AppDestination::Inbox | AppDestination::ProjectInbox(_) => Active::Inbox,
-                AppDestination::ProjectHome | AppDestination::ProjectScope(_) => Active::Project,
+                AppDestination::ProjectHome => Active::Project,
                 AppDestination::Seats => Active::Seat,
                 AppDestination::Settings => Active::Settings,
                 _ => Active::Other,

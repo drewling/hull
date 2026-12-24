@@ -15,7 +15,6 @@ pub(super) async fn validate_destination(
 ) -> Result<RestoredDestination, String> {
     let project_id = match saved.destination {
         AppDestination::ProjectInbox(project) => Some(project),
-        AppDestination::ProjectScope(scope) => Some(scope.project()),
         AppDestination::Seats | AppDestination::ProjectHome | AppDestination::Routines => {
             saved.project
         }
@@ -47,7 +46,6 @@ pub(super) async fn validate_destination(
         saved.destination,
         AppDestination::Seats
             | AppDestination::ProjectHome
-            | AppDestination::ProjectScope(_)
             | AppDestination::ProjectInbox(_)
             | AppDestination::Routines
     );
@@ -90,15 +88,6 @@ async fn validate_project_screen(
     {
         saved.destination = AppDestination::HullConversation;
         saved.seat = None;
-    }
-    if let AppDestination::ProjectScope(scope) = saved.destination {
-        let home = data.load_project_home(selection).await;
-        let tree = home
-            .mission_tree
-            .map_err(|_| "The last project could not be loaded.".to_owned())?;
-        if !crate::project_home::scope_is_in_mission_snapshot(scope, &tree) {
-            saved.destination = AppDestination::HullConversation;
-        }
     }
     Ok(snapshot)
 }

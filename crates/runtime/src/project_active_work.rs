@@ -66,20 +66,7 @@ impl Runtime {
         project: ProjectId,
         offset: usize,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.visible_completed_work_page(hull_core::Scope::of_project(project), offset)
-            .await
-    }
-
-    /// Reads a page of one scope's Delivered results, leaving out dismissed ones.
-    ///
-    /// # Errors
-    /// Returns an error if the project or its results cannot be read.
-    pub async fn visible_completed_work_page(
-        &self,
-        scope: hull_core::Scope,
-        offset: usize,
-    ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.store_call(move |store| store.project_completed_work(scope, offset))
+        self.store_call(move |store| store.project_completed_work(project, offset))
             .await
     }
 

@@ -1,5 +1,5 @@
 use super::chrome::{render_titlebar, sidebar_resize_handle};
-use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
+use super::project_home_rendering::{ProjectHomeViewInput, project_home_view};
 use super::widgets::{detail_header, main_region, sidebar_overlay};
 use super::*;
 use crate::components::{empty_state, page_column};
@@ -592,6 +592,7 @@ impl AppShell {
         let view = self.project_home_view.read(cx);
         let (scroll, title_focus) = (view.scroll.clone(), view.title_focus.clone());
         let row_focus = view.row_focus().clone();
+        let missions = view.missions.clone();
         project_home_view(
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
@@ -606,6 +607,7 @@ impl AppShell {
                 scroll: &scroll,
                 view: self.project_home_view.downgrade(),
                 row_focus: &row_focus,
+                missions: &missions,
                 stop_team: self.stop_team_state(),
                 project_id: self
                     .runtime_data
@@ -710,10 +712,8 @@ impl AppShell {
                 .child(self.away.clone())
                 .into_any_element();
         }
-        if matches!(
-            self.destination,
-            AppDestination::ProjectHome | AppDestination::ProjectScope(_)
-        ) && let Some(results) = self.completed_results.clone()
+        if self.destination == AppDestination::ProjectHome
+            && let Some(results) = self.completed_results.clone()
             && let Some(page) = super::project_completed_work_rendering::result_page(
                 &results,
                 self.project_home.as_ref(),
@@ -725,24 +725,6 @@ impl AppShell {
         }
         if self.destination == AppDestination::ProjectHome && self.snapshot.project_name.is_some() {
             return self.render_project_home_content(window, cx);
-        }
-        if let AppDestination::ProjectScope(scope) = self.destination {
-            let home = self.project_home_view.read(cx);
-            let scroll = if scope.slice().is_some() {
-                &home.slice_scroll
-            } else {
-                &home.mission_scroll
-            }
-            .clone();
-            return project_scope_view(
-                self.project_home.as_ref(),
-                scope,
-                &scroll,
-                self.completed_results.clone(),
-                &cx.entity().downgrade(),
-                window,
-                cx,
-            );
         }
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(cx);
@@ -874,22 +856,6 @@ impl AppShell {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .when_some(inbox.read(cx).mission_scope, |column, scope| {
-                    let label = if scope.slice().is_some() {
-                        "Back to slice"
-                    } else {
-                        "Back to mission"
-                    };
-                    column.child(
-                        div().flex().child(
-                            crate::components::link_action("scope-inbox-back", label.to_owned())
-                                .icon(gpui_component::IconName::ArrowLeft)
-                                .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.return_to_scope(scope, window, cx)
-                                })),
-                        ),
-                    )
-                })
                 .child(inbox.clone())
                 .into_any_element();
         }

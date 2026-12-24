@@ -34,13 +34,13 @@ pub(crate) struct ProjectHomeLoadOutcome {
 impl RuntimeProjectData {
     pub async fn completed_work_page(
         &self,
-        scope: hull_core::Scope,
         offset: usize,
     ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
+        let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime.visible_completed_work_page(scope, offset).await
+                runtime.project_completed_work_page(project, offset).await
             })
             .await
             .map_err(ProjectLoadError::from)?
@@ -226,23 +226,6 @@ impl RuntimeProjectData {
                 hull_runtime::ReadExecutionError::Closed | hull_runtime::ReadExecutionError::Busy,
             ) => ProjectHomeLoadOutcome::stopped(selection),
         }
-    }
-
-    pub async fn load_mission_usage(
-        &self,
-        mission: hull_core::MissionId,
-    ) -> Result<hull_core::UsageTotals, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.tracker
-            .wait_and_drain(&self.executor, async move {
-                runtime
-                    .mission_usage_totals(project, mission)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
     }
 
     pub async fn locate_project_root(&self, folder: PathBuf) -> ProjectRootRecoveryOutcome {

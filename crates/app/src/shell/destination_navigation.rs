@@ -1,5 +1,5 @@
 use gpui::{AppContext, Context, Window};
-use hull_core::{ProjectId, Scope};
+use hull_core::ProjectId;
 
 use crate::routines_view::RoutinesView;
 
@@ -12,7 +12,6 @@ pub(in crate::shell) enum AppDestination {
     Inbox,
     ProjectInbox(ProjectId),
     ProjectHome,
-    ProjectScope(Scope),
     Routines,
     AwayBriefing,
     #[serde(alias = "UserModel")]
@@ -22,13 +21,6 @@ pub(in crate::shell) enum AppDestination {
 impl AppDestination {
     pub(super) const fn is_inbox(self) -> bool {
         matches!(self, Self::Inbox | Self::ProjectInbox(_))
-    }
-
-    pub(super) const fn scope(self) -> Option<Scope> {
-        match self {
-            Self::ProjectScope(scope) => Some(scope),
-            _ => None,
-        }
     }
 }
 
@@ -141,7 +133,6 @@ impl AppShell {
         let routines_visibility_changed = (self.destination == AppDestination::Routines)
             != (destination == AppDestination::Routines);
         self.destination = destination;
-        self.sync_mission_usage_toast(cx);
         if routines_visibility_changed && let Some(view) = self.routines_view.clone() {
             let shell = cx.weak_entity();
             let window_handle = self.window_handle;
@@ -554,16 +545,6 @@ impl AppShell {
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
-        if let (Some(project), Some(results)) = (
-            self.runtime_data
-                .as_ref()
-                .map(super::RuntimeProjectData::project),
-            &self.completed_results,
-        ) {
-            results.update(cx, |results, cx| {
-                results.set_scope(hull_core::Scope::of_project(project), cx)
-            });
-        }
         self.set_destination(AppDestination::ProjectHome, cx);
         cx.notify();
     }
@@ -648,26 +629,10 @@ impl AppShell {
         if already_initialized {
             if let Some(inbox) = &self.inbox {
                 inbox.update(cx, |inbox, cx| {
-                    inbox.set_project_scope(Some(Scope::of_project(project)), window, cx)
+                    inbox.set_project_scope(Some(project), window, cx)
                 });
             }
             self.refresh_inbox_count(cx);
-        }
-    }
-
-    pub(super) fn enter_scope_inbox(
-        &mut self,
-        scope: Scope,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_destination(AppDestination::ProjectInbox(scope.project()), cx);
-        self.initialize_inbox(window, cx);
-        if let Some(inbox) = &self.inbox {
-            inbox.update(cx, |inbox, cx| {
-                inbox.set_project_scope(Some(scope), window, cx);
-                inbox.focus(window, cx);
-            });
         }
     }
 

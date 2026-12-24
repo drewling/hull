@@ -2522,8 +2522,8 @@ fn delegation(
     }
 }
 
-/// A delegated assignment joins an existing mission, its question carries that mission, and a
-/// foreign or missing mission saves nothing.
+/// A delegated assignment joins an existing mission, its question carries that mission, a
+/// foreign or missing mission saves nothing, and the user's delete takes the unfinished work.
 #[tokio::test]
 async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     use hull_core::{CreateMissionInput, MissionId};
@@ -2602,11 +2602,10 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     assert_eq!(snapshot.owner, ids.bravo);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while runtime
-            .mission_usage_totals(ids.project, mission)
+            .usage_totals(ids.project, hull_core::UsageBy::Mission)
             .await
             .unwrap()
-            .responses
-            == 0
+            .is_empty()
         {
             tokio::task::yield_now().await;
         }
@@ -2633,6 +2632,25 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
         asked.request.scope,
         hull_core::DecisionScope::Project(Scope::new(ids.project, Some(mission), None).unwrap())
     );
+    let listed = runtime.project_mission_snapshot(ids.project).await.unwrap();
+    assert_eq!(
+        listed.missions[0]
+            .tasks
+            .iter()
+            .map(|task| (task.id, task.state))
+            .collect::<Vec<_>>(),
+        [(task, hull_core::MissionTaskState::WaitingOnYou)]
+    );
+    runtime.delete_mission(ids.project, mission).await.unwrap();
+    let listed = runtime.project_mission_snapshot(ids.project).await.unwrap();
+    assert!(listed.missions.is_empty());
+    let deleted = runtime.work_snapshot(ids.project, task, 10).await.unwrap();
+    assert_eq!(deleted.state, hull_core::TaskState::Cancelled);
+    let page = runtime
+        .decision_inbox_page(&context, crate::DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert!(page.decisions.is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

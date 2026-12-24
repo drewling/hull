@@ -357,6 +357,13 @@ impl AppShell {
             return moved;
         }
 
+        let key = &event.keystroke;
+        if !key.modifiers.modified() && matches!(key.key.as_str(), "left" | "right") {
+            return self.project_home_view.update(cx, |view, cx| {
+                view.expand_selected(key.key == "right", window, cx)
+            });
+        }
+
         if !keymap::matches_state(event, ActionId::OpenProjectHomeRow, keymap) {
             return false;
         }
@@ -383,11 +390,8 @@ impl AppShell {
             return;
         };
         match event.0 {
-            ProjectHomeRow::Mission(mission) => {
-                if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
-                    self.open_project_scope(scope, window, cx);
-                }
-            }
+            // Missions open in place, so the view never emits them.
+            ProjectHomeRow::Mission(_) => {}
             ProjectHomeRow::Question(id) => self.open_notified_decision(project, id, window, cx),
             ProjectHomeRow::Inbox(project) => self.enter_project_inbox(project, window, cx),
         }

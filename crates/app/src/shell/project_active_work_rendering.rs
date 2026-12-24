@@ -1,6 +1,4 @@
-use super::project_home_rendering::{
-    project_home_active_work_error, project_home_section, scope_status,
-};
+use super::project_home_rendering::{project_home_active_work_error, project_home_section};
 use super::{
     AppDestination, AppShell, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection, spacing,
 };
@@ -109,53 +107,6 @@ pub(super) fn project_home_needs_you(
     }
     let list = row_list(rows, Some(scroll), window, cx);
     Some(project_home_section("Needs you", list, cx).into_any_element())
-}
-
-/// One row per mission; the whole row opens the mission's scope view.
-pub(super) fn project_home_missions(
-    model: &ProjectHomeModel,
-    results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
-    view: &gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
-    scroll: &gpui::ScrollHandle,
-    row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> Option<gpui::AnyElement> {
-    let ProjectHomeSection::Ready(tree) = &model.mission_tree else {
-        return None;
-    };
-    if tree.missions.is_empty() {
-        return None;
-    }
-    let mut rows = Vec::new();
-    for mission in &tree.missions {
-        let view = view.clone();
-        let row = ProjectHomeRow::Mission(mission.id);
-        let focus = row_focus.get(&row)?;
-        let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
-        let status = scope_status(model, scope, mission.needs_you_count, results, cx);
-        let label = status.as_ref().map_or_else(
-            || mission.name.clone(),
-            |status| format!("{}, {status}", mission.name),
-        );
-        let list_row = ListRow::new(
-            format!("project-home-mission-{}", mission.id),
-            mission.name.clone(),
-        )
-        .label(label)
-        .subtitle(mission.goal.clone().filter(|goal| !goal.trim().is_empty()))
-        .focus(focus)
-        .on_click(move |_, cx| {
-            // The view or window may already be closed.
-            view.update(cx, |view, cx| view.open(row, cx)).ok();
-        });
-        rows.push(match status {
-            Some(status) => list_row.detail(status),
-            None => list_row,
-        });
-    }
-    let list = row_list(rows, Some(scroll), window, cx);
-    Some(project_home_section("Missions", list, cx).into_any_element())
 }
 
 fn project_home_active_work_rows(

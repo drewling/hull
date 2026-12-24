@@ -23,6 +23,8 @@ pub(crate) struct ListRow {
     icon: Option<AnyElement>,
     detail: Option<AnyElement>,
     action: Option<AnyElement>,
+    action_pinned: bool,
+    below: Option<AnyElement>,
     chevron: bool,
     focus: Option<FocusHandle>,
     on_click: Option<Rc<RowClick>>,
@@ -65,6 +67,8 @@ impl ListRow {
             icon: None,
             detail: None,
             action: None,
+            action_pinned: false,
+            below: None,
             chevron: false,
             focus: None,
             on_click: None,
@@ -81,7 +85,7 @@ impl ListRow {
         self
     }
 
-    /// A title that no longer needs attention, such as an answered question.
+    /// Quietens a title that no longer needs attention, such as an answered question.
     pub(crate) fn muted(mut self, muted: bool) -> Self {
         self.muted = muted;
         self
@@ -116,6 +120,18 @@ impl ListRow {
     /// A second control on the row, shown on hover and keyboard focus.
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
+        self
+    }
+
+    /// A second control that always shows.
+    pub(crate) fn pinned_action(mut self, action: impl IntoElement) -> Self {
+        self.action_pinned = true;
+        self.action(action)
+    }
+
+    /// What the row opens in place, under its own line.
+    pub(crate) fn below(mut self, below: impl IntoElement) -> Self {
+        self.below = Some(below.into_any_element());
         self
     }
 
@@ -198,8 +214,8 @@ fn render_row(
         .clone();
     let has_action = row.action.is_some();
     let action_shown = has_action
-        && window.last_input_was_keyboard()
-        && wrapper_focus.contains_focused(window, cx);
+        && (row.action_pinned
+            || window.last_input_was_keyboard() && wrapper_focus.contains_focused(window, cx));
     // The list's border sits outside the rows, so their corners are one pixel tighter.
     let radius = px(SURFACE_RADIUS - 1.0);
     let tooltip = row.tooltip.unwrap_or_else(|| row.title.clone());
@@ -215,7 +231,7 @@ fn render_row(
         .when(count.is_some() && index == 0, |row| {
             row.rounded_tl(radius).rounded_tr(radius)
         })
-        .when(count == Some(index + 1), |row| {
+        .when(count == Some(index + 1) && row.below.is_none(), |row| {
             row.rounded_bl(radius).rounded_br(radius)
         })
         .children(row.icon.map(|icon| div().flex_none().child(icon)))
@@ -291,7 +307,6 @@ fn render_row(
     div()
         .group(group.clone())
         .when(has_action, |row| row.track_focus(&wrapper_focus))
-        .relative()
         .w_full()
         .when(index > 0, |row| row.border_t_1().border_color(theme.border))
         .when_some(reveal, |row, (scroll, focus)| {
@@ -300,21 +315,27 @@ fn render_row(
                 crate::components::reveal_focused(scroll, focus, was_focused),
             )
         })
-        .child(hull_row)
-        .children(row.action.map(|action| {
+        .child(
             div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right(px(spacing::SM))
-                .flex()
-                .items_center()
-                .when(!action_shown, |action| {
-                    action
-                        .opacity(0.)
-                        .group_hover(group, |style| style.opacity(1.))
-                })
-                .child(action)
-        }))
+                .relative()
+                .w_full()
+                .child(hull_row)
+                .children(row.action.map(|action| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(px(spacing::SM))
+                        .flex()
+                        .items_center()
+                        .when(!action_shown, |action| {
+                            action
+                                .opacity(0.)
+                                .group_hover(group, |style| style.opacity(1.))
+                        })
+                        .child(action)
+                })),
+        )
+        .children(row.below)
         .into_any_element()
 }
