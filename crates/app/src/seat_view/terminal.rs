@@ -649,17 +649,27 @@ impl SeatView {
             terminal.focus(window, cx);
             return;
         }
-        self.spawn_terminal(window, cx);
+        self.spawn_terminal(None, window, cx);
     }
 
     /// Opens another tab in the seat's working folder.
     fn new_terminal_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.spawn_terminal(window, cx);
+        self.spawn_terminal(None, window, cx);
+    }
+
+    /// Runs GitHub's own sign-in in a new tab, so nothing is typed into a running program.
+    pub(super) fn sign_in_to_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.spawn_terminal(Some("gh auth login\r"), window, cx);
     }
 
     /// Starts a shell in the seat's working folder as the seat's first terminal, or as a new tab
-    /// beside the open ones.
-    fn spawn_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// beside the open ones, and types `command` into it.
+    fn spawn_terminal(
+        &mut self,
+        command: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(project), seat) = (self.target.project, self.target.seat) else {
             return;
         };
@@ -676,7 +686,12 @@ impl SeatView {
                     TerminalSession::spawn(folder?, env, cx).map_err(|e| e.to_string())
                 });
                 match spawned {
-                    Ok(session) => this.attach_session(session, window, cx),
+                    Ok(session) => {
+                        if let Some(command) = command {
+                            session.read(cx).write(command.as_bytes());
+                        }
+                        this.attach_session(session, window, cx);
+                    }
                     Err(error) => {
                         this.composer_error =
                             Some(format!("Could not open Terminal: {error}").into());

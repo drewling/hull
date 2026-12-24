@@ -12,12 +12,12 @@ Frames: overview `98784255212` / `9972914062104`, result page `9972914305332` / 
 - **Delivered** rows show the seat's icon, the outcome, one sentence and its age. Keep the parent folder as a label for relative files (north · stock.csv) so names stay distinct. Clicking opens the result page. Clear (×) shows on hover and keyboard focus. After clearing, the header action becomes "Undo". "Show cleared results" lives in the project menu. There is no Accept button and nothing expands in place.
 - **Result page:** Back, title, "{seat} · {age}", Clear, Follow up, the report, then Files.
 - **Missions** show "{n} waiting on you", "Working" or "Last update {date}". Never call a mission finished unless Hull records that it is.
-- **Mission page** ends with its cost. Leave the line out when there is no cost. Token and cache counts belong in Usage.
+- **Mission page** ends with its cost. Leave the line out when there is no amount to show. Token and cache counts belong in Usage.
 - **Answered question:** seat and project (once when they are the same), the question, then "You answered {age}" with the full answer in the user's own words, then links by name and "Open {seat}'s chat".
 
 ## Layout
 ```
-Header: name, folder · N seats · {w} working, {i} idle · cost      [Stop team] [Message lead]
+Header: name, then attention · folder · N seats · {w} working · cost      [Stop team] [Message lead]
 If older data was moved aside, show its backup name in a persistent inline strip below the header with a keyboard-accessible Dismiss action; never cover the primary action.
 (one muted project notice line, only when something is wrong)
 NEEDS YOU
@@ -39,10 +39,10 @@ Mission and slice rows open a scoped view. Words are for a person: never "wake",
 |---|---|
 | Loading | Real header name; skeleton rows and counts per section, including three Delivered rows and a focusable "Loading results…" status |
 | Error | "Couldn't load this project" with ghost Retry in place of sections; a failed section shows it alone. A Delivered read failure says "Couldn't load results" with Retry. |
-| Empty | A section with nothing in it is left out, heading included; a mission with no slices, work or deliveries reads "Nothing running here yet."; never "0 waiting"; a project with no work and no cost reads "No cost yet" |
-| Unknown cost | "Cost unknown", never $0; partial cost reads "At least $X"; several currencies are each listed. Unknown notes appear once per section, not per row |
+| Empty | A section with nothing in it is left out, heading included; a mission with no slices, work or deliveries reads "Nothing running here yet."; never "0 waiting"; a quiet project's header has only its folder and seat count |
+| Cost | Shown only when there is an amount: never $0, "unknown" or "none yet". Partial cost reads "At least $X"; several currencies are each listed. |
 | Live status unconfirmed | Header adds nothing after the count; one muted "Live status is unconfirmed." line |
-| Seat status | Header counts and Active work come from one per-seat status: Running = working, Idle with nothing queued = idle, queued or pending work or an open question = waiting, failed, stale or unconfirmed = status unknown. Queued work is never counted as idle. Header reads "5 seats · 1 working · 1 waiting · 2 idle · 1 status unknown" and omits zero parts. |
+| Seat status | The header and Active work come from one per-seat status. Seats that need the user lead the header as quiet buttons in their status colour: "{seat} waiting on you", "{seat} failed", "{seat} interrupted", or "{n} failed" for several; Click or Return opens the first of them. The seat count then reads "5 seats · 1 working · 1 queued · 1 status unknown", omitting zero parts. Idle seats are not mentioned. Queued work is never idle. |
 | Project not ready | Status "Paused"; one notice: "Hull is getting this project ready. Scheduled work is paused while Hull retries." or "This project is unavailable. Scheduled work is on hold."; retry failure "Couldn't get this project ready. Try again." |
 | Underway row | The first seat's icon, title and seat names, with the status word on the right; seat names appear once each ("Builder 1, Builder 2" for twins); recorded-only status reads "Running (last seen {age} ago)". A row opens its seat and is inert when no seat is known. |
 | Delivered | Pages of 5 results, newest first, with Previous results and More results controls. The title is the first sentence of the result and the muted line the next one, without headings, Markdown or file paths. No schema holds either. The result page shows the whole report and its files; a long report scrolls with the page. Accepted results keep showing. A failed clear says so under the list, or beside Clear on the result page. |

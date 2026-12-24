@@ -185,14 +185,16 @@ pub(crate) fn usd(micros: u64) -> String {
     format!("${}.{fraction}", micros / 1_000_000)
 }
 
-/// `Cost $X`, `At least $X` when some responses had no catalog price, or `Tokens only` when
-/// none did. `None` before any response is recorded, so an unknown cost never reads as zero.
+/// `Cost $X`, or `At least $X` when some responses had no catalog price. `None` when there is no
+/// amount to show, so an unknown cost never reads as zero.
 pub(crate) fn cost_label(micros: u64, responses: u64, priced_responses: u64) -> Option<String> {
-    Some(match (responses, priced_responses) {
-        (0, _) => return None,
-        (_, 0) => "Tokens only".to_owned(),
-        (all, priced) if priced < all => format!("At least {}", usd(micros)),
-        _ => format!("Cost {}", usd(micros)),
+    if micros == 0 || priced_responses == 0 {
+        return None;
+    }
+    Some(if priced_responses < responses {
+        format!("At least {}", usd(micros))
+    } else {
+        format!("Cost {}", usd(micros))
     })
 }
 
@@ -279,7 +281,8 @@ mod tests {
     #[test]
     fn cost_label_never_reads_an_unknown_price_as_zero() {
         assert_eq!(cost_label(0, 0, 0), None);
-        assert_eq!(cost_label(0, 2, 0).as_deref(), Some("Tokens only"));
+        assert_eq!(cost_label(0, 2, 0), None);
+        assert_eq!(cost_label(0, 2, 2), None);
         assert_eq!(
             cost_label(12_300, 2, 1).as_deref(),
             Some("At least $0.0123")

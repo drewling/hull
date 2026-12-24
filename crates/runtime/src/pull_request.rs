@@ -4,12 +4,12 @@ use crate::Runtime;
 use crate::bounded_process::{read_limited, terminate_process_group};
 use hull_core::{ProjectId, SeatId};
 use serde::Deserialize;
-use std::{ffi::OsString, io, path::Path, process::Stdio, time::Duration};
+use std::{ffi::OsString, path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
-const ERROR_LIMIT: usize = 300;
+const ERROR_LIMIT: usize = 1200;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,12 +50,10 @@ pub struct PullRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PullRequestLookup {
     Found(PullRequest),
-    /// The checkout is on a branch GitHub has no pull request for.
+    /// GitHub can answer for this checkout once the user signs `gh` in.
+    SignInRequired,
+    /// Nothing to show: no pull request, no GitHub checkout or a lookup the user cannot fix.
     NoPullRequest,
-    /// Nothing to look up: a detached checkout, a folder outside Git or no GitHub remote.
-    NotApplicable,
-    /// `gh` is missing or signed out, GitHub is unreachable or the lookup failed.
-    Unavailable(String),
 }
 
 impl Runtime {
@@ -64,12 +62,10 @@ impl Runtime {
     pub async fn seat_pull_request(&self, project: ProjectId, seat: SeatId) -> PullRequestLookup {
         let folder = match self.seat_working_directory(project, seat).await {
             Ok(folder) => folder,
-            Err(error) => return PullRequestLookup::Unavailable(error.to_string()),
+            Err(error) => return nothing_to_show(&error.to_string()),
         };
         let Some(environment) = self.inner.shell_environment.current() else {
-            return PullRequestLookup::Unavailable(
-                "The login shell environment is unavailable.".into(),
-            );
+            return nothing_to_show("The login shell environment is unavailable.");
         };
         pull_request(&folder, environment.values.clone()).await
     }
@@ -97,22 +93,38 @@ struct Check {
 }
 
 async fn pull_request(folder: &Path, environment: Vec<(OsString, OsString)>) -> PullRequestLookup {
-    match run_gh(folder, environment).await {
-        Ok(output) => parse(&output),
-        Err(message) => classify(&message),
+    let message = match run_gh(folder, environment).await {
+        Ok(output) => return parse(&output),
+        Err(message) => message,
+    };
+    // gh asks for a sign-in before it looks at the folder, so it counts only where there is a
+    // GitHub remote. ponytail: an Enterprise host without "github" in its URL shows nothing.
+    if message.contains("gh auth login")
+        && crate::project_git::git(folder, &["remote", "-v"], None)
+            .await
+            .is_ok_and(|(remotes, _)| String::from_utf8_lossy(&remotes).contains("github"))
+    {
+        PullRequestLookup::SignInRequired
+    } else {
+        nothing_to_show(&message)
     }
+}
+
+fn nothing_to_show(reason: &str) -> PullRequestLookup {
+    tracing::debug!(%reason, "no pull request to show");
+    PullRequestLookup::NoPullRequest
 }
 
 fn parse(output: &[u8]) -> PullRequestLookup {
     let Ok(raw) = serde_json::from_slice::<Raw>(output) else {
-        return PullRequestLookup::Unavailable("GitHub returned an unexpected answer.".into());
+        return nothing_to_show("GitHub returned an unexpected answer.");
     };
     let state = match (raw.state.as_str(), raw.is_draft) {
         ("OPEN", true) => PullRequestState::Draft,
         ("OPEN", false) => PullRequestState::Open,
         ("MERGED", _) => PullRequestState::Merged,
         ("CLOSED", _) => PullRequestState::Closed,
-        _ => return PullRequestLookup::Unavailable("GitHub returned an unexpected answer.".into()),
+        _ => return nothing_to_show("GitHub returned an unexpected state."),
     };
     let review = match raw.review_decision.as_deref() {
         Some("APPROVED") => Some(PullRequestReview::Approved),
@@ -145,31 +157,6 @@ fn parse(output: &[u8]) -> PullRequestLookup {
     })
 }
 
-/// `gh pr view` says "no pull requests found" for a branch without one; every other failure
-/// means the answer is unknown.
-fn classify(message: &str) -> PullRequestLookup {
-    let lower = message.to_lowercase();
-    if lower.contains("no pull requests found") {
-        PullRequestLookup::NoPullRequest
-    } else if [
-        "not on any branch",
-        "not a git repository",
-        "none of the git remotes",
-    ]
-    .iter()
-    .any(|text| lower.contains(text))
-    {
-        PullRequestLookup::NotApplicable
-    } else {
-        let message = message.trim();
-        PullRequestLookup::Unavailable(if message.is_empty() {
-            "The GitHub lookup failed.".into()
-        } else {
-            message.chars().take(ERROR_LIMIT).collect()
-        })
-    }
-}
-
 /// Runs `gh pr view` in the checkout. Failure carries `gh`'s own message, or ours.
 async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Result<Vec<u8>, String> {
     let mut child = Command::new("gh")
@@ -190,14 +177,7 @@ async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Result
         .kill_on_drop(true)
         .process_group(0)
         .spawn()
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                "The GitHub CLI (gh) isn't installed. Install it, then sign in with gh auth login."
-                    .to_owned()
-            } else {
-                "The GitHub CLI (gh) couldn't start.".to_owned()
-            }
-        })?;
+        .map_err(|error| format!("The GitHub CLI (gh) couldn't start: {error}"))?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err("The GitHub CLI (gh) couldn't start.".into());
     };
@@ -205,7 +185,7 @@ async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Result
         tokio::try_join!(
             child.wait(),
             read_limited(stdout, OUTPUT_LIMIT, None, CancellationToken::new()),
-            read_limited(stderr, ERROR_LIMIT * 4, None, CancellationToken::new())
+            read_limited(stderr, ERROR_LIMIT, None, CancellationToken::new())
         )
     })
     .await;
@@ -221,5 +201,47 @@ async fn run_gh(folder: &Path, environment: Vec<(OsString, OsString)>) -> Result
         Ok(output)
     } else {
         Err(String::from_utf8_lossy(&error).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PullRequestLookup, pull_request};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[tokio::test]
+    async fn a_signed_out_gh_is_only_reported_for_a_github_checkout() {
+        let root = tempfile::tempdir().unwrap();
+        let gh = root.path().join("gh");
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("/usr/bin/git")
+                .current_dir(root.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        let environment = vec![("PATH".into(), root.path().into())];
+        git(&["init", "--quiet"]);
+        assert_eq!(
+            pull_request(root.path(), environment.clone()).await,
+            PullRequestLookup::NoPullRequest
+        );
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/repo.git",
+        ]);
+        assert_eq!(
+            pull_request(root.path(), environment).await,
+            PullRequestLookup::SignInRequired
+        );
     }
 }

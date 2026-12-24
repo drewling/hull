@@ -27,9 +27,7 @@ use crate::{
 };
 
 use crate::keymap::{self, ActionId, KeymapState};
-use crate::project_home::{
-    ProjectCostSummary, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
-};
+use crate::project_home::{ProjectHomeModel, ProjectHomeRow, ProjectHomeSection};
 
 const PROJECT_RENAME_SAVE_ERROR: &str = "Couldn’t rename project.";
 

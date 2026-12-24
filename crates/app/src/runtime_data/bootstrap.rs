@@ -287,9 +287,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move { runtime.seat_pull_request(project, seat).await })
             .await
-            .unwrap_or_else(|_| {
-                hull_runtime::PullRequestLookup::Unavailable("The GitHub lookup failed.".into())
-            })
+            .unwrap_or(hull_runtime::PullRequestLookup::NoPullRequest)
     }
 
     pub(crate) async fn remove_project_folder(

@@ -126,36 +126,24 @@ impl SeatView {
                     .into_any_element(),
                 )
             }
-            PullRequestLookup::NoPullRequest => Some(
-                row()
-                    .flex_none()
-                    .child(icon(theme.text_faint))
-                    .child(label("No pull request".into(), theme.text_muted))
-                    .into_any_element(),
-            ),
-            PullRequestLookup::Unavailable(reason) => {
-                let reason = crate::format::without_control_and_bidi(reason);
-                Some(
-                    crate::components::action_button(
-                        "seat-pull-request",
-                        crate::components::ActionVariant::Quiet,
-                        crate::components::ActionSize::Small,
-                    )
-                    .flex_shrink_0()
-                    .accessibility_label(format!(
-                        "GitHub unavailable. {reason} Check pull request again"
-                    ))
-                    .tooltip(format!("{reason} Click to check again."))
-                    .child(
-                        row()
-                            .child(icon(theme.text_faint))
-                            .child(label("GitHub unavailable".into(), theme.text_muted)),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_pull_request(cx)))
-                    .into_any_element(),
+            PullRequestLookup::SignInRequired => Some(
+                crate::components::action_button(
+                    "seat-pull-request",
+                    crate::components::ActionVariant::Quiet,
+                    crate::components::ActionSize::Small,
                 )
-            }
-            PullRequestLookup::NotApplicable => None,
+                .flex_shrink_0()
+                .accessibility_label("Sign in to GitHub")
+                .tooltip("Runs gh auth login in a new terminal tab.")
+                .child(
+                    row()
+                        .child(icon(theme.text_faint))
+                        .child(label("Sign in to GitHub".into(), theme.text_muted)),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.sign_in_to_github(window, cx)))
+                .into_any_element(),
+            ),
+            PullRequestLookup::NoPullRequest => None,
         }
     }
 }
