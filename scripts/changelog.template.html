@@ -65,10 +65,14 @@
     <div class="wrap"><div class="doc-head"><h1>Changelog</h1><p>What’s new, improved and fixed in each release.</p></div>
     <div class="log-layout">
       <details class="log-jump" open>
-        <summary>Jump to a date</summary>
-        <nav class="log-index" aria-label="Release dates">
+        <summary>Releases <span></span><svg aria-hidden="true"><use href="#down"/></svg></summary>
+        <div class="log-panel">
+          <div class="log-find" hidden><svg aria-hidden="true"><use href="#search"/></svg><input type="search" placeholder="Find a release" aria-label="Find a release" autocomplete="off" aria-controls="versions"></div>
+          <nav id="versions" class="log-index" aria-label="Releases">
 <!--RELEASE-INDEX-->
-        </nav>
+          </nav>
+          <p role="status" hidden>No matching releases.</p>
+        </div>
       </details>
       <div class="releases">
 <!--RELEASES-->
