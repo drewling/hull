@@ -41,7 +41,7 @@ DELIVERED                                          Clear all
 ```
 Missions sit above Delivered so a growing result list never pushes them out of sight. Words are for a person: never "wake", "admission", "recovery", "lease" or "obligation".
 
-**Header facts.** Seats that need the user lead, as quiet buttons in their status colour: "{seat} waiting on you", "{seat} failed" or "{seat} interrupted" ("{n} failed" for several); each opens the first of them. Then the folder, "{n} seats" with the non-zero "working", "queued" and "status unknown" counts, and cost. Idle seats are not mentioned. Cost shows only when there is an amount: "Cost $0.12", or "At least $0.12" when some responses had no price; never "$0.00", "Cost unknown", "Tokens only" or "No cost yet".
+**Header facts.** Seats that need the user lead, as borderless text links in their status colour: "{seat} waiting on you", "{seat} failed" or "{seat} interrupted" ("{n} failed" for several); each opens the first of them. Then the folder, "{n} seats" with the non-zero "working", "queued" and "status unknown" counts, and cost. Idle seats are not mentioned. Cost shows only when there is an amount: "Cost $0.12", or "At least $0.12" when some responses had no price; never "$0.00", "Cost unknown", "Tokens only" or "No cost yet".
 
 ## States
 | State | What shows |
