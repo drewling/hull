@@ -16,10 +16,7 @@ use crate::runtime_data::{
 use hull_core::{ProjectId, SeatId, SeatView, SeatViewSnapshot, ViewError};
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Debug)]
 pub(crate) enum ProjectHomeSection<T> {
@@ -517,13 +514,6 @@ impl ProjectHomeModel {
         match &self.metadata {
             ProjectHomeSection::Ready(project) => &project.name,
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => &self.fallback_name,
-        }
-    }
-
-    pub(crate) fn project_root(&self) -> Option<&Path> {
-        match &self.metadata {
-            ProjectHomeSection::Ready(project) => Some(project.root.as_path()),
-            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }
 }

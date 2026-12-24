@@ -3,198 +3,139 @@ use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::project_home::{ProjectHomeSeat, ProjectSeatStatus};
 use crate::theme::ActiveHullTheme as _;
+use gpui_component::v_flex;
 
+/// The header's facts: only what needs the user or says something is happening. A quiet project
+/// has none, so there is no line at all.
 pub(super) fn project_home_metadata(
     model: Option<&ProjectHomeModel>,
     root_recovery_visible: bool,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    let model = model?;
     let theme = cx.hull_theme();
-    let mut properties = h_flex()
-        .gap(px(spacing::MD))
-        .flex_wrap()
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted);
-    let mut live_status_note: Option<String> = None;
-    if let Some(model) = model {
-        // Seats that need the user lead the header.
-        let confirmed = model.folder_issue.is_none() && model.recovery_issue.is_none();
-        let seats = match &model.seats {
-            ProjectHomeSection::Ready(seats) if confirmed => seats.as_slice(),
-            _ => &[],
+    let confirmed = model.folder_issue.is_none() && model.recovery_issue.is_none();
+    let seats = match &model.seats {
+        ProjectHomeSection::Ready(seats) if confirmed => seats.as_slice(),
+        _ => &[],
+    };
+    let mut facts: Vec<gpui::AnyElement> = Vec::new();
+    for (status, label, color) in [
+        (
+            ProjectSeatStatus::Waiting,
+            "waiting on you",
+            theme.status_waiting,
+        ),
+        (ProjectSeatStatus::Failed, "failed", theme.status_error),
+        (
+            ProjectSeatStatus::Interrupted,
+            "interrupted",
+            theme.status_waiting,
+        ),
+    ] {
+        facts.extend(
+            attention_button(model, seats, status, label, color, shell)
+                .map(IntoElement::into_any_element),
+        );
+    }
+    let working = seats
+        .iter()
+        .filter(|seat| model.seat_status(seat) == ProjectSeatStatus::Running)
+        .count();
+    if working > 0 {
+        facts.push(format!("{working} working").into_any_element());
+    }
+    if let Some(cost) = model.cost.and_then(|cost| {
+        crate::format::cost_label(cost.cost_microusd, cost.responses, cost.priced_responses)
+    }) {
+        facts.push(cost.into_any_element());
+    }
+    if let ProjectHomeSection::Failed(error) = &model.metadata {
+        let message = match error {
+            ProjectLoadError::Busy => "Project data is busy",
+            ProjectLoadError::ExecutorStopped => "Project data service stopped",
+            Runtime(_) | TaskFailed(_) => "Couldn't load project data",
         };
-        for (status, label, color) in [
-            (
-                ProjectSeatStatus::Waiting,
-                "waiting on you",
-                theme.status_waiting,
-            ),
-            (ProjectSeatStatus::Failed, "failed", theme.status_error),
-            (
-                ProjectSeatStatus::Interrupted,
-                "interrupted",
-                theme.status_waiting,
-            ),
-        ] {
-            properties =
-                properties.children(attention_button(model, seats, status, label, color, shell));
-        }
-        match &model.metadata {
-            ProjectHomeSection::Ready(project) => match model.project_root() {
-                Some(root) => {
-                    let folder_name = super::project_root_recovery::project_root_folder_name(root);
-                    let tooltip_path = root.display().to_string();
-                    properties = properties.child(
-                        h_flex()
-                            .id("project-home-path")
-                            .gap(px(spacing::XXS))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(tooltip_path.clone()).build(window, cx)
-                            })
-                            .child(Icon::new(IconName::Folder))
-                            .child(
-                                div()
-                                    .text_color(if model.root_recovery_issue.is_some() {
-                                        theme.status_waiting
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .child(folder_name),
-                            ),
-                    );
-                    for (index, folder) in project.added_folders.iter().enumerate() {
-                        let tooltip_path = folder.root.display().to_string();
-                        properties = properties.child(
-                            h_flex()
-                                .id(("project-home-added-folder", index))
-                                .gap(px(spacing::XXS))
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(tooltip_path.clone()).build(window, cx)
-                                })
-                                .child(Icon::new(IconName::Folder))
-                                .child(folder.name.clone()),
-                        );
-                    }
-                }
-                None => properties = properties.child("Folder not set"),
+        let (selection, read, weak) = (model.selection, model.metadata_read, shell.clone());
+        facts.push(failed_read(
+            "retry-project-home-metadata",
+            message,
+            !root_recovery_visible,
+            move |_, _, cx| {
+                weak.update(cx, |shell, cx| {
+                    shell.retry_project_metadata(selection, read, cx)
+                })
+                .ok();
             },
-            ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
-            ProjectHomeSection::Failed(error) => {
-                let message = match error {
-                    ProjectLoadError::Busy => "Project data is busy",
-                    ProjectLoadError::ExecutorStopped => "Project data service stopped",
-                    Runtime(_) | TaskFailed(_) => "Couldn't load project data",
-                };
-                let selection = model.selection;
-                let read = model.metadata_read;
-                let weak = shell.clone();
-                properties = properties
-                    .child(message)
-                    .when(!root_recovery_visible, |properties| {
-                        properties.child(
-                            action_button(
-                                "retry-project-home-metadata",
-                                ActionVariant::Default,
-                                ActionSize::Small,
-                            )
-                            .label("Retry")
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |shell, cx| {
-                                    shell.retry_project_metadata(selection, read, cx)
-                                })
-                                .ok();
-                            }),
-                        )
-                    });
-            }
-        }
-        match &model.seats {
-            ProjectHomeSection::Ready(seats) => {
-                let seat_count = seats.len();
-                let seat_suffix = if seat_count == 1 { "" } else { "s" };
-                let mut summary = format!("{seat_count} seat{seat_suffix}");
-                if confirmed {
-                    // Idle seats need no mention, and the ones needing the user already lead.
-                    for (status, label) in [
-                        (ProjectSeatStatus::Running, "working"),
-                        (ProjectSeatStatus::Queued, "queued"),
-                        (ProjectSeatStatus::Unknown, "status unknown"),
-                    ] {
-                        let count = seats
-                            .iter()
-                            .filter(|seat| model.seat_status(seat) == status)
-                            .count();
-                        if count > 0 {
-                            summary.push_str(&format!(" · {count} {label}"));
-                        }
-                    }
-                } else {
-                    live_status_note = Some("Live status is unconfirmed.".to_owned());
-                }
-                properties = properties.child(summary);
-            }
-            ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
-            ProjectHomeSection::Failed(_) => {
-                let selection = model.selection;
-                let read = model.seats_read;
-                let weak = shell.clone();
-                properties = properties.child("Seat count unavailable").when(
-                    !root_recovery_visible,
-                    |properties| {
-                        properties.child(
-                            action_button(
-                                "retry-project-home-seats",
-                                ActionVariant::Default,
-                                ActionSize::Small,
-                            )
-                            .label("Retry")
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |shell, cx| {
-                                    shell.retry_project_seats(selection, read, cx)
-                                })
-                                .ok();
-                            }),
-                        )
-                    },
-                );
-            }
-        }
-        if let Some(cost) = model.cost.and_then(|cost| {
-            crate::format::cost_label(cost.cost_microusd, cost.responses, cost.priced_responses)
-        }) {
-            properties = properties.child(
-                h_flex()
-                    .gap(px(spacing::XXS))
-                    .child(Icon::new(IconName::ChartPie))
-                    .child(cost),
-            );
-        }
+        ));
+    }
+    if matches!(model.seats, ProjectHomeSection::Failed(_)) {
+        let (selection, read, weak) = (model.selection, model.seats_read, shell.clone());
+        facts.push(failed_read(
+            "retry-project-home-seats",
+            "Couldn't load seats",
+            !root_recovery_visible,
+            move |_, _, cx| {
+                weak.update(cx, |shell, cx| {
+                    shell.retry_project_seats(selection, read, cx)
+                })
+                .ok();
+            },
+        ));
     }
     let notice = if root_recovery_visible {
         None
     } else {
-        model.and_then(|model| {
-            model
-                .recovery_issue
-                .map(|issue| issue.wake_admission_message().to_owned())
-                .or(live_status_note)
-        })
+        model
+            .recovery_issue
+            .map(|issue| issue.wake_admission_message())
+            .or(
+                (!confirmed && matches!(model.seats, ProjectHomeSection::Ready(_)))
+                    .then_some("Live status is unconfirmed."),
+            )
     };
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(spacing::XXS))
-        .child(properties)
-        .when_some(notice, |header, notice| {
-            header.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(notice),
+    if facts.is_empty() && notice.is_none() {
+        return None;
+    }
+    let separated = facts.into_iter().enumerate().flat_map(|(index, fact)| {
+        let dot = (index > 0).then(|| "·".into_any_element());
+        dot.into_iter().chain([fact])
+    });
+    Some(
+        v_flex()
+            .w_full()
+            .gap(px(spacing::XXS))
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .child(
+                h_flex()
+                    .gap(px(spacing::XS))
+                    .flex_wrap()
+                    .children(separated),
+            )
+            .children(notice),
+    )
+}
+
+/// What could not be read, with its Retry unless the folder notice already offers one.
+fn failed_read(
+    id: &'static str,
+    message: &'static str,
+    retryable: bool,
+    retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::AnyElement {
+    h_flex()
+        .gap(px(spacing::XS))
+        .child(message)
+        .when(retryable, |row| {
+            row.child(
+                action_button(id, ActionVariant::Default, ActionSize::Small)
+                    .label("Retry")
+                    .on_click(retry),
             )
         })
+        .into_any_element()
 }
 
 /// One text link for the seats in `status`, opening the first; nothing when there are none.

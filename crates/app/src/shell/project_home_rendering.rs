@@ -285,7 +285,7 @@ fn project_home_header(
         )
         .when(
             !model.is_some_and(ProjectHomeModel::shows_unavailable_folder_recovery),
-            |header| header.child(metadata),
+            |header| header.children(metadata),
         )
         .when_some(root_recovery, gpui::ParentElement::child)
 }
