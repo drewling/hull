@@ -944,6 +944,10 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    // The turn's end also retires a wake it read, so look right after the read.
+    let database_path = root.path().join("hull.sqlite");
+    let after_read = Arc::new(Mutex::new(None::<String>));
+    let recorded = after_read.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
             0 => tool_turn("start", "shell", json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
@@ -952,7 +956,13 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
                 let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
                 tool_turn("read", "shell", json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
             }
-            _ => text_turn("consumed"),
+            _ => {
+                *recorded.lock().unwrap() = rusqlite::Connection::open(&database_path)
+                    .unwrap()
+                    .query_row("SELECT stop_reason FROM wake_intents", [], |row| row.get(0))
+                    .unwrap();
+                text_turn("consumed")
+            }
         }),
     );
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
@@ -970,19 +980,19 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
         .await
         .unwrap();
     assert_eq!(provider.request_count(), 4);
+    assert!(
+        after_read.lock().unwrap().is_some(),
+        "source read must durably retire its wake"
+    );
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let (context, stopped): (Option<String>, Option<String>) = database
+    let context: Option<String> = database
         .query_row(
-            "SELECT continuation_context,stop_reason FROM wake_intents WHERE source_run_id=?1",
+            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .unwrap();
     assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
-    assert!(
-        stopped.is_some(),
-        "source read must durably retire its wake"
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
