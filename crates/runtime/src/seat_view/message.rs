@@ -501,7 +501,8 @@ impl Runtime {
         self.stop_project_seats(project, Some(seat)).await
     }
 
-    /// The user's delete: stops the mission's runs and waiting messages, then removes it.
+    /// The user's delete: stops the mission's runs and waiting messages, removes it, then tells
+    /// whoever outside it asked for its unfinished work.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down, a run cannot be stopped, or the Store refuses
@@ -512,9 +513,15 @@ impl Runtime {
         mission: hull_core::MissionId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        // Read before a pass cancels runs, which ends their tasks.
+        let mut owed = std::collections::HashSet::new();
         // A stopped run may have started another one in the mission, so look again after each pass.
         loop {
             let submission = self.inner.seat_submission_gate.lock().await;
+            owed.extend(
+                self.store_call(move |store| store.mission_requests_from_outside(project, mission))
+                    .await?,
+            );
             let tasks = self
                 .store_call(move |store| store.project_mission_snapshot(project))
                 .await?
@@ -562,6 +569,8 @@ impl Runtime {
                     move |store| store.delete_mission(project, mission),
                 )
                 .await?;
+                drop(submission);
+                self.answer_deleted_work(project, owed).await;
                 return Ok(());
             }
             drop(submission);

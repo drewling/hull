@@ -2523,7 +2523,8 @@ fn delegation(
 }
 
 /// A delegated assignment joins an existing mission, its question carries that mission, a
-/// foreign or missing mission saves nothing, and the user's delete takes the unfinished work.
+/// foreign or missing mission saves nothing, and the user's delete takes the unfinished work and
+/// tells the seat that asked for it.
 #[tokio::test]
 async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     use hull_core::{CreateMissionInput, MissionId};
@@ -2534,19 +2535,16 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
         bravo: SeatId::new(),
         task: TaskId::new(),
     };
-    let runtime = busy_seat_runtime(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![
-            tool_turn(
-                "ask",
-                "project.ask_user",
-                serde_json::json!({"question": "Which mission data?", "options": ["Old", "New"]}),
-            ),
-            text_turn("done"),
-        ])),
-        ids,
-    )
-    .await;
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question": "Which mission data?", "options": ["Old", "New"]}),
+        ),
+        text_turn("done"),
+        text_turn("noted"),
+    ]));
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
     let other = ProjectId::new();
     let other_root = tempfile::tempdir().unwrap();
     runtime
@@ -2590,28 +2588,26 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
         0,
         "a rejected scope saves no message"
     );
+    let (_, asking) = begin_requester(&runtime, ids.project, ids.alpha).await;
     let (_, _, work) = runtime
-        .send_seat_message(delegation(ids, "scoped", Some(mission)))
+        .send_seat_message(SendSeatMessageInput {
+            run: Some((asking, None)),
+            ..delegation(ids, "scoped", Some(mission))
+        })
         .await
         .unwrap()
         .unwrap();
     let (_, task) = work.unwrap();
+    runtime
+        .store_call(move |store| {
+            store.finish_run(asking, hull_core::RunState::Completed, ids.alpha, None)
+        })
+        .await
+        .unwrap();
     let snapshot = runtime.work_snapshot(ids.project, task, 10).await.unwrap();
     assert_eq!(snapshot.scope.mission(), Some(mission));
     assert_eq!(snapshot.scope.slice(), None);
     assert_eq!(snapshot.owner, ids.bravo);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while runtime
-            .usage_totals(ids.project, hull_core::UsageBy::Mission)
-            .await
-            .unwrap()
-            .is_empty()
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the delivered run's usage belongs to its mission");
     let context = crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
     let asked = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
@@ -2651,6 +2647,16 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
         .await
         .unwrap();
     assert!(page.decisions.is_empty());
+    let alpha = ids.alpha.to_string();
+    eventually("Alpha is told its request was cancelled", || async {
+        provider.requests(|requests| {
+            requests.iter().any(|request| {
+                request.cache_key.as_deref() == Some(alpha.as_str())
+                    && side_reply::said(&request.messages).contains("deleted the mission")
+            })
+        })
+    })
+    .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

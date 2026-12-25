@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{ObjectUse, TeamObjectRemoval};
 use hull_core::{
-    CreatePodInput, Message, MissionId, RenamePodInput, RenameSeatInput, SetSeatPodInput,
+    CreatePodInput, Message, MissionId, RenamePodInput, RenameSeatInput, SetSeatPodInput, TaskId,
     TeamObject,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -360,6 +360,38 @@ impl Store {
             let removal = remove_object(&transaction, project, object)?;
             transaction.commit()?;
             Ok(removal)
+        })
+    }
+
+    /// The mission's unfinished tasks that a seat asked for from outside it, each with its owner.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn mission_requests_from_outside(
+        &self,
+        project: ProjectId,
+        mission: MissionId,
+    ) -> Result<Vec<(TaskId, SeatId)>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT task.id,task.owner FROM tasks task
+                 LEFT JOIN tasks origin ON origin.id=task.origin_task
+                 LEFT JOIN runs source ON source.id=task.requester_run
+                 LEFT JOIN tasks sending ON sending.id=source.task_id
+                 WHERE task.project_id=?1 AND task.mission_id=?2 AND task.state='pending'
+                   AND task.requester_seat<>task.owner AND task.reply_message_id IS NULL
+                   AND task.needs_no_answer=0 AND task.outcome IS NOT NULL
+                   AND CASE WHEN origin.id IS NULL THEN sending.mission_id
+                       ELSE origin.mission_id END IS NOT ?2",
+            )?;
+            let rows = statement.query_map([project.to_string(), mission.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.map(|row| {
+                let (task, owner) = row?;
+                Ok((crate::parse_id(&task)?, crate::parse_id(&owner)?))
+            })
+            .collect()
         })
     }
 

@@ -7,7 +7,7 @@ use crate::{
 use hull_core::CreateWorkInput;
 use hull_core::{
     Message, MessageId, MissionId, ProjectId, Role, RunContext, RunId, RunState, Scope, SeatId,
-    TaskId, Timestamp, ToolCall, ToolOutcome, ToolSchema,
+    TaskId, TaskState, Timestamp, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
@@ -384,6 +384,30 @@ struct FinalReply {
     resumes: Option<(ProjectId, TaskId)>,
     answer: Option<String>,
     requests: Vec<(TaskId, String)>,
+}
+
+/// Adds `request` to the reply that already carries this answer to the same work of the same
+/// sender, or starts one.
+fn add_reply(
+    replies: &mut Vec<FinalReply>,
+    to: SeatId,
+    resumes: Option<(ProjectId, TaskId)>,
+    answer: Option<String>,
+    request: (TaskId, String),
+) {
+    match replies
+        .iter_mut()
+        .find(|reply| reply.to == to && reply.resumes == resumes && reply.answer == answer)
+    {
+        Some(reply) if reply.requests.iter().any(|(id, _)| *id == request.0) => {}
+        Some(reply) => reply.requests.push(request),
+        None => replies.push(FinalReply {
+            to,
+            resumes,
+            answer,
+            requests: vec![request],
+        }),
+    }
 }
 
 fn excerpt(request: &str) -> String {
@@ -1088,18 +1112,7 @@ impl Runtime {
                     // A result resumes one piece of the requester's work, so requests made for
                     // different ones are answered separately.
                     let resumes = store.reply_continuation_task(request, to)?;
-                    match replies.iter_mut().find(|reply| {
-                        reply.to == to && reply.resumes == resumes && reply.answer == answer
-                    }) {
-                        Some(reply) if reply.requests.iter().any(|(id, _)| *id == request) => {}
-                        Some(reply) => reply.requests.push((request, text)),
-                        None => replies.push(FinalReply {
-                            to,
-                            resumes,
-                            answer,
-                            requests: vec![(request, text)],
-                        }),
-                    }
+                    add_reply(&mut replies, to, resumes, answer, (request, text));
                 }
                 Ok(replies)
             })
@@ -1135,6 +1148,47 @@ impl Runtime {
             Ok(true) => {}
             Ok(false) => self.send_final_answer(answer).await,
             Err(error) => tracing::warn!(%error, "withdrawn work could not be read"),
+        }
+    }
+
+    /// Tells whoever asked from outside a deleted mission that its unfinished work was cancelled,
+    /// since no turn of its owner will.
+    pub(crate) async fn answer_deleted_work(
+        &self,
+        project: ProjectId,
+        work: std::collections::HashSet<(TaskId, SeatId)>,
+    ) {
+        let read = self
+            .store_call(move |store| {
+                let mut replies = std::collections::HashMap::<SeatId, Vec<FinalReply>>::new();
+                for (task, seat) in work {
+                    // One that finished before the delete keeps its own answer.
+                    if store.work_snapshot(project, task, 1)?.state != TaskState::Cancelled {
+                        continue;
+                    }
+                    let Some((request, to, text)) = store.open_request(task, seat)? else {
+                        continue;
+                    };
+                    let resumes = store.reply_continuation_task(request, to)?;
+                    let answer = Some(
+                        "The user deleted the mission, so this work was cancelled before it finished."
+                            .to_owned(),
+                    );
+                    let replies = replies.entry(seat).or_default();
+                    add_reply(replies, to, resumes, answer, (request, text));
+                }
+                Ok(replies)
+            })
+            .await;
+        match read {
+            Ok(replies) => {
+                for (seat, replies) in replies {
+                    for reply in replies {
+                        self.send_final_reply(project, seat, reply).await;
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, "deleted work could not be read"),
         }
     }
 
