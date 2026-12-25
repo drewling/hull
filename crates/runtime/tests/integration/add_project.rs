@@ -90,7 +90,14 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
         assert!(results.contains(r#"\"created\":true"#), "{results}");
         assert!(results.contains(r#"\"created\":false"#), "{results}");
         assert!(results.contains("invalid_path"), "{results}");
+        // The result that wrote the team file into the folder says so; adding it again did not.
+        let written = format!(
+            "Hull saved this team change to {}",
+            path.join(".hull/team.toml").display()
+        );
+        assert_eq!(results.matches(&written).count(), 1, "{results}");
     });
+    assert!(path.join(".hull/team.toml").is_file());
 }
 
 /// Freshly delegated project runs install their project context before their first tool catalog.

@@ -1,5 +1,35 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
+use hull_core::{ContentBlock, ToolOutcome};
+use std::cell::Cell;
+
+tokio::task_local! {
+    /// The team file Hull wrote during the current tool call.
+    static WRITTEN_BY_CALL: Cell<Option<PathBuf>>;
+}
+
+/// Runs a tool call and adds the team file Hull wrote during it to a successful result. Whoever
+/// reports what changed would otherwise not know the project folder did.
+pub(crate) async fn name_team_file_write(
+    call: impl Future<Output = Result<ToolOutcome, RuntimeError>>,
+) -> Result<ToolOutcome, RuntimeError> {
+    WRITTEN_BY_CALL
+        .scope(Cell::new(None), async {
+            let mut outcome = call.await;
+            if let Some(path) = WRITTEN_BY_CALL.with(Cell::take)
+                && let Ok(ToolOutcome::Success { content }) = &mut outcome
+            {
+                content.push(ContentBlock::Text {
+                    text: format!(
+                        "Hull saved this team change to {}, a file in the project folder.",
+                        path.display()
+                    ),
+                });
+            }
+            outcome
+        })
+        .await
+}
 
 impl Runtime {
     /// Applies a hand-edited team file to the store. Used when a project opens and on import.
@@ -348,6 +378,7 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
     ) -> Result<ContentHash, ProjectTeamFileWriteError> {
         let model_notes = self.team_file_model_notes(&definition);
+        let path = bound_root.path().join(TEAM_DEFINITION_FILE_PATH);
         let hash = tokio::task::spawn_blocking(move || {
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
@@ -368,6 +399,10 @@ impl Runtime {
         self.record_team_file_hash(project, Some(hash.clone()))
             .await
             .map_err(|_| ProjectTeamFileWriteError::Io)?;
+        // Only a write made by a tool call has a result to name it in.
+        WRITTEN_BY_CALL
+            .try_with(|written| written.set(Some(path)))
+            .ok();
         Ok(hash)
     }
 
