@@ -17,6 +17,11 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  # sccache reuses compiled crates and C code, including this workspace's, which the Cargo cache
+  # below leaves out. As with that cache, pull requests read main's entries and never write them.
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
 
 jobs:
   lint:
@@ -37,6 +42,8 @@ jobs:
       - &certificate
         name: Make a signing certificate for this job
         run: scripts/ci-signing-identity
+      - &sccache
+        uses: mozilla-actions/sccache-action@fd02668681acd5f960e1372061bee5e3e987195c # v0.0.11
       - &cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -61,6 +68,7 @@ jobs:
       - *checkout
       - *tools
       - *certificate
+      - *sccache
       - *cache
       - name: Run tests
         run: scripts/test --profile ci

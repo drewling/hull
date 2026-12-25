@@ -39,8 +39,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: "4"
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
-          RUSTC_WRAPPER: ""
-          RUSTC_WORKSPACE_WRAPPER: ""
+          RUSTC_WRAPPER: sccache
+          # A server and cache of its own, so no local or branch build writes what a release is built from.
+          SCCACHE_SERVER_PORT: "4227"
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
@@ -49,7 +50,9 @@ jobs:
           [[ "$subject" =~ ^chore\(release\):\ (v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)(\ \(#[0-9]+\))?$ ]] || { echo "Not a release merge subject: $subject" >&2; exit 1; }
           # The app reads this to know which release it is; the Cargo version has no -alpha.N.
           export HULL_VERSION="${BASH_REMATCH[1]}"
+          export SCCACHE_DIR="$HOME/.hull-release-cache/sccache"
           cargo build -j4 --locked --release -p hull-app -p hull-cli
+          sccache --show-stats
           out="$RUNNER_TEMP/release-app"
           mkdir -p "$out"
           cp "$CARGO_TARGET_DIR/release/hull-app" "$CARGO_TARGET_DIR/release/hull" "$out/"
