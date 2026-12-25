@@ -1443,6 +1443,10 @@ pub(crate) fn work_is_out(
              OR EXISTS(SELECT 1 FROM wake_intents wake JOIN runs run ON run.id=wake.source_run_id
                  WHERE wake.source_run_id=?1 AND wake.shell_task_id IS NOT NULL
                      AND wake.stop_reason IS NULL
+                     -- A result the run read needs no later turn, unless the run failed.
+                     AND NOT (run.state<>'failed' AND ",
+            crate::wake_commands::command_read!("wake"),
+            ")
                      AND (wake.task_id=?2 OR wake.task_id IS NULL
                          AND run.source_task_id IS NULL AND run.task_id=?2))"
         ),

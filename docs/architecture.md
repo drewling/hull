@@ -78,8 +78,10 @@ Hull chat reads each saved answer once. It keeps the original request and later 
 incomplete work honestly and incorporate later answers without polling teammates.
 
 A foreground shell command does not hold a message back. Once something is waiting, the command
-has two seconds to finish, then moves to the background and wakes the seat when it exits. A
-command that has run for two minutes moves the same way with nothing waiting.
+has two seconds to finish, then moves to the background. A command that has run for two minutes
+moves the same way with nothing waiting. A background command that exits while the turn that
+started it is still running reaches that turn at its next model request; otherwise it wakes the
+seat.
 Stopping the run that was waiting for it still stops it.
 
 A turn that ends with a question to the user, work passed on or a command still running keeps only

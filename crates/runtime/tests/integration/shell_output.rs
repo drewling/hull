@@ -1014,7 +1014,7 @@ async fn stopping_a_waking_command_cancels_its_wake() {
 }
 
 #[tokio::test]
-async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_commands() {
+async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task) = (SeatId::new(), TaskId::new());
@@ -1033,9 +1033,9 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
                     "shell",
                     json!({"project_id":project,"action":"run","command":"sleep 1"}),
                 ),
-                4 => text_turn("Waiting for the jobs"),
                 _ => {
-                    *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
+                    *recorded.lock().unwrap() =
+                        messages.iter().filter(|message| hull_runtime::is_command_result(message)).map(message_text).collect::<Vec<_>>().join("\n");
                     text_turn("Saw them")
                 }
             }),
@@ -1055,10 +1055,6 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
         .wait_for_completion()
         .await
         .unwrap();
-    crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-        provider.request_count() == 6
-    })
-    .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let seen = seen.lock().unwrap();
@@ -1072,7 +1068,16 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
             && seen.contains("echo job-2")
             && seen.contains("bytes of output")
     );
-    assert_eq!(provider.request_count(), 6, "one wake for all three");
+    assert_eq!(provider.request_count(), 5, "no wake turn follows");
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let live: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM wake_intents WHERE state='pending' AND stop_reason IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(live, 0, "nothing is left to wake the seat after a restart");
 }
 
 #[tokio::test]

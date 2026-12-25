@@ -38,29 +38,62 @@ fn cancellation_context_messages(context: &str) -> [Message; 2] {
     [framing, data]
 }
 
+/// Sender of a command's result that joins the turn that started it.
+const COMMAND_SENDER: &str = "Background command";
+const COMMAND_FINISHED: &str = "Background command finished.";
+
+/// The results in a saved shell completion, as the model reads them.
+fn command_results_text(context: &serde_json::Value) -> String {
+    let results = context["results"].as_array().map_or(&[][..], Vec::as_slice);
+    results
+        .iter()
+        .map(|entry| {
+            let result = &entry["result"];
+            format!(
+                "{COMMAND_FINISHED} status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
+                result["status"].as_str().unwrap_or("unknown"),
+                result["exit_code"]
+                    .as_i64()
+                    .map_or("none".to_owned(), |code| code.to_string()),
+                result["output_bytes"].as_u64().unwrap_or(0),
+                result
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// A finished command's results as the running turn that started it reads them.
+pub(crate) fn command_result_message(id: MessageId, context: &str) -> Message {
+    let context = serde_json::from_str(context).unwrap_or_default();
+    Message::new(
+        id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: command_results_text(&context),
+        }],
+    )
+    .with_sender_label(COMMAND_SENDER.to_owned())
+}
+
+/// Whether this brought a background command's result into the turn that started it. The chat
+/// shows the result on the command instead.
+#[must_use]
+pub fn is_command_result(message: &Message) -> bool {
+    message.sender_label() == Some(COMMAND_SENDER)
+        && matches!(message.content(), [ContentBlock::Text { text }] if text.starts_with(COMMAND_FINISHED))
+}
+
 fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     let data = serde_json::from_str::<serde_json::Value>(context).ok();
-    if data
+    if let Some(data) = data
         .as_ref()
-        .is_some_and(|value| value["kind"] == "shell_completion")
+        .filter(|value| value["kind"] == "shell_completion")
     {
-        let results = data
-            .as_ref()
-            .and_then(|value| value["results"].as_array())
-            .map_or(&[][..], Vec::as_slice);
         // This turn did not contain the original assistant tool call, so a Tool result would be
         // rejected by providers that enforce tool-call pairing. Preserve the completion as a
         // normal continuation message instead; it must never cause the command to run again.
-        messages.push(Message::from_text(
-            Role::User,
-            results.iter().map(|entry| {
-                let result = &entry["result"];
-                format!("Background command finished. status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
-                    result["status"].as_str().unwrap_or("unknown"),
-                    result["exit_code"].as_i64().map_or("none".to_owned(), |code| code.to_string()),
-                    result["output_bytes"].as_u64().unwrap_or(0), result)
-            }).collect::<Vec<_>>().join("\n\n"),
-        ));
+        messages.push(Message::from_text(Role::User, command_results_text(data)));
     } else if data
         .as_ref()
         .is_some_and(|value| value["kind"] == "cancelled")
