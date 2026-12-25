@@ -935,11 +935,11 @@ async fn retrying_an_existing_project_finishes_lead_provisioning() {
 
 /// One project whose seat Bravo is mid-task, for tests of what waits behind a running turn.
 #[derive(Clone, Copy)]
-struct BusySeat {
-    project: ProjectId,
-    alpha: SeatId,
-    bravo: SeatId,
-    task: TaskId,
+pub(super) struct BusySeat {
+    pub(super) project: ProjectId,
+    pub(super) alpha: SeatId,
+    pub(super) bravo: SeatId,
+    pub(super) task: TaskId,
 }
 
 async fn busy_seat_runtime(
@@ -973,7 +973,7 @@ async fn busy_seat_runtime_with_tools(
     runtime
 }
 
-async fn set_up_busy_seat(runtime: &Runtime, root: &std::path::Path, ids: BusySeat) {
+pub(super) async fn set_up_busy_seat(runtime: &Runtime, root: &std::path::Path, ids: BusySeat) {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("scripted-route")),
@@ -1855,6 +1855,8 @@ async fn ordinary_final_answer_settles_both_seats(acknowledgement: &str, blank_f
         .unwrap();
     runtime
         .store_call(move |store| {
+            let said = Message::from_text(Role::Assistant, "Asked Bravo.");
+            store.append_transcript(alpha_run, hull_core::AttemptId::FIRST, &said)?;
             store.finish_run(alpha_run, hull_core::RunState::Completed, ids.alpha, None)
         })
         .await
@@ -3865,7 +3867,7 @@ async fn a_live_request_is_answered_beside_one_whose_sender_was_stopped() {
 }
 
 /// A seat's own turn asks Bravo for something, then ends as `end`.
-async fn ask_and_finish(
+pub(super) async fn ask_and_finish(
     runtime: &Runtime,
     ids: BusySeat,
     from: SeatId,

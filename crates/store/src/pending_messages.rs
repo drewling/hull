@@ -1178,6 +1178,27 @@ impl Store {
         })
     }
 
+    /// Whether something besides `run` will continue `task`: work passed on and still out, a
+    /// pending wake or message, or an open question.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn work_is_waiting(&self, run: RunId, task: TaskId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(work_is_out(connection, run, task)?
+                || connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM wake_intents
+                             WHERE task_id=?1 AND state='pending' AND stop_reason IS NULL)
+                         OR EXISTS(SELECT 1 FROM pending_messages
+                             WHERE task_id=?1 AND claimed_run IS NULL)
+                         OR EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+                             WHERE runs.task_id=?1 AND decisions.state='open')",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )?)
+        })
+    }
+
     /// Deletes a saved message the user took back before its seat read it.
     ///
     /// # Errors
