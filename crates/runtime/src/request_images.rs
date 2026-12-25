@@ -123,9 +123,12 @@ impl Runtime {
                         return Ok(earlier);
                     }
                     self.blocking_call(move || {
-                        let bytes = read_attachment(&root, &artifact)
-                            .ok_or(RuntimeError::AttachmentUnavailable)?;
+                        let read = || {
+                            read_attachment(&root, &artifact)
+                                .ok_or(RuntimeError::AttachmentUnavailable)
+                        };
                         let Some(limits) = limits else {
+                            let bytes = read()?;
                             return Ok(((artifact, bytes), None));
                         };
                         let key = (artifact.content_hash.clone(), limits.max_bytes);
@@ -134,9 +137,11 @@ impl Runtime {
                                 .lock()
                                 .unwrap_or_else(PoisonError::into_inner)
                         };
+                        // A kept copy was made from bytes that matched this hash.
                         if let Some(copy) = cache().get(&key) {
                             return Ok(((artifact, copy), fitted_to));
                         }
+                        let bytes = read()?;
                         let copy = fit(&bytes, limits).map_err(|error| {
                             RuntimeError::ImagePreparation {
                                 model,
