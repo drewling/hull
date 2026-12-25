@@ -39,12 +39,12 @@ Job: find a setting and change it, with every page built the same way.
 | Theme | Three previews, System, Light and Dark, each 128 by 80pt with its name below (Molecules > Settings / Theme choice). The preview colours are fixed: they show the theme, not the current one. The chosen one has a 2pt accent ring. One Tab stop; arrows move the choice and wrap. |
 | App icon | Classic, Glass, Midnight, Matt black, Iridescent, Ember in one left-aligned row under the title: 40pt icon, name below, 2pt accent ring on the chosen one, no fill. Same keys as Theme. Wraps in a narrow window. |
 | Accessibility | A section, "Follows macOS until you change it.", with two switches showing the effective value: Increase contrast ("Stronger borders and text.") and Reduce transparency ("Solid sidebar and buttons."). |
-| Follow macOS | A quiet button left of a switch the person has changed. It forgets the choice, and the switch follows macOS again. |
+| Follow macOS | A button left of a switch the person has changed. It forgets the choice, and the switch follows macOS again. |
 
 Left out, because the theme code cannot support them cleanly: text size (Cmd +, - and 0 already zoom all text), accent colour (contrast pairs are checked for one accent), code font and size (the terminal measures fixed Menlo cells) and compact spacing (spacing is constant).
 
 ## Instructions
-[Frame](../previews/settings-instructions-light.png). The editor, then one muted sentence: "Also included: AGENTS.md and CLAUDE.md in each project folder." Below it, a quiet Use default at the left and Save at the right. Save appears only when there are changes.
+[Frame](../previews/settings-instructions-light.png). The editor, then one muted sentence: "Also included: AGENTS.md and CLAUDE.md in each project folder." Below it, Use default at the left and Save at the right. Save appears only when there are changes.
 
 ## Web search
 [Frame](../previews/settings-tools-light.png). One row per search service. The subtitle says the order: "Web search tries the model’s own search first, then each key below in order, then Firecrawl’s free tier." A saved key reads "Key saved" with Remove. Otherwise the row has Add key, which puts the field and Save in its place; Save is disabled until something is typed, and Escape closes the field.
