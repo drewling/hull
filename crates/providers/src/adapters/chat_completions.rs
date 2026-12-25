@@ -100,12 +100,19 @@ impl ChatCompletionsAdapter {
 
 impl Provider for ChatCompletionsAdapter {
     fn image_limits(&self, route: &crate::Route, image_count: usize) -> Option<ImageLimits> {
-        // OpenRouter names models after their maker and passes their images on unchanged.
-        match route.model.trim_start_matches('~').split_once('/')?.0 {
-            "anthropic" => Some(ImageLimits::claude(image_count)),
-            "openai" => Some(ImageLimits::OPENAI),
-            _ => None,
-        }
+        // OpenRouter names models after their maker and passes their images on unchanged, so
+        // Claude's limits apply there. Every other model gets the same smaller copy as OpenAI.
+        Some(
+            if route
+                .model
+                .trim_start_matches('~')
+                .starts_with("anthropic/")
+            {
+                ImageLimits::claude(image_count)
+            } else {
+                ImageLimits::OPENAI
+            },
+        )
     }
 
     fn list_models(
