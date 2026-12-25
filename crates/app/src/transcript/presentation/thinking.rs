@@ -8,11 +8,9 @@ use gpui::prelude::*;
 #[derive(Clone, Copy)]
 pub(in crate::transcript) enum ThinkingRow {
     Saved(TranscriptMessageKey),
-    /// `arriving` while the reasoning still streams; `stretched` when it is a step of a stretch,
-    /// whose own row then carries the loader.
+    /// `active` while the reasoning is still arriving and no row above already says so.
     Live {
-        arriving: bool,
-        stretched: bool,
+        active: bool,
     },
 }
 
@@ -36,14 +34,7 @@ pub(in crate::transcript) fn render_thinking_row(
     let open = state.is_some_and(crate::components::DisclosureState::is_open);
     let theme = cx.hull_theme();
     let id = which.id();
-    let arriving = matches!(which, ThinkingRow::Live { arriving: true, .. });
-    let icon = if matches!(
-        which,
-        ThinkingRow::Live {
-            arriving: true,
-            stretched: false
-        }
-    ) {
+    let icon = if matches!(which, ThinkingRow::Live { active: true }) {
         crate::hull_spinner::hull_spinner_for(
             crate::hull_spinner::LoaderMode::Thinking,
             crate::theme::ICON_SIZE,
@@ -66,7 +57,6 @@ pub(in crate::transcript) fn render_thinking_row(
         preview: None,
         trailing: None,
         open,
-        running: arriving,
         accessibility_label: format!("{} thinking summary", if open { "Hide" } else { "Show" }),
         tooltip: if open {
             "Hide thinking"
