@@ -125,8 +125,9 @@ uuid = { version = "1.30.0", features = ["serde", "v5", "v7"] }
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 # GPUI v0.3.0 and GPUI Kit v1.1.0 plus small Hull patches, on the `hull/v*` branches of Hull's forks;
 # see HULL-PATCH.md in each patched crate there.
-gpui = { git = "https://github.com/drewling/gpui", rev = "534546cd975446eb9602f6da4236c75c83719524" }
-gpui_platform_apple = { git = "https://github.com/drewling/gpui", rev = "534546cd975446eb9602f6da4236c75c83719524" }
+gpui = { git = "https://github.com/drewling/gpui", rev = "9db996c111e614cdde8003bb055ce206450862a3" }
+gpui_platform_apple = { git = "https://github.com/drewling/gpui", rev = "9db996c111e614cdde8003bb055ce206450862a3" }
+gpui_platform_macos = { git = "https://github.com/drewling/gpui", rev = "9db996c111e614cdde8003bb055ce206450862a3" }
 gpui-component = { git = "https://github.com/drewling/gpui-kit", rev = "4812282fdc619bf193575c90a13128a307c29373" }
 gpui-base = { git = "https://github.com/drewling/gpui-kit", rev = "4812282fdc619bf193575c90a13128a307c29373" }
 

@@ -2744,7 +2744,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/drewling/gpui?rev=534546cd975446eb9602f6da4236c75c83719524#534546cd975446eb9602f6da4236c75c83719524"
+source = "git+https://github.com/drewling/gpui?rev=9db996c111e614cdde8003bb055ce206450862a3#9db996c111e614cdde8003bb055ce206450862a3"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -3422,7 +3422,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/drewling/gpui?rev=534546cd975446eb9602f6da4236c75c83719524#534546cd975446eb9602f6da4236c75c83719524"
+source = "git+https://github.com/drewling/gpui?rev=9db996c111e614cdde8003bb055ce206450862a3#9db996c111e614cdde8003bb055ce206450862a3"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3523,8 +3523,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd"
+source = "git+https://github.com/drewling/gpui?rev=9db996c111e614cdde8003bb055ce206450862a3#9db996c111e614cdde8003bb055ce206450862a3"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_macos 0.26.3",
