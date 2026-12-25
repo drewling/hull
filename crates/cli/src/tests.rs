@@ -6,7 +6,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-mod foreground_routines;
+mod pipe_requests;
 
 #[cfg(unix)]
 #[tokio::test]

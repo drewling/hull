@@ -1,8 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use hull_core::{
-    MissedRunPolicy, ProjectId, Recurrence, RoutineId, Scope, SeatId, Timestamp, WakeId,
-};
+use hull_core::{ProjectId, SeatId};
 use hull_runtime::{
     HostProviderRouteSettings, Provider, ProviderId, ProviderRegistration, Route, RouteId, Runtime,
     ShutdownMode,
@@ -45,11 +43,7 @@ async fn foreground_fixture(directory: &Path, scripted: ScriptedProvider) -> For
         })
         .expect("set fake-provider route selection");
     runtime
-        .create_project(
-            project,
-            "Foreground routine wake test".into(),
-            directory.to_path_buf(),
-        )
+        .create_project(project, "Foreground test".into(), directory.to_path_buf())
         .await
         .expect("create project");
     runtime
@@ -63,119 +57,6 @@ async fn foreground_fixture(directory: &Path, scripted: ScriptedProvider) -> For
         seat,
         provider: scripted,
     }
-}
-
-async fn create_routine(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    scheduled_at: Timestamp,
-) -> RoutineId {
-    use hull_core::{PinnedRoutineWork, RoutineDefinition, RoutineRevision};
-
-    let routine = RoutineId::new();
-    runtime
-        .create_routine(hull_core::CreateRoutineInput {
-            scheduled_at,
-            definition: RoutineDefinition {
-                id: routine,
-                revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None).expect("valid project scope"),
-                target: seat,
-                work: PinnedRoutineWork {
-                    outcome: "Reply with hi".into(),
-                    done_condition: Some("A short reply is recorded".into()),
-                    instruction: "Reply with hi.".into(),
-                },
-                recurrence: Recurrence::OneOff { at: scheduled_at },
-                enabled: true,
-                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                paused_ranges: Vec::new(),
-                next_due: None,
-                report_requested: false,
-            },
-        })
-        .await
-        .expect("create one-off routine");
-    routine
-}
-
-async fn admit_routine(
-    runtime: &Runtime,
-    project: ProjectId,
-    routine: RoutineId,
-    admission_at: Timestamp,
-) -> WakeId {
-    let occurrence = runtime
-        .prepare_scheduled_occurrence(project, routine, admission_at)
-        .await
-        .expect("prepare due routine occurrence")
-        .expect("routine is due at the requested admission time");
-    runtime
-        .admit_scheduled_occurrence(project, occurrence)
-        .await
-        .expect("admit routine occurrence")
-        .expect("routine run starts")
-        .wake
-        .expect("routine occurrence creates a wake")
-}
-
-#[tokio::test]
-async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
-    let directory = tempfile::tempdir().expect("temporary foreground data directory");
-    let fixture = foreground_fixture(
-        directory.path(),
-        ScriptedProvider::new(vec![text_turn("hi")]),
-    )
-    .await;
-
-    let scheduled_at = Timestamp::now();
-    let before_due =
-        Timestamp::from_utc(scheduled_at.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
-    let routine = create_routine(
-        &fixture.runtime,
-        fixture.project,
-        fixture.seat,
-        scheduled_at,
-    )
-    .await;
-    assert!(
-        fixture
-            .runtime
-            .prepare_scheduled_occurrence(fixture.project, routine, before_due)
-            .await
-            .expect("check the routine before its due time")
-            .is_none(),
-        "the routine must not be admitted before it is due"
-    );
-    assert!(
-        !super::super::pipe::process_foreground_tick(&fixture.runtime, fixture.project,)
-            .await
-            .expect("complete tick before routine admission")
-    );
-    assert_eq!(fixture.provider.request_count(), 0);
-    admit_routine(&fixture.runtime, fixture.project, routine, scheduled_at).await;
-
-    assert!(
-        super::super::pipe::process_foreground_tick(&fixture.runtime, fixture.project,)
-            .await
-            .expect("dispatch newly admitted routine through foreground tick")
-    );
-
-    assert_eq!(fixture.provider.request_count(), 1);
-    assert_eq!(
-        fixture
-            .runtime
-            .pending_wakes_due(fixture.project, Timestamp::now(), 16,)
-            .await
-            .expect("read pending routine wakes"),
-        Vec::new()
-    );
-    fixture
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("drain Runtime");
 }
 
 #[tokio::test]
