@@ -320,6 +320,8 @@ pub(super) async fn execute(
 struct CallLog {
     started: Vec<String>,
     refused: usize,
+    /// Says which team file the calls wrote.
+    team_file: Option<String>,
 }
 
 /// The calls made so far, one per line, or nothing when the script made none.
@@ -332,7 +334,7 @@ fn call_summary(calls: &Mutex<CallLog>) -> String {
         .count()
         + calls.refused;
     let total = calls.started.len() + calls.refused;
-    if total == 0 {
+    let mut summary = if total == 0 {
         String::new()
     } else if unsuccessful == 0 {
         format!("\nTool calls:\n{}", calls.started.join("\n"))
@@ -350,7 +352,12 @@ fn call_summary(calls: &Mutex<CallLog>) -> String {
                 )
             },
         )
+    };
+    if let Some(note) = &calls.team_file {
+        summary.push('\n');
+        summary.push_str(note);
     }
+    summary
 }
 
 fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutcome> {
@@ -374,7 +381,8 @@ async fn read_only_mcp_tools(tools: &BTreeMap<String, ToolRegistration>) -> Hash
     read_only
 }
 
-type NestedResult = Result<(String, &'static str, Vec<ContentBlock>), String>;
+/// A nested call's result for the script, its status, its images and any team file note.
+type NestedResult = Result<(String, &'static str, Vec<ContentBlock>, Option<String>), String>;
 
 /// A read-only call still running beside the script.
 struct Overlapping {
@@ -524,17 +532,17 @@ impl NestedCalls {
     fn record(&self, index: usize, name: &str, result: NestedResult) -> Result<String, String> {
         // Only the script's own time counts; each call has its own limit.
         self.deadline.set(Instant::now() + TOOL_RESULT_LIMIT);
-        let status = result.as_ref().map_or("unknown", |(_, status, _)| *status);
-        if let Some(entry) = self
-            .calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .started
-            .get_mut(index)
-        {
+        let status = result
+            .as_ref()
+            .map_or("unknown", |(_, status, ..)| *status);
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = calls.started.get_mut(index) {
             *entry = format!("{name}: {status}");
         }
-        result.map(|(output, _, nested)| {
+        result.map(|(output, _, nested, team_file)| {
+            if team_file.is_some() {
+                calls.team_file = team_file;
+            }
             let mut returned = self.returned.borrow_mut();
             for image in nested {
                 if !returned.contains(&image) {
@@ -626,17 +634,23 @@ async fn invoke(
     input: (String, String),
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
-) -> Result<(String, &'static str, Vec<ContentBlock>), String> {
+) -> NestedResult {
     let state = context.code_mode.take().ok_or("code mode unavailable")?;
     let arguments = serde_json::from_str(&input.1).map_err(|error| error.to_string())?;
     let call = ToolCall::new(ToolCallId::new(), input.0, arguments)
         .map_err(|error| error.to_string())?
         .with_provider_call_id(provider_id);
     let runtime = context.runtime.clone();
-    let (call, result) = match runtime
-        .dispatch_tool(context.clone(), call, cancellation.clone(), native_search)
-        .await
-    {
+    // Boxed, as in `run_tool`: the watch would otherwise copy a large future onto the stack.
+    let (dispatched, team_file) =
+        crate::team_definition_file::watch_team_file_write(Box::pin(runtime.dispatch_tool(
+            context.clone(),
+            call,
+            cancellation.clone(),
+            native_search,
+        )))
+        .await;
+    let (call, result) = match dispatched {
         Ok(result) => result,
         Err(error) => {
             let detail = error.to_string();
@@ -687,12 +701,14 @@ async fn invoke(
         ToolOutcome::Cancelled => "cancelled",
     };
     let images = images_from(outcome);
+    let team_file = team_file.filter(|_| status == "success");
     serde_json::to_string(outcome)
         .map(|output| {
             (
                 retain_nested_output(&runtime, context.run.run, output, outcome, status),
                 status,
                 images,
+                team_file,
             )
         })
         .map_err(|error| error.to_string())

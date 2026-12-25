@@ -36,8 +36,13 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     let path = folder.canonicalize().unwrap();
     let call =
         |id: &str, path: &str| tool_turn(id, "add_project", serde_json::json!({"path": path}));
+    // A script parses the first add's result, which also wrote the team file.
+    let script = format!(
+        "return (await tools.add_project({})).json;",
+        serde_json::json!({"path": path})
+    );
     let provider = Arc::new(ScriptedProvider::new(vec![
-        call("first", path.to_str().unwrap()),
+        tool_turn("first", "code_mode", serde_json::json!({"code": script})),
         call("again", path.to_str().unwrap()),
         call("relative", "garden"),
         text_turn("Done"),

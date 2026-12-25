@@ -13,20 +13,33 @@ tokio::task_local! {
 pub(crate) async fn name_team_file_write(
     call: impl Future<Output = Result<ToolOutcome, RuntimeError>>,
 ) -> Result<ToolOutcome, RuntimeError> {
+    // A script parses the results of its own calls, so `code_mode` names the file instead.
+    if WRITTEN_BY_CALL.try_with(|_| ()).is_ok() {
+        return call.await;
+    }
+    let (mut outcome, note) = watch_team_file_write(call).await;
+    if let Some(text) = note
+        && let Ok(ToolOutcome::Success { content }) = &mut outcome
+    {
+        content.push(ContentBlock::Text { text });
+    }
+    outcome
+}
+
+/// Runs `call` and returns the sentence naming the team file Hull wrote during it.
+pub(crate) async fn watch_team_file_write<T>(
+    call: impl Future<Output = T>,
+) -> (T, Option<String>) {
     WRITTEN_BY_CALL
         .scope(Cell::new(None), async {
-            let mut outcome = call.await;
-            if let Some(path) = WRITTEN_BY_CALL.with(Cell::take)
-                && let Ok(ToolOutcome::Success { content }) = &mut outcome
-            {
-                content.push(ContentBlock::Text {
-                    text: format!(
-                        "Hull saved this team change to {}, a file in the project folder.",
-                        path.display()
-                    ),
-                });
-            }
-            outcome
+            let result = call.await;
+            let note = WRITTEN_BY_CALL.with(Cell::take).map(|path| {
+                format!(
+                    "Hull saved this team change to {}, a file in the project folder.",
+                    path.display()
+                )
+            });
+            (result, note)
         })
         .await
 }
