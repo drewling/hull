@@ -12,7 +12,7 @@ A seat includes the Hull lead and project leads.
 
 1. **One harness:** app, CLI and every seat share one Rust agent loop, tools, store and transcript; no second chat path.
 2. **MCP:** stdio and Streamable HTTP servers expose tools in the app and `hull -p`; one configured server serves many seats.
-3. **Providers:** support Jcode's range, choose a model per seat or task, keep every run on that selected route through bounded retries and show cost per seat and mission. A provider or model changes only when the user changes it.
+3. **Providers:** support Jcode's range, choose a model per seat or task, keep every run on that selected route through bounded retries and show cost per seat. A provider or model changes only when the user changes it.
 4. **UI:** match the FigCraft spec and report what changed-screen comparisons did not observe.
 5. **Seats:** see live work, open and message any seat. Mid-run messages reach its next model call; automatic messages never replace drafts. No take-control mode.
 6. **Ad-hoc work:** missions are optional. New Work selects a project and request; nothing dispatches before Send.
