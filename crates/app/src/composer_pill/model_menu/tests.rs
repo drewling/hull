@@ -134,19 +134,21 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
 }
 
 #[gpui::test]
-fn duplicate_model_names_on_one_account_use_compact_suffixes(cx: &mut TestAppContext) {
+fn duplicate_model_names_use_distinct_compact_suffixes(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.props.model_choices = [
-                ("claude-sonnet-4-5", "Claude Sonnet 4.5"),
-                ("claude-sonnet-4-5-20250929", "Claude Sonnet 4.5"),
+                ("claude-sonnet-4-5", "Anthropic 1"),
+                ("claude-sonnet-4-5-20250929", "Anthropic 1"),
+                ("claude-sonnet-4-5", "Anthropic 2"),
+                ("claude-sonnet-4-5-20250929", "Anthropic 2"),
             ]
             .into_iter()
-            .map(|(model_id, label)| ModelPickerChoice {
-                label: label.to_owned(),
-                route_label: Some("Anthropic 1".to_owned()),
+            .map(|(model_id, account)| ModelPickerChoice {
+                label: crate::model_display::name(model_id),
+                route_label: Some(account.to_owned()),
                 model_id: Some(model_id.to_owned()),
                 target: Some(explicit_target()),
                 ..Default::default()
@@ -162,6 +164,7 @@ fn duplicate_model_names_on_one_account_use_compact_suffixes(cx: &mut TestAppCon
         assert_eq!(menu.entity_id(), menu_id);
         assert_eq!(menu.read(cx).route_suffix(0).as_deref(), Some(" · 1"));
         assert_eq!(menu.read(cx).route_suffix(1).as_deref(), Some(" · 2"));
+        assert_eq!(menu.read(cx).route_suffix(2).as_deref(), Some(" · 3"));
         assert_eq!(
             menu.read(cx).accessible_label(1),
             "Claude Sonnet 4.5, Anthropic 1, claude-sonnet-4-5-20250929"

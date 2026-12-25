@@ -148,29 +148,27 @@ impl ModelMenu {
 
     /// Builds the search keys and duplicate-name details once for the current choices.
     fn index_choices(&mut self) {
-        let mut names: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        let mut names = std::collections::HashMap::new();
         let mut routes: std::collections::HashMap<(&str, Option<&str>), usize> =
             std::collections::HashMap::new();
         for choice in self.choices.iter().filter(|choice| choice.is_model()) {
-            *names.entry(&choice.label).or_default() += 1;
+            names.entry(choice.label.as_str()).or_insert((0, 0)).0 += 1;
             *routes
                 .entry((&choice.label, choice.route_label.as_deref()))
                 .or_default() += 1;
         }
-        let mut duplicate_index = std::collections::HashMap::new();
         self.suffixes = self
             .choices
             .iter()
             .map(|choice| {
-                if !choice.is_model() || names[choice.label.as_str()] == 1 {
+                let (count, index) = names.get_mut(choice.label.as_str())?;
+                if !choice.is_model() || *count == 1 {
                     return None;
                 }
                 let route = choice.route_label.as_deref();
-                if routes[&(choice.label.as_str(), route)] > 1 {
-                    let index = duplicate_index
-                        .entry((choice.label.as_str(), route))
-                        .and_modify(|index| *index += 1)
-                        .or_insert(1);
+                if *routes.get(&(choice.label.as_str(), route))? > 1 {
+                    // Number across accounts so two accounts with the same pair stay distinct.
+                    *index += 1;
                     let full = match (route, choice.model_id.as_deref()) {
                         (Some(route), Some(model)) => format!("{route}, {model}"),
                         (_, Some(model)) => model.to_owned(),

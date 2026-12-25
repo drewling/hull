@@ -15,7 +15,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Model names match across the menu, composer and Settings. The menu shows model IDs when names on one account match.
+- Model names match across the menu, composer and Settings. When names on one account match, hover over the name to see the model ID.
 - The Settings sidebar spaces every row evenly.
 - A question about a seat now leaves Needs you when that seat is removed.
 - A message answered while a seat was finishing no longer adds a second "nothing more to do" reply, and a chat no longer shows as unread when there is nothing new to read.
