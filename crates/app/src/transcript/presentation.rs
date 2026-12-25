@@ -432,10 +432,7 @@ impl TranscriptView {
                         .flex_col()
                         .children(has_reasoning.then(|| {
                             render_thinking_row(
-                                ThinkingRow::Live {
-                                    arriving: thinking,
-                                    stretched: false,
-                                },
+                                ThinkingRow::Live { active: thinking },
                                 None,
                                 reasoning.as_ref().map(TextView::new),
                                 live_thinking,
@@ -739,8 +736,7 @@ impl TranscriptView {
                                         .when(has_reasoning, |row| {
                                             let header = render_thinking_row(
                                                 ThinkingRow::Live {
-                                                    arriving: thinking,
-                                                    stretched: live_stretch.is_some(),
+                                                    active: thinking && live_stretch.is_none(),
                                                 },
                                                 None,
                                                 reasoning.as_ref().map(TextView::new),

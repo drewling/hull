@@ -243,7 +243,7 @@ pub(super) fn render_tool_call_row(
         let card = || render_tool_call_card(call, key, group.is_some(), render_context);
         if group.is_none() {
             row = row.child(card());
-        } else if asks_the_user(call) {
+        } else if stays_visible_in_group(call) {
             let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
             let indent = if open { crate::theme::spacing::LG } else { 0.0 };
             row = row.child(div().w_full().pl(px(indent)).child(card()));
@@ -265,7 +265,7 @@ fn tool_result<'a>(
 }
 
 /// Questions for the user stay actionable while their group is closed.
-fn asks_the_user(call: &hull_core::ToolCall) -> bool {
+fn stays_visible_in_group(call: &hull_core::ToolCall) -> bool {
     decode_provider_tool_name(call.name()).as_deref() == Some("project.ask_user")
 }
 
@@ -326,13 +326,6 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
             .filter(|(live, ..)| *live == start)
             .map(|(_, step, mode)| (step.to_owned(), Some(mode)))
     };
-    // An opened stretch leaves the shimmer to the step that is running, and a question waiting
-    // for the user is not running.
-    let thinking_now =
-        matches!(render_context.live_step, Some((live, _, LoaderMode::Thinking)) if live == start);
-    let shimmer = now.as_ref().is_some_and(|(_, pending)| pending.is_some())
-        && !running.is_some_and(|(call, _)| asks_the_user(call))
-        && !(open && (running.is_some() || thinking_now));
     let outcomes = tool_group_outcomes(&calls, now.is_some());
     let summary = || tool_group_summary(thoughts, &calls);
     let (label, problem, icon) = if let Some((now, pending)) = now {
@@ -363,7 +356,6 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
         preview: None,
         trailing: None,
         open,
-        running: shimmer,
         tooltip: if open { "Hide steps" } else { "Show steps" },
     }
     .render(
@@ -838,7 +830,6 @@ fn render_tool_call_card(
         format!("{action} details for {accessible_title}, status {status}")
     };
     let mut card = ActivityRow {
-        running: result.is_none() && !unloaded && !asks_the_user(call),
         id,
         icon: row::status_icon(result, (!unloaded).then_some(LoaderMode::Working), cx),
         problem: if failed_or_denied { label.len() } else { 0 },
