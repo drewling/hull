@@ -69,8 +69,6 @@ pub(crate) fn settings_section(
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XXXS))
-                // In line with the row text: the group's inset plus the row's padding.
-                .px(px(spacing::XXS + spacing::XS))
                 .child(
                     div()
                         .text_size(px(TITLE_SIZE))
