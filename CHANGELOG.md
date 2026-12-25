@@ -2,6 +2,25 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.57 (2026-12-25) — Shipshape
+
+### Improved
+
+- Chats with images use much less memory while waiting for a reply.
+- An agent sees a command it started in the background as soon as it finishes, even while still working.
+- Opening a project shows that it is loading instead of "No project open".
+- When Hull changes a project's team file, the agent is told which file, so its report can say so.
+- Use default and Follow macOS in Settings now look like buttons.
+
+### Fixed
+
+- Work cut off by quitting Hull now reads as interrupted, not stopped.
+- If the connection drops while Hull is shortening a long chat, it waits and carries on.
+- Agents can reload or close a tab showing a local page they opened.
+- Agents no longer close a tab that has moved to a different site.
+- Opening About again brings up the window you already have.
+- Clearing a result in Delivered keeps keyboard focus in the list.
+
 ## v0.1.1-beta.56 (2026-12-25) — Carry On
 
 ### New
