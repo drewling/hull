@@ -92,10 +92,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - group: app
-            scope: -p hull-app
-          - group: workspace except app
-            scope: --workspace --exclude hull-app
+          # The app enables the transcribe feature required by the voice integration test.
+          - group: app and voice
+            scope: -p hull-app -p hull-voice
+          - group: remaining workspace
+            scope: --workspace --exclude hull-app --exclude hull-voice
             cache: headless
     runs-on: xcode-27
     timeout-minutes: 90
