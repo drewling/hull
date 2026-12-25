@@ -271,7 +271,11 @@ impl AppShell {
         // Until this project's seats arrive, its page shows them loading.
         if ensure_project_context
             && (self.snapshot.project_name.as_deref() != Some(data.project_name())
-                || self.snapshot.seats.iter().any(|seat| seat.project != data.project()))
+                || self
+                    .snapshot
+                    .seats
+                    .iter()
+                    .any(|seat| seat.project != data.project()))
         {
             self.snapshot = SeatRoster::loading(data.project_name().to_owned());
         }
