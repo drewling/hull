@@ -221,6 +221,10 @@ impl Runtime {
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), RuntimeError> {
         // Admission closes under the same lock that hands out operation tokens, so no token can
         // appear once the tracker is closed and shutdown starts waiting on it.
+        self.inner
+            .shell_tasks
+            .quit_save_failed
+            .store(false, Ordering::Release);
         *self
             .inner
             .shutting_down
