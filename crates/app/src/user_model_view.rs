@@ -51,6 +51,8 @@ pub(crate) struct UserModelView {
     busy: bool,
     notice: Option<String>,
     active: bool,
+    /// Set when the page opens: an out-of-date profile is updated once, as soon as it has loaded.
+    update_on_load: bool,
     dismissed: bool,
     failure: Rc<()>,
     confirmation: Option<Rc<u64>>,
@@ -84,6 +86,7 @@ impl UserModelView {
             busy: false,
             notice: None,
             active: false,
+            update_on_load: false,
             dismissed: false,
             failure: Rc::new(()),
             confirmation: None,
@@ -143,6 +146,10 @@ impl UserModelView {
         }
         self.active = active;
         self.failure = Rc::new(());
+        if active && !self.busy {
+            self.update_on_load = true;
+            self.reload(None, cx);
+        }
         let handle = self.window_handle;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
@@ -326,7 +333,17 @@ impl UserModelView {
                             if retrying {
                                 this.notice = None;
                             }
+                            let stale = profile.learning_enabled
+                                && profile.rewrite_required
+                                && !profile.evidence.is_empty();
                             this.profile = Some(profile);
+                            if std::mem::take(&mut this.update_on_load)
+                                && stale
+                                && this.active
+                                && !this.busy
+                            {
+                                this.change(ProfileChange::Rewrite, cx);
+                            }
                             #[cfg(feature = "offscreen-capture")]
                             if capture_first_read {
                                 cx.on_next_frame(window, |this, _, cx| this.reload(None, cx));

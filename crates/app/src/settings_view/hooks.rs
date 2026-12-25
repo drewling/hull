@@ -1,42 +1,52 @@
 //! The Hooks page: the hooks Hull loads for one project, read again each time it shows.
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AppContext as _, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Disableable as _, tooltip::Tooltip};
 use hull_core::ProjectId;
-use hull_runtime::{HookIssue, HookSource, ProjectHooks};
+use hull_runtime::{HookEvent, HookHandler, HookIssue, HookSource, ProjectHooks};
+use std::io::{ErrorKind, Write as _};
 use std::path::PathBuf;
 
 use super::SettingsView;
 use super::pages::SettingsPage;
 use crate::components::{
     ActionSize, ActionVariant, action_button, empty_state, loading_status, select_trigger,
-    settings_page, settings_row, settings_section,
+    settings_group, settings_page, settings_row, settings_section,
 };
 use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, spacing};
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 60;
 const PROJECT_SELECT_WIDTH: f32 = 220.0;
 
-/// The file's name, whose it is, and the folder it lives in, as Settings names them.
-fn source_names(source: HookSource) -> (&'static str, &'static str, &'static str) {
+/// A new hooks.json: an empty list to add the first command to.
+const HOOKS_TEMPLATE: &str = "{\n  \"hooks\": {\n    \"PreToolUse\": []\n  }\n}\n";
+
+/// The file's name and whose it is.
+fn source_label(source: HookSource) -> &'static str {
     match source {
-        HookSource::UserHooks => ("hooks.json", "user", "Hull data folder"),
-        HookSource::UserClaudeSettings => ("~/.claude/settings.json", "user", "Your home folder"),
-        HookSource::ProjectHooks => ("hooks.json", "project", "This project’s folder"),
-        HookSource::ProjectClaudeSettings => {
-            (".claude/settings.json", "project", "This project’s folder")
-        }
+        HookSource::UserHooks => "hooks.json (user)",
+        HookSource::UserClaudeSettings => "~/.claude/settings.json (user)",
+        HookSource::ProjectHooks => "hooks.json (project)",
+        HookSource::ProjectClaudeSettings => ".claude/settings.json (project)",
     }
 }
 
-fn source_label(source: HookSource) -> String {
-    let (name, scope, _) = source_names(source);
-    format!("{name} ({scope})")
+/// When a hook runs, in words.
+fn when_text(event: HookEvent) -> &'static str {
+    match event {
+        HookEvent::SessionStart => "When a seat starts",
+        HookEvent::UserPromptSubmit => "When a seat gets a message",
+        HookEvent::PreToolUse => "Before a seat uses a tool",
+        HookEvent::PostToolUse => "After a seat uses a tool",
+        HookEvent::PreCompact => "Before a long chat is shortened",
+        HookEvent::Stop => "When a seat finishes",
+    }
 }
 
 fn issue_text(issue: HookIssue) -> String {
@@ -47,9 +57,6 @@ fn issue_text(issue: HookIssue) -> String {
         }
         HookIssue::Unreadable => "Hull couldn’t read this file.".to_owned(),
         HookIssue::NoHooksObject => "Has no “hooks” section.".to_owned(),
-        HookIssue::UnsupportedMatcher => {
-            "Has a matcher that nothing in Hull can match, so those hooks never run.".to_owned()
-        }
         HookIssue::Entry(message) => {
             let mut chars = message.chars();
             chars
@@ -97,7 +104,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_project_select(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn render_project_select(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (selected, name) = self.hooks_project()?.clone();
         let projects = self.projects.clone();
         let weak = cx.weak_entity();
@@ -125,14 +132,36 @@ impl SettingsView {
                     },
                 )
             });
-        Some(
-            settings_row(
-                "Project",
-                Some("Project hooks are read from this folder."),
-                cx,
-            )
-            .child(select),
-        )
+        Some(select.into_any_element())
+    }
+
+    /// Opens the project's hooks.json, creating it if missing. It never replaces a file.
+    fn add_hook(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let target = path.clone();
+            let created = cx
+                .background_spawn(async move {
+                    match std::fs::File::create_new(&target) {
+                        Ok(mut file) => file.write_all(HOOKS_TEMPLATE.as_bytes()),
+                        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+                        Err(error) => Err(error),
+                    }
+                })
+                .await;
+            window_handle
+                .update(cx, |_, window, cx| match created {
+                    Ok(()) => crate::transcript::links::open_external_file(path, window, cx),
+                    Err(error) => {
+                        tracing::warn!(%error, "hooks.json not created");
+                        window
+                            .push_toast(Notice::error().message("Couldn’t create hooks.json."), cx);
+                    }
+                })
+                .ok();
+            this.update(cx, |view, cx| view.reload_hooks(cx)).ok();
+        })
+        .detach();
     }
 
     pub(super) fn render_hooks(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -166,11 +195,10 @@ impl SettingsView {
         };
         settings_page(
             "Hooks",
-            "Commands Hull runs around seat activity. Hull reads these files again before each run.",
-            None,
+            "Run your own commands when a seat starts, uses a tool or finishes.",
+            self.render_project_select(cx),
             cx,
         )
-        .children(self.render_project_select(cx))
         .child(content)
         .into_any_element()
     }
@@ -190,18 +218,16 @@ impl SettingsView {
         };
         let mono = cx.theme().mono_font_family.clone();
         let mut groups = Vec::new();
-        // One Open button per file: a broken file has it under Needs attention only.
-        let listed = |source: HookSource, before: usize| {
-            hooks.diagnostics[..before]
-                .iter()
-                .any(|diagnostic| diagnostic.source == source)
-        };
         if !hooks.diagnostics.is_empty() {
             let rows = hooks
                 .diagnostics
                 .iter()
                 .enumerate()
                 .map(|(index, diagnostic)| {
+                    // One Open button per file.
+                    let repeated = hooks.diagnostics[..index]
+                        .iter()
+                        .any(|earlier| earlier.source == diagnostic.source);
                     with_open(
                         settings_row(
                             source_label(diagnostic.source),
@@ -214,90 +240,73 @@ impl SettingsView {
                         ),
                         format!("hook-problem-{index}"),
                         diagnostic.source,
-                        path_of(diagnostic.source).filter(|_| !listed(diagnostic.source, index)),
+                        path_of(diagnostic.source).filter(|_| !repeated),
                     )
                 });
-            groups.push(settings_section("Needs attention", None, None, cx).children(rows));
+            groups.push(
+                settings_section(
+                    "Needs attention",
+                    None,
+                    settings_group(cx).children(rows),
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
-        let mut handlers = hooks.handlers.iter().enumerate().collect::<Vec<_>>();
-        handlers.sort_by_key(|(_, handler)| handler.event);
-        if handlers.is_empty() {
-            let project = self
-                .hooks_project()
-                .map_or("this project", |(_, name)| name.as_str());
-            groups.push(empty_state(
-                gpui_kit::assets::IconName::Webhook,
-                format!("No hooks loaded for {project}"),
-                "Add a “hooks” section to any file below and it applies from the next run.",
-                cx,
-            ));
+        let add = path_of(HookSource::ProjectHooks).map(|path| {
+            let variant = if hooks.handlers.is_empty() {
+                ActionVariant::Primary
+            } else {
+                ActionVariant::Default
+            };
+            action_button("add-hook", variant, ActionSize::Default)
+                .label("Add a hook")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.add_hook(path.clone(), window, cx);
+                }))
+        });
+        if hooks.handlers.is_empty() {
+            groups.push(
+                empty_state(
+                    gpui_kit::assets::IconName::Webhook,
+                    "No hooks yet",
+                    "A hook is a command in a project’s hooks.json.",
+                    cx,
+                )
+                .children(add.map(|add| div().pt(px(spacing::XXS)).child(add)))
+                .into_any_element(),
+            );
         } else {
+            let mut handlers = hooks.handlers.iter().collect::<Vec<_>>();
+            handlers.sort_by_key(|handler| handler.event);
+            let rows = handlers.into_iter().enumerate().map(|(index, handler)| {
+                let row = hook_row(index, handler, mono.clone(), cx);
+                with_open(
+                    row,
+                    format!("hook-open-{index}"),
+                    handler.source,
+                    path_of(handler.source),
+                )
+            });
+            let group = settings_group(cx).children(rows);
+            // A page's only group needs no heading.
+            let group = if groups.is_empty() {
+                group.into_any_element()
+            } else {
+                settings_section("Hooks", None, group, cx).into_any_element()
+            };
             groups.push(
                 div()
                     .w_full()
-                    .children(handlers.into_iter().map(|(index, handler)| {
-                        let matcher = handler.matcher.as_ref().map_or_else(
-                            || "No matcher".to_owned(),
-                            |matcher| format!("Matcher {}", without_control_and_bidi(matcher)),
-                        );
-                        let mut meta = format!(
-                            "{} · {matcher} · {}",
-                            handler.event.as_str(),
-                            source_label(handler.source)
-                        );
-                        let timeout = handler.timeout.as_secs();
-                        if timeout != DEFAULT_TIMEOUT_SECONDS {
-                            meta.push_str(&format!(" · {timeout}s timeout"));
-                        }
-                        let skipped = handler.skipped_duplicates.iter().map(|source| {
-                            format!("Also in {}; it runs once.", source_label(*source))
-                        });
-                        let command = without_control_and_bidi(&handler.command);
-                        let full = command.clone();
-                        settings_row(
-                            div()
-                                .id(("hook-command", index))
-                                .w_full()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis_middle()
-                                .font_family(mono.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(full.clone()).build(window, cx)
-                                })
-                                .child(command),
-                            std::iter::once(meta)
-                                .chain(skipped)
-                                .map(|line| div().child(line)),
-                            cx,
-                        )
-                    })),
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child(group)
+                    .children(add)
+                    .into_any_element(),
             );
         }
-        let files = hooks
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| !listed(file.source, hooks.diagnostics.len()))
-            .map(|(index, file)| {
-                let (name, scope, folder) = source_names(file.source);
-                let row = settings_row(
-                    name,
-                    Some(if file.exists {
-                        format!("{folder} ({scope})")
-                    } else {
-                        format!("{folder} ({scope}) · Not found")
-                    }),
-                    cx,
-                );
-                with_open(
-                    row,
-                    format!("hook-file-{index}"),
-                    file.source,
-                    file.exists.then(|| file.path.clone()),
-                )
-            });
-        groups.push(settings_section("Where Hull looks", None, None, cx).children(files));
         div()
             .w_full()
             .flex()
@@ -306,6 +315,65 @@ impl SettingsView {
             .children(groups)
             .into_any_element()
     }
+}
+
+/// One hook: when it runs, its command, then what narrows it and where it is written.
+fn hook_row(
+    index: usize,
+    handler: &HookHandler,
+    mono: gpui::SharedString,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let never_runs = handler.never_runs();
+    let matcher = handler
+        .matcher
+        .as_deref()
+        .map(without_control_and_bidi)
+        .filter(|matcher| matcher != "*");
+    let mut meta = Vec::new();
+    meta.extend(
+        matcher
+            .as_ref()
+            .filter(|_| !never_runs)
+            .map(|matcher| format!("Only {matcher}")),
+    );
+    meta.push(source_label(handler.source).to_owned());
+    if handler.timeout.as_secs() != DEFAULT_TIMEOUT_SECONDS {
+        meta.push(format!("{}s timeout", handler.timeout.as_secs()));
+    }
+    let skipped = handler
+        .skipped_duplicates
+        .iter()
+        .map(|source| format!("Also in {}; it runs once.", source_label(*source)));
+    let command = without_control_and_bidi(&handler.command);
+    let full = command.clone();
+    let mut lines = vec![
+        div()
+            .id(("hook-command", index))
+            .w_full()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .font_family(mono)
+            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            .child(command)
+            .into_any_element(),
+    ];
+    lines.extend(
+        std::iter::once(meta.join(" · "))
+            .chain(skipped)
+            .map(|line| div().child(line).into_any_element()),
+    );
+    if never_runs {
+        let matcher = matcher.unwrap_or_default();
+        lines.push(
+            div()
+                .text_color(cx.hull_theme().status_waiting)
+                .child(format!("Never runs: nothing in Hull matches “{matcher}”."))
+                .into_any_element(),
+        );
+    }
+    settings_row(when_text(handler.event), lines, cx)
 }
 
 /// Adds an Open button that opens the source file in its default app, without a prompt.
@@ -317,7 +385,7 @@ fn with_open(row: gpui::Div, id: String, source: HookSource, path: Option<PathBu
         action_button(
             gpui::SharedString::from(id),
             ActionVariant::Default,
-            ActionSize::Small,
+            ActionSize::Default,
         )
         .label("Open")
         .flex_shrink_0()

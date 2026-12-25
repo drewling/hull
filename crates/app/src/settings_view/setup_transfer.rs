@@ -1,4 +1,4 @@
-//! Export setup… and Import setup… at the foot of the Settings sidebar, and the Import setup review.
+//! Export setup and Import setup at the end of General, and the Import setup review.
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -7,16 +7,15 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, div, px,
 };
-use gpui_component::{Disableable as _, Icon, v_flex};
+use gpui_component::{Disableable as _, v_flex};
 use hull_runtime::{
     SetupChange, SetupFolderUse, SetupImportChoices, SetupImportPlan, SetupMcpNeed, SetupSignIn,
     SetupValueKind, auth::AuthProvider,
 };
 
 use super::{SettingsEvent, SettingsView, safe_path_text};
-use crate::components::{ActionSize, ActionVariant, action_button, settings_row};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_group, settings_row};
 use crate::dialogs::WindowDialogExt as _;
-use crate::hull_row::HullRow;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
@@ -42,66 +41,41 @@ pub(super) struct SetupReview {
 }
 
 impl SettingsView {
-    pub(super) fn render_setup_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.hull_theme();
+    /// The "Move your setup" rows at the end of General.
+    pub(super) fn render_setup_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         let busy = self.setup_task.is_some() || self.runtime_data.is_none();
         let row = |id: &'static str,
-                   icon: gpui_kit::assets::IconName,
+                   title: &'static str,
                    label: &'static str,
+                   run: fn(&mut Self, &mut gpui::Window, &mut Context<Self>),
                    cx: &mut Context<Self>| {
-            let run: fn(&mut Self, &mut gpui::Window, &mut Context<Self>) = if id == "export" {
-                Self::export_setup
-            } else {
-                Self::import_setup
-            };
-            div()
-                .debug_selector(move || format!("settings-setup-{id}"))
-                .w_full()
-                .px(px(crate::sidebar::SIDEBAR_ROW_INSET))
-                .child(
-                    HullRow::sidebar(format!("settings-setup-{id}"))
-                        .focusable()
-                        .items_center()
-                        .gap(px(crate::sidebar::SIDEBAR_STATUS_GAP))
-                        .h(px(crate::sidebar::SIDEBAR_NAV_ROW_HEIGHT))
-                        .px(px(crate::sidebar::SIDEBAR_ROW_PAD_X))
-                        .rounded(px(crate::theme::CONTROL_RADIUS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(if busy { theme.text_muted } else { theme.text })
-                        .accessibility_label(label)
-                        .child(Icon::new(icon).text_color(theme.text_faint))
-                        .child(label)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.setup_task.is_none() {
-                                run(view, window, cx);
-                            }
-                        })),
-                )
-        };
-        v_flex()
-            .w_full()
-            .gap(px(spacing::XXS))
-            .py(px(spacing::SM))
-            .child(
-                div()
-                    .mx(px(crate::sidebar::SIDEBAR_ROW_INSET))
-                    .mb(px(spacing::XS))
-                    .h(px(1.0))
-                    .bg(theme.border),
+            settings_row(title, None::<&str>, cx).child(
+                action_button(id, ActionVariant::Default, ActionSize::Default)
+                    .label(label)
+                    .accessibility_label(format!("{title}…"))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.setup_task.is_none() {
+                            run(view, window, cx);
+                        }
+                    })),
             )
+        };
+        settings_group(cx)
             .child(row(
-                "export",
-                gpui_kit::assets::IconName::FileOutput,
-                "Export setup…",
+                "settings-setup-export",
+                "Export setup",
+                "Export…",
+                Self::export_setup,
                 cx,
             ))
             .child(row(
-                "import",
-                gpui_kit::assets::IconName::FileInput,
-                "Import setup…",
+                "settings-setup-import",
+                "Import setup",
+                "Import…",
+                Self::import_setup,
                 cx,
             ))
-            .into_any_element()
     }
 
     fn export_setup(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -530,7 +504,9 @@ fn summary_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
+    // In a dialog, the row lines up with the dialog's own text.
     settings_row(title, Some(detail), cx)
+        .px_0()
         .id(id)
         .children(trailing)
         .into_any_element()

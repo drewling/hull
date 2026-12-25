@@ -29,7 +29,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
-    components::{settings_page, settings_row, settings_section},
+    components::{
+        settings_group, settings_page, settings_row, settings_row_shell, settings_section,
+    },
     runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, spacing},
 };
@@ -55,7 +57,12 @@ pub(super) struct ProviderProfiles {
     default_retry: Option<Rc<hull_runtime::RouteId>>,
     default_saving: bool,
     default_task: Option<Task<()>>,
+    /// The account whose own page is showing, instead of the list.
     model_page: Option<hull_runtime::RouteId>,
+    /// That page's Back button.
+    back_focus: Option<FocusHandle>,
+    /// Saved key and endpoint rows that have been opened, so Back can return to them.
+    route_focus: HashMap<hull_runtime::RouteId, FocusHandle>,
     model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
     feedback_toasts: HashSet<String>,
     /// Shared field for the code pasted while a Claude sign-in waits for the browser.
@@ -148,6 +155,7 @@ impl ProviderProfiles {
         }
         if !same_host {
             self.model_page = None;
+            self.route_focus.clear();
             self.model_drafts.clear();
             self.active_actions.clear();
             self.rows.clear();
@@ -259,7 +267,7 @@ impl ProviderProfiles {
                 action_button(
                     "settings-provider-runtime-retry",
                     ActionVariant::Default,
-                    ActionSize::Small,
+                    ActionSize::Default,
                 )
                 .label(if runtime_starting {
                     "Connecting…"
@@ -401,14 +409,14 @@ impl ProviderProfiles {
         } else {
             "New seats start with this model."
         };
-        let mut content = settings_section("New seats", None, None, cx)
-            .child(settings_row("Default model", Some(help), cx).child(select));
+        let mut content =
+            settings_group(cx).child(settings_row("Default model", Some(help), cx).child(select));
         use crate::toast_stack::ToastWindowExt as _;
         if let Some(route) = self.default_retry.clone()
             && !self.default_saving
             && !window.has_toast::<DefaultModelToast>(cx)
         {
-            content = content.child(crate::components::error_state(
+            content = content.child(settings_row_shell().child(crate::components::error_state(
                 "settings-default-model-content-retry",
                 "Couldn’t change the default model.",
                 false,
@@ -417,11 +425,12 @@ impl ProviderProfiles {
                         .retry_default_save(&route, window, cx);
                 }),
                 cx,
-            ));
+            )));
         }
-        content
+        let content = content
             .child(self.render_seat_preference(cx))
-            .child(self.render_auto_compact_percent(cx))
+            .child(self.render_auto_compact_percent(cx));
+        settings_section("New seats", None, content, cx)
     }
 
     /// "Reasoning" under New seats: how much reasoning Hull gives a seat when its creator names none.
@@ -461,7 +470,7 @@ impl ProviderProfiles {
             });
         settings_row(
             "Reasoning",
-            Some("Used when no effort was chosen. A model’s own effort choice always wins."),
+            Some("Used when you haven’t picked an effort for the model."),
             cx,
         )
         .child(select)
@@ -528,7 +537,7 @@ impl ProviderProfiles {
             });
         settings_row(
             "Auto-compact at",
-            Some("Hull compacts before a request reaches this much context so the provider has room to reply."),
+            Some("Shorten a long chat when it is this full."),
             cx,
         )
         .child(select)
@@ -665,25 +674,35 @@ impl ProviderProfiles {
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
+        if self.data.is_some()
+            && let Some(account) = rows::render_account_page(self, routes, cx)
+        {
+            return account;
+        }
         let content = if self.data.is_none() {
             div().child(Self::render_runtime_unavailable(runtime_starting, cx))
         } else {
-            let mut connected = settings_section("Connected", None, None, cx);
+            let mut connected = div().w_full().flex().flex_col();
             if !self.rows.is_empty() || has_route {
-                connected = connected.child(render_connection_list(self, routes, _window, cx));
+                connected = connected.child(
+                    settings_group(cx).children(render_connection_list(self, routes, _window, cx)),
+                );
             } else if self.route_management.is_loaded() {
-                connected = connected.child(crate::components::empty_state(
-                    gpui_kit::assets::IconName::Plug,
-                    "No providers yet",
-                    "Add one to start.",
-                    cx,
-                ));
+                connected = connected.child(settings_group(cx).child(settings_row_shell().child(
+                    crate::components::empty_state(
+                        gpui_kit::assets::IconName::Plug,
+                        "No providers yet",
+                        "Add one to start.",
+                        cx,
+                    ),
+                )));
             }
+            let connected = connected.child(route_management::render_status(self, _window, cx));
             div()
                 .flex()
                 .flex_col()
                 .gap(px(spacing::LG))
-                .child(connected.child(route_management::render_status(self, _window, cx)))
+                .child(settings_section("Connected", None, connected, cx))
                 .child(self.render_default_model(_window, cx))
         };
         settings_page(
@@ -694,6 +713,11 @@ impl ProviderProfiles {
         )
         .child(content)
         .into_any_element()
+    }
+
+    /// Leaving the Providers page returns it to the list.
+    pub(super) fn close_account_page(&mut self) {
+        self.model_page = None;
     }
 
     fn sync_model_defaults(&mut self, settings: &hull_runtime::HostProviderRouteSettings) {

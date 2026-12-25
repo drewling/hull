@@ -156,12 +156,9 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        mut diagnostics: Vec<hooks::HookDiagnostic>,
+        diagnostics: Vec<hooks::HookDiagnostic>,
         session_start: bool,
     ) -> Result<Vec<Message>, RuntimeError> {
-        // Settings files are often shared with Claude Code, so a matcher only it uses is listed in
-        // Settings instead of noted in every turn.
-        diagnostics.retain(|diagnostic| diagnostic.issue != hooks::HookIssue::UnsupportedMatcher);
         let active = self
             .inner
             .active

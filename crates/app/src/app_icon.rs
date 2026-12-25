@@ -14,7 +14,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSBundle, NSDictionary, NSRect, NSString};
 
 /// Points a choice is drawn at; the bitmap is twice that for Retina screens.
-pub(crate) const PREVIEW_SIZE: f32 = 40.0;
+pub(crate) const PREVIEW_SIZE: f32 = 56.0;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) enum AppIcon {

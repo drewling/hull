@@ -112,7 +112,7 @@ fn hook_decisions_use_structured_output_and_validate_event() {
 
 #[test]
 fn matcher_selection_and_diagnostics_share_event_rules() {
-    use super::{HookEvent, HookIssue, HookSource, load_hook_files};
+    use super::{HookEvent, HookSource, load_hook_files};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hooks.json");
     let group = |matcher: &str| serde_json::json!({"matcher": matcher, "hooks": [{"type":"command", "command":"true"}]});
@@ -126,15 +126,9 @@ fn matcher_selection_and_diagnostics_share_event_rules() {
     }});
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
     let loaded = load_hook_files(&[(HookSource::UserHooks, path)]);
-    assert_eq!(
-        loaded
-            .diagnostics
-            .iter()
-            .filter(|d| d.issue == HookIssue::UnsupportedMatcher)
-            .count(),
-        5
-    );
-    assert_eq!(loaded.handlers.len(), 9);
+    assert!(loaded.diagnostics.is_empty());
+    assert_eq!(loaded.handlers.iter().filter(|h| h.never_runs()).count(), 5);
+    assert_eq!(loaded.handlers.len(), 14);
     assert_eq!(loaded.handlers[0].skipped_duplicates.len(), 1);
     let matches = |event, value| {
         loaded

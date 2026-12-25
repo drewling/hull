@@ -5,11 +5,13 @@ use super::{
     ProviderProfiles, provider_action_context,
 };
 use crate::{
-    components::{settings_row_shell, settings_row_text},
-    settings_view::SettingsView,
-    theme::{
-        ActiveHullTheme as _, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT, STATUS_DOT_SIZE, spacing,
+    components::{
+        back_button, settings_group, settings_row_box, settings_row_shell, settings_row_text,
+        settings_tile,
     },
+    hull_row::HullRow,
+    settings_view::SettingsView,
+    theme::{ActiveHullTheme as _, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT, spacing},
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -17,8 +19,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, h_flex};
-use gpui_kit::TestSupportExt;
+use gpui_component::{Disableable, Icon, IconName, h_flex};
 use hull_runtime::RouteId;
 use hull_runtime::auth::{
     AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
@@ -55,21 +56,14 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
         )),
         _ => None,
     };
-    div()
-        .size(px(spacing::LG + spacing::MD))
-        .flex_shrink_0()
-        .rounded(px(spacing::XS))
-        .bg(theme.surface)
-        .flex()
-        .items_center()
-        .justify_center()
+    settings_tile(cx)
         .child(match mark {
             Some((path, color)) => gpui::svg()
                 .path(path)
                 .size(px(crate::theme::ICON_SIZE))
                 .text_color(color)
                 .into_any_element(),
-            None => gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
+            None => Icon::new(gpui_kit::assets::IconName::Server)
                 .text_color(theme.text_muted)
                 .into_any_element(),
         })
@@ -79,17 +73,25 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
 pub(super) fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
-    expanded: bool,
+    is_default: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
     let is_saved = has_saved_session(row.status);
-    let status_line = render_profile_status_line(row, is_saved, cx);
+    // A working account says what it is; a status is shown only when something is wrong or moving.
+    let status_line = if is_saved && !row.busy {
+        let default = if is_default { " · Default" } else { "" };
+        div()
+            .child(format!("Subscription{default}"))
+            .into_any_element()
+    } else {
+        render_profile_status_line(row, cx)
+    };
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
-    // A healthy account has no row action, so its disclosure is where focus returns.
-    let chevron_focus = action.is_none().then(|| action_focus.clone());
+    // A healthy account has no row action, so the row is where focus returns.
+    let row_focus = action.is_none().then(|| action_focus.clone());
 
     let title = h_flex()
         .min_w_0()
@@ -104,42 +106,42 @@ pub(super) fn render_profile_row(
                 .text_color(theme.text_muted)
                 .child(label)
         }));
-    let content = h_flex()
-        .w_full()
-        .gap(px(spacing::MD))
-        .child(provider_tile(
-            match row.option.provider {
-                AuthProvider::OpenAi => "OpenAI",
-                AuthProvider::Anthropic => "Anthropic",
-            },
-            cx,
-        ))
-        .child(settings_row_text(title, Some(status_line), cx))
-        .children(action)
-        .when(is_saved, |content| {
-            let route = row.option.route_id.clone();
-            content.child(
-                crate::components::action_button(
-                    format!("{row_id}-models"),
-                    crate::components::ActionVariant::Quiet,
-                    crate::components::ActionSize::Small,
-                )
-                .child(crate::components::DisclosureChevron::new(
-                    gpui::ElementId::Name(format!("{row_id}-chevron").into()),
-                    expanded,
-                    crate::theme::ICON_SIZE_SM,
-                ))
-                .accessibility_label(format!(
-                    "Manage {} models",
-                    provider_label(row.option.provider)
-                ))
-                .tooltip("Manage models")
-                .when_some(chevron_focus, |button, focus| button.track_focus(&focus))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.provider_profiles.open_models(route.clone(), cx)
-                })),
-            )
-        });
+    let tile = provider_tile(
+        match row.option.provider {
+            AuthProvider::OpenAi => "OpenAI",
+            AuthProvider::Anthropic => "Anthropic",
+        },
+        cx,
+    );
+    let text = settings_row_text(title, Some(status_line), cx);
+    // Only a saved account has a page of its own.
+    let content = if is_saved {
+        let route = row.option.route_id.clone();
+        let mut open = HullRow::new(format!("{row_id}-models")).accessibility_label(format!(
+            "Manage {} models",
+            provider_label(row.option.provider)
+        ));
+        open = match &row_focus {
+            Some(focus) => open.track_focus(focus),
+            None => open.focusable(),
+        };
+        settings_row_box(open)
+            .child(tile)
+            .child(text)
+            .children(action)
+            .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.open_provider_account(route.clone(), window, cx);
+            }))
+            .into_any_element()
+    } else {
+        settings_row_shell()
+            .flex_nowrap()
+            .child(tile)
+            .child(text)
+            .children(action)
+            .into_any_element()
+    };
 
     let waiting_for_code =
         row.busy && row.option.provider == AuthProvider::Anthropic && row.code_input.is_some();
@@ -150,7 +152,12 @@ pub(super) fn render_profile_row(
         .flex_col()
         .child(content)
         .when(waiting_for_code, |column| {
-            column.child(render_code_paste(index, &row_id, row, cx))
+            column.child(
+                div()
+                    .px(px(spacing::XS))
+                    .pb(px(spacing::XS))
+                    .child(render_code_paste(index, &row_id, row, cx)),
+            )
         })
         .into_any_element()
 }
@@ -201,7 +208,7 @@ fn render_code_paste(
                     crate::components::action_button(
                         format!("{row_id}-code-submit"),
                         crate::components::ActionVariant::Default,
-                        crate::components::ActionSize::Small,
+                        crate::components::ActionSize::Default,
                     )
                     .label("Submit")
                     .accessibility_label("Submit sign-in code")
@@ -215,68 +222,52 @@ fn render_code_paste(
         .into_any_element()
 }
 
+/// The kind of access a saved key or endpoint gives, and the name it is listed under:
+/// "OpenRouter" for the only one of its provider, "OpenRouter 2" for the next.
+fn saved_route_names(route: &ProviderRouteSummary) -> (&str, &'static str) {
+    let title = route
+        .display_name
+        .strip_suffix(" 1")
+        .unwrap_or(&route.display_name);
+    let mode = match route.credential_mode {
+        ProviderRouteCredentialMode::ApiKey => "API key",
+        ProviderRouteCredentialMode::Keyless => "Endpoint",
+        ProviderRouteCredentialMode::Subscription => "Subscription",
+    };
+    (title, mode)
+}
+
 pub(super) fn render_saved_route_row(
     index: usize,
     route: &ProviderRouteSummary,
-    expanded: bool,
+    focus: Option<&FocusHandle>,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let row_id = format!("settings-provider-route-{index}");
-    let mode = match route.credential_mode {
-        ProviderRouteCredentialMode::ApiKey => "API key saved",
-        ProviderRouteCredentialMode::Keyless => "Endpoint saved",
-        ProviderRouteCredentialMode::Subscription => "Subscription",
-    };
+    let (title, mode) = saved_route_names(route);
     let default = if route.is_default { " · Default" } else { "" };
-    // "OpenRouter" for the only one of its provider, "OpenRouter 2" for the next.
-    let mut title = route
-        .display_name
-        .strip_suffix(" 1")
-        .unwrap_or(&route.display_name)
-        .to_owned();
-    // Told apart from the subscription row of the same provider.
-    if route.credential_mode == ProviderRouteCredentialMode::ApiKey
-        && matches!(route.provider_name, "OpenAI" | "Anthropic")
-    {
-        title.push_str(" · API key");
-    }
-    let content = h_flex()
-        .w_full()
-        .gap(px(spacing::MD))
-        .child(provider_tile(route.provider_name, cx))
-        .child(settings_row_text(
-            div().min_w_0().truncate().child(title),
-            Some(format!("{mode}{default}")),
-            cx,
-        ))
-        .child({
-            let route_id = route.route_id.clone();
-            crate::components::action_button(
-                format!("{row_id}-models"),
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
-            .child(crate::components::DisclosureChevron::new(
-                gpui::ElementId::Name(format!("{row_id}-chevron").into()),
-                expanded,
-                crate::theme::ICON_SIZE_SM,
-            ))
-            .accessibility_label(format!("Manage {} models", route.display_name))
-            .tooltip("Manage models")
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.provider_profiles.open_models(route_id.clone(), cx)
-            }))
-        });
     let label = format!(
-        "{}; {}; {mode}{default}",
+        "Manage {} models; {mode}{default}; {}",
         route.display_name,
         crate::model_display::name(&route.model_id),
     );
-    content
-        .id(row_id)
-        .role(gpui::Role::Label)
-        .aria_label(label)
-        .test_support()
+    let route_id = route.route_id.clone();
+    let mut open = HullRow::new(format!("{row_id}-models")).accessibility_label(label);
+    open = match focus {
+        Some(focus) => open.track_focus(focus),
+        None => open.focusable(),
+    };
+    settings_row_box(open)
+        .child(provider_tile(route.provider_name, cx))
+        .child(settings_row_text(
+            div().min_w_0().truncate().child(title.to_owned()),
+            Some(format!("{mode}{default}")),
+            cx,
+        ))
+        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.open_provider_account(route_id.clone(), window, cx);
+        }))
         .into_any_element()
 }
 
@@ -308,7 +299,7 @@ fn render_profile_action(
     let button = crate::components::action_button(
         format!("{row_id}-action"),
         crate::components::ActionVariant::Default,
-        crate::components::ActionSize::Small,
+        crate::components::ActionSize::Default,
     );
     Some(match action_kind {
         ProfileActionKind::Loading => button
@@ -402,7 +393,7 @@ fn render_disconnect(
     let button = crate::components::action_button(
         format!("settings-provider-profile-{index}-action"),
         crate::components::ActionVariant::Default,
-        crate::components::ActionSize::Small,
+        crate::components::ActionSize::Default,
     )
     .label("Disconnect")
     .accessibility_label(format!("Disconnect {provider}"))
@@ -415,12 +406,7 @@ fn render_disconnect(
         this.provider_profiles
             .start_action(index, ProfileAction::SignOut, context, cx);
     }));
-    Some(
-        h_flex()
-            .pt(px(spacing::XS))
-            .child(button)
-            .into_any_element(),
-    )
+    Some(h_flex().child(button).into_any_element())
 }
 
 fn has_saved_session(status: ProfileStatus) -> bool {
@@ -430,11 +416,7 @@ fn has_saved_session(status: ProfileStatus) -> bool {
     )
 }
 
-fn render_profile_status_line(
-    row: &ProviderProfileRow,
-    is_saved: bool,
-    cx: &gpui::App,
-) -> gpui::AnyElement {
+fn render_profile_status_line(row: &ProviderProfileRow, cx: &gpui::App) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     if matches!(row.status, ProfileStatus::Checking) && !row.busy {
         return div()
@@ -445,7 +427,7 @@ fn render_profile_status_line(
     }
 
     let status_label = if row.busy {
-        if is_saved {
+        if has_saved_session(row.status) {
             "Updating…".to_owned()
         } else {
             "Waiting for browser…".to_owned()
@@ -453,10 +435,21 @@ fn render_profile_status_line(
     } else {
         status_presentation(row.status)
     };
+    let wrong = !row.busy
+        && !matches!(
+            row.status,
+            ProfileStatus::Checking
+                | ProfileStatus::Verifying
+                | ProfileStatus::Observed(
+                    OAuthCredentialObservationState::NoSavedSession
+                        | OAuthCredentialObservationState::SavedSession { .. }
+                )
+        );
     let label = div()
         .min_w_0()
         .flex_1()
         .whitespace_normal()
+        .when(wrong, |label| label.text_color(theme.status_error))
         .child(status_label);
     let mut line = div()
         .min_w_0()
@@ -464,14 +457,6 @@ fn render_profile_status_line(
         .flex()
         .items_center()
         .gap(px(spacing::XS));
-    if is_saved && !row.busy {
-        line = line.child(
-            div()
-                .size(px(STATUS_DOT_SIZE))
-                .rounded_full()
-                .bg(theme.status_running),
-        );
-    }
     if row.busy {
         line = line.child(crate::hull_spinner::hull_spinner(
             crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
@@ -578,73 +563,111 @@ pub(super) fn status_presentation(status: ProfileStatus) -> String {
     .to_owned()
 }
 
-pub(super) fn render_connection_list(
+/// Saved keys and endpoints, without those that only reuse another connection's credentials.
+fn saved_routes<'a>(
     profiles: &ProviderProfiles,
-    routes: &[hull_runtime::ProviderRouteSummary],
-    window: &mut Window,
-    cx: &mut Context<SettingsView>,
-) -> gpui::AnyElement {
+    routes: &'a [ProviderRouteSummary],
+) -> impl Iterator<Item = &'a ProviderRouteSummary> {
     let settings = profiles
         .data
         .as_ref()
         .and_then(|data| data.current_route_settings().ok());
-    let rows = [
-        hull_runtime::auth::AuthProvider::OpenAi,
-        hull_runtime::auth::AuthProvider::Anthropic,
-    ]
-    .into_iter()
-    .flat_map(|provider| {
-        profiles
-            .rows
-            .iter()
-            .enumerate()
-            .filter(move |(_, row)| row.option.provider == provider)
-    })
-    .map(|(index, row)| {
-        let header = super::rows::render_profile_row(
-            index,
-            row,
-            profiles.model_page.as_ref() == Some(&row.option.route_id),
-            cx,
-        );
-        let header =
-            provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx);
-        let footer = render_disconnect(index, row, cx);
-        render_provider_card(profiles, &row.option.route_id, header, footer, cx)
-    })
-    .collect::<Vec<_>>();
-    let rows = rows
+    routes
+        .iter()
+        .filter(|route| route.credential_mode != ProviderRouteCredentialMode::Subscription)
+        .filter(move |route| {
+            settings.as_ref().is_none_or(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .find(|summary| summary.id == route.route_id)
+                    .is_none_or(|summary| summary.credential_route.is_none())
+            })
+        })
+}
+
+/// The rows of "Connected".
+pub(super) fn render_connection_list(
+    profiles: &ProviderProfiles,
+    routes: &[ProviderRouteSummary],
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Vec<gpui::AnyElement> {
+    let mut rows = [AuthProvider::OpenAi, AuthProvider::Anthropic]
         .into_iter()
-        .chain(
-            routes
+        .flat_map(|provider| {
+            profiles
+                .rows
                 .iter()
-                .filter(|route| {
-                    route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
-                })
-                .filter(|route| {
-                    settings.as_ref().is_none_or(|settings| {
-                        settings
-                            .route_summaries
-                            .iter()
-                            .find(|summary| summary.id == route.route_id)
-                            .is_none_or(|summary| summary.credential_route.is_none())
-                    })
-                })
                 .enumerate()
-                .map(|(index, route)| {
-                    let header = super::rows::render_saved_route_row(
-                        index,
-                        route,
-                        profiles.model_page.as_ref() == Some(&route.route_id),
-                        cx,
-                    );
-                    let header =
-                        provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx);
-                    render_provider_card(profiles, &route.route_id, header, None, cx)
-                }),
-        )
+                .filter(move |(_, row)| row.option.provider == provider)
+        })
+        .map(|(index, row)| {
+            let is_default = routes
+                .iter()
+                .any(|route| route.route_id == row.option.route_id && route.is_default);
+            let header = render_profile_row(index, row, is_default, cx);
+            provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx)
+        })
         .collect::<Vec<_>>();
-    div().w_full().children(rows).into_any_element()
+    rows.extend(
+        saved_routes(profiles, routes)
+            .enumerate()
+            .map(|(index, route)| {
+                let focus = profiles.route_focus.get(&route.route_id);
+                let header = render_saved_route_row(index, route, focus, cx);
+                provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx)
+            }),
+    );
+    rows
+}
+
+/// One account's own page: its models, then Disconnect. None when the account has gone.
+pub(super) fn render_account_page(
+    profiles: &ProviderProfiles,
+    routes: &[ProviderRouteSummary],
+    cx: &mut Context<SettingsView>,
+) -> Option<gpui::AnyElement> {
+    let account = profiles.model_page.as_ref()?;
+    let models = profiles.model_drafts.get(account)?;
+    let (title, mode, status, disconnect) = if let Some((index, row)) = profiles
+        .rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| &row.option.route_id == account)
+    {
+        let status = (row.busy || !has_saved_session(row.status))
+            .then(|| render_profile_status_line(row, cx));
+        (
+            provider_label(row.option.provider).to_owned(),
+            "Subscription",
+            status,
+            render_disconnect(index, row, cx),
+        )
+    } else {
+        let route = saved_routes(profiles, routes).find(|route| &route.route_id == account)?;
+        let (title, mode) = saved_route_names(route);
+        (title.to_owned(), mode, None, None)
+    };
+    let back = back_button("provider-account-back", "Providers")
+        .when_some(profiles.back_focus.as_ref(), |button, focus| {
+            button.track_focus(focus)
+        })
+        .on_click(cx.listener(|view, _, window, cx| view.close_provider_account(window, cx)));
+    let list = models.render(&profiles.scroll, settings_group(cx), cx);
+    Some(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::LG))
+            .child(back)
+            .child(crate::components::settings_page(title, mode, None, cx).children(status))
+            .child(list)
+            .children(disconnect)
+            .into_any_element(),
+    )
 }
 
 fn provider_row_reveal(
@@ -667,36 +690,4 @@ fn provider_row_reveal(
     )
     .child(header)
     .into_any_element()
-}
-
-fn render_provider_card(
-    profiles: &ProviderProfiles,
-    route: &hull_runtime::RouteId,
-    header: gpui::AnyElement,
-    footer: Option<gpui::AnyElement>,
-    cx: &mut Context<SettingsView>,
-) -> gpui::AnyElement {
-    let page = profiles.model_drafts.get(route);
-    let expanded = profiles.model_page.as_ref() == Some(route);
-    settings_row_shell()
-        .flex_col()
-        .flex_nowrap()
-        .items_stretch()
-        .gap(px(0.))
-        .child(header)
-        // A page the reader has opened stays rendered so it can spring shut; it leaves the tree when
-        // settled, taking its controls out of keyboard navigation.
-        .when_some(page, |card, page| {
-            card.child(
-                crate::components::DisclosureReveal::new(
-                    gpui::ElementId::Name(format!("provider-models-{}", route.as_str()).into()),
-                    div()
-                        .w_full()
-                        .child(page.render(&profiles.scroll, cx))
-                        .children(footer),
-                )
-                .state(crate::components::DisclosureState::transition(expanded)),
-            )
-        })
-        .into_any_element()
 }

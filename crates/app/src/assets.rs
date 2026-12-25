@@ -71,6 +71,10 @@ impl AssetSource for AppAssets {
             "provider/openai-light.svg" => {
                 include_bytes!("../assets/provider/openai-light.svg").as_slice()
             }
+            "search/exa.svg" => include_bytes!("../assets/search/exa.svg").as_slice(),
+            "search/firecrawl.svg" => include_bytes!("../assets/search/firecrawl.svg").as_slice(),
+            "search/parallel.svg" => include_bytes!("../assets/search/parallel.svg").as_slice(),
+            "search/tavily.svg" => include_bytes!("../assets/search/tavily.svg").as_slice(),
             path if path.starts_with("seat/") => {
                 return Ok(hull_core::SEAT_ICON_NAMES
                     .iter()

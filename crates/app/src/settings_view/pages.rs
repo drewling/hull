@@ -137,6 +137,8 @@ impl SettingsView {
         }
         self.stop_recording(cx);
         self.provider_profiles.clear_add_retry(cx);
+        self.provider_profiles.close_account_page();
+        self.close_empty_key_fields(cx);
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, _| card.restore_focus = false);
@@ -272,7 +274,6 @@ impl SettingsView {
                     .pt(px(nav_top))
                     .children(items),
             )
-            .child(self.render_setup_actions(cx))
             .into_any_element()
     }
 
