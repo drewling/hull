@@ -301,7 +301,8 @@ impl Composer {
                     .flex_col()
                     .gap(px(spacing::XXS))
                     .min_h(editor_height)
-                    .child(
+                    .child(crate::voice_controls::editor_with_draft_words(
+                        &self.editor,
                         Textarea::new(&self.editor)
                             .on_paste(on_paste)
                             .token(|token, _, cx| {
@@ -329,16 +330,11 @@ impl Composer {
                             .text_color(theme.text)
                             .accessibility_id(format!("{}.input", self.config.id_prefix))
                             .aria_label(self.status.input_label.clone()),
-                    )
-                    .children(
                         self.dictation
                             .as_ref()
-                            .and_then(|dictation| dictation.read(cx).draft_words(cx))
-                            .map(|words| {
-                                crate::voice_controls::draft_words(words, cx)
-                                    .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                            }),
-                    )
+                            .and_then(|dictation| dictation.read(cx).draft_preview(cx)),
+                        crate::theme::LARGE_BODY_SIZE,
+                    ))
                     // The design puts the files under the draft text.
                     .children(attachment_tray),
             )

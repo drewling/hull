@@ -50,9 +50,12 @@ pub(crate) fn hold_to_talk_enabled(cx: &App) -> bool {
         .is_none_or(|preferences| preferences.hold_to_talk)
 }
 
-/// Text before and right after the transcript went in, so Discard can put it back.
+/// What the transcript replaced and the text right after it went in, so Discard can put the
+/// words and the cursor back.
 struct Draft {
-    before: String,
+    /// Where the transcript is, and what it replaced there.
+    words: Range<usize>,
+    replaced: String,
     inserted: String,
 }
 
@@ -231,15 +234,18 @@ impl Dictation {
         }
     }
 
-    /// The words heard so far in this recording. Shown beside the editor, never put in it, so
-    /// they cannot be sent and Discard has nothing to undo.
-    pub(crate) fn draft_words(&self, cx: &App) -> Option<SharedString> {
+    /// The editor's text with the words heard so far where the transcript will land, and their
+    /// range. Only drawn, never put in the editor, so they cannot be sent.
+    pub(crate) fn draft_preview(&self, cx: &App) -> Option<(SharedString, Range<usize>)> {
         let speech = self.speech.read(cx);
-        speech
-            .status()
-            .is_active()
-            .then(|| speech.transcript())
-            .filter(|words| !words.is_empty())
+        let words = speech.transcript();
+        let words = words.trim();
+        let (selection, before) = self.pinned.as_ref()?;
+        if !speech.status().is_active() || words.is_empty() {
+            return None;
+        }
+        let (text, end) = replace_at_selection(before, selection.clone(), words)?;
+        Some((text.into(), selection.start..end))
     }
 
     /// A failure to show, such as a missing model or an unavailable microphone.
@@ -341,14 +347,19 @@ impl Dictation {
         }
     }
 
-    /// Restores the pre-dictation text, unless the user has edited the transcript since.
+    /// Restores the pre-dictation text and selection, unless the user has edited the transcript
+    /// since.
     pub(crate) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(draft) = self.draft.take() else {
             return;
         };
         if self.editor.read(cx).value().as_str() == draft.inserted {
+            let start = draft.words.start;
+            let selection = start..start + draft.replaced.len();
             self.editor.update(cx, |editor, cx| {
-                editor.replace_all(draft.before, window, cx)
+                editor.set_selected_range(draft.words, cx);
+                editor.replace(draft.replaced, window, cx);
+                editor.set_selected_range(selection, cx);
             });
         }
         cx.notify();
@@ -534,19 +545,24 @@ impl Dictation {
                 Some("No speech was recognised. Your text is unchanged. Try again.".to_owned());
             return;
         }
-        let Some((replacement, cursor)) = replace_at_selection(&before, selection, text) else {
+        let Some((_, end)) = replace_at_selection(&before, selection.clone(), text) else {
             self.message = Some(
                 "The selection changed. The transcript was not inserted. Record again.".to_owned(),
             );
             return;
         };
-        self.draft = Some(Draft {
-            before,
-            inserted: replacement.clone(),
+        let words = selection.start..end;
+        let replaced = before[selection.clone()].to_owned();
+        // Replacing only the selection keeps the skill chips elsewhere in the draft.
+        let inserted = self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(selection.clone(), cx);
+            editor.replace(text.to_owned(), window, cx);
+            editor.value().to_string()
         });
-        self.editor.update(cx, |editor, cx| {
-            editor.replace_all(replacement, window, cx);
-            editor.set_selected_range(cursor..cursor, cx);
+        self.draft = Some(Draft {
+            words,
+            replaced,
+            inserted,
         });
     }
 }
