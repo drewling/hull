@@ -314,10 +314,6 @@ impl SettingsView {
             .debug_selector(|| format!("settings-nav-{}", page.label()))
             .w_full()
             .px(px(SIDEBAR_ROW_INSET))
-            // Space alone sets the agents' pages apart.
-            .when(page == SettingsPage::Providers, |item| {
-                item.pt(px(spacing::XS))
-            })
             .child(row)
             .into_any_element()
     }
