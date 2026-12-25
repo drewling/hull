@@ -234,14 +234,16 @@ func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, win
   }
   if opened.isEmpty { return nil }
   let now = Page(window)
-  guard let page = opened.first(where: { $0.shows(now, exactly: closing) }) else {
-    throw ToolError(
-      "This window no longer shows the page you opened (the user may have switched tabs), so nothing was sent. Open it again with launch_app.")
-  }
+  let moved = ToolError(
+    "This window no longer shows the page you opened (the user may have switched tabs), so nothing was sent. Open it again with launch_app.")
+  guard let page = opened.first(where: { $0.shows(now, exactly: closing) }) else { throw moved }
   guard browser else { return nil }
-  // Only ever a tab on the site that was opened.
-  if let url = now.url, let first = page.url, Page.sameSite(url, first) { return url }
-  return page.url
+  // Only ever a tab on the site that was opened. Once this one is on another site, the address it
+  // was opened with would find some other tab.
+  guard let url = now.url, ["http", "https", "file"].contains(url.scheme), let first = page.url
+  else { return page.url }
+  guard Page.sameSite(url, first) else { throw moved }
+  return url
 }
 
 /// A browser ignores close and reload keys in the background, and raises itself to open a window of
