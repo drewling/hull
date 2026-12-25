@@ -24,19 +24,48 @@ env:
   SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
 
 jobs:
-  lint:
-    name: Lint and repository checks
-    runs-on: xcode-27
-    timeout-minutes: 90
+  changes:
+    name: Check changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      site_only: ${{ steps.diff.outputs.site_only }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &tools
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        with:
-          tool: nextest,ripgrep
+          fetch-depth: 2
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RELEASE: ${{ startsWith(github.event.head_commit.message, 'chore(release):') || startsWith(github.head_ref, 'release/') }}
+        run: |
+          # Compare the actual merge tree. Missing history, manual runs and releases get all checks.
+          if [[ "$RELEASE" == false && -n "$BASE" ]] && git diff --quiet --no-renames "$BASE" HEAD -- . ':!website/' ':!guide/'; then
+            echo "site_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  repository:
+    name: Repository checks
+    env:
+      RUSTC_WRAPPER: ""
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Install the shell tools the checks use
+        run: brew install --quiet bash coreutils ripgrep
+      - name: Check repository rules and tooling
+        run: scripts/check
+
+  lint:
+    name: Lint
+    needs: changes
+    if: needs.changes.outputs.site_only != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - *checkout
       # Hull signs its test binaries. A certificate made for this job alone stands in for the
       # Developer ID one, which must never reach a machine that runs pull request code.
       - &certificate
@@ -47,28 +76,39 @@ jobs:
       - &cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.cache }}
           # Pull requests read main's cache and never write it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Install the shell tools the checks use
-        run: brew install --quiet bash coreutils
-      - name: Check repository rules and tooling
-        run: scripts/check
 
   tests:
-    name: Tests
+    name: Tests (${{ matrix.group }})
+    needs: changes
+    if: needs.changes.outputs.site_only != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The app enables the transcribe feature required by the voice integration test.
+          - group: app and voice
+            scope: -p hull-app -p hull-voice
+          - group: remaining workspace
+            scope: --workspace --exclude hull-app --exclude hull-voice
+            cache: headless
     runs-on: xcode-27
     timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - *checkout
-      - *tools
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: nextest,ripgrep
       - *certificate
       - *sccache
       - *cache
       - name: Run tests
-        run: scripts/test --profile ci
+        run: scripts/test --profile ci ${{ matrix.scope }}

@@ -1,6 +1,6 @@
 name: Dev build
 
-# Keeps the shared dev app and CLI in ~/.hull-target-dev current. Every main push and manual
+# Keeps the shared dev app and CLI in ~/.hull-target-dev current. Each relevant main push and manual
 # dispatch builds it. Started builds finish, and only the newest waiting run is kept.
 on:
   push:
@@ -10,6 +10,7 @@ on:
       - "**/*.md"
       - "docs/**"
       - "guide/**"
+      - "website/**"
       - ".config/**"
       - ".github/**"
       - "scripts/check.baseline"
