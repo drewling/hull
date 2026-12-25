@@ -948,7 +948,7 @@ fn unlisted_tool(name: &str, listed: &[String]) -> String {
     } else {
         "Object.keys(tools) lists the names you can call.".into()
     };
-    format!("tools[\"{name}\"] is not a tool here. {advice}")
+    format!("The script read tools[\"{name}\"], which is not a tool here. {advice}")
 }
 
 struct RunFailure {
@@ -1097,7 +1097,7 @@ globalThis.tools = new Proxy(Object.create(null), {{
         match result {
             Ok(()) => Ok(output),
             Err(mut message) => {
-                // Reading an unlisted name stays undefined, so only a failed call explains it.
+                // Reading an unlisted name stays undefined, so a later failed call mentions it.
                 if message.lines().next().is_some_and(|line| line.ends_with("not a function"))
                     && let Ok(name) = ctx.eval::<String, _>("__unlisted")
                 {
