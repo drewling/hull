@@ -532,9 +532,7 @@ impl NestedCalls {
     fn record(&self, index: usize, name: &str, result: NestedResult) -> Result<String, String> {
         // Only the script's own time counts; each call has its own limit.
         self.deadline.set(Instant::now() + TOOL_RESULT_LIMIT);
-        let status = result
-            .as_ref()
-            .map_or("unknown", |(_, status, ..)| *status);
+        let status = result.as_ref().map_or("unknown", |(_, status, ..)| *status);
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = calls.started.get_mut(index) {
             *entry = format!("{name}: {status}");
@@ -642,14 +640,10 @@ async fn invoke(
         .with_provider_call_id(provider_id);
     let runtime = context.runtime.clone();
     // Boxed, as in `run_tool`: the watch would otherwise copy a large future onto the stack.
-    let (dispatched, team_file) =
-        crate::team_definition_file::watch_team_file_write(Box::pin(runtime.dispatch_tool(
-            context.clone(),
-            call,
-            cancellation.clone(),
-            native_search,
-        )))
-        .await;
+    let (dispatched, team_file) = crate::team_definition_file::watch_team_file_write(Box::pin(
+        runtime.dispatch_tool(context.clone(), call, cancellation.clone(), native_search),
+    ))
+    .await;
     let (call, result) = match dispatched {
         Ok(result) => result,
         Err(error) => {

@@ -27,9 +27,7 @@ pub(crate) async fn name_team_file_write(
 }
 
 /// Runs `call` and returns the sentence naming the team file Hull wrote during it.
-pub(crate) async fn watch_team_file_write<T>(
-    call: impl Future<Output = T>,
-) -> (T, Option<String>) {
+pub(crate) async fn watch_team_file_write<T>(call: impl Future<Output = T>) -> (T, Option<String>) {
     WRITTEN_BY_CALL
         .scope(Cell::new(None), async {
             let result = call.await;
