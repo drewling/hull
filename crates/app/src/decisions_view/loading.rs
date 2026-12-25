@@ -87,9 +87,7 @@ impl DecisionsView {
         record: &hull_core::DecisionRecord,
     ) {
         match record.continuation_stop {
-            Some(stop) => self
-                .continuation_stops
-                .insert(decision, (stop, record.continuation_failure)),
+            Some(stop) => self.continuation_stops.insert(decision, stop),
             None => self.continuation_stops.remove(&decision),
         };
     }
@@ -98,7 +96,7 @@ impl DecisionsView {
     pub(super) fn source_interrupted(&self, decision: DecisionId) -> bool {
         self.continuation_stops
             .get(&decision)
-            .is_some_and(|(stop, _)| *stop == hull_core::WakeStopReason::SourceInterrupted)
+            .is_some_and(|stop| *stop == hull_core::WakeStopReason::SourceInterrupted)
     }
 
     pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {

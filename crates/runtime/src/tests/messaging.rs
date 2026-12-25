@@ -220,7 +220,6 @@ async fn no_reply_receipt_keeps_the_resolved_recipient_project() {
             "seat_id": recipient,
             "text": "A one-way update",
             "no_reply": true,
-            "requires_work": false,
         }),
     )
     .unwrap();

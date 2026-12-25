@@ -27,8 +27,6 @@ pub struct CreateWorkInput {
 #[serde(rename_all = "snake_case")]
 pub enum WakeFailure {
     Transient,
-    TargetUnavailable,
-    StaleOwner,
     Cancelled,
 }
 

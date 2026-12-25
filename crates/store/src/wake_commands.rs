@@ -478,17 +478,14 @@ pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, Stor
 pub(super) fn wake_failure_text(failure: WakeFailure) -> &'static str {
     match failure {
         WakeFailure::Transient => "transient",
-        WakeFailure::TargetUnavailable => "target_unavailable",
-        WakeFailure::StaleOwner => "stale_owner",
         WakeFailure::Cancelled => "cancelled",
     }
 }
 
 pub(super) fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError> {
     match value {
-        "transient" => Ok(WakeFailure::Transient),
-        "target_unavailable" => Ok(WakeFailure::TargetUnavailable),
-        "stale_owner" => Ok(WakeFailure::StaleOwner),
+        // The schema still allows the last two, which nothing writes.
+        "transient" | "target_unavailable" | "stale_owner" => Ok(WakeFailure::Transient),
         "cancelled" => Ok(WakeFailure::Cancelled),
         _ => Err(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,
