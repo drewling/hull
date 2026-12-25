@@ -837,10 +837,12 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     std::fs::write(root.path().join("project/go"), "").unwrap();
     crate::eventually(
         Duration::from_secs(30),
-        "completion write must fail under the lock",
+        "the completion write and its one retry must fail under the lock",
         || {
             String::from_utf8_lossy(&log.0.lock().unwrap())
-                .contains("shell completion wake could not be stored")
+                .matches("shell completion wake could not be stored")
+                .count()
+                == 2
         },
     )
     .await;

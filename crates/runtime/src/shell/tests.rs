@@ -11,7 +11,7 @@ fn start_task(
     owner: SeatId,
     run: RunId,
 ) -> ShellTaskHandle {
-    let handle = tasks
+    tasks
         .start(
             project,
             (project, owner),
@@ -21,16 +21,7 @@ fn start_task(
             false,
             Vec::new(),
         )
-        .expect("register background task");
-    let permit = tasks
-        .active_slots
-        .clone()
-        .try_acquire_owned()
-        .expect("test task is within active capacity");
-    tasks
-        .mark_running(&handle.id, Some(permit))
-        .expect("start background task");
-    handle
+        .expect("register background task")
 }
 
 #[test]
@@ -58,13 +49,13 @@ fn source_read_settles_a_completion_already_claimed_for_persistence() {
             detail: None,
         },
     );
-    let claim = tasks.take_completions_for(owner, None);
+    let claim = tasks.take_completions_for(owner);
     assert_eq!(claim.len(), 1);
     tasks.result_read(&handle.id, run);
     // A store write that was already in flight may still finish, but it cannot leave another
     // in-memory delivery claim after the source has consumed the result.
     tasks.finish_delivery(&handle.id, true);
-    assert!(tasks.take_completions_for(owner, None).is_empty());
+    assert!(tasks.take_completions_for(owner).is_empty());
 }
 
 /// A waking command that records a completion only once it is told to stop.
@@ -115,120 +106,8 @@ async fn a_completion_that_wins_the_race_wakes_after_shutdown_but_not_after_expl
     tasks.shutdown().await;
 
     assert_eq!(view.status, "completed");
-    assert!(tasks.take_completions_for(stopped_owner, None).is_empty());
-    assert_eq!(tasks.take_completions_for(shutdown_owner, None).len(), 1);
-}
-
-#[tokio::test]
-async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let run = RunId::new();
-    let handles = (0..MAX_ACTIVE_TASKS)
-        .map(|_| start_task(&tasks, project, owner, run))
-        .collect::<Vec<_>>();
-    assert_eq!(tasks.active_slots.available_permits(), 0);
-    let queued = tasks
-        .start(
-            project,
-            (project, owner),
-            (run, hull_core::ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            false,
-            Vec::new(),
-        )
-        .expect("register task beyond active capacity");
-    assert_eq!(
-        tasks
-            .read(&queued.id, project, owner, run, 0, MAX_READ_BYTES)
-            .unwrap()
-            .status,
-        "queued"
-    );
-    let cancellation = queued.cancellation.clone();
-    let mut waiting = Box::pin(tasks.acquire_active_slot(&cancellation));
-    tokio::select! {
-        result = &mut waiting => panic!("capacity was unexpectedly available: {result:?}"),
-        () = tokio::task::yield_now() => {}
-    }
-    let completed = &handles[0];
-    tasks.finish(
-        &completed.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-        },
-    );
-    let permit = waiting.await.expect("completion releases active capacity");
-    tasks
-        .mark_running(&queued.id, Some(permit))
-        .expect("queued task starts after completion");
-    assert_eq!(tasks.active_slots.available_permits(), 0);
-    tasks.finish(
-        &queued.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-        },
-    );
-    assert_eq!(
-        tasks
-            .read(&completed.id, project, owner, run, 0, MAX_READ_BYTES)
-            .unwrap()
-            .status,
-        "completed"
-    );
-}
-
-#[tokio::test]
-async fn cancelled_queued_task_keeps_its_completion_record() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let run = RunId::new();
-    let _handles = (0..MAX_ACTIVE_TASKS)
-        .map(|_| start_task(&tasks, project, owner, run))
-        .collect::<Vec<_>>();
-    let queued = tasks
-        .start(
-            project,
-            (project, owner),
-            (run, hull_core::ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            false,
-            Vec::new(),
-        )
-        .expect("register task beyond active capacity");
-    let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
-    tokio::select! {
-        result = &mut waiting => panic!("capacity was unexpectedly available: {result:?}"),
-        () = tokio::task::yield_now() => {}
-    }
-    queued.cancellation.cancel();
-    assert!(matches!(
-        waiting.await,
-        Err(ShellTaskAdmissionError::Cancelled)
-    ));
-    tasks.finish(
-        &queued.id,
-        ShellTaskCompletion {
-            status: "cancelled",
-            exit_code: None,
-            detail: None,
-        },
-    );
-    assert_eq!(
-        tasks
-            .read(&queued.id, project, owner, run, 0, MAX_READ_BYTES)
-            .unwrap()
-            .status,
-        "cancelled"
-    );
+    assert!(tasks.take_completions_for(stopped_owner).is_empty());
+    assert_eq!(tasks.take_completions_for(shutdown_owner).len(), 1);
 }
 
 #[test]
@@ -348,7 +227,6 @@ fn secret_output_is_redacted_across_streaming_chunks() {
             vec!["token".into(), "token-value".into()],
         )
         .unwrap();
-    tasks.mark_running(&handle.id, None).unwrap();
     handle.output.append("stdout", b"token-");
     handle.output.append("stdout", b"value");
     tasks.finish(
@@ -613,7 +491,6 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
             Vec::new(),
         )
         .expect("register task");
-    tasks.mark_running(&handle.id, None).expect("start task");
     assert_eq!(
         tasks.live_output(run, call).expect("running call").output,
         "",
@@ -661,7 +538,6 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
                 vec![],
             )
             .unwrap();
-        tasks.mark_running(&handle.id, None).unwrap();
         handle
             .output
             .append("stdout", "x".repeat(MAX_READ_BYTES).as_bytes());
@@ -676,21 +552,18 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
             },
         );
     }
-    let claims = tasks.take_completions_for(owner, None);
+    let claims = tasks.take_completions_for(owner);
     assert_eq!(claims.len(), 2);
     // A wake reports the end of long output, where the result and any error appear.
     assert!(claims.iter().all(|completion| {
         completion.output_truncated && completion.output.ends_with("exit summary\n")
     }));
-    assert!(tasks.take_completions_for(owner, None).is_empty());
+    assert!(tasks.take_completions_for(owner).is_empty());
     tasks.finish_delivery(&claims[0].id, true);
     tasks.finish_delivery(&claims[1].id, false);
     assert_eq!(tasks.outstanding_run(|_, _| true), Some(claims[1].run));
-    let failed = vec![claims[1].id.clone()];
-    assert_eq!(tasks.own_retries(failed.clone()), failed);
-    assert!(tasks.own_retries(failed).is_empty(), "one chain retries it");
     // A failed durable write leaves the completion available for the next store attempt.
-    let retry = tasks.take_completions_for(owner, None);
+    let retry = tasks.take_completions_for(owner);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, claims[1].id);
     let stop = tasks.stop_wakes(|_, seat| seat == owner);
@@ -698,7 +571,7 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
     assert!(futures_util::poll!(&mut stop).is_pending());
     tasks.finish_delivery(&retry[0].id, false);
     stop.await;
-    assert!(tasks.take_completions_for(owner, None).is_empty());
+    assert!(tasks.take_completions_for(owner).is_empty());
 }
 
 #[test]
@@ -737,12 +610,12 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
     };
     age();
     let second = finish();
-    let completions = tasks.take_completions_for(owner, None);
+    let completions = tasks.take_completions_for(owner);
     assert_eq!(completions.len(), 2);
     assert_eq!(completions[0].id, first);
     tasks.finish_delivery(&first, true);
     tasks.finish_delivery(&second, true);
-    assert!(tasks.take_completions_for(owner, None).is_empty());
+    assert!(tasks.take_completions_for(owner).is_empty());
     finish();
     assert!(
         tasks

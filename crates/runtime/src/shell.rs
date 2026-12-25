@@ -4,13 +4,9 @@ use std::{
     os::unix::fs::FileExt,
     sync::{Arc, Mutex, PoisonError},
 };
-use tokio::{
-    sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
-    task::JoinHandle,
-};
+use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
 /// What a command's result keeps of output longer than one read. Errors end up last.
 const RESULT_HEAD_BYTES: usize = 8 * 1024;
@@ -57,8 +53,6 @@ struct ShellTaskState {
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
     announced: bool,
-    /// A retry chain owns saving this completion after a failed write.
-    retrying: bool,
     /// Its message is being saved, so the request it serves is still owed an answer. Cancelled
     /// once that save settles, saved or not.
     saving: Option<CancellationToken>,
@@ -75,7 +69,6 @@ struct ShellTaskState {
     /// Stream of the last bytes written and whether they ended a line, so labels appear only on switches.
     last_stream: String,
     at_line_start: bool,
-    active_permit: Option<OwnedSemaphorePermit>,
     /// Set when the command finishes and reset once its completion message is saved; retention
     /// counts from here.
     retained_since: Option<std::time::Instant>,
@@ -112,18 +105,9 @@ impl ShellTask {
     }
 }
 
+#[derive(Default)]
 pub(super) struct ShellTasks {
     tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
-    active_slots: Arc<Semaphore>,
-}
-
-impl Default for ShellTasks {
-    fn default() -> Self {
-        Self {
-            tasks: Mutex::new(HashMap::new()),
-            active_slots: Arc::new(Semaphore::new(MAX_ACTIVE_TASKS)),
-        }
-    }
 }
 
 pub(super) struct ShellTaskHandle {
@@ -160,42 +144,16 @@ pub(super) struct ShellTaskView {
 impl ShellTaskView {
     /// A finished command read to its last byte.
     pub(super) fn read_to_end(&self) -> bool {
-        !self.has_more && !matches!(self.status, "queued" | "running")
+        !self.has_more && self.status != "running"
     }
 }
 
 impl ShellTasks {
     /// Removes a task that failed before its worker was spawned.
-    pub(super) fn discard_unstarted(&self, id: &str) {
-        let Ok(mut tasks) = self.tasks.lock() else {
-            return;
-        };
-        let Some(task) = tasks.get(id) else { return };
-        let unstarted = task.join.try_lock().is_ok()
-            && task
-                .state
-                .lock()
-                .is_ok_and(|state| state.status == "queued");
-        if unstarted {
-            task.cancellation.cancel();
+    pub(super) fn discard(&self, id: &str) {
+        if let Ok(mut tasks) = self.tasks.lock() {
             tasks.remove(id);
         }
-    }
-
-    pub(super) async fn acquire_active_slot(
-        &self,
-        cancellation: &CancellationToken,
-    ) -> Result<OwnedSemaphorePermit, ShellTaskAdmissionError> {
-        let result = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Err(ShellTaskAdmissionError::Cancelled),
-            result = self.active_slots.clone().acquire_owned() => result,
-        };
-        let permit = result.map_err(|_| ShellTaskAdmissionError::Unavailable)?;
-        if cancellation.is_cancelled() {
-            return Err(ShellTaskAdmissionError::Cancelled);
-        }
-        Ok(permit)
     }
 
     pub(super) fn start(
@@ -243,9 +201,8 @@ impl ShellTasks {
                 moved: false,
                 run_over: false,
                 announced: false,
-                retrying: false,
                 saving: None,
-                status: "queued",
+                status: "running",
                 exit_code: None,
                 detail: None,
                 output,
@@ -260,7 +217,6 @@ impl ShellTasks {
                 next_offset: 0,
                 last_stream: "stdout".to_owned(),
                 at_line_start: true,
-                active_permit: None,
                 retained_since: None,
                 report_stop: false,
             }),
@@ -272,35 +228,6 @@ impl ShellTasks {
             output: ShellTaskOutput { task: task.clone() },
             cancellation: task.cancellation.clone(),
         })
-    }
-
-    pub(super) fn mark_running(
-        &self,
-        id: &str,
-        active_permit: Option<OwnedSemaphorePermit>,
-    ) -> Result<(), ShellTaskAdmissionError> {
-        let tasks = self
-            .tasks
-            .lock()
-            .map_err(|_| ShellTaskAdmissionError::Unavailable)?;
-        let task = tasks.get(id).ok_or(ShellTaskAdmissionError::Unavailable)?;
-        if task.cancellation.is_cancelled() {
-            return Err(ShellTaskAdmissionError::Cancelled);
-        }
-        let mut state = task
-            .state
-            .lock()
-            .map_err(|_| ShellTaskAdmissionError::Unavailable)?;
-        if state.status != "queued" || task.cancellation.is_cancelled() {
-            return Err(if task.cancellation.is_cancelled() {
-                ShellTaskAdmissionError::Cancelled
-            } else {
-                ShellTaskAdmissionError::Unavailable
-            });
-        }
-        state.status = "running";
-        state.active_permit = active_permit;
-        Ok(())
     }
 
     pub(super) async fn attach(&self, id: &str, join: JoinHandle<()>) -> Result<(), ()> {
@@ -374,11 +301,7 @@ impl ShellTasks {
         state.retained_since = Some(std::time::Instant::now());
         // Stopping the command wakes nobody, unless someone else still waits for it.
         state.announced |= state.status == "cancelled" && !state.report_stop;
-        let wakes = state.wake && !state.announced;
-        let active_permit = state.active_permit.take();
-        drop(state);
-        drop(active_permit);
-        wakes
+        state.wake && !state.announced
     }
 
     pub(super) fn read(
@@ -608,30 +531,6 @@ impl ShellTasks {
             })
     }
 
-    /// Takes retry ownership of these failed saves and returns the ones no retry chain owns yet.
-    pub(super) fn own_retries(&self, ids: Vec<String>) -> Vec<String> {
-        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        ids.into_iter()
-            .filter(|id| {
-                tasks.get(id).is_some_and(|task| {
-                    let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-                    !std::mem::replace(&mut state.retrying, true)
-                })
-            })
-            .collect()
-    }
-
-    /// Ends a retry chain's ownership of these completions.
-    pub(super) fn release_retries(&self, ids: &[String]) {
-        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        for task in ids.iter().filter_map(|id| tasks.get(id)) {
-            task.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retrying = false;
-        }
-    }
-
     /// Records that a run ended and returns whether it left waking commands that may still have
     /// a saved result to deliver. A stopped run's waking commands never announce themselves.
     pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> bool {
@@ -651,19 +550,13 @@ impl ShellTasks {
 
     /// Finished waking commands, one claim at a time. Persistence happens when the worker exits;
     /// the store separately defers dispatch until its source run has ended.
-    /// Claims only the retained completions owned by one retry chain when IDs are supplied.
-    pub(super) fn take_completions_for(
-        &self,
-        owner: SeatId,
-        only: Option<&[String]>,
-    ) -> Vec<ShellCompletion> {
+    pub(super) fn take_completions_for(&self, owner: SeatId) -> Vec<ShellCompletion> {
         let Ok(tasks) = self.tasks.lock() else {
             return Vec::new();
         };
         let mut found: Vec<_> = tasks
             .iter()
             .filter(|(_, task)| task.owner == owner)
-            .filter(|(id, _)| only.is_none_or(|ids| ids.contains(id)))
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
                 if !state.wake
@@ -745,7 +638,7 @@ impl ShellTasks {
             task.cancellation.cancel();
         }
         for task in tasks {
-            // A retry can be saving on another worker. Drain messages only after that write.
+            // Another worker can be saving it. Drain messages only after that write.
             let saving = task
                 .state
                 .lock()
@@ -873,12 +766,6 @@ impl ShellTaskOutput {
             .ok()
             .and_then(|state| state.exit_code)
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ShellTaskAdmissionError {
-    Cancelled,
-    Unavailable,
 }
 
 fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
