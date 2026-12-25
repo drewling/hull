@@ -6,7 +6,7 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 
 ## Product and safety
 
-- Hull chat, project leads and seats share one agent loop, tools, store and transcript. Agents manage the team; the only manual team control is provider/model per seat. Preserve accepted capabilities while simplifying.
+- Hull chat, project leads and seats share one agent loop, tools, store and transcript. Agents manage the team; the only manual team controls are provider/model per seat and deleting a mission. Preserve accepted capabilities while simplifying.
 - For every feature, check how Hull chat, leads and seats discover and use it. Reuse the shared tools and respect role and project boundaries. Put the shortest safe usage hint in the tool schema and details in the relevant on-demand guide under `crates/runtime/src/skills/`. Update stale advice in the same change. Verify from a fresh turn without giving the agent the steps. Keep feature tutorials out of default prompts.
 - Beta keeps user data: schema 113 is frozen as the baseline, and any schema change needs a migration step in `crates/store/src/persistence.rs` plus the matching `current_schema.sql` update. A database from before the baseline is moved aside with a notice; one from a newer Hull is refused. A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and never resumes itself.
 - Away triage becomes Ready only after the exact successful post-tool hook; recheck Away and the decision at claim. Manual answers remain available.
