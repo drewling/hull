@@ -40,7 +40,7 @@ Follow [docs/RUST.md](docs/RUST.md) for code and the shared components and `them
 
 Share fixtures and combine scenarios that protect the same behavior. Preserve distinct failure paths.
 
-Every pull request and every push to `main` runs lint and the full test suite on GitHub's Macs, signed with a certificate made for that job. Release and Dev builds run on a self-hosted Mac, only after changes land on `main`.
+Every pull request and push to `main` runs repository checks. Changes confined to `website/` and `guide/` skip Rust lint and tests, except on releases. GitHub-hosted Macs run the app and remaining workspace tests in parallel, each with a temporary signing certificate. Release and Dev builds run on a self-hosted Mac, only after changes land on `main`.
 
 ## Releases
 

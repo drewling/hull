@@ -177,6 +177,7 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         for arguments, scope in (
             (("-E", "package(hull-runtime)"), "-p hull-runtime"),
             (("-p", "hull-store", "-E", "test(saves_a_row)"), "-p hull-store"),
+            (("--workspace", "--exclude", "hull-app", "--profile", "ci"), "--workspace --exclude hull-app"),
             (("-E", "test(saves_a_row)"), "-p hull-store"),
             (("-E", "package(hull-runtime) and test(saves_a)"), "--workspace"),
             ("not test(saves_a_row)", "--workspace"),
@@ -196,7 +197,10 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
                 ), check=True, capture_output=True)
                 build, *_, tests = cargo_log.read_text().splitlines()
                 self.assertIn(f"--locked {scope} --list-type", build)
-                self.assertTrue(tests.endswith(" ".join(arguments)), tests)
+                self.assertTrue(tests.endswith(" ".join(arguments[-2:])), tests)
+                self.assertNotIn(" -p ", tests)
+                self.assertNotIn(" --workspace", tests)
+                self.assertNotIn(" --exclude", tests)
 
     def test_signing_helpers_use_account_home_but_child_keeps_scratch_home(self):
         subprocess.run([self.runner, self.binary], env=self.env, check=True)

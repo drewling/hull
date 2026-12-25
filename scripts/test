@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run signed workspace tests with nextest run filters and options."""
+import argparse
 import fcntl
 import os
 from pathlib import Path
@@ -42,8 +43,12 @@ def filtered_packages(arguments):
     return sorted(packages) if len(packages) == 1 else []
 
 
-def requested_packages(arguments):
-    return [value for flag, value in zip(arguments, arguments[1:]) if flag in ("-p", "--package")]
+# Package selection belongs to the build. nextest rejects it alongside --binaries-metadata.
+parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+parser.add_argument("-p", "--package", action="append")
+parser.add_argument("--workspace", action="store_true")
+parser.add_argument("--exclude", action="append", default=[])
+selection, arguments = parser.parse_known_args()
 
 
 # Local worktrees share this target. Keep its binaries unchanged from signing through execution.
@@ -57,8 +62,12 @@ with (target / ".hull-test.lock").open("a") as lock, tempfile.TemporaryDirectory
 
     scratch = Path(directory).resolve()
     binaries = scratch / "binaries.json"
-    packages = requested_packages(sys.argv[1:]) or filtered_packages(sys.argv[1:])
+    packages = selection.package or ([] if selection.workspace else filtered_packages(arguments))
     scope = [part for package in packages for part in ("-p", package)] or ["--workspace"]
+    if selection.workspace and selection.package:
+        parser.error("choose --workspace or --package")
+    for package in selection.exclude:
+        scope.extend(["--exclude", package])
     with binaries.open("w") as output:
         run("cargo", "nextest", "list", "--locked", *scope, "--list-type", "binaries-only",
             "--message-format", "json", stdout=output)
@@ -71,10 +80,10 @@ with (target / ".hull-test.lock").open("a") as lock, tempfile.TemporaryDirectory
     # ZDOTDIR, so it reads the scratch home's (absent) startup files instead of the user's.
     env.update(HOME=str(scratch / "home"), TMPDIR=str(scratch / "tmp"), ZDOTDIR=str(scratch / "home"))
     signer = Path("scripts/sign-dev-run").resolve()
-    if not packages or "hull-cli" in packages:
+    if (not packages or "hull-cli" in packages) and "hull-cli" not in selection.exclude:
         run(signer, target / "debug/hull", "--help", stdout=subprocess.DEVNULL)
     env["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER"] = str(signer)
     run("cargo", "nextest", "list", "--binaries-metadata", binaries, stdout=subprocess.DEVNULL)
     env["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER"] = "/usr/bin/env"
-    run("cargo", "nextest", "run", "--binaries-metadata", binaries, *sys.argv[1:],
+    run("cargo", "nextest", "run", "--binaries-metadata", binaries, *arguments,
         pass_fds=(lock.fileno(),))

@@ -9,7 +9,8 @@ import urllib.parse
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 
 LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
 REQUEST_PAUSE_ENTERED = False
@@ -332,8 +333,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def run_http():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    print(f"READY {server.server_port}", flush=True)
+    # HTTPServer does a reverse DNS lookup on bind. The fixture only needs the port.
+    server = ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    print(f"READY {server.server_address[1]}", flush=True)
     server.serve_forever()
 
 
