@@ -70,6 +70,10 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
+/// Presets documented to accept the smaller `WebP` copy for model names without a known maker.
+/// Other endpoints get the stored image because some local servers cannot decode `WebP`.
+const WEBP_PRESETS: &[&str] = &["openrouter", "gemini", "lmstudio", "ollama", "together"];
+
 /// Chat Completions adapter. Client initialization failures surface as transient provider
 /// errors when an operation is attempted.
 pub struct ChatCompletionsAdapter {
@@ -101,10 +105,15 @@ impl ChatCompletionsAdapter {
 impl Provider for ChatCompletionsAdapter {
     fn image_limits(&self, route: &crate::Route, image_count: usize) -> Option<ImageLimits> {
         // OpenRouter names models after their maker and passes their images on unchanged.
-        match route.model.trim_start_matches('~').split_once('/')?.0 {
-            "anthropic" => Some(ImageLimits::claude(image_count)),
-            "openai" => Some(ImageLimits::OPENAI),
-            _ => None,
+        match route.model.trim_start_matches('~').split_once('/') {
+            Some(("anthropic", _)) => Some(ImageLimits::claude(image_count)),
+            Some(("openai", _)) => Some(ImageLimits::OPENAI),
+            _ => PRESETS
+                .iter()
+                .any(|preset| {
+                    WEBP_PRESETS.contains(&preset.name) && preset.base_url == self.base_url
+                })
+                .then_some(ImageLimits::OPENAI),
         }
     }
 

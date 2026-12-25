@@ -330,8 +330,8 @@ fn routes_limit_images_as_their_provider_does() {
         Arc::new(FixtureCredentials),
     );
     let openrouter = super::ChatCompletionsAdapter::new(
-        ProviderId::from("openrouter"),
-        base,
+        ProviderId::from("openrouter-main"),
+        "https://openrouter.ai/api/v1",
         None,
         Duration::from_secs(1),
         None,
@@ -348,7 +348,18 @@ fn routes_limit_images_as_their_provider_does() {
         Some(true)
     );
     assert_eq!(budgeted(&openrouter, "openai/gpt-5.5", 21), Some(false));
-    assert_eq!(budgeted(&openrouter, "google/gemini", 21), None);
+    // A model from another maker, or a local one with no maker, gets a smaller copy too,
+    // unless the endpoint is not known to read it.
+    assert_eq!(budgeted(&openrouter, "google/gemini", 21), Some(false));
+    assert_eq!(budgeted(&openrouter, "llava:13b", 21), Some(false));
+    let custom = super::ChatCompletionsAdapter::new(
+        ProviderId::from("ollama"),
+        base,
+        None,
+        Duration::from_secs(1),
+        None,
+    );
+    assert_eq!(budgeted(&custom, "llava:13b", 21), None);
 
     // One more image leaves earlier ones as they were sent, so the provider's cache still matches.
     let limits = |images| {

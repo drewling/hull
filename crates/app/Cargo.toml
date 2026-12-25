@@ -55,7 +55,7 @@ voice = ["dep:hull-voice", "gpui-component/speech-capture"]
 offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "hull-runtime/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
 
 [build-dependencies]
-cc = "1.15.0"
+cc = "1.16.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already under gpui; read for its late-frame report.

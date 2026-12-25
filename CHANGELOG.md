@@ -2,6 +2,19 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.58 (2026-12-25) — Loose Ends
+
+### Improved
+
+- Models served through OpenRouter, Gemini, LM Studio, Ollama and Together now get smaller copies of your pictures, as Claude and ChatGPT already do.
+
+### Fixed
+
+- Deleting a running mission now also stops the commands it left running in the background.
+- A window that misses a frame now redraws instead of sitting on an old picture.
+- When a sign-in renewal is answered by something else, such as a Wi-Fi login page, Hull treats it as a connection problem instead of a failed sign-in.
+- The status line at the top of a chat no longer hides under its buttons.
+
 ## v0.1.1-beta.57 (2026-12-25) — Shipshape
 
 ### Improved

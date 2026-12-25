@@ -104,11 +104,12 @@ impl TranscriptView {
             .flex_shrink_0()
             .flex()
             .items_center()
+            // Centred, so it never sits under the Hull chat's floating actions or Back.
+            .justify_center()
             .gap_2()
             .px_4()
             .border_b_1()
-            .border_color(theme.border)
-            .child(div().flex_1());
+            .border_color(theme.border);
         if let Some(label) = self.page_label() {
             toolbar = toolbar.child(
                 div()

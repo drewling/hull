@@ -170,6 +170,31 @@ impl Store {
         })
     }
 
+    /// The task a command serves: its live wake's, or its run's when it has no live wake.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn shell_command_task(
+        &self,
+        shell_task: &str,
+        run: RunId,
+    ) -> Result<Option<TaskId>, StoreError> {
+        self.with_connection(|connection| {
+            let task: Option<String> = connection
+                .query_row(
+                    "SELECT CASE WHEN wake.id IS NULL THEN run.task_id ELSE wake.task_id END
+                     FROM runs run LEFT JOIN wake_intents wake ON wake.shell_task_id=?1
+                       AND wake.state='pending' AND wake.stop_reason IS NULL
+                     WHERE run.id=?2",
+                    params![shell_task, run.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            task.as_deref().map(parse_id).transpose()
+        })
+    }
+
     /// Records a failed wake delivery while keeping the wake pending for retry.
     ///
     /// # Errors

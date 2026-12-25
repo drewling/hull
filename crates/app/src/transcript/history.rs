@@ -1371,9 +1371,7 @@ impl TranscriptView {
 
     pub(super) fn page_label(&self) -> Option<String> {
         if let Some((loaded, total)) = self.fragment_progress() {
-            return Some(format!(
-                "Large message: {loaded} of {total} bytes. Final assembly uses memory proportional to message size."
-            ));
+            return Some(format!("Loading message {}%", loaded * 100 / total));
         }
         if self.run_waiting() || self.tool_activity_active() {
             return None;

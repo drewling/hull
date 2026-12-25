@@ -561,7 +561,18 @@ impl Runtime {
                 .filter(|(_, run)| in_mission(run.task))
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>();
-            if active.is_empty() {
+            // A background command outlives its run and would wake the seat for a deleted task.
+            let mut waiting = Vec::new();
+            for (command, run) in self.inner.shell_tasks.unstopped_commands(project) {
+                let id = command.clone();
+                let task = self
+                    .store_call(move |store| store.shell_command_task(&id, run))
+                    .await?;
+                if in_mission(task) {
+                    waiting.push(command);
+                }
+            }
+            if active.is_empty() && waiting.is_empty() {
                 self.store_change_with_team_definition(
                     project,
                     Some(project),
@@ -574,6 +585,7 @@ impl Runtime {
                 return Ok(());
             }
             drop(submission);
+            self.inner.shell_tasks.stop_commands(&waiting).await;
             for result in
                 futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
             {
