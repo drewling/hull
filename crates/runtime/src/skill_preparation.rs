@@ -67,13 +67,13 @@ impl Runtime {
         .await
     }
 
-    /// The first installed skill a message names as a `/name` word, when the model may load it. A URL
-    /// path is not a word of its own, so it never counts.
-    pub(super) async fn invoked_skill(
+    /// Every installed skill a message names as a `/name` word, once each and in message order,
+    /// when the model may load it. A URL path is not a word of its own, so it never counts.
+    pub(super) async fn invoked_skills(
         &self,
         project: Option<ProjectId>,
         text: &str,
-    ) -> Option<String> {
+    ) -> Vec<String> {
         let words = text
             .split_whitespace()
             .filter_map(|word| word.strip_prefix('/'))
@@ -82,18 +82,24 @@ impl Runtime {
             .collect::<Vec<_>>();
         // A plain message names no skill, so it never touches the registry.
         if words.is_empty() {
-            return None;
+            return Vec::new();
         }
         self.with_skill_registry(project, move |registry, _| {
-            words.into_iter().find(|name| {
-                registry
-                    .entries()
-                    .iter()
-                    .any(|entry| entry.name == *name && !entry.disable_model_invocation)
-            })
+            let mut named = Vec::new();
+            for name in words {
+                if !named.contains(&name)
+                    && registry
+                        .entries()
+                        .iter()
+                        .any(|entry| entry.name == name && !entry.disable_model_invocation)
+                {
+                    named.push(name);
+                }
+            }
+            named
         })
         .await
-        .flatten()
+        .unwrap_or_default()
     }
 
     async fn with_skill_registry<T: Send + 'static>(

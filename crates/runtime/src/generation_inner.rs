@@ -150,9 +150,9 @@ impl Runtime {
                 // too little is not redone at every step.
                 let mut summarize_early = true;
 
-                // A `/skill` word loads that skill once before the model's first call. The
+                // Each `/skill` word loads that skill once before the model's first call. The
                 // user's message stays exactly as typed.
-                let skill_call = match messages
+                let skill_calls = match messages
                     .iter()
                     .rev()
                     .find(|message| message.role() == Role::User)
@@ -160,22 +160,25 @@ impl Runtime {
                 {
                     Some(content) if prepared.schemas.iter().any(|tool| tool.name == "skill") => {
                         match crate::message_helpers::typed_text_with_attachments(content) {
-                            Some((text, _)) => {
-                                self.invoked_skill(project, text).await.and_then(skill_load_call)
-                            }
-                            None => None,
+                            Some((text, _)) => self
+                                .invoked_skills(project, text)
+                                .await
+                                .into_iter()
+                                .filter_map(skill_load_call)
+                                .collect(),
+                            None => Vec::new(),
                         }
                     }
-                    _ => None,
+                    _ => Vec::new(),
                 };
-                let completed_auto_skill = skill_call.is_some();
-                if let Some(call) = skill_call
+                let completed_auto_skill = !skill_calls.is_empty();
+                if completed_auto_skill
                     && tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
                             text: String::new(),
                             reasoning: String::new(),
-                            tool_calls: vec![call],
+                            tool_calls: skill_calls,
                             unrequested_tool_calls: Vec::new(),
                             tool_round: 0,
                             attempt,
