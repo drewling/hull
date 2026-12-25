@@ -330,8 +330,8 @@ fn routes_limit_images_as_their_provider_does() {
         Arc::new(FixtureCredentials),
     );
     let openrouter = super::ChatCompletionsAdapter::new(
-        ProviderId::from("openrouter"),
-        base,
+        ProviderId::from("openrouter-main"),
+        "https://openrouter.ai/api/v1",
         None,
         Duration::from_secs(1),
         None,
@@ -353,7 +353,7 @@ fn routes_limit_images_as_their_provider_does() {
     assert_eq!(budgeted(&openrouter, "google/gemini", 21), Some(false));
     assert_eq!(budgeted(&openrouter, "llava:13b", 21), Some(false));
     let custom = super::ChatCompletionsAdapter::new(
-        ProviderId::from("custom"),
+        ProviderId::from("ollama"),
         base,
         None,
         Duration::from_secs(1),

@@ -1519,10 +1519,7 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
                 row.message()
                     .is_some_and(|message| message.id() == large.id())
             }));
-            assert!(
-                view.page_label()
-                    .is_some_and(|label| label.contains("memory proportional"))
-            );
+            assert_eq!(view.page_label(), Some("Loading message 50%".to_owned()));
             view.accept_content_page(run, Some(continuation), last, cx)
                 .unwrap();
             assert_one_transcript_message(view, run, large.id(), &large);

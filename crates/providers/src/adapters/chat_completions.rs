@@ -70,9 +70,9 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
-/// Providers documented to accept the smaller `WebP` copy. Any other endpoint, including a
-/// custom one, gets the stored image: some local servers cannot decode `WebP`.
-const WEBP_PROVIDERS: &[&str] = &["openrouter", "gemini", "lmstudio", "ollama", "together"];
+/// Presets documented to accept the smaller `WebP` copy for model names without a known maker.
+/// Other endpoints get the stored image because some local servers cannot decode `WebP`.
+const WEBP_PRESETS: &[&str] = &["openrouter", "gemini", "lmstudio", "ollama", "together"];
 
 /// Chat Completions adapter. Client initialization failures surface as transient provider
 /// errors when an operation is attempted.
@@ -108,8 +108,11 @@ impl Provider for ChatCompletionsAdapter {
         match route.model.trim_start_matches('~').split_once('/') {
             Some(("anthropic", _)) => Some(ImageLimits::claude(image_count)),
             Some(("openai", _)) => Some(ImageLimits::OPENAI),
-            _ => WEBP_PROVIDERS
-                .contains(&self.provider_id.as_str())
+            _ => PRESETS
+                .iter()
+                .any(|preset| {
+                    WEBP_PRESETS.contains(&preset.name) && preset.base_url == self.base_url
+                })
                 .then_some(ImageLimits::OPENAI),
         }
     }
