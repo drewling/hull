@@ -2,6 +2,29 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.60 (2026-12-25) — Tidy Shelves
+
+### Improved
+
+- Settings pages group related options into clear, headed sections, with plainer wording throughout. Export and Import setup moved to the end of General.
+- Each provider has its own page, with older models behind "Show older models".
+- Skills are grouped into yours, this project's and built-in ones, and the whole row opens a skill.
+- Hooks says when each one runs, marks any that can never run and can create your first hooks file.
+- Learned updates itself, shows your profile as short points and lists what it is based on.
+- The project files button now sits in the chat header, beside the team chats button.
+
+### Fixed
+
+- A model now has the same name in the model menu, the composer and Settings.
+- The Settings sidebar spaces every row evenly.
+- A question about a seat now leaves Needs you when that seat is removed.
+- A message answered while a seat was finishing no longer adds a second "nothing more to do" reply, and a chat no longer shows as unread when there is nothing new to read.
+- Quitting while the database is busy no longer waits more than once for the same lock.
+- Opening a web page no longer leaves your browser in front of Hull.
+- A page reloaded in Aside's pop-up window no longer stays blank.
+- Agents can now replace the text in a web field with Command-A.
+- Keys you are holding no longer change what an agent types or clicks.
+
 ## v0.1.1-beta.59 (2026-12-25) — Glimmer
 
 ### Improved
