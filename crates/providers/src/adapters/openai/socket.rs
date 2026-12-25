@@ -216,11 +216,12 @@ impl Target<'_> {
             request = request.header("chatgpt-account-id", account);
         }
         let cancellation = CancellationToken::new();
-        let response = shared::send_cancellable(request, &cancellation).await?;
+        let mut response = shared::send_cancellable(request, &cancellation).await?;
         if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
             shared::checked_response(response, &cancellation, Some(self.secret.expose())).await?;
             return Err(ProviderError::Protocol);
         }
+        shared::log_response_headers(&mut response, Some(self.secret.expose()));
         let upgraded = response
             .upgrade()
             .await
@@ -299,7 +300,14 @@ pub(super) async fn start(
         // As on HTTP, a stuck send goes once more on a new connection and is then left to finish.
         // The server cannot have replied to a request it has not fully received.
         let first = match events.send(frame.to_string(), !resent).await {
-            Ok(true) => events.read().await,
+            Ok(true) => {
+                tracing::info!(name: "hull.timing.provider_upload_finished",
+                    protocol = "websocket",
+                    elapsed_ms = started_at.elapsed().as_millis(),
+                    "provider request handed to the connection"
+                );
+                events.read().await
+            }
             Ok(false) => {
                 resent = true;
                 continue;
@@ -338,11 +346,12 @@ pub(super) async fn start(
                     }
                     reject(&event, cancellation, target.secret).await?;
                 }
-                tracing::info!(
+                tracing::info!(name: "hull.timing.provider_first_event",
+                    protocol = "websocket",
                     reused_connection = reused,
                     sent_items,
                     total_items = input.len(),
-                    first_event_ms = started_at.elapsed().as_millis() as u64,
+                    elapsed_ms = started_at.elapsed().as_millis(),
                     "provider first stream event received"
                 );
                 events.first = Some(data);
@@ -436,6 +445,16 @@ impl SocketEvents {
             return;
         };
         match event["type"].as_str() {
+            // One socket carries many requests, so the response ID stands for the request ID.
+            Some("response.created") => {
+                tracing::info!(name: "hull.timing.provider_response_created",
+                    protocol = "websocket",
+                    request_id = event["response"]["id"]
+                        .as_str()
+                        .filter(|id| shared::safe_provider_request_id(id, None)),
+                    "provider response created"
+                );
+            }
             Some("response.output_text.delta") => {
                 self.text
                     .push_str(event["delta"].as_str().unwrap_or_default());

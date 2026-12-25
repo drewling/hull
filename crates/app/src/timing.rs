@@ -5,6 +5,29 @@ use tracing::{
     field::{Field, Visit},
 };
 use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
+use tracing::{
+    Event, Subscriber,
+    field::{Field, Visit},
+};
+use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
+#[cfg(target_os = "macos")]
+use {
+    core_foundation::{
+        base::kCFAllocatorDefault,
+        runloop::{
+            CFRunLoopActivity, CFRunLoopAddObserver, CFRunLoopGetMain, CFRunLoopObserverCreate,
+            CFRunLoopObserverRef, kCFRunLoopAfterWaiting, kCFRunLoopBeforeWaiting,
+            kCFRunLoopCommonModes,
+        },
+    },
+    gpui_platform_apple::metal_renderer::last_drawable_ms,
+    objc2::MainThreadMarker,
+    objc2_app_kit::{NSApplication, NSApplicationOcclusionState},
+    std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    },
+};
 
 unsafe extern "C" {
     fn hull_log_timing(stage: *const c_char, turn: u64, milliseconds: u64);
@@ -16,12 +39,18 @@ struct Milliseconds {
     ms: u64,
     /// A fixed reason name, such as why a provider connection failed.
     reason: Option<String>,
+    /// The other fields the log keeps, as ` name=value`.
+    details: String,
 }
 
 impl Visit for Milliseconds {
     fn record_str(&mut self, field: &Field, value: &str) {
-        if field.name() == "reason" {
-            self.reason = Some(value.to_owned());
+        match field.name() {
+            "reason" => self.reason = Some(value.to_owned()),
+            name @ ("protocol" | "request_id") => {
+                self.details.push_str(&format!(" {name}={value}"));
+            }
+            _ => {}
         }
     }
 
@@ -40,7 +69,8 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timings {
             return;
         };
         // The ephemeral tracing span number groups concurrent turns without logging any IDs
-        // from Hull's store, span fields, messages or provider data.
+        // from Hull's store, span fields or messages. The provider's request ID, checked by the
+        // adapter, is the one value of theirs that is kept.
         let turn = ctx
             .event_scope(event)
             .and_then(|mut scope| scope.find(|span| span.name() == "runtime.run"))
@@ -48,12 +78,14 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timings {
         let mut timing = Milliseconds {
             ms: 0,
             reason: None,
+            details: String::new(),
         };
         event.record(&mut timing);
-        let stage = match &timing.reason {
+        let mut stage = match &timing.reason {
             Some(reason) => format!("{name}.{reason}"),
             None => name.to_owned(),
         };
+        stage.push_str(&timing.details);
         let Ok(stage) = CString::new(stage) else {
             return;
         };

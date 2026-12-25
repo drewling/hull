@@ -63,11 +63,11 @@ impl ProviderCallLog {
             .request_id_candidate
             .take()
             .filter(|id| safe_provider_request_id(id, secret));
-        tracing::info!(
+        tracing::info!(name: "hull.timing.provider_response_headers",
             provider_call_id = self.call_id,
-            provider_request_id = ?self.request_id,
-            response_protocol = ?self.protocol,
-            response_headers_ms = self.headers_at.duration_since(self.started_at).as_millis() as u64,
+            request_id = self.request_id.as_deref(),
+            protocol = self.protocol,
+            elapsed_ms = self.headers_at.duration_since(self.started_at).as_millis(),
             "provider response headers received"
         );
     }
@@ -77,19 +77,25 @@ impl ProviderCallLog {
             return;
         }
         self.first_event_seen = true;
-        tracing::info!(
+        tracing::info!(name: "hull.timing.provider_first_event",
             provider_call_id = self.call_id,
-            provider_request_id = ?self.request_id,
-            response_protocol = ?self.protocol,
-            first_event_ms = self.started_at.elapsed().as_millis() as u64,
+            request_id = self.request_id.as_deref(),
+            protocol = self.protocol,
+            elapsed_ms = self.started_at.elapsed().as_millis(),
             response_to_first_event_ms = self.headers_at.elapsed().as_millis() as u64,
             "provider first stream event received"
         );
     }
 }
 
-fn safe_provider_request_id(value: &str, secret: Option<&str>) -> bool {
-    secret.is_none_or(|secret| secret.is_empty() || !value.contains(secret))
+/// A short opaque identifier, safe to log, that does not echo the request's secret.
+pub(crate) fn safe_provider_request_id(value: &str, secret: Option<&str>) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        && secret.is_none_or(|secret| secret.is_empty() || !value.contains(secret))
 }
 
 fn response_protocol(version: reqwest::Version) -> Option<&'static str> {
@@ -118,12 +124,7 @@ fn provider_request_id(response: &Response) -> Option<String> {
     // Anthropic uses request-id; OpenAI uses x-request-id.
     ["request-id", "x-request-id"].into_iter().find_map(|name| {
         let value = response.headers().get(name)?.to_str().ok()?;
-        (value.len() <= 128
-            && !value.is_empty()
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))
-        .then(|| value.to_owned())
+        safe_provider_request_id(value, None).then(|| value.to_owned())
     })
 }
 
@@ -299,30 +300,12 @@ pub(crate) async fn send_upload(
         .ok_or(ProviderError::InvalidRequest)?;
     let total = body.len();
     let taken = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&taken);
     let started_at = Instant::now();
-    let chunks = (0..total).step_by(UPLOAD_CHUNK_BYTES).map({
-        let body = body.clone();
-        move |start| {
-            let end = total.min(start + UPLOAD_CHUNK_BYTES);
-            counter.store(end, Ordering::Relaxed);
-            if end == total {
-                tracing::info!(
-                    upload_bytes = total,
-                    upload_ms = started_at.elapsed().as_millis() as u64,
-                    "provider request body handed to the connection"
-                );
-            }
-            Ok::<_, std::convert::Infallible>(body.slice(start..end))
-        }
-    });
     let mut first = request.try_clone().ok_or(ProviderError::InvalidRequest)?;
     first
         .headers_mut()
         .insert(reqwest::header::CONTENT_LENGTH, total.into());
-    *first.body_mut() = Some(reqwest::Body::wrap_stream(futures_util::stream::iter(
-        chunks,
-    )));
+    *first.body_mut() = Some(counted_body(body.clone(), Arc::clone(&taken), started_at));
     let first = RequestBuilder::from_parts(client, first);
     let stuck = upload_stuck(total, || taken.load(Ordering::Relaxed));
     {
@@ -339,13 +322,38 @@ pub(crate) async fn send_upload(
         }
     }
     // The stuck connection stays pooled in the old client, so only a new client avoids it.
-    let request = resend.build().map_err(map_transport_error)?;
+    let mut request = resend.build().map_err(map_transport_error)?;
+    request
+        .headers_mut()
+        .insert(reqwest::header::CONTENT_LENGTH, total.into());
+    *request.body_mut() = Some(counted_body(body, Arc::default(), started_at));
     let client = fresh_client()?;
     send_cancellable(
         reqwest::RequestBuilder::from_parts(client, request),
         cancellation,
     )
     .await
+}
+
+/// `body` in chunks, counting what the connection has taken and logging when it has all of it.
+fn counted_body(body: Bytes, taken: Arc<AtomicUsize>, started_at: Instant) -> reqwest::Body {
+    // The connection reads the body on its own task, outside the run's span.
+    let span = tracing::Span::current();
+    let total = body.len();
+    let chunks = (0..total).step_by(UPLOAD_CHUNK_BYTES).map(move |start| {
+        let end = total.min(start + UPLOAD_CHUNK_BYTES);
+        taken.store(end, Ordering::Relaxed);
+        if end == total {
+            tracing::info!(name: "hull.timing.provider_upload_finished",
+                parent: &span,
+                upload_bytes = total,
+                elapsed_ms = started_at.elapsed().as_millis(),
+                "provider request body handed to the connection"
+            );
+        }
+        Ok::<_, std::convert::Infallible>(body.slice(start..end))
+    });
+    reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
 }
 
 /// Returns once an upload of `total` bytes stops moving, with how many had gone. Waits for ever
@@ -393,6 +401,12 @@ pub(crate) async fn send_cancellable(
     }
 }
 
+pub(crate) fn log_response_headers(response: &mut Response, secret: Option<&str>) {
+    if let Some(log) = response.extensions_mut().get_mut::<ProviderCallLog>() {
+        log.log_response_headers(secret);
+    }
+}
+
 /// Checks HTTP status and retry semantics. The provider's own error text is shown unless it
 /// echoes the request's secret.
 pub(crate) async fn checked_response(
@@ -400,9 +414,7 @@ pub(crate) async fn checked_response(
     cancellation: &CancellationToken,
     secret: Option<&str>,
 ) -> Result<Response, ProviderError> {
-    if let Some(log) = response.extensions_mut().get_mut::<ProviderCallLog>() {
-        log.log_response_headers(secret);
-    }
+    log_response_headers(&mut response, secret);
     let status = response.status();
     if status.is_success() {
         return Ok(response);
