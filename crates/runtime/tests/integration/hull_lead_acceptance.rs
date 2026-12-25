@@ -1464,8 +1464,8 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the lead's turn before the lead passes the first on and waits. Each gets
-/// its own result, once.
+/// A second request joins the lead's turn before the lead passes the first on and waits. Both are
+/// Hull's, so the lead is asked which one that is by work ID. Each gets its own result, once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
@@ -1484,18 +1484,30 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         text_turn("Noted"),
         text_turn("Noted"),
     ]));
+    let delegate = |on_behalf_of: Option<&str>| {
+        let mut arguments =
+            serde_json::json!({"to": "Counter", "text": "Count the beds", "wait_for_reply": true});
+        if let Some(named) = on_behalf_of {
+            arguments["on_behalf_of"] = named.into();
+        }
+        tool_turn("delegate", "send_message", arguments)
+    };
     let lead_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            notice("update", "hull", "Counting started"),
-            tool_turn(
-                "delegate",
-                "send_message",
-                serde_json::json!({"to": "Counter", "text": "Count the beds", "wait_for_reply": true}),
-            ),
-            text_turn("Weeds pulled. The Counter is counting."),
-            text_turn("Verified: 2 beds"),
-        ])
-        .with_gate_at_call(0, started.clone(), release.clone()),
+        ScriptedProvider::new(Vec::new())
+            .with_responder(move |call, messages| match call {
+                0 => notice("update", "hull", "Counting started"),
+                1 => delegate(None),
+                2 => {
+                    // The refusal lists each request's work ID beside its words.
+                    let refused = format!("{:?}", messages.last());
+                    assert!(refused.contains("unclear_request"), "{refused}");
+                    let before = &refused[..refused.find("Count the beds").unwrap()];
+                    delegate(Some(&before[before.rfind("work ").unwrap() + 5..][..36]))
+                }
+                3 => text_turn("Weeds pulled. The Counter is counting."),
+                _ => text_turn("Verified: 2 beds"),
+            })
+            .with_gate_at_call(0, started.clone(), release.clone()),
     );
     let garden = garden_with_counter(
         root.path(),
