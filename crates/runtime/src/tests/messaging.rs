@@ -2534,6 +2534,88 @@ fn delegation(
 /// A delegated assignment joins an existing mission, its question carries that mission, a
 /// foreign or missing mission saves nothing, and the user's delete takes the unfinished work and
 /// tells the seat that asked for it.
+/// A background command outlives its run, so deleting the mission stops it too.
+#[tokio::test]
+async fn deleting_a_mission_stops_the_commands_its_finished_runs_left() {
+    use hull_core::{CreateMissionInput, MissionId};
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("started")]));
+    let runtime = busy_seat_runtime(root.path(), provider, ids).await;
+    let mission = MissionId::new();
+    runtime
+        .store_call(move |store| {
+            store.create_mission(CreateMissionInput {
+                project: ids.project,
+                mission,
+                name: "Mission".into(),
+                goal: None,
+                done_condition: None,
+            })
+        })
+        .await
+        .unwrap();
+    let (_, _, work) = runtime
+        .send_seat_message(delegation(ids, "wait", Some(mission)))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, task) = work.unwrap();
+    let latest = || async {
+        runtime
+            .store_call(move |store| store.latest_run_for_task(ids.project, task))
+            .await
+            .unwrap()
+    };
+    eventually("the mission's run ends", || async {
+        latest()
+            .await
+            .is_some_and(|record| record.state == hull_core::RunState::Completed)
+            && runtime.inner.active.lock().unwrap().is_empty()
+    })
+    .await;
+    let run = latest().await.unwrap().context.run;
+    let command = runtime
+        .inner
+        .shell_tasks
+        .start(
+            Some(ids.project),
+            (Some(ids.project), ids.bravo),
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "sleep 300",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    assert!(runtime.inner.shell_tasks.move_to_background(&command.id));
+    // The command's worker, which reports it cancelled once stopped.
+    let (tasks, id, stopped) = (
+        runtime.inner.shell_tasks.clone(),
+        command.id.clone(),
+        command.cancellation.clone(),
+    );
+    let worker = tokio::spawn(async move {
+        stopped.cancelled().await;
+        let completion = crate::shell::ShellTaskCompletion {
+            status: "cancelled",
+            exit_code: None,
+            detail: None,
+        };
+        tasks.finish(&id, completion);
+    });
+    let attached = runtime.inner.shell_tasks.attach(&command.id, worker).await;
+    attached.unwrap();
+    runtime.delete_mission(ids.project, mission).await.unwrap();
+    assert!(command.cancellation.is_cancelled());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     use hull_core::{CreateMissionInput, MissionId};

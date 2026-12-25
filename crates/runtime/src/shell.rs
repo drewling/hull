@@ -622,6 +622,22 @@ impl ShellTasks {
         Self::cancel_and_join(tasks, "stop").await;
     }
 
+    /// The runs of this project that started a waking command still running or owed to its seat.
+    pub(super) fn outstanding_runs(&self, project: ProjectId) -> Vec<RunId> {
+        self.outstanding_tasks(|owner, _| owner == Some(project))
+            .into_iter()
+            .map(|task| task.run)
+            .collect()
+    }
+
+    /// Suppress and stop the waking commands these runs started.
+    pub(super) async fn stop_run_wakes(&self, runs: &[RunId]) {
+        let mut tasks = self.outstanding_tasks(|_, _| true);
+        tasks.retain(|task| runs.contains(&task.run));
+        tasks.iter().for_each(|task| task.suppress_wake());
+        Self::cancel_and_join(tasks, "stop").await;
+    }
+
     /// Shutdown owns every shell worker, including retained completed commands.
     pub(super) async fn shutdown(&self) {
         let tasks = self

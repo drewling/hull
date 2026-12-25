@@ -561,7 +561,17 @@ impl Runtime {
                 .filter(|(_, run)| in_mission(run.task))
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>();
-            if active.is_empty() {
+            // A background command outlives its run and would wake the seat for a deleted task.
+            let mut waiting = Vec::new();
+            for run in self.inner.shell_tasks.outstanding_runs(project) {
+                let record = self
+                    .store_call(move |store| store.run_record(Some(project), run))
+                    .await?;
+                if in_mission(record.and_then(|record| record.context.task())) {
+                    waiting.push(run);
+                }
+            }
+            if active.is_empty() && waiting.is_empty() {
                 self.store_change_with_team_definition(
                     project,
                     Some(project),
@@ -574,6 +584,7 @@ impl Runtime {
                 return Ok(());
             }
             drop(submission);
+            self.inner.shell_tasks.stop_run_wakes(&waiting).await;
             for result in
                 futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
             {
