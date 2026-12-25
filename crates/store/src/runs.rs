@@ -245,7 +245,9 @@ pub(crate) fn end_run(
     }
     // A stopped or interrupted turn never resumes, so its shell results are not delivered. A
     // completed one needs no wake for those it read.
-    if state != RunState::Failed {
+    if state == RunState::Failed {
+        crate::wake_commands::merge_shell_continuations(transaction, context.run)?;
+    } else {
         transaction.execute(
             concat!(
                 "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1

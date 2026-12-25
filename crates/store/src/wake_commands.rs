@@ -425,6 +425,58 @@ fn save_shell_continuation(
     Ok(())
 }
 
+/// A failed run is woken for the results it read too, and those were saved apart from the ones
+/// that followed. Puts each request's results back into one wake, so they are one turn.
+pub(crate) fn merge_shell_continuations(
+    transaction: &rusqlite::Transaction<'_>,
+    source_run: RunId,
+) -> Result<(), StoreError> {
+    let wakes = {
+        let mut statement = transaction.prepare(
+            "SELECT id,task_id,continuation_context FROM wake_intents
+             WHERE source_run_id=?1 AND shell_task_id IS NOT NULL
+               AND continuation_context IS NOT NULL AND state='pending' AND stop_reason IS NULL
+             ORDER BY rowid",
+        )?;
+        let rows = statement.query_map([source_run.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let mut merged: Vec<(String, Option<String>, serde_json::Value)> = Vec::new();
+    for (wake, request, context) in wakes {
+        let mut context: serde_json::Value = serde_json::from_str(&context)?;
+        let Some((target, _, kept)) = merged.iter_mut().find(|(_, known, _)| *known == request)
+        else {
+            merged.push((wake, request, context));
+            continue;
+        };
+        if let (Some(kept), Some(next)) = (
+            kept.get_mut("results")
+                .and_then(serde_json::Value::as_array_mut),
+            context
+                .get_mut("results")
+                .and_then(serde_json::Value::as_array_mut),
+        ) {
+            kept.append(next);
+        }
+        transaction.execute(
+            "UPDATE wake_intents SET continuation_context=?2 WHERE id=?1",
+            params![target.as_str(), serde_json::to_string(kept)?],
+        )?;
+        transaction.execute(
+            "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+             WHERE id=?1",
+            [wake],
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn stop_shell_completion_wake(
     transaction: &rusqlite::Transaction<'_>,
     shell_task: Option<&str>,
@@ -728,7 +780,7 @@ mod tests {
 
     #[test]
     fn a_result_its_run_read_wakes_the_seat_only_if_the_run_fails() {
-        for (state, due) in [(RunState::Completed, 0), (RunState::Failed, 2)] {
+        for (state, due) in [(RunState::Completed, 0), (RunState::Failed, 1)] {
             let directory = tempfile::tempdir().unwrap();
             let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
             let run = persisted_host_run(&store);
@@ -772,6 +824,11 @@ mod tests {
                 .unwrap()
                 .wakes;
             assert_eq!(wakes.len(), due, "{state:?}");
+            // Both results wake the failed run's seat as one turn.
+            for wake in wakes {
+                let context = wake.continuation_context.unwrap();
+                assert!(context.contains(r#""a""#) && context.contains(r#""b""#));
+            }
         }
     }
 
