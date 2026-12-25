@@ -48,20 +48,20 @@ codegen-units = 1
 
 [profile.release.package.gpui]
 codegen-units = 1
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui_platform_apple]
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui_platform_macos]
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui-component]
 codegen-units = 1
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui-base]
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui-kit]
 opt-level = "z"
