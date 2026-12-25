@@ -805,6 +805,7 @@ impl McpSession {
         let _dispatch_guard = on_dispatch();
         let request =
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
+        let dispatched = tokio::time::Instant::now();
         let response = tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(McpError::CallFailed("cancelled after dispatch".into())),
@@ -825,6 +826,14 @@ impl McpSession {
                 error
             }),
         };
+        // The tool's name and duration only: no window titles, arguments or results.
+        if self.key.server() == "computer-use" && dispatched.elapsed() > Duration::from_secs(2) {
+            tracing::warn!(name: "hull.timing.desktop_call_slow",
+                tool = call.call.name(),
+                elapsed_ms = dispatched.elapsed().as_millis(),
+                "a desktop call was slow"
+            );
+        }
         if response.is_ok()
             && let Some(guard) = worker
         {
