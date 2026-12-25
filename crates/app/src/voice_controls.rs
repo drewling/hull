@@ -205,11 +205,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     };
     let mut control = crate::components::action_button(
         id.clone(),
-        if spec.suffix == "voice-record" {
-            crate::components::ActionVariant::Selector
-        } else {
-            crate::components::ActionVariant::Default
-        },
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Icon,
     )
     .debug_selector(move || selector)

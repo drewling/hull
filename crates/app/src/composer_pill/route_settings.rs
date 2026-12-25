@@ -289,8 +289,6 @@ impl Composer {
         )
         .label(current.clone())
         .text_color(cx.hull_theme().text)
-        .border_1()
-        .border_color(cx.hull_theme().border)
         .accessibility_label(format!("{name}: {current}"))
         .tooltip(tooltip)
         .disabled(disabled);

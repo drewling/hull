@@ -738,7 +738,15 @@ impl RenderOnce for Button {
             .top_left
             .map(|radius| radius.to_pixels(window.rem_size()))
             .unwrap_or(rounding);
-        let has_underlay = self.underlay.is_some();
+        // A fill the caller gave the button says something (Stop, a selected toggle), so it replaces
+        // the underlay.
+        let underlay = self.underlay.filter(|_| {
+            !matches!(
+                &instance_style.background,
+                Some(gpui::Fill::Color(fill)) if !fill.is_transparent()
+            )
+        });
+        let has_underlay = underlay.is_some();
         let root = base
             .cursor_default()
             .flex()
@@ -953,7 +961,7 @@ impl RenderOnce for Button {
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)
         .when(has_underlay, |root| root.group("button-underlay"))
-        .when_some(self.underlay, |root, underlay| {
+        .when_some(underlay, |root, underlay| {
             // A disabled button dims its fill with its label; a full-strength fill under the pale
             // disabled label hides it.
             root.child(
@@ -964,17 +972,25 @@ impl RenderOnce for Button {
                     .child(underlay),
             )
         })
-        .when(has_underlay && interactive && !selected, |root| {
+        .when(has_underlay && (interactive || selected), |root| {
             let hover = style.hovered(self.outline, cx).bg.opacity(0.2);
             let active = style.active(self.outline, cx).bg.opacity(0.35);
+            let selected_bg = style.selected(self.outline, cx).bg;
             root.child(
                 div()
                     .id("underlay-feedback")
                     .absolute()
                     .inset_0()
                     .rounded(underlay_radius)
-                    .group_hover("button-underlay", |overlay| overlay.bg(hover))
-                    .group_active("button-underlay", |overlay| overlay.bg(active)),
+                    .map(|overlay| {
+                        // The underlay covers the button's own fill, so a selected one is redrawn.
+                        if selected {
+                            return overlay.bg(selected_bg);
+                        }
+                        overlay
+                            .group_hover("button-underlay", |overlay| overlay.bg(hover))
+                            .group_active("button-underlay", |overlay| overlay.bg(active))
+                    }),
             )
         })
         .child(content)
