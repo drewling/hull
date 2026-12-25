@@ -20,7 +20,7 @@ Hull does not read or run a project's `.mcp.json`; add its servers here.
 
 ## How seats use MCP tools
 
-MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools.get_screen_size({})`. That lets it chain calls and keep only what it needs from the results.
+MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools["mcp__computer-use__list_windows"]({})`. That lets it chain calls and keep only what it needs from the results.
 
 An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
 
@@ -28,7 +28,7 @@ An `mcp.json` server can limit the tools it offers with `"tools": ["name", "pref
 
 Hull includes one server, **computer-use**, which works with native Mac windows. Agents reach it through Code Mode. Each turn starts its own worker when it first needs one. Stop ends that turn’s actions and removes its cursor. Other seats keep working.
 
-Enable or test it in **Settings > MCP** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
+Enable or test it in **Settings > MCP servers** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
 
 For web pages, agents use your default browser. They open the page there, then read, click, type and scroll in its window. Pages can’t be narrower than the browser’s smallest window, and downloads and file choices go through the browser’s own dialogs.
 
