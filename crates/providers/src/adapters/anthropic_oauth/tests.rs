@@ -507,7 +507,7 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
 #[tokio::test]
 async fn catalog_marks_oauth_refresh_responses_with_their_origin() {
     // Zero closes the token connection without a reply, as a network change does.
-    for status in [400, 403, 503, 0] {
+    for status in [400, 403, 503, 0, 200] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let token_url = Url::parse(&format!(
             "http://{}/oauth/token",
@@ -551,6 +551,7 @@ async fn catalog_marks_oauth_refresh_responses_with_their_origin() {
             let body = match status {
                 400 => r#"{"error":"invalid_grant"}"#,
                 403 => r#"{"error":"synthetic-secret-must-not-leak"}"#,
+                200 => "<html>Sign in to this network</html>",
                 _ => "",
             };
             stream
@@ -573,7 +574,7 @@ async fn catalog_marks_oauth_refresh_responses_with_their_origin() {
         server.await.unwrap();
         let error = result.unwrap_err();
         // An unreachable or broken token endpoint is retried; it never judged the sign-in.
-        if matches!(status, 503 | 0) {
+        if matches!(status, 503 | 0 | 200) {
             assert_eq!(error.failure_kind(), crate::FailureKind::Transient);
             assert!(!error.is_oauth_refresh_error());
             continue;

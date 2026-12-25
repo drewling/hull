@@ -95,12 +95,21 @@ impl OAuthError {
             Self::Refused { status, .. } if *status == 408 || *status >= 500 => {
                 Some(ProviderError::Transient)
             }
-            Self::OtherCause(cause) => cause
-                .downcast_ref::<reqwest::Error>()
-                .filter(|error| {
-                    error.is_request() || error.is_body() || error.is_decode() || error.is_timeout()
-                })
-                .map(|_| ProviderError::with_source(crate::FailureKind::Transient, self.clone())),
+            // A success reply that is not a token, such as a captive portal page, judged nothing.
+            Self::OtherCause(cause)
+                if cause.is::<serde_json::Error>()
+                    || cause.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+                        error.is_request()
+                            || error.is_body()
+                            || error.is_decode()
+                            || error.is_timeout()
+                    }) =>
+            {
+                Some(ProviderError::with_source(
+                    crate::FailureKind::Transient,
+                    self.clone(),
+                ))
+            }
             _ => None,
         }
     }
