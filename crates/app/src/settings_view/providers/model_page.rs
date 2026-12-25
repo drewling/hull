@@ -158,7 +158,7 @@ impl ModelPage {
         let theme = cx.hull_theme();
         let route = self.route.clone();
         let rows = self.models.iter().map(|model| {
-            let name = crate::model_display::label(&model.id, model.display_name.as_deref());
+            let name = crate::model_display::name(&model.id);
             let is_default = self.default_model.as_ref() == Some(&model.id);
             let (id, route) = (model.id.clone(), route.clone());
             let weak = cx.weak_entity();

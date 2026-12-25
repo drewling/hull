@@ -362,7 +362,7 @@ impl ModelPicker {
     }
 
     /// The selected model entry shared by catalog-backed composer values.
-    fn selected_model(&self) -> Option<&hull_runtime::ProviderModel> {
+    pub(crate) fn selected_model(&self) -> Option<&hull_runtime::ProviderModel> {
         let (Some(source), Some(route)) = (self.selected_source_route(), self.selected_route_id())
         else {
             return None;

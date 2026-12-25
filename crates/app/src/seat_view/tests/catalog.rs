@@ -169,21 +169,22 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
+    // The menu names a model from its identifier, so the catalog entry shows which reply landed.
+    let listed = |picker: &crate::model_picker::ModelPicker| {
+        picker
+            .selected_model()
+            .and_then(|model| model.display_name.clone())
+    };
     window
-        .condition(&picker, |picker, _| {
-            picker
-                .choices()
-                .iter()
-                .any(|choice| choice.label == "Current name")
+        .condition(&picker, move |picker, _| {
+            listed(picker).as_deref() == Some("Current name")
         })
         .await;
     release.send(()).unwrap();
     server.join().unwrap();
     window.run_until_parked();
     window.update(|_, cx| {
-        let choices = picker.read(cx).choices();
-        assert!(choices.iter().any(|choice| choice.label == "Current name"));
-        assert!(!choices.iter().any(|choice| choice.label == "Obsolete name"));
+        assert_eq!(listed(picker.read(cx)).as_deref(), Some("Current name"));
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

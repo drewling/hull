@@ -100,12 +100,17 @@ fn only_models_enabled_in_settings_are_offered() {
         (base.clone(), "unchecked-model".to_owned()),
         (base, "never-checked-model".to_owned()),
     ]);
-    discovered[0].model.display_name = Some("Checked Model".to_owned());
+    // The composer has no model list, so a provider's own spelling must not rename the model here.
+    discovered[0].model.display_name = Some("Checked-Model".to_owned());
 
     let shown = choices(&settings, None, &discovered);
 
     let labels: Vec<_> = shown.iter().map(|choice| choice.label.as_str()).collect();
     assert_eq!(labels, ["Checked Model"]);
+    assert_eq!(
+        crate::model_display::name("claude-haiku-4-5-20251001"),
+        "Claude Haiku 4.5"
+    );
     assert!(matches!(
         &shown[0].target,
         Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"
