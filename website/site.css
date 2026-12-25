@@ -1,5 +1,6 @@
 /* Shared chrome, the home's closing, and the feature pages. Set on top of base.css. */
-.wrap{width:min(100% - 2*clamp(20px,5vw,72px),1160px);margin-inline:auto}
+:root{--content-width:min(100% - 2*clamp(20px,5vw,72px),1160px)}
+.wrap{width:var(--content-width);margin-inline:auto}
 .skip{position:absolute;left:12px;top:-60px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;z-index:5}
 .skip:focus{top:12px}.skip:hover{color:#fff}
 .page main{overflow:clip}
@@ -22,6 +23,7 @@ nav a[aria-current]{color:var(--action)}
 @media(min-width:801px){
  /* The home artwork starts at the top of the viewport. */
  .home .site-header{position:absolute;inset:0 0 auto}
+ .home .intro{left:calc((100% - var(--content-width))/2)}
 }
 .site-header .get{margin-left:auto;min-height:40px;padding:0 16px;gap:.45em;border-radius:20px;background:var(--ink);color:#fff;font:550 14px Aspekta,sans-serif;letter-spacing:-.01em;white-space:nowrap;transition:background .22s,transform .4s var(--ease),box-shadow .22s}
 .site-header .get svg{order:-1;fill:currentColor;stroke:none;font-size:1.19em;margin-top:-.11em}
