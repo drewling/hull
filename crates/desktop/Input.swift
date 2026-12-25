@@ -5,6 +5,15 @@ import CoreGraphics
 
 extension Desktop {
   func input(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
+    var args = args
+    // Split "cmd+a" here, so the browser tab guard sees its modifiers too.
+    if name == "press_key", let chord = args["key"] as? String {
+      let parts = chord.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+      if parts.count > 1, !parts.contains("") {
+        args["key"] = parts[parts.count - 1]
+        args["modifiers"] = (args["modifiers"] as? [String] ?? []) + parts.dropLast()
+      }
+    }
     let pasteboard = NSPasteboard.general
     if name == "clipboard_read" {
       var result: [String: Any] = ["types": (pasteboard.types ?? []).map(\.rawValue)]
@@ -219,6 +228,11 @@ extension Desktop {
         pressed.wait()
       }
       guard status == .success else { throw ToolError("AX action failed: \(status.rawValue)") }
+      // A press does not focus a web page's text field, and the next typing would be lost.
+      let role = axGet(element, kAXRoleAttribute) as? String ?? ""
+      if action == "press", ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+      }
       return ["ok": true]
     }
     if name == "invoke_menu" {
