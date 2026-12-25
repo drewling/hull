@@ -9,7 +9,6 @@ use hull_runtime::{
 struct ForegroundFixture {
     runtime: Runtime,
     project: ProjectId,
-    seat: SeatId,
     provider: Arc<ScriptedProvider>,
 }
 
@@ -54,7 +53,6 @@ async fn foreground_fixture(directory: &Path, scripted: ScriptedProvider) -> For
     ForegroundFixture {
         runtime,
         project,
-        seat,
         provider: scripted,
     }
 }
