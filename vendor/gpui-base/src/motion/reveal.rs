@@ -4,6 +4,11 @@ use gpui::{
 };
 
 /// A measured, clipped vertical reveal driven by normalized progress.
+///
+/// A fully collapsed reveal (progress 0) still measures its child, so it knows
+/// the height to open to, but does not prepaint or paint it: the hidden content
+/// leaves Tab order, hit testing and the accessibility tree. A collapsed preview
+/// (see [`Self::collapsed_height`]) stays painted.
 pub struct MotionReveal {
     id: ElementId,
     progress: f32,
@@ -101,6 +106,9 @@ impl Element for MotionReveal {
         if changed {
             window.request_animation_frame();
         }
+        if self.progress == 0.0 && self.collapsed == px(0.) {
+            return;
+        }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.child.prepaint_at(bounds.origin, window, cx);
         });
@@ -116,6 +124,9 @@ impl Element for MotionReveal {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.progress == 0.0 && self.collapsed == px(0.) {
+            return;
+        }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.child.paint(window, cx);
         });

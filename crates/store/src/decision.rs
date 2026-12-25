@@ -54,7 +54,7 @@ mod queries;
 mod triage;
 mod triage_status;
 
-pub use triage::{AwayTriageClaim, AwayTriageClaimMode};
+pub use triage::AwayTriageClaim;
 
 fn canonical_projects(
     projects: &[ProjectId],

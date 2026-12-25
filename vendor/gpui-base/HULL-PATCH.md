@@ -1,6 +1,8 @@
-# Hull patch to gpui-base 0.13.0
+# Hull patch to gpui-base 1.1.0
 
-`gpui-base` 0.13.0 from GPUI Kit at `87be3e5d4378743fe1880587c22800a93be1d9f6` (the pinned git revision, built on standalone `gpui` 0.3.0) plus edit command availability. The manifest is the normalized one `cargo vendor` writes.
+The published `gpui-base` 1.1.0 crate from crates.io (GPUI Kit `v1.1.0`, built on standalone `gpui` 0.3.0) plus the changes below. The manifest is the published one; `Cargo.lock` and `Cargo.toml.orig` are dropped.
+
+## Edit command availability
 
 The native Edit menu validates each item with GPUI's `is_action_available`, which only asks whether a
 listener for the action sits on the focus path. The input listened for Cut, Copy, Undo and Redo
@@ -31,3 +33,16 @@ needs its line laid out.
 
 A revealed line (`src/text/inline.rs`) asks the enclosing list for two lines of room on both sides,
 so it does not come to rest under an edge fade.
+
+## App-drawn Markdown images
+
+`TextView::image_element` lets the app draw an unlinked Markdown image itself (Hull's thumbnails); such an image joins the inline flow as an object with its own id, so two copies of one file stay separately clickable (`src/text/text_view.rs`, `src/text/node.rs`). `BlockNode::visit_images` and `BlockNode::text` are public for reading parsed Markdown.
+
+## Hover card focus and reveal preview
+
+`HoverCard::open_on_focus` opens a card when its trigger gains keyboard focus, and Escape closes it (`src/hover_card.rs`, `src/lib.rs`). `MotionReveal::collapsed_height` leaves the start of closed content visible, and such a preview is still painted at progress 0, where upstream skips painting (`src/motion/reveal.rs`).
+
+## Gutter first line number
+
+`InputBaseState::first_line_number` numbers the gutter from a given line, for a page of a longer
+file (`src/input/base/state.rs`, `src/input/base/element.rs`).

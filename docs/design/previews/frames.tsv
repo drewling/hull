@@ -87,12 +87,6 @@ product.figcraft	98784255710	project-home-missions-attention-narrow-dark.png
 product.figcraft	9972914102103	project-home-missions-idle-wide-light.png
 product.figcraft	9972914102322	project-home-missions-idle-wide-dark.png
 product.figcraft	9972914102541	project-home-missions-idle-narrow-light.png
-product.figcraft	85899393389	mission-page-attention-wide-light.png
-product.figcraft	9972914062969	mission-page-attention-wide-dark.png
-product.figcraft	9972914101771	mission-page-attention-narrow-light.png
-product.figcraft	9972914101439	mission-page-idle-wide-light.png
-product.figcraft	9972914101605	mission-page-idle-wide-dark.png
-product.figcraft	9972914101937	mission-page-idle-narrow-light.png
 product.figcraft	9972914102867	settings-hooks-light.png
 product.figcraft	9972914103015	settings-hooks-dark.png
 product.figcraft	9972914103163	settings-hooks-invalid-file-light.png
@@ -223,12 +217,8 @@ product.figcraft	9972914189556	context-meter-light.png
 product.figcraft	9972914189642	context-meter-dark.png
 product.figcraft	9972914280428	seat-header-pull-request-open-light.png
 product.figcraft	9972914280472	seat-header-pull-request-merged-light.png
-product.figcraft	9972914280516	seat-header-pull-request-none-light.png
-product.figcraft	9972914280560	seat-header-pull-request-unavailable-light.png
 product.figcraft	9972914280604	seat-header-pull-request-open-dark.png
 product.figcraft	9972914280648	seat-header-pull-request-merged-dark.png
-product.figcraft	9972914280692	seat-header-pull-request-none-dark.png
-product.figcraft	9972914280736	seat-header-pull-request-unavailable-dark.png
 product.figcraft	9972914280815	changed-files-light.png
 product.figcraft	9972914280864	changed-files-dark.png
 product.figcraft	9972914280913	changed-files-clean-light.png
@@ -257,3 +247,4 @@ product.figcraft	64424535620	inbox-answered-light.png
 product.figcraft	9972914078452	inbox-answered-dark.png
 product.figcraft	9972914311227	speed-menu-light.png
 product.figcraft	9972914311496	speed-menu-dark.png
+product.figcraft	9972914350556	project-home-mission-delete-light.png

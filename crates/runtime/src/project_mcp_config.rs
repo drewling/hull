@@ -267,7 +267,7 @@ pub(crate) fn load_host_mcp_servers(
             Ok(None) => {}
             Err(_) => failures.push(McpServerFailure {
                 server: name,
-                reason: "MCP server configuration is invalid.".into(),
+                reason: "Its settings in mcp.json are invalid.".into(),
             }),
         }
     }

@@ -1,11 +1,12 @@
 //! The one model menu: provider-grouped rows, search and keyboard selection. Actions (refresh,
 //! manage providers) are ordinary rows; the picker decides what to offer.
 use crate::components::MenuStyle as _;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, spacing};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Render, Window, div, list, prelude::*, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable};
@@ -364,9 +365,7 @@ impl ModelMenu {
             })
             .when(self.footer() == Some(index), |row| {
                 row.child(
-                    Icon::new(gpui_kit::assets::IconName::Settings2)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_muted),
+                    Icon::new(gpui_kit::assets::IconName::Settings2).text_color(theme.text_muted),
                 )
             })
             .child(
@@ -389,11 +388,7 @@ impl ModelMenu {
                     div()
                         .flex_none()
                         .debug_selector(|| "model-selected-check".to_owned())
-                        .child(
-                            Icon::new(IconName::Check)
-                                .size(px(ICON_SIZE))
-                                .text_color(theme.text),
-                        ),
+                        .child(Icon::new(IconName::Check).text_color(theme.text)),
                 )
             })
             .when(
@@ -407,7 +402,6 @@ impl ModelMenu {
                 |row| {
                     row.child(
                         Icon::new(IconName::ChevronRight)
-                            .size(px(ICON_SIZE))
                             .text_color(theme.text_muted)
                             .flex_shrink_0(),
                     )
@@ -628,20 +622,18 @@ impl ModelMenu {
                     .child(div().min_w_0().truncate().child(message)),
             )
             .child(
-                crate::components::variant_button(
-                    "model-search-clear",
-                    crate::components::ActionVariant::Quiet,
-                )
-                .accessibility_label("Clear search")
-                .w_full()
-                .h(px(CONTROL_HEIGHT))
-                .menu_row_style()
-                .child(div().w_full().child("Clear search"))
-                .text_color(cx.hull_theme().accent)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.search
-                        .update(cx, |search, cx| search.set_value("", window, cx));
-                })),
+                gpui_component::button::Button::new("model-search-clear")
+                    .ghost()
+                    .accessibility_label("Clear search")
+                    .w_full()
+                    .h(px(CONTROL_HEIGHT))
+                    .menu_row_style()
+                    .child(div().w_full().child("Clear search"))
+                    .text_color(cx.hull_theme().accent)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.search
+                            .update(cx, |search, cx| search.set_value("", window, cx));
+                    })),
             )
             .test_support()
     }

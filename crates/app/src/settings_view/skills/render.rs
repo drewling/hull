@@ -1,7 +1,11 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, focus_reveal_region};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, empty_state, focus_reveal_region, settings_page,
+    settings_row, settings_row_text, settings_section,
+};
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
@@ -60,7 +64,6 @@ impl SkillsView {
     fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.filter.read(cx).value().to_lowercase();
         let rows = self.matching_skills(&query);
-        let has_rows = !rows.is_empty();
         let count = self
             .snapshot
             .as_ref()
@@ -69,49 +72,50 @@ impl SkillsView {
             .snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.discovery_complete);
-        let list = self.render_skill_list(&rows, cx);
+        let list = rows
+            .iter()
+            .map(|definition| render_skill_row(self, definition, cx))
+            .collect::<Vec<_>>();
         let context = self.library_context.clone();
+        let discover = action_button(
+            "discover-skills",
+            ActionVariant::Default,
+            ActionSize::Default,
+        )
+        .label("Discover skills")
+        .w(px(140.0))
+        .disabled(self.data.is_none())
+        .tooltip("Browse skills from public GitHub repositories you add")
+        .on_click(cx.listener(move |view, _, window, cx| {
+            if !context.is_cancelled() && view.data.is_some() && view.detail.is_none() {
+                view.open_discover(window, cx);
+            }
+        }));
+        let actions = h_flex()
+            .gap(px(spacing::XS))
+            .child(
+                focus_reveal_region(
+                    self.scroll.clone(),
+                    &self.folders_focus,
+                    &self.folders_was_focused,
+                )
+                .child(super::folders::render_folder_dialog(
+                    self.library_context.clone(),
+                    cx,
+                )),
+            )
+            .child(discover)
+            .into_any_element();
+        let theme = cx.hull_theme();
         let content = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(crate::components::settings_search_input(
-                                Input::new(&self.filter),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        action_button(
-                            "discover-skills",
-                            ActionVariant::Default,
-                            ActionSize::Default,
-                        )
-                        .label("Discover skills")
-                        .w(px(140.0))
-                        .disabled(self.data.is_none())
-                        .tooltip("Browse skills from public GitHub repositories you add")
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                if !context.is_cancelled()
-                                    && view.data.is_some()
-                                    && view.detail.is_none()
-                                {
-                                    view.open_discover(window, cx);
-                                }
-                            },
-                        )),
-                    ),
-            )
-            .child(render_skill_count(count, cx))
+            .child(crate::components::settings_search_input(
+                Input::new(&self.filter),
+                cx,
+            ))
             .when_some(self.error.clone(), |page, error| {
                 page.child(crate::components::error_message(
                     "skills-error".into(),
@@ -132,24 +136,39 @@ impl SkillsView {
             .when(!complete && self.snapshot.is_some(), |page| {
                 page.child(crate::components::error_message(
                     "skills-partial-scan".into(),
-                    "Some skill folders could not be scanned. Results may be incomplete.".into(),
+                    "Some skill folders couldn’t be read, so this list may be incomplete.".into(),
                     cx,
                 ))
             })
-            .when(!has_rows && !self.busy && self.snapshot.is_some(), |page| {
-                page.child(empty_skills_message(&query, complete, count))
-            })
-            .when(has_rows, |page| page.child(list))
             .child(
-                focus_reveal_region(
-                    self.scroll.clone(),
-                    &self.folders_focus,
-                    &self.folders_was_focused,
-                )
-                .child(super::folders::render_folder_dialog(
-                    self.library_context.clone(),
+                settings_section(
+                    "Your skills",
+                    None,
+                    Some(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(format!("{count} skills"))
+                            .into_any_element(),
+                    ),
                     cx,
-                )),
+                )
+                .when(
+                    rows.is_empty() && !self.busy && self.snapshot.is_some(),
+                    |list| {
+                        if query.is_empty() {
+                            list.child(empty_state(
+                                gpui_kit::assets::IconName::Sparkles,
+                                "No skills found",
+                                "Add a folder in Manage skill folders to make its skills available.",
+                                cx,
+                            ))
+                        } else {
+                            list.child("No skills match your search.")
+                        }
+                    },
+                )
+                .children(list),
             )
             .child(
                 focus_reveal_region(
@@ -159,13 +178,13 @@ impl SkillsView {
                 )
                 .child(render_agent_install_setting(self, cx)),
             );
-        crate::components::settings_section(
+        settings_page(
             "Skills",
             "Give your agents reusable instructions and workflows.",
-            None,
-            content,
+            Some(actions),
             cx,
         )
+        .child(content)
         .into_any_element()
     }
 
@@ -192,94 +211,39 @@ impl SkillsView {
             })
             .unwrap_or_default()
     }
-
-    fn render_skill_list(
-        &self,
-        definitions: &[SkillDefinitionView],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.hull_theme();
-        skill_list(
-            definitions
-                .iter()
-                .map(|definition| render_skill_row(self, definition, cx)),
-            theme,
-        )
-        .into_any_element()
-    }
-}
-
-pub(super) fn skill_list(
-    rows: impl Iterator<Item = AnyElement>,
-    theme: crate::theme::Theme,
-) -> gpui::Div {
-    crate::components::outlined_surface(div(), theme)
-        .w_full()
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-        .overflow_hidden()
-        .children(rows)
-}
-
-fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static str {
-    if !complete && count == 0 {
-        "No candidates were returned."
-    } else if query.is_empty() {
-        "No skills found. Add a folder in Manage skill folders to make its skills available."
-    } else {
-        "No skills match your search."
-    }
 }
 
 fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
-    let theme = cx.hull_theme();
     let switch = render_agent_install_switch(view, cx);
-    let mut description = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXS))
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Allow Hull and teammates to install skills"),
-        )
-        .child(
+    let row = settings_row(
+        "Allow Hull and teammates to install skills",
+        Some(
             div()
                 .id("skill-install-setting-message")
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Only from repositories you add, to an authorised destination."),
-        );
-    if let Some(failure) = view.agent_install_error.clone() {
-        let host = view.data.clone();
-        let retry_value = view.agent_install_retry;
-        let weak = cx.weak_entity();
-        description = description.child(crate::components::error_state(
-            "skill-install-setting-retry",
-            failure.to_string(),
-            view.agent_install_busy || view.agent_install_read_task.is_some(),
-            move |_, _, cx| {
-                weak.update(cx, |view, cx| {
-                    view.retry_agent_install_setting(&failure, &host, retry_value, cx);
-                })
-                .ok();
-            },
-            cx,
-        ));
-    }
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(spacing::MD))
-        .py(px(spacing::MD))
-        .border_t_1()
-        .border_color(theme.border)
-        .child(description)
-        .child(switch)
-        .into_any_element()
+                .child("Only from repositories you add, into your skill folders."),
+        ),
+        cx,
+    )
+    .child(switch);
+    let Some(failure) = view.agent_install_error.clone() else {
+        return row.into_any_element();
+    };
+    let host = view.data.clone();
+    let retry_value = view.agent_install_retry;
+    let weak = cx.weak_entity();
+    row.child(div().w_full().child(crate::components::error_state(
+        "skill-install-setting-retry",
+        failure.to_string(),
+        view.agent_install_busy || view.agent_install_read_task.is_some(),
+        move |_, _, cx| {
+            weak.update(cx, |view, cx| {
+                view.retry_agent_install_setting(&failure, &host, retry_value, cx);
+            })
+            .ok();
+        },
+        cx,
+    )))
+    .into_any_element()
 }
 
 fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
@@ -315,54 +279,28 @@ fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) 
     .into_any_element()
 }
 
-fn render_skill_count(count: usize, cx: &gpui::App) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child("Your skills"),
-        )
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!("{count} skills")),
-        )
-}
-
 fn render_skill_row(
     view: &SkillsView,
     definition: &SkillDefinitionView,
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
     let theme = cx.hull_theme();
-    let mut meta = format!(
-        "{} · {}",
-        skill_source_scope(view, definition),
-        skill_definition_status(view, definition)
-    );
-    if let Some(github) = &definition.github {
-        meta.push_str(" · GitHub ");
-        meta.push_str(&short_commit(&github.candidate.commit_sha));
-        if matches!(
+    // The switch already says whether it is on, so the line only adds what the switch can't.
+    let mut meta = skill_source_scope(view, definition);
+    if let Some(note) = skill_definition_note(view, definition) {
+        meta.push_str(" · ");
+        meta.push_str(&note);
+    }
+    if definition.github.is_some()
+        && matches!(
             view.updates.get(&definition.identity),
             Some(SkillUpdateState::Available { .. })
-        ) {
-            meta.push_str(" · Update available");
-        }
+        )
+    {
+        meta.push_str(" · Update available");
     }
     let weak = cx.weak_entity();
-    let primary = render_skill_primary(
-        definition,
-        &meta,
-        theme,
-        (weak.clone(), view.library_context.clone()),
-    );
+    let open = open_skill_row(definition, (weak.clone(), view.library_context.clone()));
     let toggle = render_skill_toggle(
         definition,
         view.busy,
@@ -370,18 +308,34 @@ fn render_skill_row(
         view.library_context.clone(),
         cx,
     );
-    let row = h_flex()
+    let row = open
+        .child(skill_icon(theme))
+        .child(settings_row_text(
+            div().truncate().child(definition.name.clone()),
+            [definition.description.clone(), meta]
+                .into_iter()
+                .map(|line| div().child(line)),
+            cx,
+        ))
+        .child(
+            div()
+                .flex_shrink_0()
+                // The switch's own clicks and keys must not also open the row.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_key_down(|event, _, cx| {
+                    if crate::components::is_plain_activation(event) {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(toggle),
+        )
+        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)));
+    // The hover fill reaches past the column so the text stays on the column edge.
+    let row = div()
         .w_full()
-        .items_center()
-        .gap(px(spacing::MD))
-        .px(px(spacing::MD))
-        .py(px(spacing::COMPACT))
         .border_b_1()
         .border_color(theme.border)
-        .child(skill_icon(theme))
-        .child(primary)
-        .child(toggle)
-        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+        .child(div().mx(px(-spacing::SM)).child(row))
         .into_any_element();
     if let Some((focus, was_focused)) = view.row_focus.get(&definition.identity) {
         focus_reveal_region(view.scroll.clone(), focus, was_focused)
@@ -401,15 +355,14 @@ pub(super) fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new(gpui_kit::assets::IconName::Sparkles).size(px(crate::theme::ICON_SIZE)))
+        .child(Icon::new(gpui_kit::assets::IconName::Sparkles))
 }
 
-fn render_skill_primary(
+/// The whole row, which opens the skill's details.
+fn open_skill_row(
     definition: &SkillDefinitionView,
-    meta: &str,
-    theme: crate::theme::Theme,
     (weak, context): (WeakEntity<SkillsView>, tokio_util::sync::CancellationToken),
-) -> impl IntoElement {
+) -> HullRow {
     let name = definition.name.clone();
     let description = definition.description.clone();
     let request = SkillDetail {
@@ -422,61 +375,32 @@ fn render_skill_primary(
         mode: SkillDetailMode::Summary,
     };
     let from_github = definition.github.is_some();
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(
-            crate::components::variant_button(
-                format!("open-skill-{}-{}", definition.source_id.0, name),
-                ActionVariant::Quiet,
-            )
-            .accessibility_label(format!("View {name} skill details"))
-            .w_full()
-            .px_0()
-            .child(
-                h_flex().w_full().items_center().child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(name.clone()),
-                ),
-            )
-            .on_click(move |_, _, cx| {
-                weak.update(cx, |view, cx| {
-                    if !context.is_cancelled()
-                        && view.detail.is_none()
-                        && view.snapshot.as_ref().is_some_and(|snapshot| {
-                            snapshot.definitions.iter().any(|definition| {
-                                definition.identity == request.identity
-                                    && definition.revision == request.revision
-                            })
+    HullRow::new(format!("open-skill-{}-{}", definition.source_id.0, name))
+        .accessibility_label(format!("View {name} skill details"))
+        .focusable()
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .gap(px(spacing::MD))
+        .items_center()
+        .on_click(move |_, _, cx| {
+            weak.update(cx, |view, cx| {
+                if !context.is_cancelled()
+                    && view.detail.is_none()
+                    && view.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.definitions.iter().any(|definition| {
+                            definition.identity == request.identity
+                                && definition.revision == request.revision
                         })
-                    {
-                        view.read_definition(request.clone(), cx);
-                        if from_github {
-                            view.check_for_update(request.identity.clone(), cx);
-                        }
+                    })
+                {
+                    view.read_definition(request.clone(), cx);
+                    if from_github {
+                        view.check_for_update(request.identity.clone(), cx);
                     }
-                })
-                .ok();
-            }),
-        )
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(description),
-        )
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(meta.to_owned()),
-        )
+                }
+            })
+            .ok();
+        })
 }
 
 pub(super) fn render_skill_toggle(
@@ -564,9 +488,9 @@ pub(super) fn skill_source_scope(view: &SkillsView, definition: &SkillDefinition
         )
 }
 
-fn skill_definition_status(view: &SkillsView, definition: &SkillDefinitionView) -> String {
+fn skill_definition_note(view: &SkillsView, definition: &SkillDefinitionView) -> Option<String> {
     match definition.status {
-        SkillDefinitionStatus::Active => "Enabled · Active".to_owned(),
+        SkillDefinitionStatus::Active | SkillDefinitionStatus::Disabled => None,
         SkillDefinitionStatus::Shadowed => {
             let scope = definition
                 .shadowed_by
@@ -580,12 +504,11 @@ fn skill_definition_status(view: &SkillsView, definition: &SkillDefinitionView) 
                 })
                 .and_then(|source| source.scope)
                 .map_or("another folder", |scope| match scope {
-                    SkillSourceScope::User => "user folder",
-                    SkillSourceScope::Project(_) => "project",
+                    SkillSourceScope::User => "your user folder",
+                    SkillSourceScope::Project(_) => "this project",
                 });
-            format!("Enabled · Shadowed by {scope}")
+            Some(format!("Not used: {scope} has one with the same name"))
         }
-        SkillDefinitionStatus::Disabled => "Disabled".to_owned(),
-        SkillDefinitionStatus::Indeterminate => "Status unknown".to_owned(),
+        SkillDefinitionStatus::Indeterminate => Some("Status unknown".to_owned()),
     }
 }

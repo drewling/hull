@@ -42,8 +42,8 @@ pub(crate) fn short_date(at: Timestamp) -> String {
 }
 
 fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let day = at.as_utc().to_zoned(timezone.clone()).date();
-    let today = now.as_utc().to_zoned(timezone.clone()).date();
+    let day = at.as_utc().to_zoned_datetime(timezone.clone()).date();
+    let today = now.as_utc().to_zoned_datetime(timezone.clone()).date();
     if day >= today {
         let age = relative_age(
             now.as_utc()
@@ -63,8 +63,8 @@ fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
 }
 
 fn short_date_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let local = at.as_utc().to_zoned(timezone.clone());
-    let format = if local.year() == now.as_utc().to_zoned(timezone.clone()).year() {
+    let local = at.as_utc().to_zoned_datetime(timezone.clone());
+    let format = if local.year() == now.as_utc().to_zoned_datetime(timezone.clone()).year() {
         "%-d %b"
     } else {
         "%-d %b %Y"
@@ -137,7 +137,7 @@ pub(crate) fn relative_age_since(at: hull_core::Timestamp) -> String {
 /// Local month, day and time for a last-updated label: `Oct 26, 3:04 PM`.
 pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
     at.as_utc()
-        .to_zoned(TimeZone::system())
+        .to_zoned_datetime(TimeZone::system())
         .strftime("%b %-d, %-I:%M %p")
         .to_string()
 }
@@ -145,8 +145,8 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 /// A message's local time against an injected clock and timezone: `9:41 AM` today, otherwise
 /// the date too, as in `Dec 3, 9:41 AM`.
 pub(crate) fn message_time(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let local = at.as_utc().to_zoned(timezone.clone());
-    if local.date() == now.as_utc().to_zoned(timezone.clone()).date() {
+    let local = at.as_utc().to_zoned_datetime(timezone.clone());
+    if local.date() == now.as_utc().to_zoned_datetime(timezone.clone()).date() {
         local.strftime("%-I:%M %p").to_string()
     } else {
         local.strftime("%b %-d, %-I:%M %p").to_string()
@@ -162,8 +162,8 @@ pub(crate) fn format_local_timestamp(
     now: Timestamp,
     timezone: &TimeZone,
 ) -> (String, String) {
-    let local = timestamp.as_utc().to_zoned(timezone.clone());
-    let local_now = now.as_utc().to_zoned(timezone.clone());
+    let local = timestamp.as_utc().to_zoned_datetime(timezone.clone());
+    let local_now = now.as_utc().to_zoned_datetime(timezone.clone());
     let compact = if local.date() == local_now.date() {
         local.strftime("%-I:%M %p").to_string()
     } else {
@@ -185,14 +185,16 @@ pub(crate) fn usd(micros: u64) -> String {
     format!("${}.{fraction}", micros / 1_000_000)
 }
 
-/// `Cost $X`, `At least $X` when some responses had no catalog price, or `Tokens only` when
-/// none did. `None` before any response is recorded, so an unknown cost never reads as zero.
+/// `Cost $X`, or `At least $X` when some responses had no catalog price. `None` when there is no
+/// amount to show, so an unknown cost never reads as zero.
 pub(crate) fn cost_label(micros: u64, responses: u64, priced_responses: u64) -> Option<String> {
-    Some(match (responses, priced_responses) {
-        (0, _) => return None,
-        (_, 0) => "Tokens only".to_owned(),
-        (all, priced) if priced < all => format!("At least {}", usd(micros)),
-        _ => format!("Cost {}", usd(micros)),
+    if micros == 0 || priced_responses == 0 {
+        return None;
+    }
+    Some(if priced_responses < responses {
+        format!("At least {}", usd(micros))
+    } else {
+        format!("Cost {}", usd(micros))
     })
 }
 
@@ -279,7 +281,8 @@ mod tests {
     #[test]
     fn cost_label_never_reads_an_unknown_price_as_zero() {
         assert_eq!(cost_label(0, 0, 0), None);
-        assert_eq!(cost_label(0, 2, 0).as_deref(), Some("Tokens only"));
+        assert_eq!(cost_label(0, 2, 0), None);
+        assert_eq!(cost_label(0, 2, 2), None);
         assert_eq!(
             cost_label(12_300, 2, 1).as_deref(),
             Some("At least $0.0123")

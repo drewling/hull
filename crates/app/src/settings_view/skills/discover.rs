@@ -356,7 +356,7 @@ impl DiscoverSkillsView {
                         view.refresh(cx);
                     }
                     Ok(GitHubSkillRepositoryRemoveOutcome::InvalidId) => {
-                        view.error = Some("That repository registration is invalid.".to_owned());
+                        view.error = Some("That doesn’t look like a GitHub repository.".to_owned());
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -538,7 +538,7 @@ impl DiscoverSkillsView {
                 self.set_install_state(CandidateInstallState::PreviewRejected(issue));
             }
             Err(_error) => self.set_install_state(CandidateInstallState::Failed(
-                "Could not check the destination. Retry the preview before adding.".to_owned(),
+                "Couldn’t check where this skill would go. Try again before adding.".to_owned(),
             )),
         }
         cx.notify();
@@ -573,7 +573,7 @@ impl DiscoverSkillsView {
         let target_path = target_path.clone();
         let Some(data) = self.data.clone() else {
             self.set_install_state(CandidateInstallState::Failed(
-                "Hull is not connected to a Runtime.".to_owned(),
+                "Hull isn’t ready yet. Close this and try again.".to_owned(),
             ));
             return;
         };
@@ -605,7 +605,7 @@ impl DiscoverSkillsView {
                         view.set_install_state(CandidateInstallState::InstallRejected(issue));
                     }
                     Err(_error) => view.set_install_state(CandidateInstallState::Failed(
-                        "Hull could not confirm whether the addition finished. Verify the destination before taking further action.".to_owned(),
+                        "Hull couldn’t confirm the skill was added. Check the folder before trying again.".to_owned(),
                     )),
                 }
                 cx.notify();

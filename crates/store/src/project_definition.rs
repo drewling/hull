@@ -119,7 +119,9 @@ impl Store {
                 return Err(match error {
                     StoreError::Persistence(crate::PersistenceError::Sqlite(
                         rusqlite::Error::SqliteFailure(ref cause, _),
-                    )) if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => {
+                    )) if cause.extended_code.get()
+                        == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+                    {
                         StoreError::Project(crate::ProjectErrorKind::DefinitionConflict)
                     }
                     error => error,

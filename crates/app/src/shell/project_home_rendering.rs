@@ -1,8 +1,8 @@
-use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
+use super::widgets::PROJECT_HOME_SECTION_GAP;
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, ListRow, action_button, error_state_with_button, page_title,
-    row_list, section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, back_button, empty_state,
+    error_state_with_button, page_column, page_title, row_list, section_heading,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
@@ -19,17 +19,6 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) lead_read_failure: Option<&'a std::rc::Rc<super::project_events::LeadReadFailure>>,
     pub(super) lead_read_busy: bool,
     pub(super) stop_team: super::stop_team::StopTeamState,
-}
-
-/// The quiet arrow button that returns from a mission or slice view to its parent.
-pub(super) fn scope_back_button(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-) -> gpui_component::button::Button {
-    action_button(id, ActionVariant::Quiet, ActionSize::Small)
-        .icon(IconName::ArrowLeft)
-        .label(label.clone())
-        .accessibility_label(label)
 }
 
 pub(super) fn project_home_view(
@@ -79,7 +68,10 @@ pub(super) fn project_home_view(
             .when(!model.mcp_failures.is_empty(), |content| {
                 content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
                     model.mcp_failures.iter().enumerate().map(|(index, failure)| {
-                        let message = format!("MCP server {}: {}", failure.server, failure.reason);
+                        let message = format!(
+                            "Couldn’t connect MCP server {}. {}",
+                            failure.server, failure.reason
+                        );
                         div()
                             .id(("project-home-mcp-warning", index))
                             .role(gpui::Role::Status)
@@ -103,13 +95,14 @@ pub(super) fn project_home_view(
     } else {
         content = content.child(super::widgets::loading_active_work(cx));
     }
-    page_frame("project-home-scroll", input.scroll, content, cx).into_any_element()
+    page_frame("project-home-scroll", input.scroll, None, content, cx).into_any_element()
 }
 
-/// The scrolling, centred column of a project, mission, slice or result page.
+/// The scrolling page frame of a project, mission, slice or result page.
 pub(super) fn page_frame(
     id: &'static str,
     scroll: &gpui::ScrollHandle,
+    back: Option<gpui_component::button::Button>,
     content: impl IntoElement,
     cx: &gpui::App,
 ) -> impl IntoElement {
@@ -120,16 +113,7 @@ pub(super) fn page_frame(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .bg(cx.hull_theme().bg)
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .py(px(spacing::XL))
-                    .child(content),
-            ),
-        )
+        .child(page_column(back, content))
 }
 
 /// What a mission or slice row says on its right, from the work and deliveries the user can open.
@@ -215,41 +199,35 @@ pub(super) fn project_scope_view(
     let parent_scope = scope
         .slice()
         .and_then(|_| hull_core::Scope::new(scope.project(), scope.mission(), None).ok());
-    let back_label = parent_scope.map_or_else(
-        || format!("Back to {project_name}"),
-        |_| "Back to mission".to_owned(),
-    );
+    let back_name = parent_scope.map_or(project_name, |_| "mission");
     let weak = shell.clone();
-    // The back arrow shares the title's left edge; the quiet button's own padding sits outside it.
-    let back = h_flex().child(
-        scope_back_button(format!("project-scope-back-{scope:?}"), back_label)
-            .ml(px(-spacing::SM))
-            .on_click(move |_, window, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |shell, cx| {
-                    if shell.destination == AppDestination::ProjectScope(scope) {
-                        if let Some(parent_scope) = parent_scope {
-                            shell.return_to_scope(parent_scope, window, cx);
-                            if shell.destination == AppDestination::ProjectScope(parent_scope)
-                                && let Some(focus) =
-                                    shell.project_home_view.read(cx).slice_focus.clone()
-                            {
-                                focus.focus(window, cx);
-                            }
-                        } else {
-                            shell.show_project_home(cx);
-                            let home = shell.project_home_view.read(cx);
-                            scope
-                                .mission()
-                                .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
-                                .unwrap_or(&home.title_focus)
-                                .clone()
-                                .focus(window, cx);
+    let back = back_button(format!("project-scope-back-{scope:?}"), back_name).on_click(
+        move |_, window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |shell, cx| {
+                if shell.destination == AppDestination::ProjectScope(scope) {
+                    if let Some(parent_scope) = parent_scope {
+                        shell.return_to_scope(parent_scope, window, cx);
+                        if shell.destination == AppDestination::ProjectScope(parent_scope)
+                            && let Some(focus) =
+                                shell.project_home_view.read(cx).slice_focus.clone()
+                        {
+                            focus.focus(window, cx);
                         }
+                    } else {
+                        shell.show_project_home(cx);
+                        let home = shell.project_home_view.read(cx);
+                        scope
+                            .mission()
+                            .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
+                            .unwrap_or(&home.title_focus)
+                            .clone()
+                            .focus(window, cx);
                     }
-                })
-                .ok();
-            }),
+                }
+            })
+            .ok();
+        },
     );
     let mut content = div()
         .flex()
@@ -288,15 +266,7 @@ pub(super) fn project_scope_view(
                     )
                 },
             );
-        let mut content = content.child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(px(spacing::LG))
-                .child(back)
-                .child(heading),
-        );
+        let mut content = content.child(heading);
         if needs_you_count > 0 {
             let label = format!("{needs_you_count} waiting on you");
             let weak = shell.clone();
@@ -369,8 +339,10 @@ pub(super) fn project_scope_view(
             )
         });
         if active_empty && !has_slices && delivered.is_none() {
-            content = content.child(crate::components::empty_state_note(
-                "Nothing running here yet.",
+            content = content.child(empty_state(
+                gpui_kit::assets::IconName::Target,
+                "Nothing running here yet",
+                "Ask your lead to start work on it.",
                 cx,
             ));
         }
@@ -380,7 +352,6 @@ pub(super) fn project_scope_view(
         }
         content
     } else {
-        let content = content.child(back);
         let content = if loading {
             content.child(
                 crate::components::loading_status(
@@ -414,7 +385,7 @@ pub(super) fn project_scope_view(
             content
         }
     };
-    page_frame("project-scope-scroll", scroll, content, cx).into_any_element()
+    page_frame("project-scope-scroll", scroll, Some(back), content, cx).into_any_element()
 }
 
 fn mission_tree_error(
@@ -435,7 +406,7 @@ fn mission_tree_error(
         "Mission details unavailable.",
         action_button(
             "retry-project-mission-tree",
-            ActionVariant::Quiet,
+            ActionVariant::Default,
             ActionSize::Small,
         )
         .label("Retry")
@@ -450,7 +421,7 @@ fn mission_tree_error(
     )
 }
 
-/// The muted cost line that ends a mission page; nothing when no response has a price.
+/// The muted cost line that ends a mission page; nothing when there is no amount to show.
 fn mission_cost_line(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
@@ -468,8 +439,7 @@ fn mission_cost_line(
                 usage.cost_microusd,
                 usage.responses,
                 usage.priced_responses,
-            )
-            .filter(|_| usage.priced_responses > 0)?;
+            )?;
             format!("{} so far", cost.strip_prefix("Cost ").unwrap_or(&cost))
         }
         Some(ProjectHomeSection::Failed(_)) => "Couldn’t load the cost.".to_owned(),
@@ -716,52 +686,6 @@ fn stop_team_button(
     )
 }
 
-pub(super) fn project_seat_state_counts(
-    model: &ProjectHomeModel,
-    seats: &[crate::project_home::ProjectHomeSeat],
-) -> Option<Vec<(usize, &'static str)>> {
-    if model.folder_issue.is_some() || model.recovery_issue.is_some() {
-        return None;
-    }
-    use crate::project_home::ProjectSeatStatus;
-    let mut counts = [
-        (0, "working"),
-        (0, "waiting"),
-        (0, "failed"),
-        (0, "interrupted"),
-        (0, "idle"),
-        (0, "status unknown"),
-    ];
-    for seat in seats {
-        let slot = match model.seat_status(seat) {
-            ProjectSeatStatus::Running => 0,
-            ProjectSeatStatus::Queued | ProjectSeatStatus::Waiting => 1,
-            ProjectSeatStatus::Failed => 2,
-            ProjectSeatStatus::Interrupted => 3,
-            ProjectSeatStatus::Idle => 4,
-            ProjectSeatStatus::Unknown => 5,
-        };
-        counts[slot].0 += 1;
-    }
-    Some(counts.into_iter().filter(|(count, _)| *count > 0).collect())
-}
-
-pub(super) fn seat_state_summary(
-    counts: &[(usize, &'static str)],
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let labels = counts
-        .iter()
-        .map(|(count, label)| format!("{count} {label}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    div()
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .child(labels)
-}
-
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
@@ -860,7 +784,7 @@ pub(super) fn project_home_active_work_error(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load this project",
-                action_button(retry_id, ActionVariant::Quiet, ActionSize::Small)
+                action_button(retry_id, ActionVariant::Default, ActionSize::Small)
                     .debug_selector(|| "retry-project-home-Active work".to_owned())
                     .label("Retry")
                     .on_click(move |_, _, cx| {
@@ -890,21 +814,4 @@ pub(super) fn project_home_active_work_error(
         ),
         cx,
     )
-}
-
-pub(super) fn project_cost_label_for(
-    cost: Option<ProjectCostSummary>,
-    no_active_work: bool,
-) -> String {
-    let Some(cost) = cost else {
-        return "Cost unknown".to_owned();
-    };
-    crate::format::cost_label(cost.cost_microusd, cost.responses, cost.priced_responses)
-        .unwrap_or_else(|| {
-            if no_active_work {
-                "No cost yet".to_owned()
-            } else {
-                "Cost $0.00".to_owned()
-            }
-        })
 }

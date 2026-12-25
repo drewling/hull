@@ -561,7 +561,7 @@ async fn environment_layer(
         "Date: {}\nOS: {}\nCWD: {}\n{branch}",
         hull_core::Timestamp::now()
             .as_utc()
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%Y-%m-%d"),
         std::env::consts::OS,
         working_directory.display()

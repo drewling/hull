@@ -110,56 +110,6 @@ pub(crate) fn mcp_tool_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{tool}")
 }
 
-/// A built-in tool shown in Settings, from the same registration that can execute it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BuiltinTool {
-    pub name: String,
-    /// This registration needs a project seat; Hull chat may delegate it but cannot call it itself.
-    pub seat_only: bool,
-}
-
-impl crate::Runtime {
-    /// Built-in registrations across Hull chat and project-seat scopes.
-    pub async fn builtin_tools(&self) -> Result<Vec<BuiltinTool>, crate::RuntimeError> {
-        let skill_install_enabled = match self.github_skill_agent_install_enabled().await {
-            Ok(enabled) => enabled,
-            Err(error) => {
-                tracing::warn!(%error, "GitHub skill install setting unavailable; omitting agent tool");
-                false
-            }
-        };
-        let mut tools: std::collections::BTreeMap<String, BuiltinTool> = self
-            .scope_tools(None)?
-            .into_iter()
-            .filter(|(name, tool)| {
-                !matches!(tool.backend, ToolBackend::Mcp { .. })
-                    && (skill_install_enabled || name != "github_skill_install")
-            })
-            .map(|(name, _)| {
-                (
-                    name.clone(),
-                    BuiltinTool {
-                        name,
-                        seat_only: false,
-                    },
-                )
-            })
-            .collect();
-        if let Some(data_dir) = self.inner.data_dir.as_deref() {
-            for tool in host_tool_registrations(ProjectId::new(), data_dir) {
-                let name = tool.schema().name.clone();
-                if skill_install_enabled || name != "github_skill_install" {
-                    tools.entry(name.clone()).or_insert_with(|| BuiltinTool {
-                        name,
-                        seat_only: true,
-                    });
-                }
-            }
-        }
-        Ok(tools.into_values().collect())
-    }
-}
-
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ToolOutcome, ToolFailure>> + Send + 'a>>;
@@ -1813,46 +1763,4 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
             "additionalProperties": false
         }),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{Runtime, ShutdownMode};
-    use tempfile::TempDir;
-
-    #[tokio::test]
-    async fn builtin_tools_include_project_registrations_without_starting_a_project() {
-        let data = TempDir::new().unwrap();
-        let runtime = Runtime::open_local(data.path()).await.unwrap();
-
-        let tools = runtime.builtin_tools().await.unwrap();
-        for name in [
-            "project.rename",
-            "project.remove_team_object",
-            "project.list_retained_worktrees",
-            "project.read_routine_status",
-        ] {
-            assert!(tools.iter().any(|tool| tool.name == name), "missing {name}");
-        }
-        assert!(
-            tools
-                .iter()
-                .any(|tool| { tool.name == "project.read_routine_status" && tool.seat_only })
-        );
-        assert!(!tools.iter().any(|tool| tool.name == "github_skill_install"));
-
-        runtime
-            .set_github_skill_agent_install_enabled(true)
-            .await
-            .unwrap();
-        assert!(
-            runtime
-                .builtin_tools()
-                .await
-                .unwrap()
-                .iter()
-                .any(|tool| tool.name == "github_skill_install")
-        );
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
 }

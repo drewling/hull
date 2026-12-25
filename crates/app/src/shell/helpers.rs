@@ -181,10 +181,7 @@ pub(super) fn watch_contrast_preference(
     let task = cx.spawn(async move |this, cx| {
         while changes.recv().await.is_some() {
             if this
-                .update(cx, |shell, cx| {
-                    shell.ui.increase_contrast = current_increase_contrast(cx);
-                    shell.apply_theme(cx);
-                })
+                .update(cx, |_, cx| super::apply_theme(cx.window_appearance(), cx))
                 .is_err()
             {
                 break;

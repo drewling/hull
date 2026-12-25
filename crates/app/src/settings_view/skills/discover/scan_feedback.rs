@@ -27,7 +27,7 @@ pub(super) fn render_read_retry(
     let weak = cx.weak_entity();
     crate::components::error_state(
         "discover-skills-read-retry",
-        "Couldn’t load skill discovery.",
+        "Couldn’t load skill repositories.",
         view.loading,
         move |_, _, cx| {
             weak.update(cx, |view, cx| {
@@ -107,7 +107,7 @@ impl SkillsView {
         window.push_toast(
             Notice::error()
                 .id1::<Self>(key)
-                .message("Couldn’t load skill discovery.")
+                .message("Couldn’t load skill repositories.")
                 .with_dismiss("discover-read-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss

@@ -7,6 +7,7 @@ use crate::hull_spinner::{LoaderMode, hull_spinner_inked};
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     progress::{Progress, ProgressCircle},
@@ -132,7 +133,8 @@ impl Composer {
         let accessibility_label = presentation.accessibility_label(&model);
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
-        let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
+        let button = gpui_component::button::Button::new(id.clone())
+            .ghost()
             .accessibility_id(id.clone())
             .accessibility_label(accessibility_label.clone())
             .small()
@@ -281,11 +283,8 @@ impl Composer {
         let button = crate::components::action_button(
             id.clone(),
             crate::components::ActionVariant::Selector,
-            crate::components::ActionSize::Small,
+            crate::components::ActionSize::SmallIcon,
         )
-        .size(px(CONTROL_HEIGHT_SM))
-        .p_0()
-        .rounded_full()
         .accessibility_id(id)
         .accessibility_label("Attach file. Up to 32 MiB per file.")
         .tooltip("Up to 32 MiB per file.")
@@ -346,15 +345,12 @@ impl Composer {
         let send_button = crate::components::action_button(
             id.clone(),
             if stop_action {
-                crate::components::ActionVariant::Icon
+                crate::components::ActionVariant::Default
             } else {
                 crate::components::ActionVariant::Primary
             },
-            crate::components::ActionSize::Default,
+            crate::components::ActionSize::Icon,
         )
-        .size(px(CONTROL_HEIGHT))
-        .p_0()
-        .rounded_full()
         .accessibility_id(id)
         .accessibility_label(presentation.send_accessibility_label.clone())
         .tooltip(tooltip)

@@ -3,8 +3,8 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, MouseMoveEvent, ParentElement, RenderOnce,
     SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::StyledExt;
-use gpui_component::tooltip::Tooltip;
+use gpui_component::tooltip::{ManagedTooltipExt as _, Tooltip};
+use gpui_component::{Placement, StyledExt};
 use gpui_kit::TestSupportExt;
 use std::rc::Rc;
 
@@ -29,6 +29,7 @@ pub(crate) struct HullRow {
     filled_focus: bool,
     group: Option<SharedString>,
     style: StyleRefinement,
+    sidebar: bool,
     children: Vec<AnyElement>,
 }
 
@@ -50,7 +51,17 @@ impl HullRow {
             filled_focus: false,
             group: None,
             style: StyleRefinement::default(),
+            sidebar: false,
             children: Vec::new(),
+        }
+    }
+
+    /// A row in a sidebar: tinted over the see-through surface, with its tooltip to the side, clear
+    /// of the rows below it.
+    pub(crate) fn sidebar(id: impl Into<ElementId>) -> Self {
+        Self {
+            sidebar: true,
+            ..Self::new(id)
         }
     }
 
@@ -142,7 +153,11 @@ impl RenderOnce for HullRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let button = self.on_click.is_some() && self.radio_checked.is_none();
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
-        let theme = cx.hull_theme();
+        let theme = if self.sidebar {
+            cx.hull_theme().on_sidebar()
+        } else {
+            cx.hull_theme()
+        };
         let base = div().id(self.id).flex().items_start().test_support();
         let mut row = if !self.interaction_feedback {
             base.w_full().rounded_none()
@@ -189,7 +204,14 @@ impl RenderOnce for HullRow {
             row = row.aria_label(label);
         }
         if let Some(label) = self.tooltip {
-            row = row.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+            let build = move |window: &mut Window, cx: &mut App| {
+                Tooltip::new(label.clone()).build(window, cx)
+            };
+            row = if self.sidebar {
+                row.managed_tooltip_at(Placement::Right, build)
+            } else {
+                row.tooltip(build)
+            };
         }
         if let Some(on_click) = self.on_click {
             if keyboard_activatable {

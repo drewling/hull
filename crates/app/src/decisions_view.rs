@@ -12,7 +12,6 @@ mod loading;
 mod workspace_count;
 pub(crate) use workspace_count::WorkspaceInboxCount;
 pub(crate) mod presentation;
-mod triage;
 use crate::dictation::Dictation;
 #[cfg(test)]
 use keyboard::voice_capture_blocks_key;
@@ -55,10 +54,7 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     seat_view::file_preview::FilePreview,
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
-        spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, TITLE_SIZE, spacing},
 };
 
 actions!(
@@ -97,7 +93,7 @@ const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 58.0;
 
-fn join_question_punctuation(question: String) -> String {
+pub(crate) fn join_question_punctuation(question: String) -> String {
     let mut joined = String::with_capacity(question.len());
     let mut previous = None;
     let mut characters = question.chars().peekable();
@@ -179,9 +175,6 @@ pub(crate) struct DecisionsView {
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
-    triage_retry_task: Option<Task<()>>,
-    triage_retry_error: Option<(DecisionId, hull_core::DecisionRevision)>,
-    triage_toast_invalidating: bool,
     focus_handle: FocusHandle,
     escape_key_down: bool,
     _escape_focus_out: Subscription,
@@ -460,9 +453,6 @@ impl DecisionsView {
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
-            triage_retry_task: None,
-            triage_retry_error: None,
-            triage_toast_invalidating: false,
             focus_handle,
             escape_key_down: false,
             _escape_focus_out: escape_focus_out,

@@ -2,7 +2,7 @@ use gpui::{
     Context, DismissEvent, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, prelude::*, px,
 };
-use gpui_component::{ElementExt as _, Icon, IconName, Sizable, tooltip::Tooltip};
+use gpui_component::{ElementExt as _, Icon, IconName, tooltip::Tooltip};
 
 use gpui_kit::TestSupportExt;
 
@@ -135,9 +135,7 @@ impl SwitcherMenu {
                 div()
                     .w(px(CHECK_WIDTH))
                     .flex_shrink_0()
-                    .when(selected, |cell| {
-                        cell.child(Icon::new(IconName::Check).xsmall())
-                    }),
+                    .when(selected, |cell| cell.child(Icon::new(IconName::Check))),
             )
         })
         .child(

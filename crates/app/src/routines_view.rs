@@ -39,7 +39,6 @@ use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 
-const ROUTINES_MAX_WIDTH: f32 = 1120.;
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
 const INVALID_TIME_MESSAGE: &str = "Enter a valid local time, such as 09:00.";
 
@@ -296,7 +295,7 @@ fn recurrence_date(recurrence: &Recurrence) -> Date {
     };
     Date::Single(
         at.as_utc()
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .date()
             .to_string()
             .parse()

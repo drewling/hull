@@ -241,7 +241,7 @@ pub(crate) struct SeatView {
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
     /// The pull request for the branch this seat's checkout is on; `None` until looked up.
-    pull_request: Option<hull_runtime::PullRequestLookup>,
+    pull_request: Option<hull_runtime::PullRequest>,
     pull_request_task: Option<Task<()>>,
     active: bool,
 }

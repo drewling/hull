@@ -261,7 +261,7 @@ impl Runtime {
                 if retired_servers.contains(key.server()) {
                     failures.push(McpServerFailure {
                         server: key.server().to_owned(),
-                        reason: "MCP server shutdown failed.".into(),
+                        reason: "It didn’t shut down cleanly. Restart Hull.".into(),
                     });
                 } else if !context.connecting.contains_key(key)
                     && !context.sessions.iter().any(|session| session.key() == key)
@@ -477,7 +477,7 @@ pub(crate) fn register_host_mcp_catalog(
     ) {
         return Err(McpServerFailure {
             server,
-            reason: "MCP server tool name conflicts with another server.".into(),
+            reason: "One of its tools has the same name as another server’s tool.".into(),
         });
     }
     for schema in entry.catalog.tools {

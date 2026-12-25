@@ -366,9 +366,6 @@ impl AppShell {
                     shell.handle_settings_event(event, window, cx);
                 }),
             );
-        view.update(cx, |view, cx| {
-            view.set_appearance(self.ui.appearance_override, cx)
-        });
         self.settings_view = Some(view);
     }
 
@@ -398,14 +395,8 @@ impl AppShell {
             self.persist_current_destination();
         }
         if let Some(view) = &self.settings_view {
-            let selected_project = self
-                .runtime_data
-                .as_ref()
-                .map(|data| (data.project(), data.project_name().to_owned()));
             view.update(cx, |view, cx| {
                 view.enter(cx);
-                view.set_project_context(selected_project, cx);
-                view.set_appearance(self.ui.appearance_override, cx);
                 view.set_runtime_state(provider_data, self.runtime_bootstrap_task.is_some(), cx);
                 if opening {
                     view.focus_page_entry(window, cx);
@@ -448,16 +439,6 @@ impl AppShell {
                     self.sidebar_toggle_focus.focus(window, cx);
                     cx.notify();
                 }
-            }
-            crate::settings_view::SettingsEvent::AppearanceChanged(appearance) => {
-                self.ui.appearance_override = *appearance;
-                self.apply_theme(cx);
-                cx.notify();
-            }
-            crate::settings_view::SettingsEvent::ContrastChanged(increase) => {
-                self.ui.increase_contrast = *increase;
-                self.apply_theme(cx);
-                cx.notify();
             }
         }
     }
@@ -559,7 +540,7 @@ impl AppShell {
         self.open_settings(window, cx);
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
-                view.select_page(crate::settings_view::SettingsPage::Voice, cx);
+                view.select_page(crate::settings_view::SettingsPage::General, cx);
                 view.focus_page_entry(window, cx);
             });
         }

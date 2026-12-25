@@ -138,7 +138,7 @@ fn folder_dialog_content(
                 .debug_selector(|| "skill-folder-description".into())
                 .text_size(px(crate::theme::BODY_SIZE))
                 .text_color(theme.text_muted)
-                .child("Hull discovers skills in these folders."),
+                .child("Hull looks for skills in these folders."),
         )
         .when(state.sources.is_some(), |header| {
             header.child(
@@ -174,7 +174,7 @@ fn folder_dialog_content(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Removing a folder stops discovery; its files stay in place."),
+                    .child("Removing a folder keeps its files on your Mac."),
             );
     }
     content
@@ -382,8 +382,8 @@ fn render_folder_row(
             row.child(
                 action_button(
                     format!("remove-skill-source-{}", source_id.0),
-                    ActionVariant::Icon,
-                    ActionSize::Small,
+                    ActionVariant::Default,
+                    ActionSize::SmallIcon,
                 )
                 .icon(gpui_kit::assets::IconName::CircleMinus)
                 .accessibility_label(remove_label.clone())

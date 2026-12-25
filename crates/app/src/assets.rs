@@ -13,7 +13,6 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         Sparkles,
         Circle,
-        X,
         Bird,
         ListChecks,
         Files,
@@ -37,7 +36,8 @@ gpui_kit::assets::icon_assets!(
         Webhook,
         LayoutGrid,
         FileOutput,
-        FileInput
+        FileInput,
+        SlidersHorizontal
     ]
 );
 
@@ -46,6 +46,10 @@ pub struct AppAssets;
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let asset = match path {
+            // One optically sized close mark for the kit's buttons, dialogs and toasts.
+            "icons/close.svg" | "icons/x.svg" => {
+                include_bytes!("../assets/icons/close.svg").as_slice()
+            }
             "icons/recording-stop.svg" => {
                 include_bytes!("../assets/icons/recording-stop.svg").as_slice()
             }

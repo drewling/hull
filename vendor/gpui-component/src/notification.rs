@@ -125,6 +125,7 @@ pub struct Notification {
     placement: Option<Anchor>,
     delivery: Option<NotificationDelivery>,
     autohide: bool,
+    closable: bool,
     action_builder: Option<Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) -> Button>>,
     content_builder: Option<Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement>>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -185,6 +186,7 @@ impl Notification {
             placement: None,
             delivery: None,
             autohide: true,
+            closable: true,
             action_builder: None,
             content_builder: None,
             on_click: None,
@@ -320,6 +322,17 @@ impl Notification {
     /// Set the auto hide of the notification, default is true.
     pub fn autohide(mut self, autohide: bool) -> Self {
         self.autohide = autohide;
+        self
+    }
+
+    /// Set whether the user can dismiss the in-app toast, default is true.
+    ///
+    /// When false, the close button is hidden and middle-click is ignored. An
+    /// [`Notification::on_click`] handler, autohide and programmatic close still
+    /// dismiss it. It has no effect on the system notification, which the OS
+    /// notification center lets the user clear.
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
         self
     }
 
@@ -477,25 +490,27 @@ impl Render for Notification {
                     .when_some(content, |this, content| this.child(content)),
             )
             .when_some(action, |this, action| this.child(action))
-            .child(
-                div()
-                    .absolute()
-                    .top_1()
-                    .inset_e(rems(0.25), cx)
-                    .invisible()
-                    .group_hover("", |this| this.visible())
-                    .child(
-                        Button::new("close")
-                            .icon(IconName::Close)
-                            .accessibility_label("Close")
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.dismiss(window, cx);
-                            })),
-                    ),
-            )
+            .when(self.closable, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_1()
+                        .inset_e(rems(0.25), cx)
+                        .invisible()
+                        .group_hover("", |this| this.visible())
+                        .child(
+                            Button::new("close")
+                                .icon(IconName::Close)
+                                .accessibility_label("Close")
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.dismiss(window, cx);
+                                })),
+                        ),
+                )
+            })
             .when_some(self.on_click.clone(), |this, on_click| {
                 this.on_click(cx.listener(move |view, event, window, cx| {
                     view.dismiss(window, cx);
@@ -503,7 +518,7 @@ impl Render for Notification {
                 }))
             })
             .on_aux_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                if event.is_middle_click() {
+                if view.closable && event.is_middle_click() {
                     view.dismiss(window, cx);
                 }
             }))
@@ -950,7 +965,12 @@ impl NotificationList {
         for (id, note) in changes.removed {
             self._subscriptions.remove(&id);
             self.autohide_ids.remove(&id);
-            note.update(cx, |note, cx| note.complete_close(window, cx));
+            // `complete_close` runs the application's `on_close` callback,
+            // which may push or remove notifications itself. Defer it past
+            // this update so the list is not leased when the callback runs.
+            window.defer(cx, move |window, cx| {
+                note.update(cx, |note, cx| note.complete_close(window, cx));
+            });
         }
         if changes.changed {
             cx.notify();
@@ -1151,14 +1171,17 @@ mod tests {
             .with_type(NotificationType::Success)
             .placement(Anchor::BottomLeft)
             .delivery(NotificationDelivery::System)
-            .autohide(false);
+            .autohide(false)
+            .closable(false);
         assert_eq!(note.title, Some("title".into()));
         assert_eq!(note.message, Some("message".into()));
         assert!(matches!(note.type_, Some(NotificationType::Success)));
         assert_eq!(note.placement, Some(Anchor::BottomLeft));
         assert_eq!(note.delivery, Some(NotificationDelivery::System));
         assert!(!note.autohide);
+        assert!(!note.closable);
 
+        assert!(Notification::new().closable);
         assert_eq!(Notification::new().delivery, None);
         assert_eq!(
             Notification::new().system().delivery,
@@ -1836,5 +1859,54 @@ mod tests {
             cx.dismissed_system_notifications(),
             vec![NotificationId::Id(TypeId::of::<BarKind>()).system_tag()]
         );
+    }
+
+    /// `on_close` runs while the list advances its lifecycle. An application
+    /// may push or remove notifications from that callback, so it must not be
+    /// invoked while the list is leased by the update that runs it.
+    #[gpui::test]
+    fn on_close_may_reenter_the_notification_api(cx: &mut TestAppContext) {
+        use crate::window_ext::WindowExt as _;
+
+        struct Content;
+        impl Render for Content {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full()
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Content);
+            crate::Root::new(view, window, cx)
+        });
+
+        cx.update(|window, cx| {
+            window.push_notification(
+                Notification::info("first")
+                    .id::<FooKind>()
+                    .autohide(false)
+                    .on_close(|window, cx| {
+                        window.push_notification(Notification::info("second").id::<BarKind>(), cx);
+                    }),
+                cx,
+            );
+            window.remove_notification::<FooKind>(cx);
+        });
+        cx.background_executor
+            .advance_clock(NOTIFICATION_EXIT_DURATION + Duration::from_millis(50));
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let remaining: Vec<_> = window
+                .notifications(cx)
+                .iter()
+                .map(|note| note.read(cx).id.clone())
+                .collect();
+            assert!(
+                remaining.contains(&NotificationId::from(TypeId::of::<BarKind>())),
+                "the notification pushed from on_close should be mounted: {remaining:?}"
+            );
+        });
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
-use crate::components::page_title;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, link_action};
+use crate::components::{PAGE_TITLE_TOP, page_title};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
 use gpui_component::{ActiveTheme as _, FocusableExt as _};
 use gpui_kit::base::spring;
@@ -23,14 +23,12 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 
 impl DecisionsView {
     pub(crate) fn render_header() -> gpui::Div {
+        // The title sits where every page title sits.
         div()
             .w_full()
-            .h(px(PAGE_TITLE_LINE + spacing::MD))
             .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .flex()
-            .items_center()
-            .justify_between()
+            .pt(px(PAGE_TITLE_TOP))
+            .pb(px(spacing::XS))
             .child(page_title("Inbox"))
     }
 
@@ -98,7 +96,7 @@ impl DecisionsView {
             let selected = self.state.filter == filter;
             let button = action_button(
                 ("inbox-tab", index),
-                ActionVariant::Quiet,
+                ActionVariant::Plain,
                 ActionSize::Default,
             )
             .accessibility_label(label.to_owned())
@@ -216,7 +214,7 @@ pub(crate) fn unavailable_inbox_header(cx: &gpui::App) -> gpui::Div {
         .child(DecisionsView::render_header())
         .child(
             tabs.child(track.children(["Needs you", "Answered"].map(|label| {
-                action_button(label, ActionVariant::Quiet, ActionSize::Default)
+                action_button(label, ActionVariant::Plain, ActionSize::Default)
                     .label(label)
                     .flex_1()
                     .disabled(true)
@@ -259,7 +257,7 @@ impl Render for DecisionsView {
             })
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
-        let detail = self.render_detail(narrow, window, cx);
+        let detail = self.render_detail(window, cx);
         // A question's project file opens beside it, or in its place when there is no room.
         let detail = self
             .file_preview
@@ -275,17 +273,15 @@ impl Render for DecisionsView {
                 .flex()
                 .flex_col()
                 .items_start()
-                .child(
-                    div().w_full().flex().justify_start().px_6().child(
-                        action_button("inbox-back", ActionVariant::Quiet, ActionSize::Small)
-                            .label("‹ Questions")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_detail(window, cx);
-                                this.focus_visible_row(window, cx);
-                                cx.notify();
-                            })),
-                    ),
-                )
+                .child(div().w_full().flex().justify_start().px_6().child(
+                    link_action("inbox-back", "‹ Questions").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close_detail(window, cx);
+                            this.focus_visible_row(window, cx);
+                            cx.notify();
+                        },
+                    )),
+                ))
                 .child(detail.w_full())
         } else if narrow {
             div().flex_1().min_h_0().flex().child(list.w_full())

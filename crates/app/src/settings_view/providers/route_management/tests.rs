@@ -207,7 +207,11 @@ async fn project_change_refreshes_the_active_hooks_page(test_cx: &mut TestAppCon
         settings.update(cx, |view, cx| {
             view.select_page(SettingsPage::Hooks, cx);
             view.enter(cx);
-            view.set_project_context(Some((project.project(), "Test project".to_owned())), cx);
+            view.set_projects(
+                vec![(project.project(), "Test project".to_owned())],
+                Some(project.project()),
+                cx,
+            );
         });
     });
     window.update(|_, cx| {
@@ -418,7 +422,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         window.draw(cx).clear(cx);
         let action = gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|snapshot| snapshot.label() == Some("Add selected provider route"))
+            .find(|snapshot| snapshot.label() == Some("Add this provider"))
             .expect("the preview keeps its Add action in the dialog footer");
         assert_eq!(action.disabled(), Some(true), "selection must be explicit");
     });
@@ -445,7 +449,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     .await;
     let original_routes = std::fs::read(&route_path).unwrap();
     std::fs::remove_file(&route_path).unwrap();
-    click_label(&mut window, "Add selected provider route");
+    click_label(&mut window, "Add this provider");
     wait_for_route_management_state(&mut window, &settings, "provider save fails", |view| {
         let management = &view.provider_profiles.route_management;
         management.operation == super::RouteOperation::Idle && management.retry_add.is_some()
@@ -521,29 +525,26 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     });
     click_label(&mut window, "Retry");
 
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "selected provider route is added",
-        |view| {
-            view.provider_profiles.route_management.operation != super::RouteOperation::Adding
-                && view
-                    .provider_profiles
-                    .route_management
-                    .routes()
-                    .is_some_and(|routes| {
-                        routes.iter().any(|route| {
-                            route.model_id == "model-a"
-                                && route.credential_mode == ProviderRouteCredentialMode::Keyless
-                        })
+    wait_for_route_management_state(&mut window, &settings, "provider is added", |view| {
+        view.provider_profiles.route_management.operation != super::RouteOperation::Adding
+            && view
+                .provider_profiles
+                .route_management
+                .routes()
+                .is_some_and(|routes| {
+                    routes.iter().any(|route| {
+                        route.model_id == "model-a"
+                            && route.credential_mode == ProviderRouteCredentialMode::Keyless
                     })
-        },
-    )
+                })
+    })
     .await;
     let labels = rendered_labels(&mut window);
-    assert!(!labels.iter().any(|label| {
-        label == "Check provider models" || label == "Add selected provider route"
-    }));
+    assert!(
+        !labels
+            .iter()
+            .any(|label| { label == "Check provider models" || label == "Add this provider" })
+    );
     let added_default = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;

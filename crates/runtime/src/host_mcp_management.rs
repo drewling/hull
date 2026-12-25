@@ -55,13 +55,13 @@ impl Runtime {
                     .sessions
                     .iter()
                     .find(|session| session.key().server() == name && server_enabled(&server));
-                let status = if session.is_some() {
-                    HostMcpRecordedStatus::ToolsListed
-                } else if let Some(failure) = failures
+                let failure = failures
                     .get(&None)
                     .and_then(|entries| entries.iter().find(|entry| entry.server == name))
-                    .filter(|_| server_enabled(&server))
-                {
+                    .filter(|_| session.is_none() && server_enabled(&server));
+                let status = if session.is_some() {
+                    HostMcpRecordedStatus::ToolsListed
+                } else if let Some(failure) = failure {
                     if failure.reason == crate::tools::SIGN_IN_NEEDED {
                         HostMcpRecordedStatus::NeedsSignIn
                     } else {
@@ -74,6 +74,9 @@ impl Runtime {
                     name.clone(),
                     &server,
                     status,
+                    failure
+                        .filter(|_| status == HostMcpRecordedStatus::Skipped)
+                        .map(|failure| failure.reason.clone()),
                     session.map_or(HostMcpCallOutcome::Unknown, |session| {
                         session.last_call_outcome()
                     }),
@@ -438,6 +441,7 @@ fn summarize(
     name: String,
     server: &Value,
     status: HostMcpRecordedStatus,
+    failure: Option<String>,
     last_call: HostMcpCallOutcome,
     built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
@@ -454,6 +458,7 @@ fn summarize(
         enabled: server_enabled(server),
         built_in,
         status,
+        failure,
         last_call,
         revision: revision(server)?,
         fields: HostMcpFieldPresence {

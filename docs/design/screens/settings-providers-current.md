@@ -12,6 +12,7 @@ The Providers row states, copy and failure messages are owned by [settings-short
 - Subscription rows never show keys, endpoints or raw IDs.
 
 ## Provider routes
+The page follows [Settings](settings.md): Add provider on the title line, providers as divider rows with no card. A saved provider reads "API key saved" or "Endpoint saved", with "· Default" when it is. The interface never says "route".
 - Saved routes appear beside subscription rows with their credential mode and default status; expand a route to manage its models.
 - Choosing a newly discovered model from More models opens its provider and focuses its checkbox. Only checking the box enables it. Keep the current default and seat selection.
 - Add provider opens a chooser for OpenAI, Anthropic, OpenRouter and OpenAI-compatible. Each opens its own setup.

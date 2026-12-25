@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
-    BODY_SIZE, COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    INLINE_ICON_SIZE, META_SIZE, spacing,
+    BODY_SIZE, COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE,
+    spacing,
 };
 use gpui::AnyElement;
 use gpui_component::{
@@ -46,11 +46,7 @@ impl Composer {
                 .flex()
                 .items_start()
                 .gap(px(spacing::COMPACT))
-                .child(
-                    Icon::new(IconName::Folder)
-                        .with_size(px(crate::theme::ICON_SIZE))
-                        .text_color(theme.text_muted),
-                )
+                .child(Icon::new(IconName::Folder).text_color(theme.text_muted))
                 .child(
                     div()
                         .flex()
@@ -182,8 +178,8 @@ impl Composer {
         let disabled = self.status.attachment_busy || self.status.sending;
         let button = crate::components::action_button(
             id.clone(),
-            crate::components::ActionVariant::Icon,
-            crate::components::ActionSize::Default,
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Icon,
         )
         .accessibility_id(id.clone())
         .accessibility_label(remove_label)
@@ -245,11 +241,7 @@ impl Composer {
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
         .aria_label(chip_label)
-        .child(
-            Icon::new(IconName::FileText)
-                .with_size(px(INLINE_ICON_SIZE))
-                .text_color(theme.text_muted),
-        )
+        .child(Icon::new(IconName::FileText).text_color(theme.text_muted))
         .child(label)
         .child(remove);
         chip.test_support().into_any_element()

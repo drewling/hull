@@ -238,11 +238,11 @@ impl McpSettingsView {
                             view.set_error("The earlier draft was saved. Review your new draft before adding another server.");
                         }
                         if refresh_failed {
-                            view.notice = Some("MCP server was saved, but refresh failed. The affected server remains unavailable.".into());
+                            view.notice = Some("Saved, but Hull couldn’t load the server. Restart Hull before changing MCP servers again.".into());
                         }
                         view.refresh(cx);
                     } else if registry_changed(&result) {
-                        view.set_error("MCP settings changed. Review the server name and try again.");
+                        view.set_error("Your MCP servers changed while you were typing. Check the name and try again.");
                     } else {
                         view.set_error("Couldn’t save MCP server.");
                     }
@@ -289,7 +289,7 @@ impl McpSettingsView {
                         .line_height(px(BODY_LINE_HEIGHT))
                         .text_color(app.hull_theme().text_muted)
                         .child(format!(
-                            "Remove {label}? After removal and refresh succeed, new requests will no longer use its tools."
+                            "Remove {label}? Seats will no longer be able to use its tools."
                         )),
                 )
                 .footer(
@@ -352,7 +352,7 @@ impl McpSettingsView {
                 view.busy = false;
                 if saved_refresh_failed(&result) {
                     view.notice = Some(
-                        "Signed in, but refresh failed. The affected server remains unavailable."
+                        "Signed in, but Hull couldn’t load the server. Restart Hull before changing MCP servers again."
                             .into(),
                     );
                 } else if result.is_err() {
@@ -435,12 +435,12 @@ impl McpSettingsView {
                 view.busy = false;
                 if result.is_ok() || saved_refresh_failed(&result) {
                     if saved_refresh_failed(&result) {
-                        view.notice = Some("MCP settings were saved, but refresh failed. The affected server remains unavailable.".into());
+                        view.notice = Some("Saved, but Hull couldn’t load the server. Restart Hull before changing MCP servers again.".into());
                     }
                     view.refresh(cx);
                 } else if registry_changed(&result) {
                     view.notice = Some(
-                        "MCP settings changed. Review the current server before trying again."
+                        "This server changed since you opened it. Check it and try again."
                             .into(),
                     );
                     view.refresh(cx);

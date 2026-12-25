@@ -69,6 +69,7 @@ pub(crate) struct Replay {
 pub(crate) struct UndoManager {
     undo_transactions: Vec<UndoTransaction>,
     redo_transactions: Vec<UndoTransaction>,
+    enabled: bool,
     ignoring: bool,
     transaction_depth: usize,
     pending: Option<PendingTransaction>,
@@ -83,6 +84,7 @@ impl UndoManager {
         Self {
             undo_transactions: Vec::new(),
             redo_transactions: Vec::new(),
+            enabled: true,
             ignoring: false,
             transaction_depth: 0,
             pending: None,
@@ -109,7 +111,7 @@ impl UndoManager {
     }
 
     pub(super) fn record_transaction(&mut self, change: Change, intent: EditIntent) -> bool {
-        if self.ignoring {
+        if self.is_ignoring() {
             return false;
         }
         if change.token_delta.is_none()
@@ -189,6 +191,26 @@ impl UndoManager {
         }
     }
 
+    /// Open an undo group for a caller that spans several events. The cursors are
+    /// recorded here because edits made inside an open bracket don't record their own,
+    /// so undo can only restore the cursors from the moment the group opened.
+    pub(super) fn begin_group(&mut self, selections: Vec<CursorSelection>) {
+        let outermost = self.transaction_depth == 0;
+        self.begin_transaction();
+        if outermost {
+            self.record_selections_before(selections);
+        }
+    }
+
+    /// Close the innermost group. Without an open one this does nothing, which is also
+    /// the case after `undo` or `redo` closed it.
+    pub(super) fn end_group(&mut self, selections: Vec<CursorSelection>) {
+        if self.transaction_depth == 1 {
+            self.record_selections_after(selections);
+        }
+        self.commit_transaction();
+    }
+
     /// Push one logical edit, which is one or more changes in application
     /// order, onto the undo stack.
     fn push_batch(&mut self, changes: Vec<Change>, intent: EditIntent) {
@@ -262,7 +284,7 @@ impl UndoManager {
         before: Vec<CursorSelection>,
         after: Vec<CursorSelection>,
     ) {
-        if self.ignoring {
+        if self.is_ignoring() {
             return;
         }
         self.record_selections_before(before);
@@ -274,7 +296,7 @@ impl UndoManager {
         before: AutoClosedPairs,
         after: AutoClosedPairs,
     ) {
-        if self.ignoring {
+        if self.is_ignoring() {
             return;
         }
         if let Some(pending) = self.pending.as_mut() {
@@ -286,7 +308,7 @@ impl UndoManager {
     }
 
     pub(super) fn record_auto_closed_pairs_after(&mut self, after: AutoClosedPairs) {
-        if self.ignoring {
+        if self.is_ignoring() {
             return;
         }
         if let Some(pending) = self.pending.as_mut() {
@@ -336,7 +358,15 @@ impl UndoManager {
     }
 
     pub(super) fn is_ignoring(&self) -> bool {
-        self.ignoring
+        self.ignoring || !self.enabled
+    }
+
+    /// Disabling history discards both stacks and any open transaction.
+    pub(super) fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.clear();
+        }
     }
 
     pub(super) fn set_ignoring(&mut self, ignoring: bool) {

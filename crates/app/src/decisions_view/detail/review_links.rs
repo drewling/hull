@@ -22,11 +22,7 @@ pub(super) fn render(
                 format!("inbox-review-link-{decision}-{index}"),
                 link.display_label(),
             )
-            .icon(
-                Icon::new(IconName::FileText)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.text_muted),
-            );
+            .icon(Icon::new(IconName::FileText).text_color(theme.text_muted));
             // A click from a frame drawn before the question changed does nothing.
             let displayed = link.clone();
             let still_shown = move |view: &DecisionsView| {

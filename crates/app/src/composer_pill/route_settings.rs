@@ -3,14 +3,14 @@ use gpui::{
     Anchor, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement, WeakEntity,
     Window, prelude::*, px,
 };
-use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
+use gpui_component::{Disableable as _, Icon, IconName, Selectable as _};
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
 
 use crate::components::MenuStyle as _;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
 const SPEED_MENU_WIDTH: f32 = 200.0;
@@ -196,11 +196,7 @@ impl Render for SettingMenu {
                                     end.child(gpui::div().text_color(theme.text_muted).child(cost))
                                 })
                                 .when(checked, |end| {
-                                    end.child(
-                                        Icon::new(IconName::Check)
-                                            .with_size(px(INLINE_ICON_SIZE))
-                                            .text_color(theme.text),
-                                    )
+                                    end.child(Icon::new(IconName::Check).text_color(theme.text))
                                 }),
                         ),
                 )

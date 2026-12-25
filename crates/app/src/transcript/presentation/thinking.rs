@@ -43,7 +43,6 @@ pub(in crate::transcript) fn render_thinking_row(
         )
     } else {
         gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-            .size(px(crate::theme::ICON_SIZE))
             .text_color(theme.text_muted)
             .into_any_element()
     };

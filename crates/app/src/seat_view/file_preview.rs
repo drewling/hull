@@ -37,8 +37,7 @@ mod resize;
 mod tests;
 mod tree;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
-    spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, META_SIZE, spacing,
 };
 
 const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
@@ -1024,11 +1023,11 @@ impl FilePreview {
             let step = step.clone();
             crate::components::action_button(
                 format!("{}-{id}", direction.to_lowercase()),
-                crate::components::ActionVariant::Icon,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             )
             .accessibility_label(label.clone())
-            .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)))
+            .child(Icon::new(icon))
             .tooltip(label)
             .disabled(!enabled)
             .on_click(cx.listener(move |this, _, window, cx| step(this, delta, window, cx)))
@@ -1374,11 +1373,7 @@ impl FilePreview {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(
-                                Icon::new(IconName::FileText)
-                                    .size(px(ICON_SIZE))
-                                    .text_color(theme.text_muted),
-                            ),
+                            .child(Icon::new(IconName::FileText).text_color(theme.text_muted)),
                     )
                     .child(
                         div()
@@ -1423,7 +1418,7 @@ impl FilePreview {
                                 header.child(
                                     crate::components::action_button(
                                         "show-file-preview",
-                                        crate::components::ActionVariant::Quiet,
+                                        crate::components::ActionVariant::Default,
                                         crate::components::ActionSize::Small,
                                     )
                                     .label("File")
@@ -1445,7 +1440,7 @@ impl FilePreview {
                             .child(
                                 crate::components::action_button(
                                     "show-file-changes",
-                                    crate::components::ActionVariant::Quiet,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Small,
                                 )
                                 .label("Changes")
@@ -1494,11 +1489,9 @@ impl FilePreview {
                                 }
                             });
                             header.child(
-                                super::header::header_glass_button("toggle-project-file-tree")
+                                super::header::header_button("toggle-project-file-tree")
                                     .accessibility_label(label)
-                                    .child(
-                                        Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)),
-                                    )
+                                    .child(Icon::new(IconName::PanelLeft))
                                     .selected(tree_visible)
                                     .tooltip(label)
                                     .on_click(toggle),
@@ -1506,9 +1499,9 @@ impl FilePreview {
                         },
                     )
                     .child(
-                        super::header::header_glass_button("close-file-viewer")
+                        super::header::header_button("close-file-viewer")
                             .accessibility_label("Close file")
-                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                            .child(Icon::new(IconName::Close))
                             .tooltip("Close file")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.active
@@ -1540,7 +1533,6 @@ impl FilePreview {
                         .border_color(theme.border)
                         .child(
                             Icon::new(IconName::TriangleAlert)
-                                .size(px(INLINE_ICON_SIZE))
                                 .flex_shrink_0()
                                 .text_color(theme.status_waiting),
                         )
@@ -2024,11 +2016,9 @@ fn file_viewer_error(
         .flex_col()
         .items_center()
         .child(
-            div().mb(px(spacing::SM)).child(
-                Icon::new(IconName::TriangleAlert)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.status_waiting),
-            ),
+            div()
+                .mb(px(spacing::SM))
+                .child(Icon::new(IconName::TriangleAlert).text_color(theme.status_waiting)),
         )
         .child(
             div()

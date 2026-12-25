@@ -28,6 +28,12 @@ const MENU_RADIUS: f32 = crate::styled::MENU_RADIUS;
 /// measured before it gives up scrolling to the checked item.
 const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
 
+/// Menus with more items than this scroll instead of growing past the window.
+///
+/// The height cap and the scroll container are only applied to scrollable
+/// menus, so this is the point at which a menu has to become one.
+const SCROLLABLE_ITEM_COUNT: usize = 20;
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
@@ -354,6 +360,7 @@ pub struct PopupMenu {
     pub(crate) trigger_focus_handle: Option<FocusHandle>,
     /// The menu's name for assistive technology.
     accessibility_label: Option<SharedString>,
+    accessibility_id: Option<SharedString>,
     selected_index: Option<usize>,
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
@@ -368,6 +375,11 @@ pub struct PopupMenu {
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
     scrollable: bool,
+    /// Whether a scrollable menu opens scrolled to its checked item, as a
+    /// picker opens on its current value. A context menu holds commands, where
+    /// a check shows a toggle's state, so it opens on its first item instead,
+    /// and so do its submenus.
+    opens_on_checked_item: bool,
     /// Frames left to scroll the checked item into view on open. Zero once
     /// done, so the user's scrolling is not overridden afterwards.
     scroll_to_checked_frames: u8,
@@ -399,12 +411,18 @@ pub struct PopupMenu {
 
 impl PopupMenu {
     pub(crate) fn new(cx: &mut App) -> Self {
+        Self::with_focus_handle(cx.focus_handle())
+    }
+
+    /// A menu focused through `focus_handle` rather than a handle of its own.
+    pub(crate) fn with_focus_handle(focus_handle: FocusHandle) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             action_context: None,
             previous_focus_handle: None,
             trigger_focus_handle: None,
             accessibility_label: None,
+            accessibility_id: None,
             parent_menu: None,
             menu_items: Vec::new(),
             selected_index: None,
@@ -415,6 +433,7 @@ impl PopupMenu {
             checkable: HashSet::new(),
             bounds: Bounds::default(),
             scrollable: false,
+            opens_on_checked_item: true,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
             scroll_handle: ScrollHandle::default(),
             external_link_icon: true,
@@ -503,6 +522,12 @@ impl PopupMenu {
     /// A submenu is named after its item unless this is set.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = Some(id.into());
         self
     }
 
@@ -848,6 +873,9 @@ impl PopupMenu {
         menu.menu_items.clear();
         menu.selected_index = None;
         menu.checkable.clear();
+        // The measurements went with the items: let a checked item in the new
+        // content be scrolled to, even if the old content spent the frames.
+        menu.scroll_to_checked_frames = SCROLL_TO_CHECKED_FRAMES;
         *self = f(menu, window, cx);
         cx.notify();
     }
@@ -907,10 +935,6 @@ impl PopupMenu {
                 }
                 OwnedMenuItem::SystemMenu(_) => {}
             }
-        }
-
-        if self.menu_items.len() > 20 {
-            self.scrollable = true;
         }
 
         self
@@ -1032,8 +1056,17 @@ impl PopupMenu {
         }
     }
 
+    /// Set whether a scrollable menu opens on its checked item (the default)
+    /// or on its first item. Menus of commands, such as a context menu, pass
+    /// `false`: their checks show toggles rather than a current value. Their
+    /// submenus follow when the menu is drawn.
+    pub(crate) fn set_opens_on_checked_item(&mut self, opens_on_checked_item: bool) {
+        self.opens_on_checked_item = opens_on_checked_item;
+    }
+
     /// Scroll a scrollable menu once, as it opens, so its checked item is the
     /// first one in view, the way a native picker opens on its current value.
+    /// A menu that does not open on its checked item is left at the top.
     ///
     /// `ScrollHandle::scroll_to_top_of_item` is not used: it measures the item
     /// against the container bounds recorded on the previous frame, which a
@@ -1044,7 +1077,7 @@ impl PopupMenu {
     /// are measured on the first prepaint, so until then this asks for another
     /// frame, up to `SCROLL_TO_CHECKED_FRAMES` times.
     fn scroll_to_checked_item(&mut self, cx: &mut Context<Self>) {
-        if !self.scrollable || self.scroll_to_checked_frames == 0 {
+        if !self.scrollable || !self.opens_on_checked_item || self.scroll_to_checked_frames == 0 {
             return;
         }
 
@@ -1372,7 +1405,10 @@ impl PopupMenu {
         let clickable = item.is_clickable();
 
         let (item_height, radius) = match self.size {
-            Size::Small => (gpui::AbsoluteLength::Rems(rems(1.25)), options.radius.half()),
+            Size::Small => (
+                gpui::AbsoluteLength::Rems(rems(1.25)),
+                options.radius.half(),
+            ),
             _ => (gpui::AbsoluteLength::Pixels(px(28.)), options.radius),
         };
 
@@ -1398,6 +1434,16 @@ impl PopupMenu {
                         this.focus_handle.focus(window, cx);
                     }
                     this.selected_index = Some(ix);
+                } else if *hovered {
+                    // Pointing at a row that cannot be chosen leaves no row
+                    // selected, so Enter cannot activate a row the pointer
+                    // has left.
+                    if this.active_submenu().is_some_and(|submenu| {
+                        submenu.focus_handle(cx).contains_focused(window, cx)
+                    }) {
+                        this.focus_handle.focus(window, cx);
+                    }
+                    this.selected_index = None;
                 } else if !is_submenu
                     && this.selected_index == Some(ix)
                     // A key press ends hover under a still pointer; keep the
@@ -1416,13 +1462,19 @@ impl PopupMenu {
             );
 
         match item {
+            // A 2px row drawing a 1px line along its bottom. Square, so the
+            // line does not depend on the menu radius: a border as tall as its
+            // row is drawn whole without rounded corners, and only its lower
+            // half with them. A scroll container shrinks rows that allow it.
             PopupMenuItem::Separator => this
                 .presentational()
-                .h_auto()
+                .h(px(2.))
+                .flex_shrink_0()
                 .p_0()
                 .my_0p5()
                 .mx_neg_1()
-                .border_b(px(2.))
+                .rounded_none()
+                .border_b_1()
                 .border_color(cx.theme().border)
                 .disabled(true),
             PopupMenuItem::Label(label) => {
@@ -1440,9 +1492,14 @@ impl PopupMenu {
                 render,
                 icon,
                 disabled,
+                action,
                 ..
-            } => this
-                .when(!disabled, |this| {
+            } => {
+                // The custom element is the item content; the row around it is
+                // still a menu item, so it shows its action shortcut like one.
+                let action = action.as_ref().map(|action| action.boxed_clone());
+                let key = self.render_key_binding(action, window, cx);
+                this.when(!disabled, |this| {
                     this.on_click(cx.listener(move |this, event, window, cx| {
                         this.on_click(ix, event, window, cx)
                     }))
@@ -1464,7 +1521,9 @@ impl PopupMenu {
                         ))
                         .child((render)(window, cx))
                         .children(right_check_icon.map(|icon| icon.ms(rems(0.75), cx))),
-                ),
+                )
+                .children(key)
+            }
             PopupMenuItem::Item {
                 icon,
                 label,
@@ -1609,7 +1668,7 @@ impl PopupMenu {
                 )
                 .when(selected, |this| {
                     let menu = menu.clone();
-                    let priority = self.priority + 1;
+                    let priority = gpui_base::layer_priority(self.priority + 1);
                     let (corner, anchor) = submenu_attachment(LayoutDirection::global(cx).is_rtl());
                     // Built once the item is placed and attached to it, with no
                     // offset: a platform that places popups itself flips it
@@ -1680,6 +1739,15 @@ fn danger_text_color(danger: bool, disabled: bool, theme: &crate::Theme) -> Opti
 
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Menus assembled item by item (a dropdown's, say) never pass through
+        // `with_menu_items`, so they stayed non-scrollable however long they
+        // grew: no height cap, no scroll container, and trailing items ran off
+        // the window with no way to reach them. Decided here, on every render,
+        // so every way of filling a menu is covered.
+        if self.menu_items.len() > SCROLLABLE_ITEM_COUNT {
+            self.scrollable = true;
+        }
+
         // Submenus attached via the public `item()` + `PopupMenuItem::submenu()`
         // path (from contexts that only have the menu value, e.g. a table
         // delegate's `context_menu`) have no parent wired at construction time.
@@ -1688,8 +1756,14 @@ impl Render for PopupMenu {
         // `submenu()`-built children.
         let parent = cx.entity().downgrade();
         let parent_priority = self.priority;
+        let opens_on_checked_item = self.opens_on_checked_item;
         for item in &self.menu_items {
             if let PopupMenuItem::Submenu { label, menu, .. } = item {
+                // A submenu of a menu that opens on its first item, such as a
+                // context menu's, opens on its first item too.
+                if !opens_on_checked_item && menu.read(cx).opens_on_checked_item {
+                    menu.update(cx, |menu, _| menu.opens_on_checked_item = false);
+                }
                 if menu.read(cx).parent_menu.is_none() {
                     menu.update(cx, |menu, _| {
                         menu.parent_menu = Some(parent.clone());
@@ -1736,6 +1810,9 @@ impl Render for PopupMenu {
             .role(Role::Menu)
             .when_some(self.accessibility_label.clone(), |this, label| {
                 this.aria_label(label)
+            })
+            .when_some(self.accessibility_id.clone(), |this, id| {
+                this.accessibility_id(id)
             })
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
@@ -1847,6 +1924,11 @@ mod tests {
     use gpui::actions;
 
     actions!(popup_menu_test, [CheckItem]);
+    actions!(
+        popup_menu_test_element_shortcut,
+        [PlainAction, ElementAction]
+    );
+    const ELEMENT_SHORTCUT_CONTEXT: &str = "popup_menu_test_element_shortcut";
 
     #[test]
     fn an_item_icon_keeps_the_size_it_was_given() {
@@ -2378,5 +2460,113 @@ mod tests {
             None,
             "an item that took an option's place is not an option"
         );
+    }
+
+    /// An element item carries an action like any other row, so it shows the
+    /// action shortcut too: the custom element is its content, not a
+    /// replacement for the menu item around it.
+    #[gpui::test]
+    fn an_element_item_shows_its_action_shortcut(cx: &mut gpui::TestAppContext) {
+        use gpui::KeyBinding;
+
+        struct MenuHost {
+            menu: Entity<PopupMenu>,
+        }
+
+        impl Render for MenuHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .key_context(ELEMENT_SHORTCUT_CONTEXT)
+                    .child(self.menu.clone())
+            }
+        }
+
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-a", PlainAction, Some(ELEMENT_SHORTCUT_CONTEXT)),
+                KeyBinding::new("ctrl-b", ElementAction, Some(ELEMENT_SHORTCUT_CONTEXT)),
+            ]);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let menu = cx.new(|cx| {
+                PopupMenu::new(cx)
+                    .item(PopupMenuItem::new("Plain").action(Box::new(PlainAction)))
+                    .item(
+                        PopupMenuItem::element(|_, _| div().child("Custom"))
+                            .action(Box::new(ElementAction)),
+                    )
+            });
+            MenuHost { menu }
+        });
+        let focus = host.read_with(cx, |host, cx| host.menu.read(cx).focus_handle.clone());
+        cx.update(|window, cx| focus.focus(window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(
+            cx.debug_bounds("kbd:ctrl-a").is_some(),
+            "a plain item shows its action shortcut"
+        );
+        assert!(
+            cx.debug_bounds("kbd:ctrl-b").is_some(),
+            "an element item shows its action shortcut"
+        );
+    }
+
+    /// A menu that opens with a placeholder and is rebuilt with its content
+    /// keeps the frame budget it had when it opened. `scroll_to_checked_item`
+    /// gives up while there is nothing checked to scroll to, so a rebuild has
+    /// to give it a fresh budget, or the menu never scrolls to the checked
+    /// item of the content that replaced the placeholder.
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn rebuilding_a_menu_scrolls_to_its_checked_item(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render};
+
+        struct MenuHost {
+            menu: Entity<PopupMenu>,
+        }
+
+        impl Render for MenuHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex().items_start().child(self.menu.clone())
+            }
+        }
+
+        cx.update(crate::init);
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let menu = cx.new(|cx| {
+                PopupMenu::new(cx)
+                    .scrollable(true)
+                    .max_h(px(80.))
+                    .menu("Loading...", Box::new(CheckItem))
+            });
+            MenuHost { menu }
+        });
+        // The placeholder has nothing checked, so the menu spends its frames.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let menu = host.read_with(cx, |host, _| host.menu.clone());
+        menu.update_in(cx, |menu, window, cx| {
+            menu.rebuild(window, cx, |menu, _, _| {
+                (0..10).fold(menu, |menu, ix| {
+                    menu.menu_with_check(format!("Option {ix}"), ix == 9, Box::new(CheckItem))
+                })
+            });
+        });
+        // The new items are measured on the first frame and scrolled on the
+        // next one.
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        menu.read_with(cx, |menu, _| {
+            assert!(
+                menu.scroll_handle.offset().y < px(0.),
+                "the rebuilt menu scrolled to its checked item, offset {:?}",
+                menu.scroll_handle.offset()
+            );
+        });
     }
 }

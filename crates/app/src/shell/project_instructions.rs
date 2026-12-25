@@ -146,7 +146,7 @@ impl Render for ProjectInstructionsDialog {
                     changed.then(|| {
                         action_button(
                             "reload-project-instructions",
-                            ActionVariant::Quiet,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label("Reload file")

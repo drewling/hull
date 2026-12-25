@@ -1,12 +1,12 @@
-# What Hull has learned
+# Learned
 
-Job: See the global profile Hull has learned from answers and overrides, and control what it retains.
+Job: See the global profile Hull has learned from answers and corrections, and control what it retains.
 
 ## Layout
 
-The Settings page contains a global Learned section with a scope explanation, the learning toggle,
+The page is titled "Learned" and follows [Settings](settings.md): a scope explanation, the learning toggle,
 Profile prose, Update now and Reset profile actions, and the evidence list. Settings scrolls as one
-column. Each evidence row contains its text and a Forget action. Selecting Forget replaces that
+column. Each evidence row is a divider row, not a card, with its text and a Forget action. Selecting Forget replaces that
 row's action with Confirm and Cancel, so the affected evidence stays visible. Reset asks for
 confirmation before forgetting all evidence and clearing the profile.
 
@@ -15,9 +15,9 @@ confirmation before forgetting all evidence and clearing the profile.
 | State | What shows |
 |---|---|
 | Loading | "Loading profile…" |
-| Empty | With no profile and no evidence: the sparkles icon in the rose seat tone, "Nothing learned yet" and "As you answer questions and override choices, Hull will start to build a profile here."; there is nothing to rebuild, so no Update now is shown, and Reset profile is disabled. With only one of the two present, the empty half reads "No profile yet." (in the profile card) or "No evidence yet." (in the evidence list). |
-| Learning paused | One muted line: "Learning is paused. Update now is unavailable until learning resumes." Update now is disabled. |
-| Rebuild needed | When learning is on, explain that the profile needs rebuilding before it can be used for decisions. |
+| Empty | With no profile and no evidence: the shared empty state with the sparkles icon, "Nothing learned yet" and "As you answer questions and override choices, Hull will start to build a profile here."; there is nothing to rebuild, so no Update now is shown, and Reset profile is disabled. With only one of the two present, the empty half reads "No profile yet." (under Profile) or "No evidence yet." (under Evidence). |
+| Learning paused | One muted line: "Learning is off, so this profile can’t be updated." Update now is disabled. |
+| Rebuild needed | When learning is on: "Hull won’t use this profile until you update it." |
 | Updating | "Updating profile…" while the change runs; prevent another mutation. |
 | Failure | Show the actual operation failure or "Could not load the profile. Try again." |
 | Forget | Keep the selected evidence text beside its Confirm and Cancel controls; another row is not implicitly selected. |

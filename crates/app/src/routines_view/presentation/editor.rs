@@ -421,7 +421,7 @@ impl RoutinesView {
             content = content.child(
                 gpui::svg()
                     .path(path)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .size(px(crate::theme::ICON_SIZE))
                     .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
             );
         }
@@ -512,7 +512,7 @@ impl RoutinesView {
                 |zone| format!("Time zone: {zone}"),
             )
         };
-        let today = jiff::Zoned::now().date();
+        let today = jiff::ZonedDateTime::now().date();
         let weekday = today.weekday();
         let day = today.day().cast_unsigned();
         let weekly = match self.frequency {
@@ -887,7 +887,7 @@ pub(in crate::routines_view) fn one_off_schedule(
     zone: &jiff::tz::TimeZone,
 ) -> Result<Recurrence, &'static str> {
     if let Some(Recurrence::OneOff { at }) = original {
-        let local = at.as_utc().to_zoned(zone.clone());
+        let local = at.as_utc().to_zoned_datetime(zone.clone());
         if local.date() == date && local.hour() == time.hour() && local.minute() == time.minute() {
             return Ok(Recurrence::OneOff { at: *at });
         }
@@ -906,7 +906,7 @@ pub(in crate::routines_view) fn one_off_schedule(
 pub(in crate::routines_view) fn recurrence_time(recurrence: &Recurrence) -> String {
     let time = match recurrence {
         Recurrence::OneOff { at } => {
-            let local = at.as_utc().to_zoned(jiff::tz::TimeZone::system());
+            let local = at.as_utc().to_zoned_datetime(jiff::tz::TimeZone::system());
             return local.strftime("%H:%M").to_string();
         }
         Recurrence::Daily { at_local, .. }

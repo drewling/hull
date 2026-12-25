@@ -14,10 +14,10 @@ use hull_runtime::{
 };
 
 use super::{SettingsEvent, SettingsView, safe_path_text};
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_row};
 use crate::dialogs::WindowDialogExt as _;
 use crate::hull_row::HullRow;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The review sheet's width in the approved frame.
@@ -59,7 +59,7 @@ impl SettingsView {
                 .w_full()
                 .px(px(crate::sidebar::SIDEBAR_ROW_INSET))
                 .child(
-                    HullRow::new(format!("settings-setup-{id}"))
+                    HullRow::sidebar(format!("settings-setup-{id}"))
                         .focusable()
                         .items_center()
                         .gap(px(crate::sidebar::SIDEBAR_STATUS_GAP))
@@ -69,11 +69,7 @@ impl SettingsView {
                         .text_size(px(BODY_SIZE))
                         .text_color(if busy { theme.text_muted } else { theme.text })
                         .accessibility_label(label)
-                        .child(
-                            Icon::new(icon)
-                                .size(px(INLINE_ICON_SIZE))
-                                .text_color(theme.text_faint),
-                        )
+                        .child(Icon::new(icon).text_color(theme.text_faint))
                         .child(label)
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.setup_task.is_none() {
@@ -534,16 +530,8 @@ fn summary_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    use super::tools::{
-        settings_row_meta, settings_row_shell, settings_row_stack, settings_row_title,
-    };
-    settings_row_shell(0., cx)
+    settings_row(title, Some(detail), cx)
         .id(id)
-        .child(
-            settings_row_stack()
-                .child(settings_row_title(title, cx))
-                .child(settings_row_meta(detail, cx)),
-        )
         .children(trailing)
         .into_any_element()
 }
@@ -562,7 +550,7 @@ fn review_body(
     let exported = plan
         .exported_at()
         .as_utc()
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%b %-d")
         .to_string();
     let mut body = v_flex().w_full().gap(px(spacing::XS)).child(
@@ -599,7 +587,7 @@ fn review_body(
             let detail = match (&chosen, &folder.used_by) {
                 (Some(path), _) => format!("Uses {}.", home_relative(path, home.as_deref())),
                 (None, SetupFolderUse::SkillSource) => {
-                    "This skill source folder isn’t on this Mac.".to_owned()
+                    "This skill folder isn’t on this Mac.".to_owned()
                 }
                 (None, SetupFolderUse::McpServer(name)) => {
                     format!("{name} runs in this folder, which isn’t on this Mac.")

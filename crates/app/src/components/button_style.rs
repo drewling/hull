@@ -7,7 +7,6 @@ use crate::composer_pill::control_glass;
 #[derive(Clone, Copy)]
 pub(crate) enum SolidTone {
     Primary,
-    Outline,
     Danger,
 }
 
@@ -39,7 +38,6 @@ impl gpui::RenderOnce for SolidFill {
         let theme = cx.theme();
         let (fill, edge) = match self.0 {
             SolidTone::Primary => (theme.primary, theme.primary),
-            SolidTone::Outline => (theme.input_background(), theme.border),
             SolidTone::Danger => (theme.danger, theme.danger),
         };
         gpui::div()

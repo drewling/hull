@@ -150,7 +150,7 @@ fn render(
                 .text_size(px(BODY_SIZE))
                 .line_height(px(BODY_LINE_HEIGHT))
                 .text_color(theme.text_muted)
-                .child("Enabled servers may start for all seats."),
+                .child("Once you turn a server on, every seat can use it."),
         )
         .child(
             div()

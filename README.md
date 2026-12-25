@@ -106,7 +106,7 @@ Or download the latest `Hull-*-macos-arm64.zip` via [Download for Mac](https://d
 
 ### Build from source
 
-You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.100.0) is pinned in `rust-toolchain.toml` and installs itself on first build.
+You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.100.1) is pinned in `rust-toolchain.toml` and installs itself on first build.
 
 ```sh
 git clone https://github.com/drewling/hull.git

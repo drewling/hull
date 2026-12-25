@@ -20,4 +20,11 @@ Pairs with the patch in `../gpui_platform_apple`. The `Cargo.lock`,
   before each present, and `src/scene.rs`'s `SpriteAnimation` holds that function beside the timed
   transformation. It animates the Hull loader without re-rendering views (#7661).
 
+- `src/window.rs`: `Window::set_zoom` and `Window::zoom` are page zoom. Layout gets `1 / zoom` of
+  the window, pointer positions are translated, and text and vectors are rasterized at the larger
+  size.
+- `src/assets.rs`: `RenderImage::with_scale_factor` lays an image out at its pixel size divided by
+  the factor (chat thumbnails).
+- `src/app.rs`, `src/arena.rs`: the event arena starts at 16 KiB (`Arena::with_initial_capacity`).
+
 Drop these patches when upstream gains equivalents.

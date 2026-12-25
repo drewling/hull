@@ -4,11 +4,11 @@ use super::completed_results::{
     ClearResults, CompletedResults, CompletedResultsPage, ContinuationError, NOTHING_CLEARED,
     OutcomeContentState, words::result_words,
 };
-use super::project_home_rendering::{project_home_section, scope_back_button};
+use super::project_home_rendering::project_home_section;
 use super::{BODY_SIZE, META_SIZE, spacing};
 use crate::components::{
-    ActionSize, ActionVariant, ListRow, action_button, error_state, page_title, row_list,
-    section_heading,
+    ActionSize, ActionVariant, ListRow, action_button, back_button, error_state, page_title,
+    row_list, section_heading,
 };
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::theme::ActiveHullTheme as _;
@@ -110,7 +110,7 @@ pub(super) fn delivered_section(
     let header_action = |label: &'static str, clear: ClearResults| {
         let results = results.downgrade();
         let focus = focus.clone();
-        action_button(label, ActionVariant::Quiet, ActionSize::Small)
+        action_button(label, ActionVariant::Default, ActionSize::Small)
             .label(label)
             .disabled(busy)
             .on_click(move |_, window, cx| {
@@ -229,7 +229,7 @@ pub(super) fn delivered_section(
             let results = results.downgrade();
             let focus = focus.clone();
             let enabled = target.is_some() && !busy;
-            action_button(id, ActionVariant::Quiet, ActionSize::Small)
+            action_button(id, ActionVariant::Default, ActionSize::Small)
                 .debug_selector(move || id.to_owned())
                 .label(label)
                 .disabled(!enabled)
@@ -333,17 +333,17 @@ pub(super) fn result_page(
         || age.clone(),
         |seat| format!("{} · {age}", seat.display_name),
     );
-    let back_label = if scope.slice().is_some() {
-        "Back to slice".to_owned()
+    let back_name = if scope.slice().is_some() {
+        "slice"
     } else if scope.mission().is_some() {
-        "Back to mission".to_owned()
+        "mission"
     } else {
-        format!(
-            "Back to {}",
-            model.map_or("project", ProjectHomeModel::project_name)
-        )
+        model.map_or("project", ProjectHomeModel::project_name)
     };
     let back = results.downgrade();
+    let back = back_button("completed-result-back", back_name).on_click(move |_, window, cx| {
+        back.update(cx, |results, cx| results.back(window, cx)).ok();
+    });
     let clear = results.downgrade();
     let follow_up = results.downgrade();
     let cleared = dismissal(&item);
@@ -353,15 +353,6 @@ pub(super) fn result_page(
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
-        .child(
-            h_flex().child(
-                scope_back_button("completed-result-back", back_label)
-                    .ml(px(-spacing::SM))
-                    .on_click(move |_, window, cx| {
-                        back.update(cx, |results, cx| results.back(window, cx)).ok();
-                    }),
-            ),
-        )
         .child(
             h_flex()
                 .w_full()
@@ -375,7 +366,10 @@ pub(super) fn result_page(
                         .flex_col()
                         .gap(px(spacing::XXS))
                         .child(crate::theme::focus_ring_on(
+                            // The ring's border sits outside the title's place in the frame.
                             page_title(title.clone())
+                                .mt(px(-1.))
+                                .ml(px(-1.))
                                 .id("completed-result-title")
                                 .role(gpui::Role::Heading)
                                 .aria_label(title.clone())
@@ -398,7 +392,7 @@ pub(super) fn result_page(
                         .child(
                             action_button(
                                 "completed-result-clear",
-                                ActionVariant::Quiet,
+                                ActionVariant::Default,
                                 ActionSize::Default,
                             )
                             .label("Clear")
@@ -502,11 +496,7 @@ pub(super) fn result_page(
                 .map(|(artifact, index)| {
                     let name = file_name(artifact.path.as_str());
                     let mut row = ListRow::new(format!("completed-result-evidence-{index}"), name)
-                        .icon(
-                            Icon::new(IconName::FileText)
-                                .size(px(crate::theme::ICON_SIZE))
-                                .text_color(theme.text_muted),
-                        );
+                        .icon(Icon::new(IconName::FileText).text_color(theme.text_muted));
                     if let Some(seat) = item.delivered_by {
                         let selection = hull_core::WorkEvidenceArtifactSelection {
                             project,
@@ -533,8 +523,14 @@ pub(super) fn result_page(
         content = content.child(project_home_section("Files", files, cx));
     }
     Some(
-        super::project_home_rendering::page_frame("project-result-scroll", &scroll, content, cx)
-            .into_any_element(),
+        super::project_home_rendering::page_frame(
+            "project-result-scroll",
+            &scroll,
+            Some(back),
+            content,
+            cx,
+        )
+        .into_any_element(),
     )
 }
 

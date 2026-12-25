@@ -929,7 +929,7 @@ impl SeatView {
                     .child(
                         action_button(
                             ("terminal-tab-select", index),
-                            ActionVariant::Quiet,
+                            ActionVariant::Plain,
                             ActionSize::Small,
                         )
                         .label(format!("Terminal {number}"))

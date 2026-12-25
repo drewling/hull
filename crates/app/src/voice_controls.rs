@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Colorize as _, Disableable as _, Icon, IconName, Sizable,
+    Colorize as _, Disableable as _, Icon, IconName,
     button::{ButtonCustomVariant, ButtonVariant, ButtonVariants},
     tooltip::Tooltip,
 };
@@ -17,7 +17,7 @@ use gpui_component::{
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{CONTROL_HEIGHT, ICON_SIZE, META_SIZE, spacing},
+    theme::{CONTROL_HEIGHT, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -31,7 +31,7 @@ pub(crate) enum DictateKeyPhase {
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
 pub(crate) const MODEL_MISSING_MESSAGE: &str =
-    "To record, download the voice model in Settings > Input.";
+    "To record, download the voice model in Settings > General.";
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
@@ -190,7 +190,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     handler.as_ref()?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
-    // With no model the record button stays live: its handler opens Settings > Input instead.
+    // With no model the record button stays live: its handler opens Settings > General instead.
     let active_handler = handler;
     let key_handler = (!props.interactions_disabled)
         .then(|| active_handler.clone())
@@ -200,17 +200,14 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let round = matches!(spec.suffix, "voice-record" | "voice-stop" | "voice-cancel");
     let mut control = crate::components::action_button(
         id.clone(),
         if spec.suffix == "voice-record" {
             crate::components::ActionVariant::Selector
-        } else if round {
-            crate::components::ActionVariant::Icon
         } else {
-            crate::components::ActionVariant::QuietIcon
+            crate::components::ActionVariant::Default
         },
-        crate::components::ActionSize::Default,
+        crate::components::ActionSize::Icon,
     )
     .debug_selector(move || selector)
     .accessibility_id(id.clone())
@@ -219,8 +216,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         ButtonContent::Icon(icon) => button.icon(Icon::new(icon)),
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
-    .size(px(CONTROL_HEIGHT))
-    .when(spec.suffix == "voice-record", |button| button.p_0())
     .border_1()
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())
@@ -323,7 +318,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let id = format!("{}.voice-discard", props.id_prefix);
     let control = crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Quiet,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
     .accessibility_id(id)
@@ -529,7 +524,6 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             content: ButtonContent::Element(
                 Icon::empty()
                     .path("icons/recording-stop.svg")
-                    .with_size(px(ICON_SIZE))
                     .into_any_element(),
             ),
             handler: props.handlers.stop.clone(),

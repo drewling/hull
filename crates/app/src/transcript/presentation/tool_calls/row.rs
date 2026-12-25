@@ -48,13 +48,9 @@ pub(super) fn render_collapsed_success_tool_row(
         .flex()
         .items_center()
         .gap(px(crate::theme::spacing::ICON_GAP))
-        .child(
-            div().flex_none().child(
-                gpui_component::Icon::new(gpui_component::IconName::Check)
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(theme.text_muted),
-            ),
-        )
+        .child(div().flex_none().child(
+            gpui_component::Icon::new(gpui_component::IconName::Check).text_color(theme.text_muted),
+        ))
         .child(
             div()
                 .min_w_0()
@@ -153,11 +149,6 @@ pub(super) fn render_tool_call_row(
 ) -> gpui::Div {
     let (_, status_color) = tool_call_status(result, cx);
     let failed_or_denied = is_failure_or_denied(result);
-    let status_icon_size = if failed_or_denied {
-        crate::theme::ICON_SIZE_SM
-    } else {
-        crate::theme::ICON_SIZE
-    };
     let title_color = if failed_or_denied {
         status_color
     } else {
@@ -165,11 +156,9 @@ pub(super) fn render_tool_call_row(
     };
     let status_icon = match (result, pending) {
         (Some(result), _) => gpui_component::Icon::new(tool_call_status_icon(result))
-            .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),
         (None, None) => gpui_component::Icon::new(gpui_kit::assets::IconName::Ellipsis)
-            .size(px(crate::theme::ICON_SIZE))
             .text_color(cx.hull_theme().text_muted)
             .into_any_element(),
         (None, Some(mode)) => {

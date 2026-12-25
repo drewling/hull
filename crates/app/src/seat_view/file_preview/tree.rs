@@ -16,7 +16,7 @@ use super::{
     FileContent, FilePreview, FilePreviewEvent, FileViewer,
     file_menu::{MenuTarget, file_menu},
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
@@ -822,7 +822,7 @@ impl FilePreview {
         }
         // At narrow widths, keep a label slot even for deeply nested files.
         let indent = (depth as f32 * spacing::SM)
-            .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
+            .min((tree_width - ICON_SIZE_SM - ICON_SIZE - 4. * spacing::SM).max(0.));
         let menu_target = self.menu_target(tree, &path, is_directory);
         let row = crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
             .selected(selected)
@@ -868,7 +868,6 @@ impl FilePreview {
                         } else {
                             IconName::FileText
                         })
-                        .size(px(INLINE_ICON_SIZE))
                         .flex_shrink_0(),
                     )
                     .child(
@@ -1013,7 +1012,7 @@ impl FilePreview {
                         };
                         crate::components::action_button(
                             "show-changed-files",
-                            crate::components::ActionVariant::Quiet,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Small,
                         )
                         .label(label.clone())

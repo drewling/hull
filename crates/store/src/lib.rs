@@ -66,8 +66,8 @@ mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use decision::{
-    AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
-    DecisionReadScope, DecisionRecord,
+    AwayTriageClaim, CreateDecisionForRunInput, DecisionHistoryPage, DecisionReadScope,
+    DecisionRecord,
 };
 pub use generation_admission::GenerateAdmissionOptions;
 pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;

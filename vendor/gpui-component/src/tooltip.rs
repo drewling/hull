@@ -304,7 +304,7 @@ impl ComponentTooltip {
     }
 }
 
-// ── Internal managed tooltip trait ──────────────────────────────────────────
+// ── Managed tooltip trait ──────────────────────────────────────────
 
 #[derive(Default)]
 struct TooltipLifetime {
@@ -321,7 +321,7 @@ struct TooltipTrigger {
     bounds: Bounds<Pixels>,
 }
 
-pub(crate) trait ManagedTooltipExt:
+pub trait ManagedTooltipExt:
     StatefulInteractiveElement + crate::ElementExt + Sized
 {
     fn managed_tooltip(
@@ -354,16 +354,27 @@ pub(crate) trait ManagedTooltipExt:
             // GPUI retains keyed element state for cached subtrees too, and
             // drops it after a frame that no longer contains the trigger.
             let (lifetime, moved) =
-                window.with_element_state(&id, |state: Option<TooltipLifetime>, _| {
+                window.with_element_state(&id, |state: Option<TooltipLifetime>, window| {
                     let state = state.unwrap_or_default();
-                    let moved = state.last_bounds.get().is_some_and(|last| last != bounds);
+                    // The tooltip is anchored to the bounds the pointer
+                    // entered, so a trigger that moved away from under it
+                    // contains the pointer before the move, not after.
+                    // Read the pointer only when the bounds changed: reading
+                    // it makes this frame depend on the mouse position, so
+                    // every mouse move would redraw the window.
+                    let moved = state.last_bounds.get().is_some_and(|last| {
+                        if last == bounds {
+                            return false;
+                        }
+                        let pointer = window.mouse_position();
+                        last.contains(&pointer) || bounds.contains(&pointer)
+                    });
                     state.last_bounds.set(Some(bounds));
                     ((Rc::downgrade(&state.keep_alive), moved), state)
                 });
-            // The tooltip is anchored to the bounds captured when the pointer
-            // entered. A trigger that moves under a resting pointer (a scroll,
-            // a reflow) would leave it behind, so dismiss it instead.
-            if moved && bounds.contains(&window.mouse_position()) {
+            // A trigger that moves under a resting pointer (a scroll, a
+            // reflow) would leave its tooltip behind, so dismiss it instead.
+            if moved {
                 if let Some(overlay) = WindowState::tooltip_overlay(window, cx) {
                     overlay.update(cx, |overlay, cx| overlay.hide(cx));
                 }
@@ -1245,6 +1256,44 @@ mod tests {
                     }),
             )
         }
+    }
+
+    /// A trigger that moves out from under a resting pointer reports no hover
+    /// change either, so its tooltip must not stay behind at the old anchor.
+    #[gpui::test]
+    fn moving_a_hovered_trigger_away_from_the_pointer_dismisses_its_tooltip(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let view = cx.new(|_| MovingTrigger { left: px(10.) });
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), {
+                let view = view.clone();
+                move |window, cx| cx.new(|cx| Root::new(view.clone(), window, cx))
+            })
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        draw(&mut cx);
+
+        cx.simulate_mouse_move(point(px(50.), px(25.)), None, Default::default());
+        wait(&mut cx);
+        assert_tooltip_painted(&mut cx, 0, true);
+
+        // The trigger moves away, so the pointer is no longer over it.
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.left = px(200.);
+                cx.notify();
+            })
+        });
+        draw(&mut cx);
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        assert_tooltip_painted(&mut cx, 0, false);
     }
 
     /// The tooltip is anchored to the trigger's bounds when the pointer enters.

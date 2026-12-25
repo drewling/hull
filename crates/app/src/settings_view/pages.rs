@@ -11,7 +11,7 @@ use crate::hull_row::HullRow;
 use crate::sidebar::{
     SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, spacing};
 
 /// The "Settings" heading above the Settings page list.
 const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
@@ -25,7 +25,7 @@ pub(crate) enum SettingsPage {
     Instructions,
     Skills,
     Shortcuts,
-    Voice,
+    General,
     Mcp,
     Hooks,
     Tools,
@@ -37,7 +37,7 @@ impl SettingsPage {
         Self::Learned,
         Self::Instructions,
         Self::Shortcuts,
-        Self::Voice,
+        Self::General,
         Self::Skills,
         Self::Mcp,
         Self::Hooks,
@@ -53,7 +53,7 @@ impl SettingsPage {
             Self::Instructions => "Instructions",
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
-            Self::Voice => "Input",
+            Self::General => "General",
             Self::Mcp => "MCP",
             Self::Hooks => "Hooks",
             Self::Tools => "Tools",
@@ -68,7 +68,7 @@ impl SettingsPage {
             Self::Instructions => Icon::new(gpui_kit::assets::IconName::ScrollText),
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
-            Self::Voice => Icon::new(IconName::Mic),
+            Self::General => Icon::new(gpui_kit::assets::IconName::SlidersHorizontal),
             Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
             Self::Hooks => Icon::new(gpui_kit::assets::IconName::Webhook),
             Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
@@ -111,6 +111,9 @@ impl SettingsView {
     /// cannot act the next time Settings opens.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
+        // The next visit starts Hooks on the project then open.
+        self.hooks_choice = None;
+        self.hooks = None;
         self.sync_learned_active(cx);
         self.clear_page_state(cx);
     }
@@ -157,7 +160,6 @@ impl SettingsView {
 
     pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
         super::providers::schedule_feedback_toasts(cx);
-        Self::schedule_tools_toast(cx);
         Self::schedule_keymap_error_toast(cx);
         self.mcp.update(cx, |view, cx| {
             view.set_active(self.visible && self.page == SettingsPage::Mcp, cx);
@@ -170,7 +172,7 @@ impl SettingsView {
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, cx| {
-                card.set_active(self.visible && self.page == SettingsPage::Voice, cx);
+                card.set_active(self.visible && self.page == SettingsPage::General, cx);
             });
         }
         if let Some(view) = &self.learned {
@@ -181,7 +183,7 @@ impl SettingsView {
 
     fn settings_back_button(&self, compact: bool, cx: &mut Context<Self>) -> HullRow {
         let theme = cx.hull_theme();
-        HullRow::new("settings-back")
+        HullRow::sidebar("settings-back")
             .track_focus(&self.back_focus)
             .focusable()
             .items_center()
@@ -196,11 +198,7 @@ impl SettingsView {
                 row.relative().top(px(BACK_BUTTON_TOP_SHIFT))
             })
             .accessibility_label("Back to Hull")
-            .child(
-                Icon::new(IconName::ArrowLeft)
-                    .size(px(INLINE_ICON_SIZE))
-                    .text_color(theme.text_faint),
-            )
+            .child(Icon::new(IconName::ArrowLeft).text_color(theme.text_faint))
             .child("Back to Hull")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)))
     }
@@ -284,7 +282,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        let row = HullRow::new(format!("settings-nav-{}", page.label()))
+        let row = HullRow::sidebar(format!("settings-nav-{}", page.label()))
             .selected(self.page == page)
             .track_focus(focus)
             .focusable()
@@ -305,16 +303,12 @@ impl SettingsView {
                 row.child(
                     gpui::svg()
                         .path("seat/hammer.svg")
-                        .size(px(INLINE_ICON_SIZE))
+                        .size(px(ICON_SIZE))
                         .text_color(theme.text_faint),
                 )
             })
             .when(page != SettingsPage::Tools, |row| {
-                row.child(
-                    page.icon()
-                        .size(px(INLINE_ICON_SIZE))
-                        .text_color(theme.text_faint),
-                )
+                row.child(page.icon().text_color(theme.text_faint))
             })
             .child(page.label())
             .on_click(cx.listener(move |this, _, window, cx| {

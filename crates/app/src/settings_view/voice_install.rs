@@ -1,4 +1,4 @@
-//! The Voice page's model card. One explicit click starts the install; nothing downloads on its own.
+//! The General page's voice model row. One explicit click starts the install; nothing downloads on its own.
 
 use gpui::{
     AnyWindowHandle, Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div,
@@ -11,25 +11,19 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::theme::{ActiveHullTheme as _, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::components::{settings_row_shell, settings_row_text};
+use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
 
-/// Card geometry from the approved frames: 20px inset, a 36px icon tile with a 24px glyph, and text
-/// lines of 17px (title) and 15px (status and detail).
-const CARD_INSET: f32 = 20.0;
-const CARD_BORDER: f32 = 1.0;
-const CARD_MIN_HEIGHT: f32 = 102.0;
-const TEXT_GAP: f32 = 7.0;
+/// Row geometry from the approved frames: a 36px icon tile with a 24px glyph.
 const ICON_TILE: f32 = 36.0;
 const ICON_GLYPH: f32 = 24.0;
-const TITLE_LINE: f32 = 17.0;
-const DETAIL_LINE: f32 = 15.0;
 const PROGRESS_WIDTH: f32 = 380.0;
 
-/// Decimal megabytes, as the approved card shows them (487,211,443 bytes is 487 MB).
+/// Decimal megabytes, as the approved frames show them (487,211,443 bytes is 487 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,14 +49,14 @@ pub(super) struct VoiceInstall {
     failure_dismissed: bool,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
-    /// The card itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
-    /// back by focusing the card and moving on to the next tab stop, which is the button.
+    /// The row itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
+    /// back by focusing the row and moving on to the next tab stop, which is the button.
     focus_anchor: FocusHandle,
     /// Set when Cancel was used from the keyboard: the next render that draws the button puts focus back.
     pub(super) restore_focus: bool,
 }
 
-/// Where the card stands from what is on disk. Only a folder Hull can show it wrote is offered for
+/// Where the row stands from what is on disk. Only a folder Hull can show it wrote is offered for
 /// replacement, and only when the person presses Download again, never on render; any other folder is
 /// shown as left untouched from the start.
 fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
@@ -230,7 +224,7 @@ impl VoiceInstall {
         }
         self.state = match outcome {
             Ok(Ok(_)) => InstallState::Installed,
-            // A stop is not an error: the card goes back to where it began, which is what is on disk
+            // A stop is not an error: the row goes back to where it began, which is what is on disk
             // (a stopped replacement leaves the incomplete model exactly as it was).
             Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),
             Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Blocked,
@@ -258,13 +252,13 @@ impl VoiceInstall {
     fn failed_state(&self) -> InstallState {
         use hull_voice::ModelState;
         let status = if hull_voice::model_installed(&self.artifact_root) {
-            "Model files present"
+            "Downloaded"
         } else {
             match hull_voice::model_state(&self.artifact_root) {
                 None => "Not installed",
                 Some(ModelState::IncompleteManaged) => "Installation incomplete",
                 Some(ModelState::Foreign) => "Model folder unavailable",
-                Some(ModelState::Complete) => "Model files present",
+                Some(ModelState::Complete) => "Downloaded",
             }
         };
         InstallState::Failed(Arc::new(()), status)
@@ -339,12 +333,12 @@ impl VoiceInstall {
         );
     }
 
-    /// Status line, detail line and the action button's label, from the approved card states.
+    /// Status line, detail line and the action button's label, from the approved row states.
     fn copy(&self) -> (&'static str, String, Option<&'static str>) {
         match self.state {
             InstallState::NotInstalled => (
                 "Not installed",
-                "487 MB download · NVIDIA · CC BY 4.0".into(),
+                "487 MB download".into(),
                 Some("Download voice model"),
             ),
             InstallState::Installing(InstallPhase::Downloading { bytes }) => (
@@ -386,8 +380,8 @@ impl VoiceInstall {
                 None,
             ),
             InstallState::Installed => (
-                "Model files present",
-                "NVIDIA · CC BY 4.0".into(),
+                "Downloaded",
+                String::new(),
                 None,
             ),
         }
@@ -425,15 +419,17 @@ impl Render for VoiceInstall {
         let progress = self.download_fraction();
         let active = matches!(rendered_state, InstallState::Installing(_));
         let detail = self.render_detail(detail, cx);
-        let (inline_detail, active_detail) = if active {
-            (None, detail)
-        } else {
-            (detail, None)
-        };
-        let identity = h_flex()
-            .when(!active, |row| row.flex_grow_1())
-            .gap(px(spacing::MD))
-            .items_center()
+        let status = div()
+            .id("voice-model-status")
+            .role(gpui::Role::Status)
+            .aria_label(status)
+            .when(failed, |line| line.text_color(theme.status_error))
+            .child(status)
+            .test_support()
+            .into_any_element();
+        settings_row_shell(cx)
+            .id("voice-model-card")
+            .track_focus(&self.focus_anchor)
             .child(
                 div()
                     .size(px(ICON_TILE))
@@ -446,7 +442,11 @@ impl Render for VoiceInstall {
                     .justify_center()
                     .child(Icon::new(gpui_kit::assets::IconName::Bird).size(px(ICON_GLYPH))),
             )
-            .child(self.render_text(status, cx).children(inline_detail))
+            .child(settings_row_text(
+                "Parakeet v3",
+                std::iter::once(status).chain(detail.map(IntoElement::into_any_element)),
+                cx,
+            ))
             .when_some(action, |row, label| {
                 use crate::components::{ActionSize, ActionVariant};
                 use crate::theme::WIDE_RETRY_WIDTH;
@@ -473,74 +473,17 @@ impl Render for VoiceInstall {
                             )
                         })),
                 )
-            });
-        crate::components::raised_surface(theme)
-            .id("voice-model-card")
-            .track_focus(&self.focus_anchor)
-            .w_full()
-            .p(px(CARD_INSET - CARD_BORDER))
-            .min_h(px(CARD_MIN_HEIGHT))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::MD))
-            .child(
-                div()
-                    .flex_grow_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(TEXT_GAP))
-                    .child(identity)
-                    .when_some(active_detail, |column, detail| {
-                        column.child(
-                            div()
-                                .ml(px(ICON_TILE + spacing::MD))
-                                .min_w_0()
-                                .child(detail),
-                        )
-                    }),
-            )
+            })
             .children(progress.map(|fraction| {
                 div()
-                    .ml(px(ICON_TILE + spacing::MD))
-                    .pb(px(CARD_BORDER))
+                    .w_full()
+                    .pl(px(ICON_TILE + spacing::MD))
                     .child(download_bar(fraction, cx))
             }))
     }
 }
 
 impl VoiceInstall {
-    fn render_text(&self, status: &'static str, cx: &gpui::App) -> gpui::Div {
-        let theme = cx.hull_theme();
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(TEXT_GAP))
-            .child(
-                div()
-                    .line_height(px(TITLE_LINE))
-                    .text_size(px(LARGE_BODY_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Parakeet v3"),
-            )
-            .child(
-                div()
-                    .id("voice-model-status")
-                    .role(gpui::Role::Status)
-                    .aria_label(status)
-                    .line_height(px(DETAIL_LINE))
-                    .text_size(px(META_SIZE))
-                    .text_color(if matches!(self.state, InstallState::Failed(..)) {
-                        theme.status_error
-                    } else {
-                        theme.text_muted
-                    })
-                    .child(status)
-                    .test_support(),
-            )
-    }
-
     fn render_detail(&self, detail: String, cx: &gpui::App) -> Option<gpui::Div> {
         let in_flight = matches!(
             self.state,
@@ -549,9 +492,6 @@ impl VoiceInstall {
         (in_flight || !detail.is_empty()).then(|| {
             h_flex()
                 .gap(px(spacing::XS))
-                .line_height(px(DETAIL_LINE))
-                .text_size(px(META_SIZE))
-                .text_color(cx.hull_theme().text_muted)
                 .when(in_flight, |row| {
                     row.child(crate::hull_spinner::hull_spinner(16.0, true, cx))
                 })

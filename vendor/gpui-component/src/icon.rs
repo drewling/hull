@@ -2,19 +2,23 @@ use std::{rc::Rc, sync::Arc};
 
 use crate::{ActiveTheme, Sizable, Size};
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, Global, Hsla, IntoElement, Pixels, Radians,
-    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, Transformation, Window,
-    prelude::FluentBuilder as _, svg,
+    AnyElement, App, AppContext, Context, Entity, Global, Hsla, IntoElement, Radians, Render,
+    RenderOnce, SharedString, StyleRefinement, Styled, Svg, Transformation, Window,
+    prelude::FluentBuilder as _, px, svg,
 };
 pub use gpui_kit_assets::IconNamed;
 
-// Preserve the original enum (including exhaustive matches and inherent view)
-// while the complete, shared catalog is owned by gpui-kit-assets.
+// Preserve the original enum (including its inherent view) while the
+// complete, shared catalog is owned by gpui-kit-assets. The enum is
+// `#[non_exhaustive]` because it grows with the default icon bundle:
+// downstream code can still construct every variant, but exhaustive
+// matches need a wildcard arm instead of breaking on each new icon.
 macro_rules! component_icon_names {
     ($($name:ident => $path:literal,)*) => {
         /// Default component icon names, retained for source compatibility.
         /// For the complete Lucide catalog, use `gpui_kit_assets::IconName`.
         #[derive(Clone, IntoElement)]
+        #[non_exhaustive]
         pub enum IconName {
             $($name,)*
         }
@@ -245,7 +249,7 @@ impl Icon {
         self
     }
 
-    fn into_svg(self, text_size: Pixels, fallback_color: Hsla) -> Svg {
+    fn into_svg(self, fallback_color: Hsla) -> Svg {
         let text_color = self.text_color.unwrap_or(fallback_color);
         let has_base_size = self.style.size.width.is_some() || self.style.size.height.is_some();
 
@@ -256,12 +260,10 @@ impl Icon {
             })
             .flex_shrink_0()
             .text_color(text_color)
-            .when(!has_base_size, |this| this.size(text_size))
+            .when(!has_base_size, |this| this.size(px(crate::ICON_SIZE)))
             .when_some(self.size, |this, size| match size {
                 Size::Size(px) => this.size(px),
-                Size::XSmall => this.size_3(),
-                Size::Small => this.size_3p5(),
-                Size::Medium => this.size_4(),
+                Size::XSmall | Size::Small | Size::Medium => this.size(px(crate::ICON_SIZE)),
                 Size::Large => this.size_6(),
             })
             .map(|this| match self.source {
@@ -294,9 +296,7 @@ impl Sizable for Icon {
 
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let text_size = window.text_style().font_size.to_pixels(window.rem_size());
-        self.resolved(cx)
-            .into_svg(text_size, window.text_style().color)
+        self.resolved(cx).into_svg(window.text_style().color)
     }
 }
 
@@ -307,11 +307,8 @@ impl From<Icon> for AnyElement {
 }
 
 impl Render for Icon {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let text_size = window.text_style().font_size.to_pixels(window.rem_size());
-        self.clone()
-            .resolved(cx)
-            .into_svg(text_size, cx.theme().foreground)
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clone().resolved(cx).into_svg(cx.theme().foreground)
     }
 }
 

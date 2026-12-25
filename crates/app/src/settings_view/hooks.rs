@@ -1,20 +1,23 @@
-//! The Hooks page: the hooks Hull loads for the current project, read again each time it shows.
+//! The Hooks page: the hooks Hull loads for one project, read again each time it shows.
 
 use gpui::{Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::Disableable as _;
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use hull_core::ProjectId;
 use hull_runtime::{HookIssue, HookSource, ProjectHooks};
 use std::path::PathBuf;
 
 use super::SettingsView;
 use super::pages::SettingsPage;
-use super::tools::{settings_group, settings_row};
 use crate::components::{
-    ActionSize, ActionVariant, action_button, loading_status, settings_section,
+    ActionSize, ActionVariant, action_button, empty_state, loading_status, select_trigger,
+    settings_page, settings_row, settings_section,
 };
 use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, spacing};
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 60;
+const PROJECT_SELECT_WIDTH: f32 = 220.0;
 
 /// The file's name, whose it is, and the folder it lives in, as Settings names them.
 fn source_names(source: HookSource) -> (&'static str, &'static str, &'static str) {
@@ -40,10 +43,9 @@ fn issue_text(issue: HookIssue) -> String {
                 .to_owned()
         }
         HookIssue::Unreadable => "Hull couldn’t read this file.".to_owned(),
-        HookIssue::NoHooksObject => "Has no hooks object.".to_owned(),
+        HookIssue::NoHooksObject => "Has no “hooks” section.".to_owned(),
         HookIssue::UnsupportedMatcher => {
-            "Has a matcher Hull never sends for its event, so those hooks don’t run in Hull."
-                .to_owned()
+            "Has a matcher that nothing in Hull can match, so those hooks never run.".to_owned()
         }
         HookIssue::Entry(message) => {
             let mut chars = message.chars();
@@ -55,12 +57,23 @@ fn issue_text(issue: HookIssue) -> String {
 }
 
 impl SettingsView {
+    /// The project the page reads: the one chosen here, else the last one opened.
+    pub(super) fn hooks_project(&self) -> Option<&(ProjectId, String)> {
+        let find = |id: Option<ProjectId>| {
+            id.and_then(|id| self.projects.iter().find(|(project, _)| *project == id))
+        };
+        find(self.hooks_choice)
+            .or_else(|| find(self.selected_project))
+            .or_else(|| self.projects.first())
+    }
+
     /// Reads the hooks again while the page is on screen, since Hull rereads the files before each run.
     pub(super) fn reload_hooks(&mut self, cx: &mut Context<Self>) {
         if !self.visible || self.page != SettingsPage::Hooks {
             return;
         }
-        let (Some(data), Some(project)) = (self.runtime_data.clone(), self.selected_project) else {
+        let project = self.hooks_project().map(|(id, _)| *id);
+        let (Some(data), Some(project)) = (self.runtime_data.clone(), project) else {
             self.hooks_task = None;
             self.hooks = None;
             return;
@@ -81,8 +94,47 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn render_project_select(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let (selected, name) = self.hooks_project()?.clone();
+        let projects = self.projects.clone();
+        let weak = cx.weak_entity();
+        let select = select_trigger("hooks-project", false, cx)
+            .label(name.clone())
+            .w(px(PROJECT_SELECT_WIDTH))
+            .accessibility_label(format!("Project: {name}"))
+            .dropdown_menu(move |menu, _, _| {
+                projects.iter().fold(
+                    menu.min_w(px(PROJECT_SELECT_WIDTH)),
+                    |menu, (project, name)| {
+                        let (weak, project) = (weak.clone(), *project);
+                        menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(project == selected)
+                                .on_click(move |_, _, cx| {
+                                    weak.update(cx, |view, cx| {
+                                        view.hooks_choice = Some(project);
+                                        view.hooks = None;
+                                        view.reload_hooks(cx);
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    },
+                )
+            });
+        Some(
+            settings_row(
+                "Project",
+                Some("Project hooks are read from this folder."),
+                cx,
+            )
+            .child(select),
+        )
+    }
+
     pub(super) fn render_hooks(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let content = match (&self.selected_project, &self.hooks) {
+        let project = self.hooks_project();
+        let content = match (project, &self.hooks) {
             (None, _) => no_project(cx).into_any_element(),
             (Some(_), Some(Ok(hooks))) => self.render_loaded_hooks(hooks, cx),
             (Some(_), Some(Err(error))) => {
@@ -109,13 +161,17 @@ impl SettingsView {
                 loading_status("hooks-loading", "Reading hooks…", cx).into_any_element()
             }
         };
-        settings_section(
+        let name = project.map_or("a project", |(_, name)| name.as_str());
+        settings_page(
             "Hooks",
-            "Commands Hull runs around seat activity. Hull reads these files again before each run.",
+            format!(
+                "Commands Hull runs around seat activity in {name}. Hull reads these files again before each run."
+            ),
             None,
-            content,
             cx,
         )
+        .children(self.render_project_select(cx))
+        .child(content)
         .into_any_element()
     }
 
@@ -142,9 +198,11 @@ impl SettingsView {
                     with_open(
                         settings_row(
                             source_label(diagnostic.source),
-                            div()
-                                .text_color(theme.status_error)
-                                .child(issue_text(diagnostic.issue)),
+                            Some(
+                                div()
+                                    .text_color(theme.status_error)
+                                    .child(issue_text(diagnostic.issue)),
+                            ),
                             cx,
                         ),
                         format!("hook-problem-{index}"),
@@ -152,7 +210,7 @@ impl SettingsView {
                         path_of(diagnostic.source),
                     )
                 });
-            groups.push(settings_group("Needs attention", rows, cx));
+            groups.push(settings_section("Needs attention", None, None, cx).children(rows));
         }
         let mut handlers = hooks.handlers.iter().enumerate().collect::<Vec<_>>();
         handlers.sort_by_key(|(_, handler)| handler.event);
@@ -161,26 +219,25 @@ impl SettingsView {
                 continue;
             };
             let rows = chunk.iter().map(|(index, handler)| {
-                let mut meta = match &handler.matcher {
-                    Some(matcher) => format!("Matcher {}", without_control_and_bidi(matcher)),
-                    None => "No matcher".to_owned(),
-                };
-                meta.push_str(" · ");
-                meta.push_str(&source_label(handler.source));
+                let matcher = handler.matcher.as_ref().map_or_else(
+                    || "No matcher".to_owned(),
+                    |matcher| format!("Matcher {}", without_control_and_bidi(matcher)),
+                );
+                let mut meta = format!("{matcher} · {}", source_label(handler.source));
                 let timeout = handler.timeout.as_secs();
                 if timeout != DEFAULT_TIMEOUT_SECONDS {
                     meta.push_str(&format!(" · {timeout}s timeout"));
                 }
-                let skipped = handler.skipped_duplicates.iter().map(|source| {
-                    div().child(format!(
-                        "Same hook in {} was skipped as a duplicate.",
-                        source_label(*source)
-                    ))
-                });
+                let skipped = handler
+                    .skipped_duplicates
+                    .iter()
+                    .map(|source| format!("Also in {}; it runs once.", source_label(*source)));
                 with_open(
                     settings_row(
                         without_control_and_bidi(&handler.command),
-                        div().child(div().child(meta)).children(skipped),
+                        std::iter::once(meta)
+                            .chain(skipped)
+                            .map(|line| div().child(line)),
                         cx,
                     ),
                     format!("hook-{index}"),
@@ -188,31 +245,27 @@ impl SettingsView {
                     path_of(handler.source),
                 )
             });
-            groups.push(settings_group(first.event.as_str(), rows, cx));
+            groups.push(settings_section(first.event.as_str(), None, None, cx).children(rows));
         }
         if hooks.handlers.is_empty() {
             let project = self
-                .selected_project_name
-                .as_deref()
-                .unwrap_or("this project");
-            groups.push(settings_group(
-                "Nothing active",
-                [settings_row(
-                    format!("No hooks loaded for {project}"),
-                    "Hull reads a hooks object from the files below. Add one to any of them and it applies from the next run.",
-                    cx,
-                )],
+                .hooks_project()
+                .map_or("this project", |(_, name)| name.as_str());
+            groups.push(empty_state(
+                gpui_kit::assets::IconName::Webhook,
+                format!("No hooks loaded for {project}"),
+                "Add a “hooks” section to any file below and it applies from the next run.",
                 cx,
             ));
             let rows = hooks.files.iter().enumerate().map(|(index, file)| {
                 let (name, scope, folder) = source_names(file.source);
                 let row = settings_row(
                     name,
-                    if file.exists {
+                    Some(if file.exists {
                         format!("{folder} ({scope})")
                     } else {
                         format!("{folder} ({scope}) · Not found")
-                    },
+                    }),
                     cx,
                 );
                 if file.exists {
@@ -226,7 +279,7 @@ impl SettingsView {
                     row
                 }
             });
-            groups.push(settings_group("Where Hull looks", rows, cx));
+            groups.push(settings_section("Where Hull looks", None, None, cx).children(rows));
         }
         div()
             .w_full()
@@ -246,7 +299,7 @@ fn with_open(row: gpui::Div, id: String, source: HookSource, path: Option<PathBu
     row.child(
         action_button(
             gpui::SharedString::from(id),
-            ActionVariant::Quiet,
+            ActionVariant::Default,
             ActionSize::Small,
         )
         .label("Open")
@@ -260,7 +313,13 @@ fn with_open(row: gpui::Div, id: String, source: HookSource, path: Option<PathBu
 
 /// The shared No project state; Open folder runs the same picker as Cmd-O.
 fn no_project(cx: &mut Context<SettingsView>) -> gpui::Div {
-    crate::shell::empty_state("No project open", "Choose a folder to add a project.", cx).child(
+    empty_state(
+        gpui_component::IconName::Folder,
+        "No project open",
+        "Choose a folder to add a project.",
+        cx,
+    )
+    .child(
         action_button(
             "hooks-open-folder",
             ActionVariant::Primary,

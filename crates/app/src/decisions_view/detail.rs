@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, link_action};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
@@ -102,7 +102,6 @@ impl DecisionsView {
                 }
             }))
             .child(content)
-            .children(self.render_triage_retry(window, cx))
     }
 
     fn render_inline_answer_content(
@@ -149,7 +148,6 @@ impl DecisionsView {
 
     pub(super) fn render_detail(
         &self,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -214,7 +212,6 @@ impl DecisionsView {
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
-        let show_triage = self.answer_entry_visible() && self.state.can_answer();
         let body = div()
             .id("decision-detail-scroll")
             .track_scroll(&self.detail_scroll)
@@ -228,10 +225,7 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .items_center()
-            .child(content)
-            .when(narrow && show_triage, |body| {
-                body.children(self.render_triage_retry(window, cx))
-            });
+            .child(content);
         div()
             .id("decision-detail")
             .track_focus(&self.detail_focus_handle)
@@ -243,9 +237,6 @@ impl DecisionsView {
             .flex_col()
             .overflow_hidden()
             .child(body)
-            .when(!narrow && show_triage, |detail| {
-                detail.children(self.render_triage_retry(window, cx))
-            })
     }
 
     fn answer_entry_visible(&self) -> bool {
@@ -330,7 +321,7 @@ impl DecisionsView {
                     .child(
                         action_button(
                             "open-requesting-seat",
-                            ActionVariant::Quiet,
+                            ActionVariant::Plain,
                             ActionSize::Small,
                         )
                         .accessibility_label(format!("Open {requester}"))
@@ -477,19 +468,13 @@ impl DecisionsView {
                 .mt(px(spacing::MD))
                 .flex()
                 .child(
-                    action_button(
-                        "open-requesting-seat",
-                        ActionVariant::Quiet,
-                        ActionSize::Small,
-                    )
-                    .label(format!("Open {requester}’s chat"))
-                    .ml(px(-spacing::SM))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(OpenRequestingSeat {
-                            project: project_id,
-                            seat: requester_id,
-                        })
-                    })),
+                    link_action("open-requesting-seat", format!("Open {requester}’s chat"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
+                            })
+                        })),
                 ),
             );
         }
@@ -876,7 +861,7 @@ impl DecisionsView {
         let id = request.id;
         let aside = self.state.set_aside.contains(&id);
         (crate::decisions::InboxState::can_set_aside(request) && !self.inline).then(|| {
-            action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
+            action_button("set-aside", ActionVariant::Default, ActionSize::Small)
                 .label(if aside { "Restore" } else { "Set aside" })
                 .disabled(self.state.answer_in_flight || self.state.selected_has_pending_answer())
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -1196,7 +1181,7 @@ pub(super) fn handle_choice_key(
 fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
-        .size(px(ICON_SIZE))
+        .size(px(spacing::MD))
         .flex_shrink_0()
         .flex()
         .items_center()

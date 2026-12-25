@@ -115,7 +115,7 @@ fn metadata_column(
                 .text_color(cx.hull_theme().text_muted)
                 .child(
                     gpui_component::Icon::new(icon)
-                        .size(px(crate::theme::META_SIZE))
+                        .size(px(crate::theme::ICON_SIZE_SM))
                         .text_color(cx.hull_theme().text_muted),
                 )
                 .child(label),
@@ -146,7 +146,7 @@ pub(super) fn render_seat(
             row.child(
                 gpui::svg()
                     .path(path)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .size(px(crate::theme::ICON_SIZE))
                     .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
             )
         })

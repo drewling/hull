@@ -292,3 +292,73 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
 }
+
+/// The whole row opens a skill, but its switch only toggles it, by mouse and by keyboard.
+#[gpui::test]
+async fn a_skill_row_opens_and_its_switch_only_toggles(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let skill = fixture._root.path().join("project-a/skills/demo");
+    std::fs::create_dir(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: demo\ndescription: A demo skill\n---\nDo the demo.\n",
+    )
+    .unwrap();
+    let (view, window) = mount_skills_view(cx, fixture.data.clone(), fixture.project_a);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.filter
+                .update(cx, |filter, cx| filter.set_value("demo", window, cx));
+        })
+    });
+    window
+        .real_condition(&view, "skills load", |view, _| view.snapshot.is_some())
+        .await;
+    window.run_until_parked();
+    let bounds = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap_or_else(|| panic!("{label} is visible"))
+                .bounds()
+        })
+    };
+    let switch = bounds(window, "Disable demo");
+    window.simulate_click(switch.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.toggle_task.is_some() && view.definition_task.is_none());
+    });
+    window
+        .real_condition(&view, "skill turns off", |view, _| !view.busy)
+        .await;
+    window.run_until_parked();
+    // Activation happens on key up, so send both halves.
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.toggle_task.is_some() && view.definition_task.is_none());
+    });
+    window
+        .real_condition(&view, "skill turns back on", |view, _| !view.busy)
+        .await;
+    let row = bounds(window, "View demo skill details");
+    window.simulate_click(row.center(), gpui::Modifiers::default());
+    window
+        .real_condition(&view, "skill details open", |view, _| view.detail.is_some())
+        .await;
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}

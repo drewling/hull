@@ -658,3 +658,125 @@ async fn lead_navigation_uses_current_designation_without_project_home(
     window.run_until_parked();
     window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Settings));
 }
+
+/// Keys go to the focused element, so every screen depends on the shell taking focus back when
+/// that element is no longer drawn.
+#[gpui::test]
+async fn shortcuts_still_work_after_the_focused_element_leaves_the_screen(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (shell, window, _root) = mount_roster_shell(test_cx).await;
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
+    };
+    draw(window);
+    // Held, as a view holds the handle of an element it has stopped drawing.
+    let hidden = window.update(|window, cx| {
+        let hidden = cx.focus_handle();
+        hidden.focus(window, cx);
+        hidden
+    });
+    draw(window);
+    window.simulate_keystrokes("cmd-i");
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Inbox));
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| assert!(shell.read(cx).palette_is_open(cx)));
+    drop(hidden);
+}
+
+/// A seat that needs the user leads the project header, and its button opens that seat.
+#[gpui::test]
+async fn project_header_opens_the_seat_that_needs_attention(test_cx: &mut gpui::TestAppContext) {
+    use crate::project_home::ProjectHomeSection;
+    test_cx.update(crate::theme::init_test_app);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (shell, window, root) = mount_roster_shell(test_cx).await;
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let project = hull_core::ProjectId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Project".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    let lead = executor
+        .block_on(host.runtime.ensure_default_project_lead(project))
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let broken = hull_core::SeatId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_seat(project, broken, "Broken".into(), "worker".into()),
+        )
+        .unwrap();
+    let seats = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats;
+    let first = seats.iter().find(|seat| seat.seat == lead).unwrap().clone();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(
+                shell,
+                host.for_project(project, "Project"),
+                first,
+                window,
+                cx,
+            );
+            shell.snapshot.seats = seats;
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.request_project_home_load(cx);
+        })
+    });
+    window
+        .real_condition(&shell, "project home loads", |shell, _| {
+            // A read still in flight would replace the seat states set below.
+            shell.project_home_task.is_none()
+                && shell.project_home.as_ref().is_some_and(|home| {
+                    matches!(&home.seats, ProjectHomeSection::Ready(seats) if seats.len() == 2)
+                        && matches!(home.active_work, ProjectHomeSection::Ready(_))
+                })
+        })
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_mut().unwrap();
+            let ProjectHomeSection::Ready(seats) = &mut home.seats else {
+                unreachable!("loaded above");
+            };
+            let seat = seats.iter_mut().find(|seat| seat.view.seat == broken);
+            seat.unwrap().view.attention = hull_core::SeatAttention::NeedsAttention {
+                reason: hull_core::AttentionReason::Failed,
+            };
+            cx.notify();
+        })
+    });
+    window.run_until_parked();
+    let button = window
+        .debug_bounds("project-home-attention-failed")
+        .expect("the failed seat leads the header");
+    assert!(
+        window
+            .debug_bounds("project-home-attention-interrupted")
+            .is_none()
+    );
+    assert!(
+        button.size.width > button.size.height,
+        "the label is not clipped to an icon button"
+    );
+    window.simulate_click(button.center(), Modifiers::default());
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::Seats);
+        let index = shell.selected_index.unwrap();
+        assert_eq!(shell.snapshot.seats[index].seat, broken);
+    });
+}

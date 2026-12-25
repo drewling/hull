@@ -1,7 +1,6 @@
-# Hull patch to gpui-component 0.13.0
+# Hull patch to gpui-component 1.1.0
 
-`gpui-component` 0.13.0 from GPUI Kit at `87be3e5d4378743fe1880587c22800a93be1d9f6` (the pinned git revision, built on standalone `gpui` 0.3.0) plus `Button::underlay` (about 30 lines) and the dialog surface overlay below. `Button::underlay` is in
-`src/button/button.rs`. The manifest is the normalized one `cargo vendor` writes, with `gpui-base` pointed at `../gpui-base` and `gpui-component-macros` / `gpui-kit-assets` at the same GPUI Kit revision.
+The published `gpui-component` 1.1.0 crate from crates.io (GPUI Kit `v1.1.0`, built on standalone `gpui` 0.3.0) plus the changes below. The manifest is the published one with `gpui-base` pointed at `../gpui-base` and the `speech` feature split (below); `Cargo.lock`, `Cargo.toml.orig` and `README.md` are dropped.
 
 Hull draws native glass behind a button. A glass layer added with `Button::child` lands inside the
 clipped, padded `content` row, so it shrinks to the label, and it makes `children.is_empty()` false,
@@ -42,17 +41,16 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
   `window.last_input_was_keyboard()`. A control focused by a click, or by a dialog opening after one,
   shows nothing until the next key press, as Hull's own `focus_ring_on` already does.
 
+A focused `Input` keeps a border colour the caller set, such as the invalid state, instead of the
+ring colour (`src/input/input.rs`).
+
 ## Dialog close action width
 
 `DialogClose` wraps its trigger in a `flex_none` div instead of `size_full`, so a lone Done or Cancel button keeps its size and sits at the footer's end edge.
 
 ## Menu radius
 
-`styled::MENU_RADIUS` (14 px) rounds popup menus, selects and comboboxes; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`, `src/combobox.rs`).
-
-## Dialog footer Enter
-
-`lib.rs` binds Enter to `NoAction` in `DialogFooter > Button` (the footer gains that key context and `Button` a `Button` context), so Enter on a focused footer button activates that button instead of the dialog's default action.
+`styled::MENU_RADIUS` (14 px) rounds popup menus and selects; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`).
 
 ## Hyper key symbol
 
@@ -70,3 +68,19 @@ slow device (Bluetooth) woke. `src/speech/microphone.rs` now opens it on a threa
 stream until the subscription drops; open failures arrive through the sink. A recognizer should
 call `SpeechSink::ready` from its first `push_audio`, so the state stays `Connecting` until audio
 flows. Drop this patch when upstream offers an equivalent.
+
+## Capture without system recognition
+
+The `speech` feature is split into `speech-capture` (the microphone, through cpal) and `speech-system` (the platform recognizer), so Hull records audio for its own recognizer without linking Apple's Speech framework (`Cargo.toml`, `src/speech/mod.rs`, `src/speech/system/macos.rs`). Drop it when upstream splits them.
+
+## Closing a dialog, then acting
+
+`WindowExt::close_dialog_then` closes the newest dialog and runs a callback after its exit (`src/window_ext.rs`, `src/root.rs`), where callers clear the state the dialog's builder reads.
+
+## One icon size
+
+`styled::ICON_SIZE` (14 px) is the box of every `Icon` without a pixel size and of the XSmall, Small and Medium presets (`src/icon.rs`). Upstream scales those by the rem, which Hull sets to 13 px, so buttons, menus and rows each drew a different size (#7716).
+
+## Public managed tooltip
+
+`tooltip::ManagedTooltipExt` is public so Hull's sidebar rows can open their tooltip to the side (`managed_tooltip_at`), as buttons already can. Drop it when upstream exports it.

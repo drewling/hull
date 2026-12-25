@@ -84,9 +84,7 @@ mod read_admission;
 mod request_images;
 mod runtime_read;
 pub use project_git::{GitFileChange, GitFileDiff, GitFileStatus};
-pub use pull_request::{
-    PullRequest, PullRequestChecks, PullRequestLookup, PullRequestReview, PullRequestState,
-};
+pub use pull_request::{PullRequest, PullRequestChecks, PullRequestReview, PullRequestState};
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
@@ -221,9 +219,9 @@ pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
 pub use manual_compaction::{CompactContextInput, CompactionKind};
 pub use tools::{
-    BuiltinTool, ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration,
-    McpTransportConfig, NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext,
-    ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
+    ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
+    NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
+    ToolRegistration, ToolRegistrationError,
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,

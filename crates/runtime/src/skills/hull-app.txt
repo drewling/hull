@@ -9,7 +9,7 @@ Use this when the user asks how something works in Hull, or when a feature would
 - Settings > Providers (Cmd-comma) manages sign-in, models, reasoning for new seats and Auto-compact at. Agents never sign in for the user. A run stays on its selected model even on failure. Automatic summaries are written while the seat keeps working, starting a little before the chosen share of the context window (90% by default, lower if the provider needs room for its reply), and replace older history between steps. The seat waits only if the context fills first. /compact requests a summary now.
 - A text message the user sends a working seat (not queued for later) gets a quick reply from the seat's model, with no tools, from its plan and recent messages. The seat then reads both at its next step and does anything asked; if its turn ends first, a short turn from Hull follows to do it.
 - Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
-- Settings > Steer messages to busy seats sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once.
+- Settings > General > Steer messages to busy seats sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once.
 - Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
 - Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Shortcuts are editable in place; Cmd-K opens the command palette.
 

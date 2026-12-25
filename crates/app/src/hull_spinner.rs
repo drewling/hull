@@ -13,13 +13,16 @@ pub(crate) use crate::hull_spinner_motion::LoaderMode;
 use crate::hull_spinner_motion::{FRAME, Outline, Pose, outlines, resting};
 
 const REDUCED_MOTION_OPACITY: f32 = 0.6;
+/// Draws the symbol 5% larger, to match the icons beside it, in the same footprint. The frame's
+/// spare room absorbs it: only the top of a hop passes the edge, by under a tenth of a pixel.
+const DRAWN_SCALE: f32 = 1.05;
 /// The loader moves at 60 frames a second, on faster displays too.
 const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// Atlas keys for the resting bowl and block, in that order.
 const PARTS: [&str; 2] = ["hull-loader-bowl", "hull-loader-block"];
 
 /// Spinner footprints for inline and hero waiting states.
-pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
+pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = crate::theme::ICON_SIZE;
 pub(crate) const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 
 pub(crate) fn hull_spinner(size: f32, muted: bool, cx: &gpui::App) -> AnyElement {
@@ -58,6 +61,7 @@ pub(crate) fn hull_spinner_inked(
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
+            let bounds = bounds.dilate(bounds.size.width * ((DRAWN_SCALE - 1.0) / 2.0));
             let color = if high_contrast {
                 static_ink.into()
             } else if cx.reduce_motion() {

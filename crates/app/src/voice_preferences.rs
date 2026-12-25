@@ -33,6 +33,10 @@ static FILE_WRITE: Mutex<()> = Mutex::new(());
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub appearance: Option<gpui::WindowAppearance>,
+    /// `None` follows macOS.
+    pub increase_contrast: Option<bool>,
+    /// `None` follows macOS.
+    pub reduce_transparency: Option<bool>,
     pub app_icon: AppIcon,
     /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
     pub keep_awake: bool,
@@ -83,6 +87,12 @@ impl VoicePreferences {
         Self {
             hold_to_talk: flag("hold_to_talk", true),
             appearance,
+            increase_contrast: preferences
+                .get("increase_contrast")
+                .and_then(serde_json::Value::as_bool),
+            reduce_transparency: preferences
+                .get("reduce_transparency")
+                .and_then(serde_json::Value::as_bool),
             app_icon: preferences
                 .get("app_icon")
                 .and_then(serde_json::Value::as_str)
@@ -147,53 +157,35 @@ impl VoicePreferences {
     /// Hides the briefing for this session even when saving it fails.
     pub(crate) fn dismiss_away_briefing(&mut self, interval: String) -> Result<(), String> {
         self.dismissed_away_briefing = Some(interval.clone());
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("dismissed_away_briefing".to_owned(), interval.into());
-            Ok(())
-        })
+        self.save_value("dismissed_away_briefing", interval.into())
     }
 
     pub(crate) fn set_ui_zoom(&mut self, zoom: f32) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("ui_zoom".to_owned(), zoom.into());
-            Ok(())
-        })?;
+        self.save_value("ui_zoom", zoom.into())?;
         self.ui_zoom = zoom;
         Ok(())
     }
 
     pub(crate) fn set_quick_entry_shortcut(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("quick_entry_shortcut".to_owned(), enabled.into());
-            Ok(())
-        })?;
+        self.save_value("quick_entry_shortcut", enabled.into())?;
         self.quick_entry_shortcut = enabled;
         Ok(())
     }
 
     pub(crate) fn set_hull_mcp_server(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("hull_mcp_server".to_owned(), enabled.into());
-            Ok(())
-        })?;
+        self.save_value("hull_mcp_server", enabled.into())?;
         self.hull_mcp_server = enabled;
         Ok(())
     }
 
     pub(crate) fn set_steer_busy_messages(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("steer_busy_messages".to_owned(), enabled.into());
-            Ok(())
-        })?;
+        self.save_value("steer_busy_messages", enabled.into())?;
         self.steer_busy_messages = enabled;
         Ok(())
     }
 
     pub(crate) fn set_keep_awake(&mut self, enabled: bool) -> Result<(), String> {
-        let saved = update_preferences(&self.path, |preferences| {
-            preferences.insert("keep_awake".to_owned(), enabled.into());
-            Ok(())
-        });
+        let saved = self.save_value("keep_awake", enabled.into());
         if saved.is_ok() {
             self.keep_awake = enabled;
         }
@@ -203,39 +195,45 @@ impl VoicePreferences {
         saved
     }
 
+    /// The Appearance setters keep the choice for this session even when saving it fails.
     pub(crate) fn set_appearance(
         &mut self,
         appearance: Option<gpui::WindowAppearance>,
     ) -> Result<(), String> {
+        self.appearance = appearance;
         let value = match appearance {
             None => "system",
             Some(gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight) => "light",
             Some(gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark) => "dark",
         };
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("appearance".to_owned(), value.into());
-            Ok(())
-        })?;
-        self.appearance = appearance;
-        Ok(())
+        self.save_value("appearance", value.into())
+    }
+
+    pub(crate) fn set_increase_contrast(&mut self, enabled: bool) -> Result<(), String> {
+        self.increase_contrast = Some(enabled);
+        self.save_value("increase_contrast", enabled.into())
+    }
+
+    pub(crate) fn set_reduce_transparency(&mut self, enabled: bool) -> Result<(), String> {
+        self.reduce_transparency = Some(enabled);
+        self.save_value("reduce_transparency", enabled.into())
     }
 
     pub(crate) fn set_app_icon(&mut self, icon: AppIcon) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
-            preferences.insert("app_icon".to_owned(), icon.name().into());
-            Ok(())
-        })?;
         self.app_icon = icon;
-        Ok(())
+        self.save_value("app_icon", icon.name().into())
+    }
+
+    fn save_value(&self, key: &str, value: serde_json::Value) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert(key.to_owned(), value);
+            Ok(())
+        })
     }
 
     pub(crate) fn set_hold_to_talk(&mut self, enabled: bool) -> Result<(), String> {
-        let previous = self.hold_to_talk;
+        self.save_value("hold_to_talk", enabled.into())?;
         self.hold_to_talk = enabled;
-        if let Err(error) = save_hold_to_talk(&self.path, enabled) {
-            self.hold_to_talk = previous;
-            return Err(error);
-        }
         Ok(())
     }
 }
@@ -259,13 +257,6 @@ pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
         || PathBuf::from("preferences.json"),
         |home| PathBuf::from(home).join(".config/hull/preferences.json"),
     )
-}
-
-fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
-    update_preferences(path, |preferences| {
-        preferences.insert("hold_to_talk".to_owned(), serde_json::Value::Bool(enabled));
-        Ok(())
-    })
 }
 
 /// Drafts that versions before the Store saved here, keyed by a path that ends in the seat ID.
@@ -353,6 +344,8 @@ mod tests {
         fs::write(&path, br#"{"hold_to_talk":false,"unrelated":"keep"}"#).unwrap();
         let mut preferences = VoicePreferences::load(Some(root.path()));
         assert_eq!(preferences.appearance, None);
+        assert_eq!(preferences.increase_contrast, None);
+        assert_eq!(preferences.reduce_transparency, None);
         for appearance in [
             Some(gpui::WindowAppearance::Dark),
             Some(gpui::WindowAppearance::Light),
@@ -360,9 +353,13 @@ mod tests {
         ] {
             preferences.set_appearance(appearance).unwrap();
             preferences.set_app_icon(AppIcon::Ember).unwrap();
+            preferences.set_increase_contrast(true).unwrap();
+            preferences.set_reduce_transparency(false).unwrap();
             let reopened = VoicePreferences::load(Some(root.path()));
             assert_eq!(reopened.appearance, appearance);
             assert_eq!(reopened.app_icon, AppIcon::Ember);
+            assert_eq!(reopened.increase_contrast, Some(true));
+            assert_eq!(reopened.reduce_transparency, Some(false));
             assert!(!reopened.hold_to_talk);
         }
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();

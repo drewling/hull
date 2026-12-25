@@ -295,11 +295,11 @@ impl DecisionsView {
                 .child(div().track_focus(&state.record_group).tab_stop(false).child(action_button("record-user-correction", ActionVariant::Default, ActionSize::Small).label("Record correction")
                     .disabled(invalid || state.revision.is_none() || state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.submit_correction(window, cx)))))
-                .child(action_button("close-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Close")
+                .child(action_button("close-user-correction", ActionVariant::Default, ActionSize::Small).label("Close")
                     .disabled(state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
                 .when(state.retryable, |actions| actions.child(
-                    action_button("retry-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Retry")
+                    action_button("retry-user-correction", ActionVariant::Default, ActionSize::Small).label("Retry")
                         .disabled(state.task.is_some())
                         .on_click(cx.listener(|this, _, _, cx| this.retry_correction(cx)))
                 ))

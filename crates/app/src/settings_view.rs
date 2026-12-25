@@ -5,15 +5,14 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
 
-use crate::components::settings_section;
+use crate::components::{page_column, settings_page, settings_row, settings_section};
 use crate::theme::ActiveHullTheme as _;
+use crate::voice_preferences::VoicePreferences;
 use crate::{
     keymap::{self, ActionId},
-    theme::{BODY_SIZE, META_SIZE, spacing},
+    theme::{META_SIZE, spacing},
 };
 use std::collections::HashMap;
-
-const FOOTER_BOTTOM_INSET: f32 = 43.0;
 
 actions!(
     hull_settings,
@@ -40,8 +39,6 @@ pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 8] {
         ),
     ]
 }
-
-pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 mod appearance;
 mod hooks;
@@ -75,20 +72,12 @@ fn is_safe_display_character(character: char) -> bool {
         )
 }
 
-/// Width of the Settings page column in the approved frames (FigCraft page 03).
-const SETTINGS_COLUMN_WIDTH: f32 = 700.0;
-const SETTINGS_COLUMN_FRAME_WIDTH: f32 = 728.0;
-/// Space from the titlebar to the page title in the approved frames (title top at y 84 under a 38px bar).
-const SETTINGS_PAGE_TOP: f32 = 46.0;
-
 pub(crate) enum SettingsEvent {
     RetryRuntime,
     ProviderChanged,
     ProviderCredentialsChanged,
     ReturnToContext,
     PageSelected,
-    AppearanceChanged(Option<gpui::WindowAppearance>),
-    ContrastChanged(bool),
 }
 
 impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
@@ -118,15 +107,14 @@ pub(crate) struct SettingsView {
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
-    selected_project_name: Option<String>,
+    /// The projects the Hooks page offers, and the one chosen there until Settings is left.
+    projects: Vec<(hull_core::ProjectId, String)>,
+    hooks_choice: Option<hull_core::ProjectId>,
     hooks: Option<Result<hull_runtime::ProjectHooks, String>>,
     hooks_task: Option<gpui::Task<()>>,
     /// An export or import in progress; the sidebar's setup actions wait for it.
     setup_task: Option<gpui::Task<()>>,
     setup_review: Option<setup_transfer::SetupReview>,
-    builtin_tools: Option<Vec<hull_runtime::BuiltinTool>>,
-    builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    builtin_tools_task: Option<gpui::Task<()>>,
     web_search_keys: Vec<tools::WebSearchRow>,
     web_search_task: Option<gpui::Task<()>>,
     web_search_loaded: bool,
@@ -135,10 +123,9 @@ pub(crate) struct SettingsView {
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
     visible: bool,
-    appearance: Option<gpui::WindowAppearance>,
-    appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     /// The app icon choices are one Tab stop; arrows move within them.
     app_icon_focus: FocusHandle,
+    theme_focus: FocusHandle,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
     nav_scroll: gpui::ScrollHandle,
@@ -217,14 +204,12 @@ impl SettingsView {
             })),
             mcp: cx.new(|cx| mcp::McpSettingsView::new(None, false, window, cx)),
             selected_project: None,
-            selected_project_name: None,
+            projects: Vec::new(),
+            hooks_choice: None,
             hooks: None,
             hooks_task: None,
             setup_task: None,
             setup_review: None,
-            builtin_tools: None,
-            builtin_tools_failed: None,
-            builtin_tools_task: None,
             web_search_keys: tools::web_search_rows(window, cx),
             web_search_task: None,
             web_search_loaded: false,
@@ -233,9 +218,8 @@ impl SettingsView {
             scroll,
             page: SettingsPage::Providers,
             visible: false,
-            appearance: None,
-            appearance_failure: None,
             app_icon_focus: cx.focus_handle().tab_stop(true),
+            theme_focus: cx.focus_handle().tab_stop(true),
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
             nav_scroll: gpui::ScrollHandle::new(),
@@ -244,15 +228,6 @@ impl SettingsView {
 
     pub(crate) fn add_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mcp.update(cx, |mcp, cx| mcp.open_editor(window, cx));
-    }
-
-    pub(crate) fn set_appearance(
-        &mut self,
-        appearance: Option<gpui::WindowAppearance>,
-        cx: &mut Context<Self>,
-    ) {
-        self.appearance = appearance;
-        cx.notify();
     }
 
     pub(crate) fn set_runtime_state(
@@ -268,9 +243,6 @@ impl SettingsView {
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
         if !same_host {
-            self.builtin_tools_task.take();
-            self.builtin_tools = None;
-            self.builtin_tools_failed = None;
             self.web_search_task.take();
             self.web_search_loaded = false;
         }
@@ -286,7 +258,7 @@ impl SettingsView {
         {
             let (root, executor) = (dir.join("artifacts"), data.executor());
             let window = self.window_handle;
-            let active = self.visible && self.page == SettingsPage::Voice;
+            let active = self.visible && self.page == SettingsPage::General;
             self.voice_install = Some(cx.new(|cx| {
                 let mut card = voice_install::VoiceInstall::new(root, executor, window, cx);
                 card.set_active(active, cx);
@@ -327,12 +299,7 @@ impl SettingsView {
 
     pub(super) fn load_active_page_data(&mut self, cx: &mut Context<Self>) {
         match self.page {
-            SettingsPage::Tools => {
-                self.refresh_web_search_status(cx);
-                if self.builtin_tools_failed.is_none() {
-                    self.load_builtin_tools(cx);
-                }
-            }
+            SettingsPage::Tools => self.refresh_web_search_status(cx),
             SettingsPage::Instructions => {
                 let data = self.runtime_data.clone();
                 self.instructions
@@ -374,63 +341,58 @@ impl SettingsView {
         cx.emit(SettingsEvent::RetryRuntime);
     }
 
-    pub(crate) fn set_project_context(
+    /// `current` is the project last opened; Skills follows it and Hooks starts on it.
+    pub(crate) fn set_projects(
         &mut self,
-        project: Option<(hull_core::ProjectId, String)>,
+        projects: Vec<(hull_core::ProjectId, String)>,
+        current: Option<hull_core::ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        let (project, name) = project.unzip();
-        self.selected_project_name = name;
-        if self.selected_project != project {
-            self.selected_project = project;
-            self.hooks = None;
-            if let Some(skills) = &self.skills {
-                skills.update(cx, |skills, cx| skills.set_project(project, cx));
-            }
-            // Hooks are the project-scoped Settings data. Reload the active page immediately
-            // rather than waiting for an unrelated Runtime update after the project changes.
-            self.reload_hooks(cx);
-            cx.notify();
+        if self.projects == projects && self.selected_project == current {
+            return;
         }
+        let read = self.hooks_project().map(|(project, _)| *project);
+        if self.selected_project != current {
+            self.selected_project = current;
+            if let Some(skills) = &self.skills {
+                skills.update(cx, |skills, cx| skills.set_project(current, cx));
+            }
+        }
+        self.projects = projects;
+        if self.hooks_project().map(|(project, _)| *project) != read {
+            self.hooks = None;
+            // Reload the page on screen rather than waiting for an unrelated Runtime update.
+            self.reload_hooks(cx);
+        }
+        cx.notify();
     }
 }
 
 impl SettingsView {
     fn render_learned(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        settings_section(
-            "What Hull has learned",
-            "A global profile learned from your answers and overrides.",
+        settings_page(
+            "Learned",
+            "Learned from your answers and corrections, and used in every project.",
             None,
-            self.learned.as_ref().map_or_else(
-                || {
-                    if self.runtime_starting {
-                        crate::components::loading_status(
-                            "learned-profile-starting",
-                            "Loading profile…",
-                            cx,
-                        )
-                        .into_any_element()
-                    } else {
-                        div()
-                            .child("Connect Hull to see what it has learned.")
-                            .into_any_element()
-                    }
-                },
-                |view| {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .child(view.clone())
-                        .into_any_element()
-                },
-            ),
             cx,
         )
-        .id("settings-learned-section")
-        .flex_1()
-        .flex()
-        .flex_col()
+        .child(self.learned.as_ref().map_or_else(
+            || {
+                if self.runtime_starting {
+                    crate::components::loading_status(
+                        "learned-profile-starting",
+                        "Loading profile…",
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    div()
+                        .child("Connect Hull to see what it has learned.")
+                        .into_any_element()
+                }
+            },
+            |view| view.clone().into_any_element(),
+        ))
         .into_any_element()
     }
 
@@ -440,13 +402,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         match self.page {
-            SettingsPage::Providers => div()
-                .w_full()
-                .child(
-                    self.provider_profiles
-                        .render(self.runtime_starting, window, cx),
-                )
-                .into_any_element(),
+            SettingsPage::Providers => {
+                self.provider_profiles
+                    .render(self.runtime_starting, window, cx)
+            }
             SettingsPage::Appearance => self.render_appearance(window, cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(cx),
             SettingsPage::Instructions => self.instructions.clone().into_any_element(),
@@ -460,18 +419,9 @@ impl SettingsView {
             ),
             SettingsPage::Mcp => self.mcp.clone().into_any_element(),
             SettingsPage::Hooks => self.render_hooks(cx),
-            SettingsPage::Tools => self.render_tools(window, cx),
+            SettingsPage::Tools => self.render_tools(cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
-            SettingsPage::Voice => div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::MD))
-                .child(self.render_voice_section(cx))
-                .when_some(self.notice.clone(), |page, (id, text)| {
-                    page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
-                })
-                .into_any_element(),
+            SettingsPage::General => self.render_general(cx),
         }
     }
 }
@@ -481,7 +431,6 @@ impl Render for SettingsView {
         #[cfg(feature = "offscreen-capture")]
         self.capture_siwc_models(window, cx);
         let theme = cx.hull_theme();
-        let bottom_padding = px(spacing::XL);
         let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
         let page_body = self.render_page_body(window, cx);
         div()
@@ -512,200 +461,93 @@ impl Render for SettingsView {
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.key_down(event, window, cx);
             }))
-            .child(
-                div()
-                    .max_w(px(SETTINGS_COLUMN_FRAME_WIDTH + 2.0 * spacing::LG))
-                    .mx_auto()
-                    .w_full()
-                    .px(px(spacing::LG))
-                    .pt(px(SETTINGS_PAGE_TOP))
-                    .pb(bottom_padding)
-                    .when(self.page == SettingsPage::Learned, |page| {
-                        page.pb(bottom_padding.max(px(FOOTER_BOTTOM_INSET)))
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::MD))
-                    .when(self.page == SettingsPage::Learned, |page| page.min_h_full())
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(SETTINGS_COLUMN_WIDTH))
-                            .when(self.page == SettingsPage::Learned, |body| {
-                                body.flex_1().flex().flex_col()
-                            })
-                            .child(page_body),
-                    ),
-            )
+            .child(page_column(None, page_body))
     }
 }
 
-fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    let enabled = cx
-        .try_global::<crate::voice_preferences::VoicePreferences>()
-        .is_none_or(|preferences| preferences.hold_to_talk);
-    let weak = cx.entity().downgrade();
-    crate::components::outlined_surface(div().id("hold-to-talk-setting"), theme)
-        .w_full()
-        .p(px(spacing::MD + spacing::XXS))
-        .min_h(px(102.))
-        .flex()
-        .items_start()
-        .gap(px(spacing::MD))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXS))
-                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Hold to talk"),
-                )
-                .child(
-                    div()
-                        .mt(px(spacing::XXS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Hold the Dictate key or button to talk, release to insert."),
-                )
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Tap still toggles dictation."),
-                ),
-        )
-        .child(
-            crate::components::toggle("hold-to-talk-switch", enabled, false, cx)
-                .accessibility_label("Hold to talk")
-                .on_change(move |checked, _, _, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, |view, cx| {
-                        let result = cx
-                            .global_mut::<crate::voice_preferences::VoicePreferences>()
-                            .set_hold_to_talk(checked);
-                        view.notice = result
-                            .err()
-                            .map(|error| (None, format!("Could not save Hold to talk: {error}")));
-                        cx.notify();
-                    })
-                    .ok();
-                }),
-        )
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-}
-
-fn render_busy_message_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    let enabled = cx
-        .try_global::<crate::voice_preferences::VoicePreferences>()
-        .is_none_or(|preferences| preferences.steer_busy_messages);
-    let weak = cx.entity().downgrade();
-    crate::components::outlined_surface(div().id("steer-busy-messages-setting"), theme)
-        .w_full()
-        .p(px(spacing::MD + spacing::XXS))
-        .min_h(px(102.))
-        .flex()
-        .items_start()
-        .gap(px(spacing::MD))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXS))
-                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Steer messages to busy seats"),
-                )
-                .child(
-                    div()
-                        .mt(px(spacing::XXS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Send at the next model call. Turn off to queue a separate turn."),
-                )
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("⌘↩ sends once with the other choice."),
-                ),
-        )
-        .child(
-            crate::components::toggle("steer-busy-messages-switch", enabled, false, cx)
-                .accessibility_label("Steer messages to busy seats")
-                .on_change(move |checked, _, _, cx| {
-                    weak.update(cx, |view, cx| {
-                        let result = cx
-                            .global_mut::<crate::voice_preferences::VoicePreferences>()
-                            .set_steer_busy_messages(checked);
-                        view.notice = result.err().map(|error| {
-                            (None, format!("Could not save busy-seat delivery: {error}"))
-                        });
-                        cx.notify();
-                    })
-                    .ok();
-                }),
-        )
-        .rounded(px(crate::theme::CONTROL_RADIUS))
+/// A General switch that saves at once; a failed save is reported under the rows.
+fn preference_row(
+    (id, title, help): (&'static str, &'static str, &'static str),
+    on: bool,
+    save: fn(&mut VoicePreferences, bool) -> Result<(), String>,
+    cx: &mut Context<SettingsView>,
+) -> gpui::Div {
+    let weak = cx.weak_entity();
+    settings_row(title, Some(help), cx).child(
+        crate::components::toggle(id, on, false, cx)
+            .accessibility_label(title)
+            .on_change(move |checked, _, _, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |view, cx| {
+                    view.notice = save(cx.global_mut::<VoicePreferences>(), checked)
+                        .err()
+                        .map(|error| (None, format!("Could not save {title}: {error}")));
+                    cx.notify();
+                })
+                .ok();
+            }),
+    )
 }
 
 impl SettingsView {
-    fn render_voice_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
-        let content = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XL + spacing::SM + spacing::XXXS))
-            .child(render_busy_message_preference(cx))
-            .child(render_voice_preference(cx));
+    fn render_general(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let preferences = cx.try_global::<VoicePreferences>();
+        let steer = preferences.is_none_or(|preferences| preferences.steer_busy_messages);
+        let hold = preferences.is_none_or(|preferences| preferences.hold_to_talk);
+        let keep_awake = preferences.is_some_and(|preferences| preferences.keep_awake);
+        let rows = div()
+            .child(preference_row(
+                (
+                    "steer-busy-messages-switch",
+                    "Steer messages to busy seats",
+                    "Send at the next model call. Turn off to queue a separate turn. ⌘↩ does the other once.",
+                ),
+                steer,
+                VoicePreferences::set_steer_busy_messages,
+                cx,
+            ))
+            .child(preference_row(
+                (
+                    "hold-to-talk-switch",
+                    "Hold to talk",
+                    "Hold the Dictate key or button to talk, release to insert. A tap still toggles dictation.",
+                ),
+                hold,
+                VoicePreferences::set_hold_to_talk,
+                cx,
+            ))
+            .child(preference_row(
+                (
+                    "settings-keep-awake",
+                    "Keep Mac awake while seats work",
+                    "Only while plugged in. The display can still sleep.",
+                ),
+                keep_awake,
+                VoicePreferences::set_keep_awake,
+                cx,
+            ));
+        let page =
+            settings_page("General", "Messages, dictation and this Mac.", None, cx).child(rows);
         #[cfg(feature = "voice")]
-        let content = content.when_some(self.voice_install.clone(), |content, card| {
-            content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(crate::theme::TITLE_SIZE))
-                            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Voice model"),
-                    )
-                    .child(
-                        div()
-                            .mt(px(spacing::XXXS))
-                            .text_size(px(META_SIZE))
-                            .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
-                            .text_color(theme.text_muted)
-                            .child("Audio stays on this Mac. Download only when you choose."),
-                    )
-                    .child(div().mt(px(spacing::SM)).child(card))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."),
-                    ),
+        let page = page.children(self.voice_install.clone().map(|card| {
+            settings_section(
+                "Voice model",
+                Some("Audio stays on this Mac. Download only when you choose."),
+                None,
+                cx,
             )
-        });
-        settings_section(
-            "Input",
-            "Choose how to send messages and start dictation.",
-            None,
-            content,
-            cx,
-        )
+            .child(card)
+            .child(
+                div()
+                    .pt(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(cx.hull_theme().text_muted)
+                    .child("Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."),
+            )
+        }));
+        page.when_some(self.notice.clone(), |page, (id, text)| {
+            page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
+        })
+        .into_any_element()
     }
 }

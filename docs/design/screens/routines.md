@@ -3,8 +3,11 @@ Job: "Run this every morning, or once on Friday." A per-project list of recurrin
 Primary action: New routine in the header (Cmd-N).
 
 ## Layout
+The [page frame](../ia.md#shared-patterns): a "Back to {project}" link (it replaces the breadcrumb), then the title with New routine on its line.
 ```
-Routines  {project, muted}                          [New routine]
+[<- Back to Hull]
+Routines                                            [New routine]
+Work that runs on a schedule
 ------------------------------------------------------------
 Name ........................................... Active
   Daily 9am · Builder · last run today 9am · next run Tue 9am

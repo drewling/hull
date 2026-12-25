@@ -51,7 +51,7 @@ pub(crate) fn status_badge(leaving: bool, cx: &gpui::App) -> impl IntoElement {
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme.accent)
-        .child(Icon::new(IconName::Moon).size(px(crate::theme::INLINE_ICON_SIZE)))
+        .child(Icon::new(IconName::Moon))
         .child("Away is on")
         .test_support()
         .with_animation(

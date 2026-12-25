@@ -1,8 +1,8 @@
 use super::render::{render_skill_toggle, skill_enabled_unavailable};
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_page};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, DETAIL_LABEL_WIDTH, META_SIZE, spacing};
+use crate::theme::{DETAIL_LABEL_WIDTH, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -18,7 +18,6 @@ impl SkillsView {
         let Some(detail) = &self.detail else {
             return div().into_any_element();
         };
-        let theme = cx.hull_theme();
         let reveal_enabled = matches!(detail.identity, SkillDefinitionIdentity::File { .. });
         let context = self.library_context.clone();
         let identity = detail.identity.clone();
@@ -35,26 +34,10 @@ impl SkillsView {
         let actions = self
             .render_detail_actions(reveal_enabled, still_displayed.clone(), cx)
             .into_any_element();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::MD))
-            .child(crate::components::page_title(detail.name.clone()))
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .child(detail.description.clone()),
-            )
+        settings_page(detail.name.clone(), detail.description.clone(), None, cx)
             .child(self.render_detail_metadata(detail, actions, cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
-                page.child(
-                    crate::components::outlined_surface(div(), theme)
-                        .w_full()
-                        .rounded(px(crate::theme::CONTROL_RADIUS))
-                        .p(px(spacing::MD))
-                        .child(detail.body.clone()),
-                )
+                page.child(div().w_full().child(detail.body.clone()))
             })
             .when(
                 detail.can_delete && detail.mode != SkillDetailMode::ConfirmDelete,
@@ -66,7 +49,7 @@ impl SkillsView {
                             ActionVariant::Destructive,
                             ActionSize::Default,
                         )
-                        .label("Delete definition…")
+                        .label("Delete skill…")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if still_displayed(this) {
                                 this.delete_definition(cx);
@@ -122,6 +105,14 @@ impl SkillsView {
                 cx,
             )
         });
+        // Being on or off is the switch's job; this row only explains anything else.
+        let note = match status {
+            SkillDefinitionStatus::Active | SkillDefinitionStatus::Disabled => None,
+            SkillDefinitionStatus::Shadowed => Some("Not used: another skill has the same name."),
+            SkillDefinitionStatus::Indeterminate => {
+                Some("Hull couldn’t tell whether this skill is in use.")
+            }
+        };
         div()
             .flex()
             .flex_col()
@@ -133,25 +124,7 @@ impl SkillsView {
                     }),
                 ),
             )
-            .child(detail_row(
-                "Status",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XXS))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(skill_status_text(status)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(skill_status_explanation(status)),
-                    ),
-                theme,
-            ))
+            .children(note.map(|note| detail_row("Status", note, theme)))
             .child(detail_row(
                 "Source",
                 div()
@@ -178,7 +151,7 @@ impl SkillsView {
         let theme = cx.hull_theme();
         let installed = github
             .installed_at
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%-d %b")
             .to_string();
         div()
@@ -196,7 +169,7 @@ impl SkillsView {
                 theme,
             ))
             .child(detail_row(
-                "Revision",
+                "Version",
                 format!(
                     "{} · installed {installed}",
                     render::short_commit(&github.candidate.commit_sha)
@@ -205,11 +178,7 @@ impl SkillsView {
             ))
             .child(detail_row(
                 "Updates",
-                self.render_detail_updates(
-                    detail.identity.clone(),
-                    &github.candidate.commit_sha,
-                    cx,
-                ),
+                self.render_detail_updates(detail.identity.clone(), cx),
                 theme,
             ))
     }
@@ -217,11 +186,9 @@ impl SkillsView {
     fn render_detail_updates(
         &self,
         identity: SkillDefinitionIdentity,
-        installed_commit: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        let installed = render::short_commit(installed_commit);
         let state = self.updates.get(&identity).cloned();
         let check = |label: &'static str, disabled: bool, cx: &mut Context<Self>| {
             let identity = identity.clone();
@@ -244,9 +211,7 @@ impl SkillsView {
             ),
             Some(SkillUpdateState::UpToDate) => (
                 div().child("Up to date"),
-                Some(format!(
-                    "Checked just now. {installed} is the latest revision."
-                )),
+                None,
                 check("Check for updates", false, cx).into_any_element(),
             ),
             Some(SkillUpdateState::Failed { title, reason }) => (
@@ -264,7 +229,6 @@ impl SkillsView {
             }) => {
                 return self.render_update_available(
                     &identity,
-                    &installed,
                     &update,
                     (show_changes, updating),
                     cx,
@@ -289,27 +253,24 @@ impl SkillsView {
     fn render_update_available(
         &self,
         identity: &SkillDefinitionIdentity,
-        installed: &str,
         update: &GitHubSkillUpdate,
         (show_changes, updating): (bool, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        let latest = render::short_commit(update.commit_sha());
         let edited = update.edited;
         let (title, message) = if edited {
             (
                 "Local changes",
-                format!(
-                    "You’ve edited this skill’s files here, so Hull won’t update it. Your copy is unchanged. {latest} is available upstream."
-                ),
+                "You’ve edited this skill’s files, so Hull won’t replace them. A newer version is on GitHub."
+                    .to_owned(),
             )
         } else {
             let count = update.changes.len();
             (
                 "Update available",
                 format!(
-                    "{latest} is newer than {installed}. {count} {} changed.",
+                    "{count} {} changed.",
                     if count == 1 { "file" } else { "files" }
                 ),
             )
@@ -444,8 +405,17 @@ impl SkillsView {
                 })
                 .to_owned(),
         };
-        let (source, full_source) = detail_source_label(&detail.identity);
-        let source_label = format!("{scope} · {full_source}");
+        let (source_label, shown) = match &detail.identity {
+            // A built-in skill has no file to point at.
+            SkillDefinitionIdentity::BuiltIn { .. } => (scope.clone(), scope),
+            identity @ SkillDefinitionIdentity::File { .. } => {
+                let (source, full_source) = detail_source_label(identity);
+                (
+                    format!("{scope} · {full_source}"),
+                    format!("{scope} · {source}"),
+                )
+            }
+        };
         let tooltip = source_label.clone();
         div()
             .id("skill-detail-source")
@@ -454,7 +424,7 @@ impl SkillsView {
             .role(gpui::Role::Label)
             .aria_label(source_label)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(format!("{scope} · {source}"))
+            .child(shown)
             .test_support()
     }
 
@@ -473,7 +443,7 @@ impl SkillsView {
                     ActionVariant::Default,
                     ActionSize::Default,
                 )
-                .label("View definition")
+                .label("View instructions")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if view_current(this)
                         && let Some(detail) = &mut this.detail
@@ -537,26 +507,6 @@ fn file_change_label(change: &GitHubSkillFileChange) -> String {
     }
 }
 
-fn skill_status_text(status: SkillDefinitionStatus) -> &'static str {
-    match status {
-        SkillDefinitionStatus::Active => "Active",
-        SkillDefinitionStatus::Shadowed => "Shadowed",
-        SkillDefinitionStatus::Disabled => "Disabled",
-        SkillDefinitionStatus::Indeterminate => "Status unknown",
-    }
-}
-
-fn skill_status_explanation(status: SkillDefinitionStatus) -> &'static str {
-    match status {
-        SkillDefinitionStatus::Active => "This definition is used for this skill.",
-        SkillDefinitionStatus::Shadowed => "Another definition is used for this skill.",
-        SkillDefinitionStatus::Disabled => "This definition is disabled.",
-        SkillDefinitionStatus::Indeterminate => {
-            "The status of this definition could not be determined."
-        }
-    }
-}
-
 fn detail_source_label(identity: &SkillDefinitionIdentity) -> (String, String) {
     match identity {
         SkillDefinitionIdentity::File { canonical_path, .. } => {
@@ -581,9 +531,7 @@ fn render_delete_confirmation(
         .flex()
         .flex_col()
         .gap(px(spacing::SM))
-        .child(
-            "Delete only this SKILL.md definition? Other files in the folder will stay in place.",
-        )
+        .child("Delete this skill’s SKILL.md file? Other files in the folder stay.")
         .child({
             let path = detail_source_label(identity).1;
             div()
@@ -602,7 +550,7 @@ fn render_delete_confirmation(
                         ActionVariant::Destructive,
                         ActionSize::Default,
                     )
-                    .label("Delete definition")
+                    .label("Delete skill")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if confirm_current(this) {

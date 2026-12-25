@@ -10,7 +10,7 @@ use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
     ModelChipState, model_menu,
 };
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 
 pub(super) fn picker_trigger(id: String, variant: ActionVariant) -> Button {
     use crate::components::{ActionSize, action_button};
@@ -23,24 +23,11 @@ pub(super) fn picker_trigger(id: String, variant: ActionVariant) -> Button {
         .tab_stop(false)
 }
 
-fn is_model_status_trigger(state: ModelChipState, label: &str) -> bool {
-    label != crate::model_picker::NO_MODEL_SELECTED
-        && matches!(state, ModelChipState::Loading | ModelChipState::Unavailable)
-}
-
-fn model_trigger_radius(state: ModelChipState, label: &str) -> f32 {
-    if is_model_status_trigger(state, label) && label != "Model unavailable" {
-        CONTROL_RADIUS
-    } else {
-        CONTROL_HEIGHT_SM / 2.
-    }
-}
-
 fn model_trigger(
     composer: &Composer,
     id: String,
     label: &str,
-    (quiet, glass): (bool, bool),
+    glass: bool,
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
@@ -50,17 +37,12 @@ fn model_trigger(
         && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
     let state = composer.status.model_chip_state;
     let unavailable = state == ModelChipState::Unavailable && label == "Model unavailable";
-    let radius = model_trigger_radius(state, label);
-    let transparent = quiet || glass || is_model_status_trigger(state, label);
     let variant = if glass {
         ActionVariant::Selector
-    } else if transparent {
-        ActionVariant::Quiet
     } else {
         ActionVariant::Default
     };
     picker_trigger(id.clone(), variant)
-        .rounded(px(radius))
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
@@ -85,15 +67,10 @@ fn model_trigger(
         } else {
             theme.text_muted
         })
-        .when(transparent, |button| {
-            button.border_1().border_color(if quiet {
-                theme.border.opacity(0.)
-            } else if !no_model && state == ModelChipState::Unavailable && !unavailable {
-                theme.status_waiting
-            } else {
-                theme.border
-            })
-        })
+        .when(
+            !no_model && state == ModelChipState::Unavailable && !unavailable,
+            |button| button.border_color(theme.status_waiting),
+        )
 }
 
 fn inactive_model_chip(
@@ -114,12 +91,10 @@ fn inactive_model_chip(
         crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
     } else if unavailable {
         Icon::new(IconName::TriangleAlert)
-            .size(px(ICON_SIZE_SM))
             .text_color(theme.status_waiting)
             .into_any_element()
     } else {
         Icon::new(IconName::Cpu)
-            .size(px(ICON_SIZE_SM))
             .text_color(color)
             .into_any_element()
     };
@@ -258,7 +233,6 @@ impl Composer {
                 &id,
                 &presentation.label,
                 presentation.can_open,
-                quiet,
                 window,
                 cx,
             );
@@ -331,7 +305,6 @@ impl Composer {
         id: &str,
         label: &str,
         can_open: bool,
-        quiet: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -344,7 +317,7 @@ impl Composer {
         let glass = (self.status.model_chip_state == ModelChipState::Ready
             || label == crate::model_picker::NO_MODEL_SELECTED)
             && can_open;
-        let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
+        let mut trigger = model_trigger(self, id.to_owned(), label, glass, cx);
         if self.status.compact_model_menu {
             let toggle = open_handler.clone();
             trigger = trigger.on_click(move |_, window, cx| toggle(&!open, window, cx));
@@ -421,13 +394,7 @@ impl Composer {
                 focus,
                 window,
                 cx,
-                (
-                    model_trigger_radius(
-                        self.status.model_chip_state,
-                        &self.model_chip_presentation().label,
-                    ),
-                    !open,
-                ),
+                (CONTROL_HEIGHT_SM / 2., !open),
             ))
             .into_any_element()
     }
