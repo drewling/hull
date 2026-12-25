@@ -18,6 +18,7 @@ use std::{
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use reqwest::{Response, Upgraded};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -46,6 +47,9 @@ const PING_AFTER: Duration = Duration::from_secs(5);
 /// minutes and the next message sends the whole conversation again.
 const IDLE_PING: Duration = Duration::from_secs(20);
 const DEAD_AFTER: Duration = Duration::from_secs(15);
+/// The WebSocket keeps room for the largest request it has sent, so after one this large it is
+/// remade over the same connection rather than holding a copy of its images while it waits.
+const LARGE_REQUEST_BYTES: usize = 256 * 1024;
 /// The slowest line waited for while a request drains from the operating system's buffer, which
 /// no ping can get past.
 const SLOWEST_BYTES_PER_SECOND: u64 = 10_000;
@@ -86,6 +90,16 @@ impl AsyncWrite for Counted {
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.io).poll_shutdown(context)
     }
+}
+
+/// One request on the socket, borrowing the conversation so it is not copied to be sent.
+#[derive(Serialize)]
+struct Frame<'a> {
+    #[serde(flatten)]
+    settings: &'a Value,
+    input: &'a [Value],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_response_id: Option<&'a str>,
 }
 
 #[derive(Clone, Default)]
@@ -275,11 +289,14 @@ pub(super) async fn start(
         let new = previous
             .as_ref()
             .and_then(|previous| new_items(previous, settings, &input));
-        let mut frame = body.clone();
-        frame["input"] = json!(new.unwrap_or(&input));
-        if let (Some(_), Some(previous)) = (new, &previous) {
-            frame["previous_response_id"] = json!(previous.response_id);
-        }
+        let frame = serde_json::to_string(&Frame {
+            settings: &body,
+            input: new.unwrap_or(&input),
+            previous_response_id: new
+                .and(previous.as_ref())
+                .map(|previous| previous.response_id.as_str()),
+        })
+        .map_err(|_| ProviderError::InvalidRequest)?;
         let sent_items = new.map_or(input.len(), <[Value]>::len);
         let incremental = new.is_some();
         let mut events = SocketEvents {
@@ -299,7 +316,7 @@ pub(super) async fn start(
         };
         // As on HTTP, a stuck send goes once more on a new connection and is then left to finish.
         // The server cannot have replied to a request it has not fully received.
-        let first = match events.send(frame.to_string(), !resent).await {
+        let first = match events.send(frame, !resent).await {
             Ok(true) => {
                 tracing::info!(name: "hull.timing.provider_upload_finished",
                     protocol = "websocket",
@@ -525,9 +542,17 @@ impl SocketEvents {
                 Ok(false)
             }
             Some(Ok(Err(_))) => Err(ProviderError::TimedOut { source: None }),
-            Some(Ok(Ok(sent))) => sent
-                .map(|()| true)
-                .map_err(ProviderError::connection_dropped),
+            Some(Ok(Ok(sent))) => {
+                sent.map_err(ProviderError::connection_dropped)?;
+                if total >= LARGE_REQUEST_BYTES
+                    && let Some(socket) = self.socket.take()
+                {
+                    let io = socket.into_inner();
+                    self.socket =
+                        Some(WebSocketStream::from_raw_socket(io, Role::Client, None).await);
+                }
+                Ok(true)
+            }
         }
     }
 

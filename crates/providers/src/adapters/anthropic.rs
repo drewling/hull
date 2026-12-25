@@ -194,20 +194,22 @@ impl AnthropicAdapter {
             request.header("x-api-key", secret.expose())
         };
         // Text, tool schemas and JSON escaping also count against the wire limit.
-        let bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::InvalidRequest)?;
+        let mut bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::InvalidRequest)?;
         drop(body);
         if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
             return Err(ProviderError::ContextWindowExceeded);
         }
         // History shrinks by about 40% or more, which is most of the send on a long chat.
         // Only Anthropic is sent this: compatible endpoints may not read it.
-        let (request, bytes) = if self.base_url == API_BASE_URL.trim_end_matches('/') {
-            (request.header("content-encoding", "gzip"), gzip(&bytes)?)
+        let request = if self.base_url == API_BASE_URL.trim_end_matches('/') {
+            // Replaced, not shadowed: the plain text is not held while the small one is sent.
+            bytes = gzip(&bytes)?;
+            request.header("content-encoding", "gzip")
         } else {
-            (request, bytes)
+            request
         };
         let response =
-            super::shared::send_upload(request.body(bytes), || self.client.renew(), cancellation)
+            super::shared::send_upload(request, bytes, || self.client.renew(), cancellation)
                 .await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose()))

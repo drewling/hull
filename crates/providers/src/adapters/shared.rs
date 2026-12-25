@@ -283,8 +283,11 @@ const UPLOAD_CHUNK_BYTES: usize = 16 * 1024;
 ///
 /// Progress is what the connection has taken from the body, which runs a few hundred kilobytes
 /// ahead of the wire, so a body smaller than that is never resent.
+///
+/// The body is given apart from the request, so both sends share the one copy of it.
 pub(crate) async fn send_upload(
     request: RequestBuilder,
+    body: Vec<u8>,
     fresh_client: impl FnOnce() -> Result<reqwest::Client, ProviderError>,
     cancellation: &CancellationToken,
 ) -> Result<Response, ProviderError> {
@@ -293,11 +296,7 @@ pub(crate) async fn send_upload(
     let request = request
         .as_mut()
         .map_err(|_| ProviderError::InvalidRequest)?;
-    let body = request
-        .body_mut()
-        .take()
-        .and_then(|body| body.as_bytes().map(Bytes::copy_from_slice))
-        .ok_or(ProviderError::InvalidRequest)?;
+    let body = Bytes::from(body);
     let total = body.len();
     let taken = Arc::new(AtomicUsize::new(0));
     let started_at = Instant::now();

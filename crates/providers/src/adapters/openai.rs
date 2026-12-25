@@ -156,7 +156,8 @@ impl OpenAiAdapter {
         }
     }
 
-    /// Keeps the account-bound stream and search routes on the same Codex endpoint.
+    /// Keeps the account-bound stream and search routes on the same Codex endpoint. The caller
+    /// adds the body, which here only says how to address it.
     pub(super) fn responses_request(
         &self,
         client: &Client,
@@ -191,7 +192,7 @@ impl OpenAiAdapter {
                 request = request.header("accept", "text/event-stream");
             }
         }
-        Ok(request.json(body))
+        Ok(request)
     }
 }
 
@@ -339,7 +340,9 @@ impl Provider for OpenAiAdapter {
                     fields.remove("max_tool_calls");
                 }
             }
-            let request = self.responses_request(&client, &secret, account, &body)?;
+            let request = self
+                .responses_request(&client, &secret, account, &body)?
+                .json(&body);
             let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response =
                 super::shared::checked_response(response, &cancellation, Some(secret.expose()))
@@ -400,12 +403,16 @@ impl Provider for OpenAiAdapter {
                 (Events::Socket(Box::new(events)), 101)
             } else {
                 let request = self.responses_request(&client, &secret, account, &body)?;
-                // The request holds the serialized body; the JSON tree is not needed while it
-                // waits.
+                let bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::InvalidRequest)?;
+                // The JSON tree is not needed while the bytes are sent.
                 drop(body);
-                let response =
-                    super::shared::send_upload(request, || self.client.renew(), &cancellation)
-                        .await?;
+                let response = super::shared::send_upload(
+                    request,
+                    bytes,
+                    || self.client.renew(),
+                    &cancellation,
+                )
+                .await?;
                 let response =
                     super::shared::checked_response(response, &cancellation, Some(secret.expose()))
                         .await?;

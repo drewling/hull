@@ -126,7 +126,8 @@ impl Runtime {
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
-                let mut loaded = self.load_history_attachments(&mut prior_chat_history).await?;
+                self.leave_out_missing_attachments(&mut prior_chat_history).await?;
+                let mut sent = Vec::new();
                 let mut images;
                 let context::RouteContext {
                     protected: mut protected_context,
@@ -349,7 +350,7 @@ impl Runtime {
                             &*provider.adapter,
                             &route,
                             &mut outbound_messages,
-                            &mut loaded,
+                            &mut sent,
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;

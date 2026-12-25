@@ -210,7 +210,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
         .map(|artifact| ContentBlock::Image { artifact })
         .collect();
     let cited = Message::new(MessageId::new(), Role::User, cited);
-    let stored = runtime.load_image_attachments(&[cited], &[]).await.unwrap();
+    let stored = runtime.load_image_attachments(&[cited]).await.unwrap();
     let stored: Vec<_> = stored.into_iter().map(|(_, bytes)| bytes).collect();
     assert!(stored == originals);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
