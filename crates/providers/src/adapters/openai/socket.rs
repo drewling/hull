@@ -298,6 +298,7 @@ pub(super) async fn start(
         })
         .map_err(|_| ProviderError::InvalidRequest)?;
         let sent_items = new.map_or(input.len(), <[Value]>::len);
+        let upload_bytes = frame.len();
         let incremental = new.is_some();
         let mut events = SocketEvents {
             socket: Some(socket),
@@ -320,6 +321,7 @@ pub(super) async fn start(
             Ok(true) => {
                 tracing::info!(name: "hull.timing.provider_upload_finished",
                     protocol = "websocket",
+                    upload_bytes,
                     elapsed_ms = started_at.elapsed().as_millis(),
                     "provider request handed to the connection"
                 );
@@ -516,6 +518,7 @@ impl SocketEvents {
         self.draining = Duration::from_secs(total as u64 / SLOWEST_BYTES_PER_SECOND);
         let written = Arc::clone(&socket.get_ref().written);
         let before = written.load(Ordering::Relaxed);
+        let started_at = Instant::now();
         let send = tokio::time::timeout(limit, socket.send(Message::text(text)));
         let stuck = async {
             if check {
@@ -534,8 +537,11 @@ impl SocketEvents {
             None => Err(ProviderError::Cancelled),
             Some(Err(taken)) => {
                 tracing::warn!(
+                    name: "hull.timing.provider_upload_resent",
+                    protocol = "websocket",
                     upload_bytes = total,
                     taken_bytes = taken,
+                    elapsed_ms = started_at.elapsed().as_millis(),
                     "provider upload stopped moving; sending again on a new connection"
                 );
                 self.socket = None;
