@@ -287,15 +287,27 @@ extension Desktop {
       let eventFlags = try flags(args["modifiers"] as? [String] ?? [])
       // Resolve every key first, so a bad one sends nothing.
       let codes = try pressed.map(keyCode)
-      for (index, code) in codes.enumerated() {
-        // Games read the keyboard once a frame and drop keys sent closer together.
-        if index > 0 { Thread.sleep(forTimeInterval: 0.02) }
+      func tap(_ code: CGKeyCode, _ flags: CGEventFlags) throws {
         for down in [true, false] {
           guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
             throw ToolError("Cannot create key event")
           }
-          event.flags = eventFlags
+          event.flags = flags
           event.postToPid(t.pid)
+        }
+      }
+      for (index, code) in codes.enumerated() {
+        // Games read the keyboard once a frame and drop keys sent closer together.
+        if index > 0 { Thread.sleep(forTimeInterval: 0.02) }
+        try tap(code, eventFlags)
+      }
+      // A browser leaves Command-A to its Edit menu, which has no window to act on in the
+      // background. Its fields do take the keys that move to either end, so those select the text.
+      if pressed == ["a"], eventFlags == .maskCommand {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        if leftUnselected(axGet(app, kAXFocusedUIElementAttribute)) {
+          try tap(keyCode("up"), .maskCommand)
+          try tap(keyCode("down"), [.maskCommand, .maskShift])
         }
       }
       return ["ok": true]
@@ -385,6 +397,22 @@ extension Desktop {
     }
     throw ToolError("Unsupported input action: \(name)")
   }
+}
+
+/// Whether this is a text field with some of its text not selected.
+private func leftUnselected(_ focused: CFTypeRef?) -> Bool {
+  guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+  let field = unsafeBitCast(focused, to: AXUIElement.self)
+  guard
+    ["AXTextField", "AXTextArea", "AXComboBox"].contains(
+      axGet(field, kAXRoleAttribute) as? String ?? ""),
+    let length = axGet(field, kAXNumberOfCharactersAttribute) as? Int,
+    let value = axGet(field, kAXSelectedTextRangeAttribute),
+    CFGetTypeID(value) == AXValueGetTypeID()
+  else { return false }
+  var selected = CFRange()
+  return AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cfRange, &selected)
+    && selected.length < length
 }
 
 /// `key` is one key or a run of them.

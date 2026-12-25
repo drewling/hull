@@ -70,6 +70,10 @@ def exercise(panel, first, second, directory):
     for key, expected in [(["1", "2"], "paced12"), ("shift+e", "paced12E"), (["shift+f"], "paced12EF")]:
         call("press_key", **window, key=key)
         state = expect_text(expected)
+    # Command-A selects a field's text in an app that is not in front, so typing replaces it.
+    call("press_key", **window, key="cmd+a")
+    call("type_text", **window, text="tide59")
+    state = expect_text("tide59")
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]
