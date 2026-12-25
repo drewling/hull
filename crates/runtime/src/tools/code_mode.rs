@@ -78,7 +78,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
             .iter()
             .any(|tool| tool.name.starts_with("mcp__computer-use__"))
         {
-            description.push_str("\nUse computer tools for UI. Web pages go through them too: launch_app with only urls opens one in the user's default browser. Never script or start another browser, and close what you opened. Prefer direct APIs or files for data. Group known actions in run_steps with observe:{} for fresh state. For demos pace clicks in one named session, check effects and cursor visibility, then end_session.");
+            description.push_str("\nUse computer tools for UI, APIs or files for data. Open pages and local files with launch_app and only urls, behind the user's work; never script or start another browser, and close what you opened. Act and look in one call: const r = await tools[\"mcp__computer-use__run_steps\"]({pid, window_id, steps:[{tool:\"click\",args:{x,y}}], observe:{include_screenshot:true}}); image(r); return r.text");
         }
     }
     tool_schema(
@@ -933,6 +933,26 @@ impl From<String> for RunFailure {
     }
 }
 
+/// `setTimeout`, which scripts use to wait for a page. It sleeps in short steps, so Stop and the
+/// script's time limit still end it.
+fn sleep(milliseconds: f64, cancellation: &CancellationToken, deadline: Instant) {
+    let asked = Duration::try_from_secs_f64(milliseconds / 1000.0).unwrap_or_default();
+    let until = Instant::now()
+        .checked_add(asked)
+        .map_or(deadline, |until| until.min(deadline));
+    while !cancellation.is_cancelled() && Instant::now() < until {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a blocking worker waits out its script"
+        )]
+        std::thread::sleep(
+            until
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(50)),
+        );
+    }
+}
+
 fn run(
     code: &str,
     tools: &[String],
@@ -948,6 +968,7 @@ fn run(
     let runtime = JsRuntime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(MEMORY_LIMIT);
     runtime.set_max_stack_size(1024 * 1024);
+    let (stop, limit) = (cancellation.clone(), deadline.clone());
     runtime.set_interrupt_handler(Some(Box::new(move || {
         cancellation.is_cancelled() || Instant::now() >= deadline.get()
     })));
@@ -969,6 +990,11 @@ fn run(
             .map_err(|error| error.to_string())?;
         let output_reader = Function::new(ctx.clone(), read_output).map_err(|error| error.to_string())?;
         ctx.globals().set("__code_output", output_reader).map_err(|error| error.to_string())?;
+        let sleeper = Function::new(ctx.clone(), move |milliseconds: f64| {
+            sleep(milliseconds, &stop, limit.get());
+        })
+        .map_err(|error| error.to_string())?;
+        ctx.globals().set("__sleep", sleeper).map_err(|error| error.to_string())?;
         let schema_reader = Function::new(ctx.clone(), move |name: String| {
             schemas.iter().find(|schema| schema.name == name).map(|schema| schema.schema.to_string())
         })
@@ -986,6 +1012,7 @@ globalThis.image = result => {{
   else output.push('image(result): that result has no image.');
 }};
 globalThis.codeOutput = (id, offset = 0, maxBytes = {OUTPUT_PAGE_BYTES}) => toolResult(__code_output(id, offset, maxBytes));
+globalThis.setTimeout = (callback, milliseconds = 0) => {{ __sleep(milliseconds); callback(); }};
 const known = new Set(ALL_TOOLS);
 const toolResult = value => {{
   const result = JSON.parse(value);
@@ -1054,7 +1081,7 @@ mod tests {
             }),
         );
         let output = run(
-            "const result = await tools.example({when: 'soon'}); const page = codeOutput('retained', 3, 4); return {text: result.text, parsed: result.json.label, page: page.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
+            "await new Promise(done => setTimeout(done, 5)); const result = await tools.example({when: 'soon'}); const page = codeOutput('retained', 3, 4); return {text: result.text, parsed: result.json.label, page: page.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
             &["example".into()],
             vec![tool],
             (CancellationToken::new(), Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT))),

@@ -2,9 +2,17 @@ import AppKit
 
 typealias Fields = [String: Any]
 
-func windowIsOnscreen(_ id: CGWindowID) -> Bool {
-  let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [Fields]
-  return windows?.first?[kCGWindowIsOnscreen as String] as? Bool == true
+/// One window's owner and frame, hidden or not, without listing the rest.
+func windowInfo(_ id: CGWindowID) -> (pid: Int, frame: CGRect)? {
+  // The one call that answers for a hidden window by number. It takes the numbers as pointers.
+  var ids = [UnsafeRawPointer(bitPattern: UInt(id))]
+  guard let array = CFArrayCreate(nil, &ids, 1, nil),
+    let info = (CGWindowListCreateDescriptionFromArray(array) as? [Fields])?.first,
+    let pid = info[kCGWindowOwnerPID as String] as? Int,
+    let raw = info[kCGWindowBounds as String] as? [String: Any],
+    let frame = CGRect(dictionaryRepresentation: raw as CFDictionary)
+  else { return nil }
+  return (pid, frame)
 }
 
 private func windows(_ args: Fields) throws -> [Fields] {
@@ -96,10 +104,18 @@ private func openedWindow(_ pid: Int, since before: [Int: String]) throws -> Fie
 
 private func launch(_ args: Fields) throws -> Fields {
   let workspace = NSWorkspace.shared
+  let named = args["bundle_id"] != nil || args["name"] != nil
   let urls = try (args["urls"] as? [String] ?? []).map { value -> URL in
-    guard let link = URL(string: value), ["http", "https"].contains(link.scheme?.lowercased()),
-      link.host != nil
-    else { throw ToolError("Use HTTP(S) URLs") }
+    guard let link = URL(string: value),
+      link.isFileURL || ["http", "https"].contains(link.scheme?.lowercased()) && link.host != nil
+    else { throw ToolError("Use http, https or file:// URLs") }
+    // Another app could run a local file. The default browser only shows it.
+    if link.isFileURL {
+      guard !named else { throw ToolError("Open a local file with urls alone") }
+      guard FileManager.default.fileExists(atPath: link.path) else {
+        throw ToolError("File does not exist")
+      }
+    }
     return link
   }
   let url: URL?
@@ -112,7 +128,7 @@ private func launch(_ args: Fields) throws -> Fields {
     }
     .flatMap { $0["path"] as? String }.map { URL(fileURLWithPath: $0) }
   } else {
-    url = urls.first.flatMap { workspace.urlForApplication(toOpen: $0) }
+    url = urls.isEmpty ? nil : workspace.urlForApplication(toOpen: URL(string: "https://a.example")!)
   }
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
@@ -145,14 +161,52 @@ private func launch(_ args: Fields) throws -> Fields {
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
   }
   let pid = Int(try result!.get().processIdentifier)
-  return urls.isEmpty ? ["pid": pid] : try openedWindow(pid, since: before)
+  guard let link = urls.last else { return ["pid": pid] }
+  let window = try openedWindow(pid, since: before)
+  if let id = (window["window_id"] as? Int).map(CGWindowID.init),
+    let element = try? axWindow(pid_t(pid), id)
+  {
+    openedPages[id, default: []].append(Page(element, opened: link))
+  }
+  return window
+}
+
+/// The pages this worker opened, by window.
+private var openedPages: [CGWindowID: [Page]] = [:]
+
+/// The user shares the browser. A window the agent opened a page in takes input only while it
+/// shows such a page, and nothing else in a browser is closed or reloaded.
+func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, window: AXUIElement)
+  throws
+{
+  let modifiers = Set((args["modifiers"] as? [String] ?? []).map { $0.lowercased() })
+  let keys = Set(pressedKeys(args).map { $0.lowercased() })
+  let closing =
+    name == "press_key" && !modifiers.isDisjoint(with: ["cmd", "command"])
+    && !keys.isDisjoint(with: ["w", "r", "q"])
+  let opened = openedPages[id] ?? []
+  if closing,
+    let app = NSRunningApplication(processIdentifier: pid)?.bundleURL,
+    NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://a.example")!)
+      .contains(where: { $0.path == app.path }),
+    opened.isEmpty || keys.contains("q") || keys.contains("w") && modifiers.contains("shift")
+  {
+    throw ToolError(
+      "That would close or reload the user's tabs. Only a tab you opened with launch_app can be closed or reloaded.")
+  }
+  if opened.isEmpty { return }
+  let now = Page(window)
+  guard opened.contains(where: { $0.shows(now, exactly: closing) }) else {
+    throw ToolError(
+      "This window no longer shows the page you opened (the user may have switched tabs), so nothing was sent. Open it again with launch_app.")
+  }
 }
 
 final class Desktop {
   let capture = Capture()
-  var snapshots: [CGWindowID: Snapshot] = [:]
+  /// Recent reads of each window, so a token stays good while its element does.
+  var snapshots: [CGWindowID: [Snapshot]] = [:]
   let cursor: AgentCursor
-  var config: Fields = [:]
 
   init(_ session: String) { cursor = AgentCursor(session) }
   func indicate(_ point: CGPoint, click: Bool) { cursor.show(point, click: click) }
@@ -161,15 +215,7 @@ final class Desktop {
     switch name {
     case "list_apps": return ["apps": applications(matching: args["name"] as? String)]
     case "list_windows": return ["windows": try windows(args)]
-    case "get_accessibility_tree":
-      return ["apps": applications(), "windows": try windows(["on_screen_only": true])]
-    case "get_window_state":
-      var options = args
-      for key in ["max_depth", "max_elements", "max_image_dimension"] where options[key] == nil {
-        options[key] = config["get_window_state." + key] ?? config[key]
-      }
-      return try state(options)
-    case "verify_state": return try verify(args)
+    case "get_window_state": return try state(args)
     case "launch_app": return try launch(args)
     case "kill_app":
       guard let pid = args["pid"] as? Int32, pid > 0, pid != getpid(),
@@ -198,85 +244,18 @@ final class Desktop {
         AXUIElementSetAttributeValue(t.window, kAXSizeAttribute as CFString, dimensions) == .success
       else { throw ToolError("Could not set frame. Inspect the current bounds before retrying.") }
       return ["bounds": bounds(try axFrame(t.window))]
-    case "get_screen_size", "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
+    case "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
       return try capture.call(name, args)
-    case "health_report", "check_permissions":
+    case "check_permissions":
       return [
         "accessibility": AXIsProcessTrusted(), "screen_recording": CGPreflightScreenCaptureAccess(),
         "displays": NSScreen.screens.count,
         "system": ProcessInfo.processInfo.operatingSystemVersionString,
-      ]
-    case "set_config":
-      try cursor.configure(args)
-      config.merge(args.filter { $0.key != "session" }) { _, new in new }
-      return config
-    case "get_config": return config
-    case "get_guide":
-      return [
-        "guide":
-          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Actions wait up to 100 ms by default; use post_action_wait:none for a deliberately quick sequence. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
       ]
     case "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion",
       "set_agent_cursor_badge", "set_agent_cursor_theme":
       return try cursor.call(name, args)
     default: return try input(name, args)
     }
-  }
-
-  private func verify(_ args: Fields) throws -> Fields {
-    let (pid, id) = try windowIDs(args)
-    guard let predicates = args["expect"] as? [Fields], !predicates.isEmpty else {
-      throw ToolError("Supply expect predicates")
-    }
-    let deadline =
-      ProcessInfo.processInfo.systemUptime + max(0, args["timeout_ms"] as? Double ?? 1000) / 1000
-    var consecutive = 0
-    let required = max(1, args["stable_samples"] as? Int ?? 1)
-    repeat {
-      let window = try windows(args).first { $0["window_id"] as? Int == Int(id) }
-      var tree: [Fields]?
-      let matches = try predicates.allSatisfy { predicate in
-        if let test = predicate["window"] as? Fields {
-          if let exists = test["exists"] as? Bool, exists != (window != nil) { return false }
-          if let expected = test["bounds"] as? [String: Double] {
-            guard let actual = window?["bounds"] as? [String: Double] else { return false }
-            return actual.allSatisfy {
-              abs($0.value - (expected[$0.key] ?? .infinity)) <= (expected["tolerance_px"] ?? 0)
-            }
-          }
-          guard test["exists"] is Bool else { throw ToolError("Specify window.exists or bounds") }
-          return true
-        }
-        guard let test = predicate["element"] as? Fields,
-          let selector = test["selector"] as? Fields,
-          test["exists"] as? Bool != false
-        else { throw ToolError("Specify a positive element selector") }
-        if tree == nil { tree = try Snapshot(window: axWindow(pid, id), args: [:]).rows }
-        return tree?.contains { row in
-          if let role = selector["role"] as? String, row["role"] as? String != role { return false }
-          if let label = selector["label_contains"] as? String,
-            !(row["title"] as? String ?? "").contains(label)
-          {
-            return false
-          }
-          if let value = test["value_equals"] as? String, row["value"] as? String != value {
-            return false
-          }
-          for key in ["enabled", "selected"]
-          where test[key] != nil && test[key] as? Bool != row[key] as? Bool { return false }
-          return true
-        } ?? false
-      }
-      consecutive = matches ? consecutive + 1 : 0
-      if consecutive >= required || ProcessInfo.processInfo.systemUptime >= deadline { break }
-      RunLoop.current.run(
-        until: Date(
-          timeIntervalSinceNow: min(0.08, deadline - ProcessInfo.processInfo.systemUptime)))
-    } while true
-    var result: Fields = ["satisfied": consecutive >= required, "stable_samples": consecutive]
-    if args["include_screenshot"] as? Bool == true {
-      result.merge(try capture.call("get_window_state", args)) { _, new in new }
-    }
-    return result
   }
 }

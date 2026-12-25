@@ -4,20 +4,6 @@ import Carbon
 import CoreGraphics
 
 extension Desktop {
-  func validateInputOptions(_ args: Fields) throws {
-    if let mode = args["delivery_mode"] as? String, !["background", "foreground"].contains(mode) {
-      throw ToolError("Unsupported delivery mode")
-    }
-    if let wait = args["post_action_wait"] as? String, !["default", "none"].contains(wait) {
-      throw ToolError("Unsupported post_action_wait")
-    }
-    if args["locked_input"] as? Bool == true || args["scope"] as? String == "desktop"
-      || args["target"] != nil || args["foreground_fallback"] as? Bool == true
-    {
-      throw ToolError("Use an explicit window and a fresh element_token or screenshot coordinates")
-    }
-  }
-
   func input(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     let pasteboard = NSPasteboard.general
     if name == "clipboard_read" {
@@ -48,11 +34,6 @@ extension Desktop {
       guard pasteboard.writeObjects(objects) else { throw ToolError("Clipboard write failed") }
       return ["ok": true]
     }
-    if name == "get_cursor_position" {
-      guard let event = CGEvent(source: nil) else { throw ToolError("Cannot read cursor position") }
-      return ["x": event.location.x, "y": event.location.y]
-    }
-    try validateInputOptions(args)
     if name == "move_cursor", args["pid"] == nil && args["window_id"] == nil {
       guard let x = args["x"] as? Double, let y = args["y"] as? Double,
         NSScreen.screens.contains(where: {
@@ -63,6 +44,9 @@ extension Desktop {
       return ["ok": true]
     }
     let t = try target(args)
+    if name != "move_cursor" {
+      try confirmPage(name, args, pid: t.pid, id: t.id, window: t.window)
+    }
     let waitsAfterAction = name != "move_cursor" && args["post_action_wait"] as? String != "none"
     let app = AXUIElementCreateApplication(t.pid)
     func activityState() -> (AXUIElement?, Int?, pid_t?) {
@@ -96,11 +80,6 @@ extension Desktop {
         }
       }
     }
-    if args["delivery_mode"] as? String == "foreground",
-      NSWorkspace.shared.frontmostApplication?.processIdentifier != t.pid
-    {
-      throw ToolError("Foreground delivery requires the target app already be frontmost")
-    }
     func flags(_ keys: [String]) throws -> CGEventFlags {
       var result: CGEventFlags = []
       for key in keys.map({ $0.lowercased() }) {
@@ -123,11 +102,12 @@ extension Desktop {
         return center
       }
       guard let x = args[x] as? NSNumber, let y = args[y] as? NSNumber else {
-        throw ToolError("Coordinates required")
+        throw ToolError("Pass x and y, or an element_token")
       }
       let local = try capture.point(args, CGPoint(x: x.doubleValue, y: y.doubleValue))
       guard local.x >= 0, local.y >= 0, local.x < t.frame.width, local.y < t.frame.height else {
-        throw ToolError("Point outside window")
+        throw ToolError(
+          "(\(x), \(y)) is outside this window. Without a screenshot, x and y are window points: \(Int(t.frame.width))x\(Int(t.frame.height)).")
       }
       return CGPoint(x: t.frame.minX + local.x, y: t.frame.minY + local.y)
     }
@@ -260,55 +240,24 @@ extension Desktop {
       guard status == .success else { throw ToolError("Menu action failed: \(status.rawValue)") }
       return ["ok": true]
     }
-    if name == "press_key" || name == "hotkey" {
+    if name == "press_key" {
       if args["x"] != nil || args["y"] != nil { try focusPoint() }
       try checkFocus()
-      let keys =
-        name == "hotkey"
-        ? (args["keys"] as? [String] ?? [])
-        : ((args["modifiers"] as? [String] ?? []) + [args["key"] as? String ?? ""])
-      let special: [String: CGKeyCode] = [
-        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
-        "escape": 53, "esc": 53, "forward_delete": 117, "home": 115, "end": 119, "pageup": 116,
-        "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126, "f1": 122, "f2": 120,
-        "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109,
-        "f11": 103, "f12": 111,
-      ]
-      let modifiers = Set(["cmd", "command", "shift", "alt", "option", "ctrl", "control", "fn"])
-      let modifiersUsed = keys.filter { modifiers.contains($0.lowercased()) }
-      let normal = keys.filter { !modifiers.contains($0.lowercased()) }
-      guard normal.count == 1 else { throw ToolError("One non-modifier key is required") }
-      let key = normal[0].lowercased()
-      var code = special[key]
-      if code == nil, key.utf16.count == 1,
-        let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-        let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
-      {
-        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
-        if let bytes = CFDataGetBytePtr(data) {
-          let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
-          for candidate in 0..<128 {
-            var state: UInt32 = 0
-            var length = 0
-            var chars = [UniChar](repeating: 0, count: 4)
-            let status = UCKeyTranslate(
-              layout, UInt16(candidate), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
-              OptionBits(kUCKeyTranslateNoDeadKeysBit), &state, chars.count, &length, &chars)
-            if status == noErr, String(utf16CodeUnits: chars, count: length).lowercased() == key {
-              code = CGKeyCode(candidate)
-              break
-            }
+      let pressed = pressedKeys(args).map { $0.lowercased() }
+      guard !pressed.isEmpty else { throw ToolError("key is required") }
+      let eventFlags = try flags(args["modifiers"] as? [String] ?? [])
+      // Resolve every key first, so a bad one sends nothing.
+      let codes = try pressed.map(keyCode)
+      for (index, code) in codes.enumerated() {
+        // Games read the keyboard once a frame and drop keys sent closer together.
+        if index > 0 { Thread.sleep(forTimeInterval: 0.02) }
+        for down in [true, false] {
+          guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+            throw ToolError("Cannot create key event")
           }
+          event.flags = eventFlags
+          event.postToPid(t.pid)
         }
-      }
-      guard let code else { throw ToolError("Unsupported key: \(key)") }
-      let eventFlags = try flags(modifiersUsed)
-      for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
-          throw ToolError("Cannot create key event")
-        }
-        event.flags = eventFlags
-        event.postToPid(t.pid)
       }
       return ["ok": true]
     }
@@ -317,12 +266,11 @@ extension Desktop {
       indicate(point, click: false)
       return ["ok": true]
     }
-    if name == "click" || name == "double_click" || name == "right_click" || name == "drag" {
-
+    if name == "click" || name == "drag" {
       let mouseFlags = try flags(args["modifier"] as? [String] ?? [])
       let start = try location(name == "drag" ? "from_x" : "x", name == "drag" ? "from_y" : "y")
       let end = name == "drag" ? try location("to_x", "to_y") : start
-      let buttonName = name == "right_click" ? "right" : (args["button"] as? String ?? "left")
+      let buttonName = args["button"] as? String ?? "left"
       guard ["left", "right", "middle"].contains(buttonName) else {
         throw ToolError("Invalid mouse button")
       }
@@ -335,7 +283,7 @@ extension Desktop {
       let dragged: CGEventType =
         button == .right
         ? .rightMouseDragged : (button == .center ? .otherMouseDragged : .leftMouseDragged)
-      let count = name == "double_click" ? 2 : (args["count"] as? Int ?? 1)
+      let count = args["count"] as? Int ?? 1
       guard count > 0 else { throw ToolError("Invalid click count") }
       func mouse(_ type: CGEventType, _ p: CGPoint, _ count: Int) throws {
         guard
@@ -397,4 +345,39 @@ extension Desktop {
     }
     throw ToolError("Unsupported input action: \(name)")
   }
+}
+
+/// `key` is one key or a run of them.
+func pressedKeys(_ args: Fields) -> [String] {
+  args["key"] as? [String] ?? (args["key"] as? String).map { [$0] } ?? []
+}
+
+private func keyCode(_ key: String) throws -> CGKeyCode {
+  let special: [String: CGKeyCode] = [
+    "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+    "escape": 53, "esc": 53, "forward_delete": 117, "home": 115, "end": 119, "pageup": 116,
+    "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126, "f1": 122, "f2": 120,
+    "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109,
+    "f11": 103, "f12": 111,
+  ]
+  if let code = special[key] { return code }
+  if key.utf16.count == 1,
+    let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+    let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData),
+    let bytes = CFDataGetBytePtr(Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue())
+  {
+    let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+    for candidate in 0..<128 {
+      var state: UInt32 = 0
+      var length = 0
+      var chars = [UniChar](repeating: 0, count: 4)
+      let status = UCKeyTranslate(
+        layout, UInt16(candidate), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+        OptionBits(kUCKeyTranslateNoDeadKeysBit), &state, chars.count, &length, &chars)
+      if status == noErr, String(utf16CodeUnits: chars, count: length).lowercased() == key {
+        return CGKeyCode(candidate)
+      }
+    }
+  }
+  throw ToolError("Unsupported key: \(key)")
 }

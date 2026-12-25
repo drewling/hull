@@ -40,12 +40,12 @@ def exercise(panel, first, second, directory):
 
     call("start_session", cursor_motion=dict(style="comet_swoop", arc_flow=-0.5,
          start_handle=0.1, end_handle=0.8))
-    call("set_agent_cursor_motion", spring=0.6)
+    call("start_session", cursor_motion=dict(spring=0.6))
     cursor = call("get_agent_cursor_state")
     assert cursor["motion"]["arc_flow"] == -0.5
     # Hull names the seat; the session name is not the label, and it arrives as plain text.
     assert cursor["label"] == "Reviewer" and cursor["theme_id"] == "orange"
-    call("set_agent_cursor_motion", spring=0, reject=True)
+    call("start_session", cursor_motion=dict(spring=0), reject=True)
     assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
     assert "capture_id" not in call("get_window_state", **window)
     old_capture = call("get_window_state", **window, include_screenshot=True)["capture_id"]
@@ -54,14 +54,16 @@ def exercise(panel, first, second, directory):
     scale = state["scale_factor"]
     x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
             for key, size in (("x", "width"), ("y", "height"))]
-    call("type_text", **window, x=x, y=y, text="paced", delay_ms=1,
-         post_action_wait="none")
+    call("type_text", **window, x=x, y=y, text="paced", delay_ms=1)
     state = call("get_window_state", **window, include_screenshot=False)
     assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced"
+    # A run of keys is one call.
+    call("press_key", **window, key=["1", "2"])
+    state = call("get_window_state", **window, include_screenshot=False)
+    assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced12"
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]
-    call("run_steps", **window, steps=batch, foreground_fallback=True, reject=True)
     send(first, "run_steps", {**window, "steps": batch, "delay_ms": 1500})
     assert read(panel) == "Pear"
     first.stdin.close()
@@ -75,17 +77,20 @@ def exercise(panel, first, second, directory):
     assert changed["since_status"] == "changed" and changed["tree"]
     assert call("get_agent_cursor_state")["visible"]
     assert not call("get_window_state", **window, since="latest", include_screenshot=False)["tree"]
-    result = call("run_steps", **window, steps=batch, delay_ms=300, post_action_wait="default", observe={})
-    assert result["observation"]["tree"]
+    result = call("run_steps", **window, steps=batch, delay_ms=300, observe=dict(include_screenshot=True))
+    assert result["observation"]["tree"] and result["observation"]["capture_id"]
     assert read(panel) == "Pear" and read(panel) == "Elm"
-    call("click", **window, element_token=token, reject=True)
+    # A later read leaves an earlier token good while its control is unchanged.
+    call("click", **window, element_token=token)
+    assert read(panel) == "Oak"
     # A step with expect waits on its check, for a slow demo cursor too.
-    call("set_agent_cursor_motion", glide_duration_ms=150)
+    call("start_session", cursor_motion=dict(glide_duration_ms=150))
     result = call("run_steps", **window, steps=[
         {"tool": "click", "args": {"name": title, "role": "button"},
-         "expect": [{"role": "statictext", "text": title}]} for title in ("Pear", "Elm")])
-    assert read(panel) == "Pear" and read(panel) == "Elm"
-    call("set_agent_cursor_motion", glide_duration_ms=100)
+         "expect": [{"role": "statictext", "text": title}]} for title in ("Pear", "Elm")]
+        + [{"tool": "click", "args": {"element_token": token}}])
+    assert read(panel) == "Pear" and read(panel) == "Elm" and read(panel) == "Oak"
+    call("start_session", cursor_motion=dict(glide_duration_ms=100))
     running = call("list_apps")["apps"]
     assert running and all(app["running"] for app in running)
     found = call("list_apps", name="textedit")["apps"]
@@ -100,6 +105,13 @@ def exercise(panel, first, second, directory):
             for k, size in (("x", "width"), ("y", "height"))]
     call("click", **window, capture_id=old_capture, x=x, y=y, reject=True)
     call("click", **window, capture_id=state["capture_id"], x=x, y=y)
+    assert read(panel) == "Clear"
+    # A screenshot of something else does not break a click by position.
+    call("get_desktop_state", max_image_dimension=400)
+    call("click", **window, x=x, y=y)
+    assert read(panel) == "Clear"
+    # With no screenshot of the window, x and y are its points.
+    call("click", session="Ash", **window, x=x / scale, y=y / scale)
     assert read(panel) == "Clear"
     # A zoomed pixel maps back through both the crop and the scaled screenshot.
     half_width = button["bounds"]["width"] * scale / 2
@@ -119,28 +131,22 @@ def exercise(panel, first, second, directory):
     call("stop_recording")
     assert call("replay_trajectory", dir=folder)["steps"][0]["status"] == "ok"
     assert read(panel) == "Clear"
-    assert call("run_script", script="return desktop.call('get_agent_cursor_state').enabled")["result"]
     call("start_recording", scope="run", output_dir=str(directory / "shared"), state_timeout_ms=500)
-    result = call("run_script", session="Maple", script="""
-      const app = desktop.getApp(%s);
-      const [oak] = app.query({role:"button", name:"Oak"});
-      app.click(oak.element_token);
-      return app.waitFor({role:"statictext", text:"Oak"});
-    """ % json.dumps(window))
-    assert result["result"] and read(panel) == "Oak"
+    call("run_steps", session="Maple", **window,
+         steps=[{"tool": "click", "args": {"name": "Oak", "role": "button"}}])
+    assert read(panel) == "Oak"
     call("end_session", session="Maple")
     assert call("get_recording_state")["next_turn"] == 2
     call("stop_recording")
     assert (directory / "shared/turn-00001/after.png").exists()
-    call("run_script", script="desktop.sleep(1); desktop.listApps()", max_calls=1, reject=True)
-    call("set_agent_cursor_theme", theme_id="blue", reduced_motion="on")
+    call("start_session", cursor_theme=dict(theme_id="blue", reduced_motion="on"))
     call("run_steps", **window, steps=batch)
     assert read(panel) == "Pear" and read(panel) == "Elm"
     assert call("get_agent_cursor_state")["motion_reduced"]
     call("invoke_menu", **window, path=["File", " Save As... "])
     assert read(panel) == "Saved"
     call("end_session")
-    assert not call("list_sessions")["sessions"]
+    call("get_agent_cursor_state", reject=True)
 
 
 with tempfile.TemporaryDirectory() as folder:

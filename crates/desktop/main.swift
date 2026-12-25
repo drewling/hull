@@ -86,6 +86,8 @@ DispatchQueue.global().async {
   _exit(0)
 }
 if catalogOnly {
+  // Hull starts this process when it launches, so the model is ready before an agent reads text.
+  prepareTextRecognition()
   RunLoop.main.run()
   exit(0)
 }

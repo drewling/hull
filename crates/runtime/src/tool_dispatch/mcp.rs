@@ -71,11 +71,21 @@ pub(super) async fn invoke_registered_mcp(
     let target = worker.as_deref().unwrap_or(session);
     #[cfg(not(target_os = "macos"))]
     let target = session.as_ref();
+    let started = std::time::Instant::now();
     let (mut outcome, images) =
         invoke_mcp_tool(&request, session, target, cancellation, move || {
             activity.begin(run, attempt, call_id, None)
         })
         .await?;
+    // The name and the time only: arguments and results can hold window titles and content.
+    if session.run_server().is_some() && started.elapsed() > std::time::Duration::from_secs(2) {
+        let tool = call.name();
+        tracing::warn!(
+            tool,
+            seconds = started.elapsed().as_secs_f32(),
+            "Slow desktop call"
+        );
+    }
     if let ToolOutcome::Success { content } = &mut outcome {
         for (media_type, bytes) in images {
             content.push(

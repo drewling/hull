@@ -3,10 +3,7 @@ import ScreenCaptureKit
 
 final class Recording {
   private let evidenceDesktop = Desktop("recording")
-  private let actions: Set<String> = [
-    "click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey",
-    "scroll", "drag", "move_cursor",
-  ]
+  private let actions = inputActions
   private var directory: URL?
   private var secrets: [String] = []
   private var includeTree = true
@@ -149,7 +146,6 @@ final class Recording {
               throw ToolError("Stale recorded element: selector is not unique")
             }
             input["element_token"] = token
-            input.removeValue(forKey: "ui_tree_revision")
           }
           if input["capture_id"] != nil {
             throw ToolError("Stale recorded capture_id; capture again before acting")
@@ -191,9 +187,8 @@ final class Recording {
     guard actions.contains(name), let directory else { return try desktop.call(name, args) }
     var selector: [String: String]?
     if let token = args["element_token"] as? String, let target = try? desktop.target(args),
-      let row = desktop.snapshots[target.id]?.rows.first(where: {
-        $0["element_token"] as? String == token
-      }), let role = row["role"] as? String
+      let row = desktop.snapshots[target.id]?.lazy.compactMap({ $0.row(token) }).first,
+      let role = row["role"] as? String
     {
       selector = ["role": role, "title": row["title"] as? String ?? ""]
     }

@@ -8,6 +8,50 @@ import Vision
 ) -> UnsafeMutableRawPointer?
 @_silgen_name("hull_display_release") private func hullDisplayRelease(
   _ display: UnsafeMutableRawPointer)
+// ScreenCaptureKit reaches a hidden window only by listing every window on the Mac, which takes
+// tens of seconds. This captures one window by number, hidden or not.
+@_silgen_name("CGSMainConnectionID") private func connectionID() -> UInt32
+@_silgen_name("CGSHWCaptureWindowList") private func captureWindows(
+  _ connection: UInt32, _ ids: UnsafeMutablePointer<CGWindowID>, _ count: Int32, _ options: UInt32
+) -> Unmanaged<CFArray>?
+
+private func windowImage(_ id: CGWindowID) throws -> CGImage {
+  var id = id
+  // The window server now and then answers with nothing, and the next request works.
+  for _ in 0..<3 {
+    // Full resolution, without the display's clip shape.
+    let images = captureWindows(connectionID(), &id, 1, 1 << 11 | 1 << 8)?.takeRetainedValue()
+    if let image = (images as? [CGImage])?.first { return image }
+    Thread.sleep(forTimeInterval: 0.05)
+  }
+  throw ToolError("Window capture failed")
+}
+
+private func recognizeText(in image: CGImage) throws -> [VNRecognizedTextObservation] {
+  let request = VNRecognizeTextRequest()
+  // .fast misses much of the small or coloured text games and pages use.
+  request.recognitionLevel = .accurate
+  try VNImageRequestHandler(cgImage: image).perform([request])
+  return request.results ?? []
+}
+
+/// macOS prepares the text model on a new build's first read, which takes half a minute or more.
+func prepareTextRecognition() {
+  DispatchQueue.global().async {
+    // The reading model loads only once there is text to read.
+    let text = NSImage(size: CGSize(width: 240, height: 48), flipped: false) { area in
+      NSColor.white.setFill()
+      area.fill()
+      "Hull 123".draw(
+        at: .zero,
+        withAttributes: [.font: NSFont.systemFont(ofSize: 32), .foregroundColor: NSColor.black])
+      return true
+    }
+    if let image = text.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+      _ = try? recognizeText(in: image)
+    }
+  }
+}
 
 func awaitCapture<T>(_ operation: @escaping () async throws -> T) throws -> T {
   let lock = NSLock()
@@ -35,8 +79,8 @@ final class Capture {
     let window: Int?
     let size: CGSize
   }
+  /// The latest screenshot of each window and of the desktop, by capture ID.
   private var frames: [String: Frame] = [:]
-  private var latest: String?
   /// The capture, the region a zoom shows in its pixels, and the zoomed image's size.
   private var zoomFrame: (String, CGRect, CGSize)?
 
@@ -68,13 +112,6 @@ final class Capture {
   }
   func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     switch name {
-    case "get_screen_size":
-      let d = CGMainDisplayID()
-      let b = CGDisplayBounds(d)
-      return [
-        "width": b.width, "height": b.height,
-        "scale_factor": CGFloat(CGDisplayPixelsWide(d)) / b.width,
-      ]
     case "get_window_state", "get_desktop_state":
       guard CGPreflightScreenCaptureAccess() else {
         throw ToolError(
@@ -82,47 +119,36 @@ final class Capture {
       }
       let pid = args["pid"] as? Int
       let wid = args["window_id"] as? Int
-      let isWindow = name == "get_window_state"
-      if isWindow && (pid == nil || wid == nil) {
-        throw ToolError("pid and window_id are required")
-      }
-      // Enumerating offscreen windows can take tens of seconds on a long-lived desktop.
-      let onScreenOnly = isWindow ? windowIsOnscreen(try windowIDs(args).1) : true
-      let content = try awaitCapture {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
-      }
-      let filter: SCContentFilter
       let size: CGSize
-      if isWindow {
-        guard let window = content.windows.first(where: { Int($0.windowID) == wid! }) else {
-          throw ToolError("window_id_not_found")
-        }
-        guard Int(window.owningApplication?.processID ?? -1) == pid else {
-          throw ToolError("window_owner_pid_mismatch")
-        }
-        filter = SCContentFilter(desktopIndependentWindow: window)
+      let image: CGImage
+      if name == "get_window_state" {
+        let (_, target) = try windowIDs(args)
+        guard let window = windowInfo(target) else { throw ToolError("window_id_not_found") }
+        guard window.pid == pid else { throw ToolError("window_owner_pid_mismatch") }
         size = window.frame.size
+        image = try windowImage(target)
       } else {
+        let content = try awaitCapture {
+          try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
         else { throw ToolError("primary display unavailable") }
-        filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = SCContentFilter(display: display, excludingWindows: [])
         size = display.frame.size
-      }
-      let config = SCStreamConfiguration()
-      let scale = CGFloat(filter.pointPixelScale)
-      config.ignoreShadowsSingleWindow = true
-      config.width = max(1, Int(size.width * scale))
-      config.height = max(1, Int(size.height * scale))
-      config.showsCursor = false
-      let image = try awaitCapture {
-        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let config = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        config.width = max(1, Int(size.width * scale))
+        config.height = max(1, Int(size.height * scale))
+        config.showsCursor = false
+        image = try awaitCapture {
+          try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
       }
       let id = UUID().uuidString
       frames = frames.filter { $0.value.window != wid || $0.value.pid != pid }
       let sent = try fitted(image, args["max_image_dimension"] as? Int)
       let pixels = CGSize(width: sent.width, height: sent.height)
       frames[id] = Frame(image: image, pixels: pixels, pid: pid, window: wid, size: size)
-      latest = id
       zoomFrame = nil
       let format = args["screenshot_format"] as? String ?? "png"
       let encoding: NSBitmapImageRep.FileType
@@ -179,9 +205,8 @@ final class Capture {
       default: throw ToolError("action must be create, list, or remove")
       }
     case "zoom":
-      guard let id = latest, let frame = frames[id], frame.window == args["window_id"] as? Int,
-        frame.pid == args["pid"] as? Int
-      else { throw ToolError("screenshot_context_missing") }
+      guard let (id, frame) = frame(of: args)
+      else { throw ToolError("Screenshot this window before zooming") }
       guard let x1 = args["x1"] as? Double, let y1 = args["y1"] as? Double,
         let x2 = args["x2"] as? Double, let y2 = args["y2"] as? Double, x2 > x1, y2 > y1
       else { throw ToolError("invalid zoom bounds") }
@@ -208,12 +233,7 @@ final class Capture {
       }
       let options = args["options"] as? [String: Any] ?? [:]
       let kinds = options["kinds"] as? [String] ?? ["text", "icon"]
-      let text = VNRecognizeTextRequest()
-      text.recognitionLevel = .accurate
-      if kinds.contains("text") {
-        try VNImageRequestHandler(cgImage: frame.image).perform([text])
-      }
-      var regions: [[String: Any]] = (kinds.contains("text") ? text.results ?? [] : [])
+      var regions: [[String: Any]] = (kinds.contains("text") ? try recognizeText(in: frame.image) : [])
         .enumerated().compactMap { index, observation in
           guard let text = observation.topCandidates(1).first,
             text.confidence >= (options["min_confidence"] as? Float ?? 0)
@@ -278,24 +298,32 @@ final class Capture {
     default: throw ToolError("unsupported capture operation: \(name)")
     }
   }
+  private func frame(of args: [String: Any]) -> (String, Frame)? {
+    let pid = args["pid"] as? Int
+    let window = args["window_id"] as? Int
+    return frames.first { $0.value.pid == pid && $0.value.window == window }
+      .map { ($0.key, $0.value) }
+  }
+
+  /// A position in the window's points. `point` is in the pixels of its latest screenshot, or
+  /// already in window points when it has none.
   func point(_ args: [String: Any], _ point: CGPoint) throws -> CGPoint {
-    let id = args["capture_id"] as? String ?? latest
-    guard let id, let frame = frames[id] else { throw ToolError("screenshot_context_missing") }
-    guard frame.window == args["window_id"] as? Int, frame.pid == args["pid"] as? Int else {
-      throw ToolError("capture does not match target")
+    let fromZoom = args["from_zoom"] as? Bool == true
+    let found = frame(of: args)
+    if let id = args["capture_id"] as? String, id != found?.0 {
+      throw ToolError("That capture_id is not this window's latest screenshot. Leave capture_id out.")
+    }
+    guard let (id, frame) = found else {
+      if fromZoom { throw ToolError("Screenshot and zoom this window before using from_zoom") }
+      return point
     }
     if let wid = frame.window {
-      guard
-        let info =
-          (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(wid)) as? [[String: Any]])?
-          .first,
-        (info[kCGWindowOwnerPID as String] as? Int) == frame.pid,
-        let bounds = info[kCGWindowBounds as String] as? [String: Any],
-        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.size == frame.size
-      else { throw ToolError("stale capture: window closed or resized") }
+      guard let info = windowInfo(CGWindowID(wid)), info.pid == frame.pid,
+        info.frame.size == frame.size
+      else { throw ToolError("The window was closed or resized. Screenshot it again.") }
     }
     var p = point
-    if args["from_zoom"] as? Bool == true {
+    if fromZoom {
       guard let (zoomID, rect, pixels) = zoomFrame, zoomID == id else {
         throw ToolError("zoom_context_missing")
       }
@@ -303,8 +331,11 @@ final class Capture {
         x: rect.minX + p.x * rect.width / pixels.width,
         y: rect.minY + p.y * rect.height / pixels.height)
     }
-    guard p.x >= 0, p.y >= 0, p.x < frame.pixels.width, p.y < frame.pixels.height
-    else { throw ToolError("point outside capture") }
+    guard p.x >= 0, p.y >= 0, p.x < frame.pixels.width, p.y < frame.pixels.height else {
+      throw ToolError(
+        "(\(Int(point.x)), \(Int(point.y))) is outside this window's latest screenshot. "
+          + "Use its pixels: \(Int(frame.pixels.width))x\(Int(frame.pixels.height)).")
+    }
     return CGPoint(
       x: p.x * frame.size.width / frame.pixels.width,
       y: p.y * frame.size.height / frame.pixels.height)
