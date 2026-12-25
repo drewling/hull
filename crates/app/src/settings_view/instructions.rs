@@ -12,10 +12,10 @@ use hull_runtime::HullInstructions;
 
 use crate::components::{
     ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
-    settings_page, settings_row, settings_section,
+    settings_page,
 };
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
-use crate::theme::{ActiveHullTheme as _, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 const EDITOR_HEIGHT: f32 = 150.0;
 
@@ -199,39 +199,42 @@ impl Render for InstructionsView {
                 })
                 .child(
                     div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Also included: AGENTS.md and CLAUDE.md in each project folder."),
+                )
+                .child(
+                    div()
                         .flex()
-                        .justify_end()
-                        .gap(px(spacing::XS))
+                        .justify_between()
                         .child(
                             action_button(
                                 "use-default-instructions",
-                                ActionVariant::Default,
+                                ActionVariant::Plain,
                                 ActionSize::Default,
                             )
                             .label("Use default")
                             .disabled(!ready || self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.save(String::new(), cx))),
                         )
-                        .child(
+                        .children((ready && !unchanged).then(|| {
                             action_button(
                                 "save-instructions",
                                 ActionVariant::Primary,
                                 ActionSize::Default,
                             )
                             .label("Save")
-                            .disabled(!ready || self.busy || unchanged)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let text = this.editor.read(cx).value().to_string();
-                                this.save(text, cx);
-                            })),
-                        ),
-                )
-                .child(
-                    settings_section("Also included", None, None, cx).child(settings_row(
-                        "Project instructions",
-                        Some("AGENTS.md and CLAUDE.md in each project folder"),
-                        cx,
-                    )),
+                            .disabled(self.busy)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    // Save goes once nothing is left to save; typing carries on.
+                                    this.editor
+                                        .update(cx, |editor, cx| editor.focus(window, cx));
+                                    let text = this.editor.read(cx).value().to_string();
+                                    this.save(text, cx);
+                                },
+                            ))
+                        })),
                 )
                 .into_any_element()
         };

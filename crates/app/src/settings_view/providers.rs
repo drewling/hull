@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
-    components::{settings_page, settings_row},
+    components::{settings_page, settings_row, settings_section},
     runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, spacing},
 };
@@ -323,7 +323,7 @@ impl ProviderProfiles {
             });
         let select = crate::components::select_trigger("settings-default-model", disabled, cx)
             .label(label)
-            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+            .max_w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
             .disabled(disabled);
         let select = if disabled {
             select.into_any_element()
@@ -396,9 +396,13 @@ impl ProviderProfiles {
                 })
                 .into_any_element()
         };
-        let unavailable = (selected_route.is_some() && !available)
-            .then_some("Saved default is unavailable. Choose another model.");
-        let mut content = div().child(settings_row("Default model", unavailable, cx).child(select));
+        let help = if selected_route.is_some() && !available {
+            "Saved default is unavailable. Choose another model."
+        } else {
+            "New seats start with this model."
+        };
+        let mut content = settings_section("New seats", None, None, cx)
+            .child(settings_row("Default model", Some(help), cx).child(select));
         use crate::toast_stack::ToastWindowExt as _;
         if let Some(route) = self.default_retry.clone()
             && !self.default_saving
@@ -420,7 +424,7 @@ impl ProviderProfiles {
             .child(self.render_auto_compact_percent(cx))
     }
 
-    /// "Reasoning for new seats": how much reasoning Hull gives a seat when its creator names none.
+    /// "Reasoning" under New seats: how much reasoning Hull gives a seat when its creator names none.
     fn render_seat_preference(&self, cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
         use hull_runtime::SeatPreference::{Balanced, DeeperReasoning, Speed};
         const CHOICES: [(hull_runtime::SeatPreference, &str); 3] = [
@@ -440,27 +444,23 @@ impl ProviderProfiles {
         let weak = cx.weak_entity();
         let select = crate::components::select_trigger("settings-seat-preference", false, cx)
             .label(label)
-            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
             .accessibility_label(format!("Reasoning for new seats: {label}"))
             .dropdown_menu(move |menu, _, _| {
-                CHOICES.into_iter().fold(
-                    menu.min_w(px(SETTINGS_DEFAULT_MODEL_WIDTH)),
-                    |menu, (choice, label)| {
-                        let weak = weak.clone();
-                        menu.item(PopupMenuItem::new(label).checked(saved == choice).on_click(
-                            move |_, window, cx| {
-                                weak.update(cx, |view, cx| {
-                                    view.provider_profiles
-                                        .save_seat_preference(choice, window, cx);
-                                })
-                                .ok();
-                            },
-                        ))
-                    },
-                )
+                CHOICES.into_iter().fold(menu, |menu, (choice, label)| {
+                    let weak = weak.clone();
+                    menu.item(PopupMenuItem::new(label).checked(saved == choice).on_click(
+                        move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                view.provider_profiles
+                                    .save_seat_preference(choice, window, cx);
+                            })
+                            .ok();
+                        },
+                    ))
+                })
             });
         settings_row(
-            "Reasoning for new seats",
+            "Reasoning",
             Some("Used when no effort was chosen. A model’s own effort choice always wins."),
             cx,
         )
@@ -507,12 +507,11 @@ impl ProviderProfiles {
         let weak = cx.weak_entity();
         let select = crate::components::select_trigger("settings-auto-compact-percent", false, cx)
             .label(label.clone())
-            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
             .accessibility_label(format!("Auto-compact at: {label}"))
             .dropdown_menu(move |menu, _, _| {
-                AUTO_COMPACT_PERCENT_CHOICES.into_iter().fold(
-                    menu.min_w(px(SETTINGS_DEFAULT_MODEL_WIDTH)),
-                    |menu, percent| {
+                AUTO_COMPACT_PERCENT_CHOICES
+                    .into_iter()
+                    .fold(menu, |menu, percent| {
                         let weak = weak.clone();
                         menu.item(
                             PopupMenuItem::new(format!("{percent}%"))
@@ -525,8 +524,7 @@ impl ProviderProfiles {
                                     .ok();
                                 }),
                         )
-                    },
-                )
+                    })
             });
         settings_row(
             "Auto-compact at",
@@ -670,11 +668,11 @@ impl ProviderProfiles {
         let content = if self.data.is_none() {
             div().child(Self::render_runtime_unavailable(runtime_starting, cx))
         } else {
-            let mut rows = div().child(self.render_default_model(_window, cx));
+            let mut connected = settings_section("Connected", None, None, cx);
             if !self.rows.is_empty() || has_route {
-                rows = rows.child(render_connection_list(self, routes, _window, cx));
+                connected = connected.child(render_connection_list(self, routes, _window, cx));
             } else if self.route_management.is_loaded() {
-                rows = rows.child(crate::components::empty_state(
+                connected = connected.child(crate::components::empty_state(
                     gpui_kit::assets::IconName::Plug,
                     "No providers yet",
                     "Add one to start.",
@@ -684,9 +682,9 @@ impl ProviderProfiles {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(spacing::SM))
-                .child(rows)
-                .child(route_management::render_status(self, _window, cx))
+                .gap(px(spacing::LG))
+                .child(connected.child(route_management::render_status(self, _window, cx)))
+                .child(self.render_default_model(_window, cx))
         };
         settings_page(
             "Providers",

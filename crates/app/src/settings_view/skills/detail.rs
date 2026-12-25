@@ -354,8 +354,6 @@ impl SkillsView {
                                     .justify_between()
                                     .gap(px(spacing::SM))
                                     .py(px(spacing::XS))
-                                    .border_b_1()
-                                    .border_color(theme.border)
                                     .child(
                                         div()
                                             .min_w_0()

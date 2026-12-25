@@ -184,7 +184,9 @@ fn research_search_attempt_details(attempts: &[serde_json::Value]) -> Vec<String
                     format!("{provider} does not support native web search.")
                 }
                 "keyless_refused" => {
-                    format!("{provider} refused a keyless search. Add a key in Settings > Tools.")
+                    format!(
+                        "{provider} refused a keyless search. Add a key in Settings > Web search."
+                    )
                 }
                 "no_key" => format!("{provider} was skipped because no key is saved."),
                 "provider_unavailable" => format!("{provider} is unavailable."),

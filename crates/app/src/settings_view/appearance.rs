@@ -6,7 +6,9 @@ use gpui::{
 
 use super::SettingsView;
 use crate::app_icon::{self, AppIcon};
-use crate::components::{settings_page, settings_row};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, settings_page, settings_row, settings_section,
+};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, SURFACE_RADIUS, Theme, spacing};
 use crate::voice_preferences::VoicePreferences;
 
@@ -101,6 +103,10 @@ impl SettingsView {
         let app_icon = preferences
             .map(|preferences| preferences.app_icon)
             .unwrap_or_default();
+        let contrast_chosen =
+            preferences.is_some_and(|preferences| preferences.increase_contrast.is_some());
+        let transparency_chosen =
+            preferences.is_some_and(|preferences| preferences.reduce_transparency.is_some());
         let themes = [
             (None, "System"),
             (Some(WindowAppearance::Light), "Light"),
@@ -150,45 +156,68 @@ impl SettingsView {
             window,
             cx,
         );
-        let mut rows = div()
-            .child(
-                settings_row("Theme", Some("System follows macOS."), cx)
-                    .child(div().w_full().child(themes)),
-            )
-            .child(
-                settings_row("App icon", Some("Shown in the Dock."), cx)
-                    .child(div().w_full().child(icons)),
-            );
-        type Save = fn(&mut VoicePreferences, bool) -> Result<(), String>;
-        let switches: [(_, _, _, _, Save); 2] = [
+        let theme_row = settings_row("Theme", Some("System follows macOS."), cx)
+            .child(div().w_full().child(themes));
+        let icon_row = settings_row("App icon", Some("Shown in the Dock."), cx)
+            .child(div().w_full().child(icons));
+        type Save = fn(&mut VoicePreferences, Option<bool>) -> Result<(), String>;
+        let switches: [(_, _, _, _, _, _, Save); 2] = [
             (
                 "settings-increase-contrast",
+                "settings-increase-contrast-follow",
                 "Increase contrast",
-                "Stronger borders and text. Follows macOS until you change it.",
+                "Stronger borders and text.",
                 theme.increase_contrast,
+                contrast_chosen,
                 VoicePreferences::set_increase_contrast,
             ),
             (
                 "settings-reduce-transparency",
+                "settings-reduce-transparency-follow",
                 "Reduce transparency",
-                "Solid sidebar and buttons. Follows macOS until you change it.",
+                "Solid sidebar and buttons.",
                 theme.reduce_transparency,
+                transparency_chosen,
                 VoicePreferences::set_reduce_transparency,
             ),
         ];
-        for (id, title, help, on, save) in switches {
+        let mut accessibility = settings_section(
+            "Accessibility",
+            Some("Follows macOS until you change it.".into_any_element()),
+            None,
+            cx,
+        );
+        for (id, follow_id, title, help, on, chosen, save) in switches {
             let weak = cx.weak_entity();
             let switch = crate::components::toggle(id, on, false, cx)
                 .accessibility_label(title)
                 .on_change(move |checked, _, window, cx| {
                     weak.update(cx, |view, cx| {
-                        view.save_look(move |preferences| save(preferences, checked), window, cx);
+                        view.save_look(
+                            move |preferences| save(preferences, Some(checked)),
+                            window,
+                            cx,
+                        );
                     })
                     .ok();
                 });
-            rows = rows.child(settings_row(title, Some(help), cx).child(switch));
+            let follow = chosen.then(|| {
+                action_button(follow_id, ActionVariant::Plain, ActionSize::Small)
+                    .label("Follow macOS")
+                    .accessibility_label(format!("Follow macOS for {title}"))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.save_look(move |preferences| save(preferences, None), window, cx);
+                    }))
+            });
+            accessibility = accessibility.child(
+                settings_row(title, Some(help), cx)
+                    .children(follow)
+                    .child(switch),
+            );
         }
-        settings_page("Appearance", "Choose how Hull looks.", None, cx).child(rows)
+        settings_page("Appearance", "Choose how Hull looks.", None, cx)
+            .child(div().child(theme_row).child(icon_row))
+            .child(accessibility)
     }
 }
 

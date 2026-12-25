@@ -1,4 +1,4 @@
-//! Provider rows: one divider row per connection with its status line and actions.
+//! Provider rows: one row per connection with its status line and actions.
 
 use super::{
     ProfileAction, ProfileActionKind, ProfileFeedback, ProfileStatus, ProviderProfileRow,
@@ -88,7 +88,8 @@ pub(super) fn render_profile_row(
     let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(row, is_saved, cx);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
-    let actions = h_flex().items_center().gap(px(spacing::XS)).child(action);
+    // A healthy account has no row action, so its disclosure is where focus returns.
+    let chevron_focus = action.is_none().then(|| action_focus.clone());
 
     let title = h_flex()
         .min_w_0()
@@ -114,7 +115,7 @@ pub(super) fn render_profile_row(
             cx,
         ))
         .child(settings_row_text(title, Some(status_line), cx))
-        .child(actions)
+        .children(action)
         .when(is_saved, |content| {
             let route = row.option.route_id.clone();
             content.child(
@@ -133,6 +134,7 @@ pub(super) fn render_profile_row(
                     provider_label(row.option.provider)
                 ))
                 .tooltip("Manage models")
+                .when_some(chevron_focus, |button, focus| button.track_focus(&focus))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.provider_profiles.open_models(route.clone(), cx)
                 })),
@@ -284,7 +286,7 @@ fn render_profile_action(
     row: &ProviderProfileRow,
     action_focus: &FocusHandle,
     cx: &mut Context<SettingsView>,
-) -> Button {
+) -> Option<Button> {
     let action_kind = profile_action_kind(
         row.status,
         row.busy,
@@ -308,28 +310,15 @@ fn render_profile_action(
         crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     );
-    match action_kind {
+    Some(match action_kind {
         ProfileActionKind::Loading => button
             .label(loading_label)
             .accessibility_label(loading_accessible)
             .role(gpui::Role::Status)
             .disabled(true)
             .track_focus(action_focus),
-        ProfileActionKind::SignOut => {
-            let restore_focus = action_focus.clone();
-            button
-                .label("Disconnect")
-                .accessibility_label(format!("Disconnect {provider}"))
-                .tooltip("Removes saved credentials for this provider from this Mac")
-                .track_focus(action_focus)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let parent_focus = this.focus.clone();
-                    let context =
-                        provider_action_context(this, restore_focus.clone(), parent_focus);
-                    this.provider_profiles
-                        .start_action(index, ProfileAction::SignOut, context, cx);
-                }))
-        }
+        // Disconnect is on the account's own page, below its models.
+        ProfileActionKind::SignOut => return None,
         ProfileActionKind::RetryStatus => button
             .label("Retry")
             .accessibility_label(format!("Retry checking {provider}"))
@@ -390,7 +379,48 @@ fn render_profile_action(
             .accessibility_label(format!("Sign in to {provider}"))
             .disabled(true)
             .track_focus(action_focus),
+    })
+}
+
+/// Disconnect, for a saved session only, out of the way at the foot of the account's page.
+fn render_disconnect(
+    index: usize,
+    row: &ProviderProfileRow,
+    cx: &mut Context<SettingsView>,
+) -> Option<gpui::AnyElement> {
+    let kind = profile_action_kind(
+        row.status,
+        row.busy,
+        row.feedback.as_ref(),
+        row.feedback_dismissed,
+    );
+    if kind != ProfileActionKind::SignOut {
+        return None;
     }
+    let provider = provider_label(row.option.provider);
+    let restore_focus = row.action_focus.clone();
+    let button = crate::components::action_button(
+        format!("settings-provider-profile-{index}-action"),
+        crate::components::ActionVariant::Default,
+        crate::components::ActionSize::Small,
+    )
+    .label("Disconnect")
+    .accessibility_label(format!("Disconnect {provider}"))
+    .tooltip("Removes saved credentials for this provider from this Mac")
+    .on_click(cx.listener(move |this, _, window, cx| {
+        this.provider_profiles.model_page = None;
+        window.focus(&restore_focus, cx);
+        let parent_focus = this.focus.clone();
+        let context = provider_action_context(this, restore_focus.clone(), parent_focus);
+        this.provider_profiles
+            .start_action(index, ProfileAction::SignOut, context, cx);
+    }));
+    Some(
+        h_flex()
+            .pt(px(spacing::XS))
+            .child(button)
+            .into_any_element(),
+    )
 }
 
 fn has_saved_session(status: ProfileStatus) -> bool {
@@ -579,7 +609,8 @@ pub(super) fn render_connection_list(
         );
         let header =
             provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx);
-        render_provider_card(profiles, &row.option.route_id, header, cx)
+        let footer = render_disconnect(index, row, cx);
+        render_provider_card(profiles, &row.option.route_id, header, footer, cx)
     })
     .collect::<Vec<_>>();
     let rows = rows
@@ -609,7 +640,7 @@ pub(super) fn render_connection_list(
                     );
                     let header =
                         provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx);
-                    render_provider_card(profiles, &route.route_id, header, cx)
+                    render_provider_card(profiles, &route.route_id, header, None, cx)
                 }),
         )
         .collect::<Vec<_>>();
@@ -642,12 +673,12 @@ fn render_provider_card(
     profiles: &ProviderProfiles,
     route: &hull_runtime::RouteId,
     header: gpui::AnyElement,
+    footer: Option<gpui::AnyElement>,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let page = profiles.model_drafts.get(route);
     let expanded = profiles.model_page.as_ref() == Some(route);
-    // One divider under the row and its open models.
-    settings_row_shell(cx)
+    settings_row_shell()
         .flex_col()
         .flex_nowrap()
         .items_stretch()
@@ -659,7 +690,10 @@ fn render_provider_card(
             card.child(
                 crate::components::DisclosureReveal::new(
                     gpui::ElementId::Name(format!("provider-models-{}", route.as_str()).into()),
-                    page.render(&profiles.scroll, cx),
+                    div()
+                        .w_full()
+                        .child(page.render(&profiles.scroll, cx))
+                        .children(footer),
                 )
                 .state(crate::components::DisclosureState::transition(expanded)),
             )

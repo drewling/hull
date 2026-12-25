@@ -1,8 +1,11 @@
 //! The Hooks page: the hooks Hull loads for one project, read again each time it shows.
 
-use gpui::{Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
-use gpui_component::Disableable as _;
+use gpui::{
+    Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::{ActiveTheme as _, Disableable as _, tooltip::Tooltip};
 use hull_core::ProjectId;
 use hull_runtime::{HookIssue, HookSource, ProjectHooks};
 use std::path::PathBuf;
@@ -161,12 +164,9 @@ impl SettingsView {
                 loading_status("hooks-loading", "Reading hooks…", cx).into_any_element()
             }
         };
-        let name = project.map_or("a project", |(_, name)| name.as_str());
         settings_page(
             "Hooks",
-            format!(
-                "Commands Hull runs around seat activity in {name}. Hull reads these files again before each run."
-            ),
+            "Commands Hull runs around seat activity. Hull reads these files again before each run.",
             None,
             cx,
         )
@@ -188,7 +188,14 @@ impl SettingsView {
                 .find(|file| file.source == source)
                 .map(|file| file.path.clone())
         };
+        let mono = cx.theme().mono_font_family.clone();
         let mut groups = Vec::new();
+        // One Open button per file: a broken file has it under Needs attention only.
+        let listed = |source: HookSource, before: usize| {
+            hooks.diagnostics[..before]
+                .iter()
+                .any(|diagnostic| diagnostic.source == source)
+        };
         if !hooks.diagnostics.is_empty() {
             let rows = hooks
                 .diagnostics
@@ -207,47 +214,14 @@ impl SettingsView {
                         ),
                         format!("hook-problem-{index}"),
                         diagnostic.source,
-                        path_of(diagnostic.source),
+                        path_of(diagnostic.source).filter(|_| !listed(diagnostic.source, index)),
                     )
                 });
             groups.push(settings_section("Needs attention", None, None, cx).children(rows));
         }
         let mut handlers = hooks.handlers.iter().enumerate().collect::<Vec<_>>();
         handlers.sort_by_key(|(_, handler)| handler.event);
-        for chunk in handlers.chunk_by(|(_, left), (_, right)| left.event == right.event) {
-            let Some((_, first)) = chunk.first() else {
-                continue;
-            };
-            let rows = chunk.iter().map(|(index, handler)| {
-                let matcher = handler.matcher.as_ref().map_or_else(
-                    || "No matcher".to_owned(),
-                    |matcher| format!("Matcher {}", without_control_and_bidi(matcher)),
-                );
-                let mut meta = format!("{matcher} · {}", source_label(handler.source));
-                let timeout = handler.timeout.as_secs();
-                if timeout != DEFAULT_TIMEOUT_SECONDS {
-                    meta.push_str(&format!(" · {timeout}s timeout"));
-                }
-                let skipped = handler
-                    .skipped_duplicates
-                    .iter()
-                    .map(|source| format!("Also in {}; it runs once.", source_label(*source)));
-                with_open(
-                    settings_row(
-                        without_control_and_bidi(&handler.command),
-                        std::iter::once(meta)
-                            .chain(skipped)
-                            .map(|line| div().child(line)),
-                        cx,
-                    ),
-                    format!("hook-{index}"),
-                    handler.source,
-                    path_of(handler.source),
-                )
-            });
-            groups.push(settings_section(first.event.as_str(), None, None, cx).children(rows));
-        }
-        if hooks.handlers.is_empty() {
+        if handlers.is_empty() {
             let project = self
                 .hooks_project()
                 .map_or("this project", |(_, name)| name.as_str());
@@ -257,7 +231,55 @@ impl SettingsView {
                 "Add a “hooks” section to any file below and it applies from the next run.",
                 cx,
             ));
-            let rows = hooks.files.iter().enumerate().map(|(index, file)| {
+        } else {
+            groups.push(
+                div()
+                    .w_full()
+                    .children(handlers.into_iter().map(|(index, handler)| {
+                        let matcher = handler.matcher.as_ref().map_or_else(
+                            || "No matcher".to_owned(),
+                            |matcher| format!("Matcher {}", without_control_and_bidi(matcher)),
+                        );
+                        let mut meta = format!(
+                            "{} · {matcher} · {}",
+                            handler.event.as_str(),
+                            source_label(handler.source)
+                        );
+                        let timeout = handler.timeout.as_secs();
+                        if timeout != DEFAULT_TIMEOUT_SECONDS {
+                            meta.push_str(&format!(" · {timeout}s timeout"));
+                        }
+                        let skipped = handler.skipped_duplicates.iter().map(|source| {
+                            format!("Also in {}; it runs once.", source_label(*source))
+                        });
+                        let command = without_control_and_bidi(&handler.command);
+                        let full = command.clone();
+                        settings_row(
+                            div()
+                                .id(("hook-command", index))
+                                .w_full()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis_middle()
+                                .font_family(mono.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(full.clone()).build(window, cx)
+                                })
+                                .child(command),
+                            std::iter::once(meta)
+                                .chain(skipped)
+                                .map(|line| div().child(line)),
+                            cx,
+                        )
+                    })),
+            );
+        }
+        let files = hooks
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| !listed(file.source, hooks.diagnostics.len()))
+            .map(|(index, file)| {
                 let (name, scope, folder) = source_names(file.source);
                 let row = settings_row(
                     name,
@@ -268,19 +290,14 @@ impl SettingsView {
                     }),
                     cx,
                 );
-                if file.exists {
-                    with_open(
-                        row,
-                        format!("hook-file-{index}"),
-                        file.source,
-                        Some(file.path.clone()),
-                    )
-                } else {
-                    row
-                }
+                with_open(
+                    row,
+                    format!("hook-file-{index}"),
+                    file.source,
+                    file.exists.then(|| file.path.clone()),
+                )
             });
-            groups.push(settings_section("Where Hull looks", None, None, cx).children(rows));
-        }
+        groups.push(settings_section("Where Hull looks", None, None, cx).children(files));
         div()
             .w_full()
             .flex()
@@ -291,7 +308,7 @@ impl SettingsView {
     }
 }
 
-/// Adds a ghost Open button that opens the source file in its default app, without a prompt.
+/// Adds an Open button that opens the source file in its default app, without a prompt.
 fn with_open(row: gpui::Div, id: String, source: HookSource, path: Option<PathBuf>) -> gpui::Div {
     let Some(path) = path else {
         return row;

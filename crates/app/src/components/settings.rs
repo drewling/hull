@@ -1,4 +1,5 @@
-//! The one Settings layout (docs/design/screens/settings.md): page header, section and divider row.
+//! The one Settings layout (docs/design/screens/settings.md): page header, section and row. No
+//! lines: space and headings separate groups.
 
 use gpui::{FontWeight, IntoElement, ParentElement as _, Styled as _, div, prelude::*, px};
 use gpui_component::h_flex;
@@ -50,7 +51,7 @@ pub(crate) fn settings_page(
 /// A heading, with an optional mark at its right and line under it, over the appended rows.
 pub(crate) fn settings_section(
     title: impl IntoElement,
-    help: Option<&'static str>,
+    help: Option<gpui::AnyElement>,
     trailing: Option<gpui::AnyElement>,
     cx: &gpui::App,
 ) -> gpui::Div {
@@ -90,9 +91,9 @@ pub(crate) fn settings_section(
     )
 }
 
-/// The divider row every Settings list is made of. Controls follow the text; a `w_full` child is a
-/// wide choice and wraps under it.
-pub(crate) fn settings_row_shell(cx: &gpui::App) -> gpui::Div {
+/// The row every Settings list is made of. Controls follow the text; a `w_full` child is a wide
+/// choice and wraps under it.
+pub(crate) fn settings_row_shell() -> gpui::Div {
     div()
         .w_full()
         .min_w_0()
@@ -101,8 +102,6 @@ pub(crate) fn settings_row_shell(cx: &gpui::App) -> gpui::Div {
         .items_center()
         .gap(px(spacing::MD))
         .py(px(spacing::XS))
-        .border_b_1()
-        .border_color(cx.hull_theme().border)
 }
 
 /// A row's title over its muted help lines, for rows that lead with something else.
@@ -126,7 +125,6 @@ pub(crate) fn settings_row_text(
             div()
                 .text_size(px(BODY_SIZE))
                 .line_height(px(BODY_LINE_HEIGHT))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title),
         )
@@ -146,5 +144,5 @@ pub(crate) fn settings_row(
     help: impl IntoIterator<Item = impl IntoElement>,
     cx: &gpui::App,
 ) -> gpui::Div {
-    settings_row_shell(cx).child(settings_row_text(title, help, cx))
+    settings_row_shell().child(settings_row_text(title, help, cx))
 }

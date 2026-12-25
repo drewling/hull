@@ -1,9 +1,10 @@
 use gpui::{
-    Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, prelude::*, px,
+    Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, Window,
+    div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _,
-    input::{Input, InputContentType, InputEvent, InputState},
+    Disableable as _, h_flex,
+    input::{Escape, Input, InputContentType, InputEvent, InputState},
 };
 use hull_runtime::WebSearchProvider;
 
@@ -14,6 +15,9 @@ struct WebSearchToast;
 pub(super) struct WebSearchRow {
     provider: WebSearchProvider,
     input: gpui::Entity<InputState>,
+    /// Add key was clicked, so the field is showing.
+    open: bool,
+    add_focus: gpui::FocusHandle,
     saved: bool,
     unavailable: bool,
     saving: bool,
@@ -33,14 +37,21 @@ pub(super) fn web_search_rows(
                     .masked(true)
             });
             cx.subscribe_in(&input, window, move |view, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    view.save_web_search_key(index, true, window, cx);
+                match event {
+                    InputEvent::PressEnter { .. } => {
+                        view.save_web_search_key(index, true, window, cx);
+                    }
+                    // Save is enabled once something is typed.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             })
             .detach();
             WebSearchRow {
                 provider,
                 input,
+                open: false,
+                add_focus: cx.focus_handle(),
                 saved: false,
                 unavailable: false,
                 saving: false,
@@ -50,7 +61,8 @@ pub(super) fn web_search_rows(
 }
 
 use super::SettingsView;
-use crate::components::{settings_page, settings_row};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_page, settings_row};
+use crate::theme::spacing;
 
 const KEY_INPUT_WIDTH: f32 = 220.0;
 
@@ -124,6 +136,7 @@ impl SettingsView {
                 if let Some(row) = view.web_search_keys.get_mut(index) {
                     row.saving = false;
                     if result.is_ok() {
+                        row.open = false;
                         row.saved = save;
                         row.unavailable = false;
                     }
@@ -165,63 +178,88 @@ impl SettingsView {
             let name = row.provider.name();
             let busy = row.saving || self.runtime_data.is_none();
             let status = if row.unavailable {
-                "Couldn’t read the saved key"
-            } else if row.saved {
-                "Key saved"
+                Some("Couldn’t read the saved key")
             } else {
-                "No key"
+                row.saved.then_some("Key saved")
             };
-            let row_element = settings_row(name, Some(status), cx);
+            let button = |id: String| {
+                action_button(
+                    gpui::SharedString::from(id),
+                    ActionVariant::Default,
+                    ActionSize::Small,
+                )
+                .flex_shrink_0()
+            };
+            let row_element = settings_row(name, status, cx);
             if row.saved {
                 return row_element.child(
-                    crate::components::action_button(
-                        gpui::SharedString::from(format!("remove-web-search-{label}")),
-                        crate::components::ActionVariant::Default,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Remove")
-                    .flex_shrink_0()
-                    .accessibility_label(format!("Remove {name} key"))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.save_web_search_key(index, false, window, cx);
-                    })),
+                    button(format!("remove-web-search-{label}"))
+                        .label("Remove")
+                        .accessibility_label(format!("Remove {name} key"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.save_web_search_key(index, false, window, cx);
+                        })),
                 );
             }
-            row_element
-                .child(
-                    div().w(px(KEY_INPUT_WIDTH)).flex_shrink_0().child(
-                        crate::components::text_input_state(
-                            Input::new(&row.input)
-                                .w_full()
-                                .aria_label(format!("{name} API key"))
-                                .content_type(InputContentType::Password),
-                            busy,
-                            false,
-                            cx,
+            if !row.open {
+                return row_element.child(
+                    button(format!("add-web-search-{label}"))
+                        .label("Add key")
+                        .accessibility_label(format!("Add {name} key"))
+                        .track_focus(&row.add_focus)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if let Some(row) = view.web_search_keys.get_mut(index) {
+                                row.open = true;
+                                row.input.update(cx, |input, cx| input.focus(window, cx));
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            let empty = row.input.read(cx).value().trim().is_empty();
+            row_element.child(
+                h_flex()
+                    .gap(px(spacing::MD))
+                    .on_action(cx.listener(move |view, _: &Escape, window, cx| {
+                        if let Some(row) = view.web_search_keys.get_mut(index) {
+                            row.open = false;
+                            row.input
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                            row.add_focus.focus(window, cx);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div().w(px(KEY_INPUT_WIDTH)).flex_shrink_0().child(
+                            crate::components::text_input_state(
+                                Input::new(&row.input)
+                                    .w_full()
+                                    .aria_label(format!("{name} API key"))
+                                    .content_type(InputContentType::Password),
+                                busy,
+                                false,
+                                cx,
+                            ),
                         ),
-                    ),
-                )
-                .child(
-                    crate::components::action_button(
-                        gpui::SharedString::from(format!("save-web-search-{label}")),
-                        crate::components::ActionVariant::Default,
-                        crate::components::ActionSize::Small,
                     )
-                    .label("Save")
-                    .flex_shrink_0()
-                    .accessibility_label(format!("Save {name} key"))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.save_web_search_key(index, true, window, cx);
-                    })),
-                )
+                    .child(
+                        button(format!("save-web-search-{label}"))
+                            .label("Save")
+                            .accessibility_label(format!("Save {name} key"))
+                            .disabled(busy || empty)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.save_web_search_key(index, true, window, cx);
+                            })),
+                    ),
+            )
         }))
     }
 
     pub(super) fn render_tools(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         settings_page(
-            "Tools",
+            "Web search",
             "Web search tries the model’s own search first, then each key below in order, then Firecrawl’s free tier.",
             None,
             cx,

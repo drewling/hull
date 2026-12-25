@@ -111,7 +111,7 @@ impl SkillsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::MD))
+            .gap(px(spacing::LG))
             .child(crate::components::settings_search_input(
                 Input::new(&self.filter),
                 cx,
@@ -285,19 +285,15 @@ fn render_skill_row(
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
     let theme = cx.hull_theme();
-    // The switch already says whether it is on, so the line only adds what the switch can't.
-    let mut meta = skill_source_scope(view, definition);
-    if let Some(note) = skill_definition_note(view, definition) {
-        meta.push_str(" · ");
-        meta.push_str(&note);
-    }
+    // The switch already says whether it is on, so a third line only adds what the switch can't.
+    let mut notes = Vec::from_iter(skill_definition_note(view, definition));
     if definition.github.is_some()
         && matches!(
             view.updates.get(&definition.identity),
             Some(SkillUpdateState::Available { .. })
         )
     {
-        meta.push_str(" · Update available");
+        notes.push("Update available".to_owned());
     }
     let weak = cx.weak_entity();
     let open = open_skill_row(definition, (weak.clone(), view.library_context.clone()));
@@ -308,15 +304,24 @@ fn render_skill_row(
         view.library_context.clone(),
         cx,
     );
+    let description = div()
+        .line_clamp(2)
+        .text_ellipsis()
+        .child(definition.description.clone());
     let row = open
-        .child(skill_icon(theme))
         .child(settings_row_text(
             div().truncate().child(definition.name.clone()),
-            [definition.description.clone(), meta]
-                .into_iter()
-                .map(|line| div().child(line)),
+            std::iter::once(description)
+                .chain((!notes.is_empty()).then(|| div().child(notes.join(" · ")))),
             cx,
         ))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(skill_source_scope(view, definition)),
+        )
         .child(
             div()
                 .flex_shrink_0()
@@ -331,12 +336,7 @@ fn render_skill_row(
         )
         .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)));
     // The hover fill reaches past the column so the text stays on the column edge.
-    let row = div()
-        .w_full()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().mx(px(-spacing::SM)).child(row))
-        .into_any_element();
+    let row = div().mx(px(-spacing::SM)).child(row).into_any_element();
     if let Some((focus, was_focused)) = view.row_focus.get(&definition.identity) {
         focus_reveal_region(view.scroll.clone(), focus, was_focused)
             .child(row)
@@ -344,18 +344,6 @@ fn render_skill_row(
     } else {
         row
     }
-}
-
-pub(super) fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
-    div()
-        .size(px(crate::theme::CONTROL_HEIGHT + spacing::SM))
-        .flex_shrink_0()
-        .rounded(px(crate::theme::SURFACE_RADIUS))
-        .bg(theme.surface)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(Icon::new(gpui_kit::assets::IconName::Sparkles))
 }
 
 /// The whole row, which opens the skill's details.

@@ -159,7 +159,10 @@ fn render_empty_repositories(
             empty.child(
                 settings_section(
                     "Suggested repositories",
-                    Some("Suggestions are added only when you choose Add and scan."),
+                    Some(
+                        "Suggestions are added only when you choose Add and scan."
+                            .into_any_element(),
+                    ),
                     None,
                     cx,
                 )
@@ -247,13 +250,14 @@ fn render_candidate(
     theme: crate::theme::Theme,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> AnyElement {
-    settings_row_shell(cx)
+    settings_row_shell()
         .flex_nowrap()
-        .child(super::super::render::skill_icon(theme))
         .child(settings_row_text(
             safe_text(&candidate.name),
             [
                 div()
+                    .line_clamp(2)
+                    .text_ellipsis()
                     .child(safe_text(&candidate.description))
                     .into_any_element(),
                 super::install::render_candidate_metadata(candidate, theme, false)
@@ -408,7 +412,7 @@ fn render_manage_button(
                 view.repositories
                     .iter()
                     .flat_map(|repositories| &repositories.sources)
-                    .map(|source| render_repository_row(source, view, weak.clone(), theme))
+                    .map(|source| render_repository_row(source, view, weak.clone(), cx))
                     .collect::<Vec<_>>()
             });
             let empty = rows.is_empty();
@@ -441,7 +445,7 @@ fn render_repository_row(
     repository: &GitHubSkillRepository,
     view: &DiscoverSkillsView,
     weak: WeakEntity<DiscoverSkillsView>,
-    theme: crate::theme::Theme,
+    cx: &gpui::App,
 ) -> AnyElement {
     let id = repository.id.clone();
     let remove_id = id.clone();
@@ -468,28 +472,7 @@ fn render_repository_row(
         .unwrap_or_else(|| "Not scanned".to_owned());
     let scan_weak = weak.clone();
     let remove_weak = weak;
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap(px(spacing::SM))
-        .py(px(spacing::SM))
-        .border_b_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXXS))
-                .child(format!("{}/{}", id.owner, id.repo))
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(scan_status),
-                ),
-        )
+    settings_row(repository_label(repository), Some(scan_status), cx)
         .child(
             action_button(
                 format!("scan-github-repository-{}-{}", id.owner, id.repo),

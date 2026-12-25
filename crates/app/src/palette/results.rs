@@ -691,13 +691,13 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Mcp),
-            "Settings: MCP",
+            "Settings: MCP servers",
             "Manage MCP servers",
             &["settings", "mcp", "servers", "connectors"],
         ),
         page(
-            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Tools),
-            "Settings: Tools",
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::WebSearch),
+            "Settings: Web search",
             "Web search keys",
             &["settings", "tools", "web search", "api key"],
         ),

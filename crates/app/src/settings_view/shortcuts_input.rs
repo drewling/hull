@@ -142,18 +142,10 @@ impl SettingsView {
             self.notice = None;
             cx.notify();
         }
-        let handled = self.learned.as_ref().is_some_and(|view| {
-            view.read(cx).contains_focus(window, cx)
-                && view.update(cx, |view, cx| {
-                    view.move_evidence_focus(backwards, window, cx)
-                })
-        });
-        if !handled {
-            if backwards {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
+        if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
         }
         window.prevent_default();
     }

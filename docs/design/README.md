@@ -16,7 +16,7 @@ When a state changes only timing, focus or a transition, describe it in [the int
 | Composer > Speed menu (only for a model the account offers a faster tier) | [Light mode](previews/speed-menu-light.png) · [Dark mode](previews/speed-menu-dark.png) |
 | Away is on (floating badge) | [Light mode](previews/away-on-light.png) · [Dark mode](previews/away-on-dark.png) · Narrow: [Light](previews/away-on-narrow-light.png) · [Dark](previews/away-on-narrow-dark.png) |
 | Several attached files | [Light mode](previews/several-attachments-light.png) · [Dark mode](previews/several-attachments-dark.png) · [Narrow, wrapping](previews/several-attachments-narrow.png) |
-| Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png); web search keys only; no list of built-in tools. |
+| Settings > Web search | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png); one row per service, with Add key. |
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |
 | Settings > General > Busy seat messages (Steer is default; ⌘↩ sends once with the other choice) | [Light mode](previews/settings-voice-busy-light.png) · [Dark mode](previews/settings-voice-busy-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |

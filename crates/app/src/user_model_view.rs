@@ -5,7 +5,10 @@ mod tests;
 use crate::dialogs::WindowDialogExt as _;
 use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use crate::runtime_data::{
     RuntimeHostData,
@@ -53,7 +56,9 @@ pub(crate) struct UserModelView {
     confirmation: Option<Rc<u64>>,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
-    evidence_was_focused: HashMap<EventId, std::rc::Rc<std::cell::Cell<bool>>>,
+    /// Per row: keeps a focused row, or its Forget, on screen.
+    evidence_reveal: HashMap<EventId, (FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
+    expanded_evidence: HashSet<EventId>,
     pub(crate) scroll: gpui::ScrollHandle,
     reset_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     confirm_focus: FocusHandle,
@@ -84,7 +89,8 @@ impl UserModelView {
             confirmation: None,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
-            evidence_was_focused: HashMap::new(),
+            evidence_reveal: HashMap::new(),
+            expanded_evidence: HashSet::new(),
             scroll: gpui::ScrollHandle::new(),
             reset_was_focused: std::rc::Rc::default(),
             confirm_focus: cx.focus_handle().tab_stop(true),
@@ -277,14 +283,16 @@ impl UserModelView {
                             this.evidence_focus.retain(|id, _| {
                                 profile.evidence.iter().any(|evidence| evidence.id == *id)
                             });
-                            this.evidence_was_focused.retain(|id, _| {
+                            this.evidence_reveal.retain(|id, _| {
                                 profile.evidence.iter().any(|evidence| evidence.id == *id)
                             });
                             for evidence in &profile.evidence {
                                 this.evidence_focus
                                     .entry(evidence.id)
                                     .or_insert_with(|| cx.focus_handle().tab_stop(true));
-                                this.evidence_was_focused.entry(evidence.id).or_default();
+                                this.evidence_reveal
+                                    .entry(evidence.id)
+                                    .or_insert_with(|| (cx.focus_handle(), Default::default()));
                             }
                             if let Some(focus_after) = focus_after {
                                 let evidence = match focus_after {
@@ -341,39 +349,6 @@ impl UserModelView {
             .ok();
         }));
         cx.notify();
-    }
-
-    pub(crate) fn move_evidence_focus(
-        &self,
-        backwards: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(profile) = &self.profile else {
-            return false;
-        };
-        let mut order = Vec::new();
-        for evidence in &profile.evidence {
-            if let Some(focus) = self.evidence_focus.get(&evidence.id) {
-                order.push(focus.clone());
-            }
-        }
-        let Some(index) = order.iter().position(|focus| focus.is_focused(window)) else {
-            return false;
-        };
-        let next = if backwards {
-            index.checked_sub(1)
-        } else {
-            index.checked_add(1).filter(|next| *next < order.len())
-        };
-        if let Some(focus) = next.and_then(|index| order.get(index)) {
-            focus.focus(window, cx);
-        } else if backwards {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        true
     }
 
     fn forget(&mut self, evidence: EventId, window: &mut Window, cx: &mut Context<Self>) {
