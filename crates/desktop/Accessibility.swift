@@ -92,6 +92,16 @@ private func axRow(_ element: AXUIElement) -> [String: Any] {
   return Dictionary(uniqueKeysWithValues: zip(names, values))
 }
 
+/// A file's address by its real path. Browsers name /tmp/x as /private/tmp/x, and both are the one
+/// file. An address that cannot be resolved stays as it is, so it matches only itself.
+func realAddress(_ url: URL) -> URL {
+  guard url.isFileURL, let path = realpath(url.path, nil) else { return url }
+  defer { free(path) }
+  var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
+  parts?.path = String(cString: path)
+  return parts?.url ?? url
+}
+
 /// A page as its window showed it: the selected tab, or where the app shows none, its address.
 struct Page {
   private var tab: AXUIElement?
@@ -117,9 +127,12 @@ struct Page {
       pending += attributes[kAXChildrenAttribute] as? [AXUIElement] ?? []
     }
     // A side panel is a web area too, so a web or file address wins.
-    url = addresses.first { ["http", "https", "file"].contains($0.scheme) } ?? addresses.first
+    url = (addresses.first { ["http", "https", "file"].contains($0.scheme) } ?? addresses.first)
+      .map(realAddress)
     // The page may still be loading, showing the address of the one before.
-    if let opened, url.map({ Self.sameSite($0, opened) }) != true { url = opened }
+    if let opened = opened.map(realAddress), url.map({ Self.sameSite($0, opened) }) != true {
+      url = opened
+    }
   }
 
   static func sameSite(_ a: URL, _ b: URL) -> Bool {

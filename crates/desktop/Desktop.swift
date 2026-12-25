@@ -266,7 +266,10 @@ func scriptTab(_ pid: pid_t, showing page: URL, reload: Bool) throws {
     ($0 as? SBObject)?.value(forKey: "tabs") as? SBElementArray ?? SBElementArray()
   }
   .compactMap { $0 as? SBObject }
-  .filter { $0.value(forKey: "URL") as? String == page.absoluteString }
+  .filter {
+    ($0.value(forKey: "URL") as? String).flatMap { URL(string: $0) }
+      .map { realAddress($0).absoluteString } == page.absoluteString
+  }
   try checkAllowed()
   guard matches.count == 1, let tab = matches.first else {
     throw ToolError(
