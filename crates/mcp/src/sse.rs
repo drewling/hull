@@ -248,7 +248,7 @@ fn parse_event(block: &[u8]) -> Option<Event> {
     let mut data: Vec<&str> = Vec::new();
     for line in block.lines() {
         let (field, value) = line.split_once(':').unwrap_or((line, ""));
-        let value = value.strip_prefix(' ').unwrap_or(value);
+        let value = value.trim_prefix(' ');
         match field {
             "event" => value.clone_into(&mut name),
             "data" => data.push(value),

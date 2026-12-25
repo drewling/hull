@@ -3,6 +3,7 @@ use super::{
     CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
     shell,
 };
+use crate::tools::messaging::Serves;
 use crate::tools::tool_error;
 use std::ffi::OsString;
 
@@ -195,6 +196,18 @@ impl Runtime {
                         .get("wake_on_exit")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
+                // A background command is for one request, which then waits for it.
+                let named = arguments
+                    .get("on_behalf_of")
+                    .and_then(serde_json::Value::as_str);
+                let serves = if context.project().is_some() && (wake || named.is_some()) {
+                    match self.served_request(context, named).await {
+                        Ok(serves) => serves,
+                        Err(refused) => return refused,
+                    }
+                } else {
+                    None
+                };
                 let manager = self.inner.shell_tasks.clone();
                 let Ok(handle) = manager.start(
                     project,
@@ -213,7 +226,9 @@ impl Runtime {
                     };
                 };
                 let id = handle.id.clone();
-                if wake && let Err(error) = self.reserve_shell_wake(context, id.clone()).await {
+                if wake
+                    && let Err(error) = self.reserve_shell_wake(context, id.clone(), serves).await
+                {
                     manager.discard_unstarted(&id);
                     return tool_error(
                         "shell_wake_unavailable",
@@ -299,7 +314,12 @@ impl Runtime {
                 let mut moved_note = None;
                 let outcome = if foreground {
                     let Ok(waited) = self
-                        .wait_for_foreground(context, &handle, finished_receiver, &cancellation)
+                        .wait_for_foreground(
+                            context,
+                            (&handle, serves),
+                            finished_receiver,
+                            &cancellation,
+                        )
                         .await
                     else {
                         return tool_error(
@@ -336,7 +356,7 @@ impl Runtime {
                 }
                 if result.is_err() {
                     handle.cancellation.cancel();
-                    if let Err(error) = manager.cancel(&id, project, owner, run).await
+                    if let Err(error) = manager.cancel(&id, project, owner, run, false).await
                         && error != shell::ShellTaskAccessError::OutputUnavailable
                     {
                         tracing::warn!(?error, "background task cleanup could not be confirmed");
@@ -367,13 +387,18 @@ impl Runtime {
                         message: "read and cancel require a task_id".into(),
                     };
                 };
+                let keep_wake = match self.wake_answers_another(id, context.run).await {
+                    Ok(keep_wake) => keep_wake,
+                    Err(outcome) => return outcome,
+                };
                 let result = if action == "cancel" {
                     let result = self
                         .inner
                         .shell_tasks
-                        .cancel(id, project, context.owner, context.run)
+                        .cancel(id, project, context.owner, context.run, keep_wake)
                         .await;
                     if result.is_ok()
+                        && !keep_wake
                         && let Err(outcome) = self.stop_shell_wake(id).await
                     {
                         return outcome;
@@ -404,6 +429,7 @@ impl Runtime {
                     .await
                     .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
                     if result.as_ref().is_ok_and(shell::ShellTaskView::read_to_end)
+                        && !keep_wake
                         && let Err(outcome) = self.stop_shell_wake(id).await
                     {
                         return outcome;
@@ -421,11 +447,13 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// Durably reserves the wake that tells the run's seat when `shell_task` exits.
+    /// Durably reserves the wake that tells the run's seat when `shell_task` exits. It resumes
+    /// the request `serves` names, or else the turn's own.
     async fn reserve_shell_wake(
         &self,
         context: &RunContext,
         shell_task: String,
+        serves: Option<Serves>,
     ) -> Result<(), super::RuntimeError> {
         let (project, owner, source_run) = (context.project(), context.owner, context.run);
         self.store_call(move |store| {
@@ -437,10 +465,31 @@ impl Runtime {
             if record.context.owner != owner {
                 return Err(not_eligible());
             }
-            let task = record.source_task_id.and_then(|_| record.context.task());
+            let task = match serves {
+                None => record.source_task_id.and_then(|_| record.context.task()),
+                Some(Serves::Request(task)) => Some(task),
+                Some(Serves::User) => None,
+            };
             store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
         })
         .await
+    }
+
+    async fn wake_answers_another(
+        &self,
+        shell_task: &str,
+        run: hull_core::RunId,
+    ) -> Result<bool, ToolOutcome> {
+        let id = shell_task.to_owned();
+        self.store_call(move |store| store.shell_wake_answers_another(&id, run))
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, %shell_task, "shell wake could not be read");
+                tool_error(
+                    "shell_wake_cleanup_failed",
+                    "the command's completion wake could not be read",
+                )
+            })
     }
 
     /// Stops the wake of a command whose result was read or that was cancelled.
@@ -462,7 +511,7 @@ impl Runtime {
     async fn wait_for_foreground(
         &self,
         context: &RunContext,
-        handle: &shell::ShellTaskHandle,
+        (handle, serves): (&shell::ShellTaskHandle, Option<Serves>),
         mut finished: tokio::sync::oneshot::Receiver<ToolOutcome>,
         cancellation: &CancellationToken,
     ) -> Result<ForegroundWait, tokio::sync::oneshot::error::RecvError> {
@@ -484,7 +533,11 @@ impl Runtime {
                 outcome = &mut finished => return outcome.map(ForegroundWait::Finished),
                 () = tokio::time::sleep_until(deadline) => {
                     if self.inner.shell_tasks.move_to_background(&handle.id) {
-                        if self.reserve_shell_wake(context, handle.id.clone()).await.is_err() {
+                        if self
+                            .reserve_shell_wake(context, handle.id.clone(), serves)
+                            .await
+                            .is_err()
+                        {
                             handle.cancellation.cancel();
                             return finished.await.map(ForegroundWait::Finished);
                         }

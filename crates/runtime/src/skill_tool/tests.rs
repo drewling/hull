@@ -234,16 +234,18 @@ fn skill_search_continues_with_the_same_query() {
     clippy::await_holding_lock,
     reason = "The held configuration lock proves a plain message never waits for it."
 )]
-async fn plain_message_looks_up_no_skill_while_a_named_skill_still_resolves() {
+async fn plain_message_looks_up_no_skill_while_every_named_skill_resolves() {
     let root = tempfile::tempdir().expect("temporary runtime root");
     let user = root.path().join("user-skills");
-    let dir = user.join(".agents/skills/review");
-    fs::create_dir_all(&dir).expect("create skill folder");
-    fs::write(
-        dir.join("SKILL.md"),
-        "---\nname: review\ndescription: Review work.\n---\nbody",
-    )
-    .expect("write skill");
+    for name in ["review", "tidy"] {
+        let dir = user.join(".agents/skills").join(name);
+        fs::create_dir_all(&dir).expect("create skill folder");
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Do {name} work.\n---\nbody"),
+        )
+        .expect("write skill");
+    }
     let runtime = crate::Runtime::open_with_tools(
         root.path(),
         Vec::new(),
@@ -261,15 +263,17 @@ async fn plain_message_looks_up_no_skill_while_a_named_skill_still_resolves() {
         .expect("configuration lock");
     let plain = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        runtime.invoked_skill(None, "look at https://example.com/review please"),
+        runtime.invoked_skills(None, "look at https://example.com/review please"),
     )
     .await
     .expect("a plain message must not wait for skill discovery");
     drop(guard);
 
-    assert_eq!(plain, None);
+    assert!(plain.is_empty());
     assert_eq!(
-        runtime.invoked_skill(None, "please /review this").await,
-        Some("review".to_owned())
+        runtime
+            .invoked_skills(None, "please /review this, /tidy it and /review again")
+            .await,
+        ["review", "tidy"]
     );
 }

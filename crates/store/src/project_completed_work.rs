@@ -1,11 +1,11 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
 use hull_core::{
-    Actor, PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    ProjectCompletedWorkItem, ProjectCompletedWorkPage, Scope, TaskId,
+    Actor, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, ProjectCompletedWorkItem,
+    ProjectCompletedWorkPage, Scope, TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
 
-type CompletedWorkRow = (
+pub(crate) type CompletedWorkRow = (
     i64,
     String,
     i64,
@@ -21,7 +21,8 @@ type CompletedWorkRow = (
 );
 
 /// The `deliveries` common table: results shown in Delivered for project `?1`, ranked so
-/// `newest_revision=1` marks the latest revision of each assignment. Accepted results show, as do
+/// `newest_revision=1` marks the latest revision of each assignment, and one of the requests a
+/// single reply answered, which are one handoff. Accepted results show, as do
 /// results of work the user requested and work that continues it. A reply goes back to its
 /// requester, so it shows once accepted. Dismissal filters apply after this ranking, so clearing
 /// a revision never revives its predecessor. Only assignments saved by earlier versions have
@@ -29,15 +30,17 @@ type CompletedWorkRow = (
 pub(crate) const DELIVERIES: &str = "deliveries AS (
      SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at,
             t.outcome_declared_at, t.mission_id AS mission, t.slice_id AS slice,
-            ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
-                ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision
+            MAX(ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
+                    ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC),
+                ROW_NUMBER() OVER (PARTITION BY COALESCE(t.reply_message_id,t.id)
+                    ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC)) AS newest_revision
      FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                   AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
            FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
      WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))";
 
 impl Store {
-    /// Reads bounded result previews, newest delivery first, for Project Home.
+    /// Reads the newest `limit` result previews, newest delivery first, for Project Home.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -45,14 +48,14 @@ impl Store {
     /// Returns an error if the project is missing or persisted work metadata is malformed.
     pub fn project_completed_work(
         &self,
-        scope: Scope,
-        offset: usize,
+        project: ProjectId,
+        limit: usize,
     ) -> Result<ProjectCompletedWorkPage, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_exists(&transaction, scope.project())?;
-            let items = load_completed_work_page(&transaction, scope, offset)?;
+            validate_project_exists(&transaction, project)?;
+            let items = load_completed_work_page(&transaction, project, limit)?;
             transaction.commit()?;
             Ok(items)
         })
@@ -61,88 +64,56 @@ impl Store {
 
 fn load_completed_work_page(
     transaction: &Transaction<'_>,
-    scope: Scope,
-    offset: usize,
+    project: ProjectId,
+    limit: usize,
 ) -> Result<ProjectCompletedWorkPage, StoreError> {
+    // One more than asked says whether there is more to show.
+    let lookahead = i64::try_from(limit.saturating_add(1))
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     let rows = {
         let mut statement = transaction.prepare(&format!(
             "WITH {DELIVERIES}, visible AS (
-             SELECT task_row,mission,slice,
-                    CASE WHEN ?4 IS NULL THEN mission ELSE slice END AS summary_scope,
-                    MAX(outcome_declared_at) OVER () AS latest,
-                    ROW_NUMBER() OVER (ORDER BY outcome_declared_at DESC,id DESC) AS position,
-                    ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?4 IS NULL THEN mission ELSE slice END
-                        ORDER BY outcome_declared_at DESC,id DESC) AS in_scope
+             SELECT task_row,MAX(outcome_declared_at) OVER () AS latest
              FROM deliveries WHERE newest_revision=1
-               AND (?4 IS NULL OR mission=?4) AND (?5 IS NULL OR slice=?5)
                AND NOT EXISTS (SELECT 1 FROM work_dismissals
                                WHERE scope_id=?1 AND work_id=id AND revision=task_revision
                                  AND kind='delivered')
              )
              SELECT tasks.rowid,tasks.id,tasks.revision,tasks.outcome_declared_at,tasks.outcome_revision,
-                    octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
-                    position > ?3 AND position <= ?3 + ?2 AS on_page,
-                    ?5 IS NULL AND summary_scope IS NOT NULL AND in_scope=1 AS summary,
-                    tasks.outcome_path_context
+                    octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,
+                    tasks.mission_id,tasks.slice_id,tasks.outcome_path_context
              FROM visible JOIN tasks ON tasks.rowid=task_row
-             WHERE on_page OR summary ORDER BY position",
+             ORDER BY tasks.outcome_declared_at DESC,tasks.id DESC LIMIT ?2",
         ))?;
         statement
-            .query_map(
-                params![
-                    scope.project().to_string(),
-                    i64::try_from(PROJECT_COMPLETED_WORK_PAGE_SIZE + 1)
-                        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
-                    i64::try_from(offset)
-                        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
-                    scope.mission().map(|id| id.to_string()),
-                    scope.slice().map(|id| id.to_string()),
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, bool>(11)?,
-                        row.get::<_, bool>(12)?,
-                        (
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                            row.get(5)?,
-                            row.get(6)?,
-                            row.get(7)?,
-                            row.get(8)?,
-                            row.get(9)?,
-                            row.get(10)?,
-                            row.get(13)?,
-                        ),
-                    ))
-                },
-            )?
+            .query_map(params![project.to_string(), lookahead], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                    row.get(11)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?
     };
-    let mut items = Vec::new();
-    let mut summaries = Vec::new();
-    for (on_page, summary, row) in rows {
-        let item = parse_completed_work_row(transaction, scope.project(), row)?;
-        if summary {
-            summaries.push((item.scope, item.delivered_at));
-        }
-        if on_page {
-            items.push(item);
-        }
-    }
-    let next_offset = (items.len() > PROJECT_COMPLETED_WORK_PAGE_SIZE)
-        .then(|| offset.saturating_add(PROJECT_COMPLETED_WORK_PAGE_SIZE));
-    items.truncate(PROJECT_COMPLETED_WORK_PAGE_SIZE);
-    Ok(ProjectCompletedWorkPage {
-        items,
-        next_offset,
-        summaries,
-    })
+    let mut items = rows
+        .into_iter()
+        .map(|row| parse_completed_work_row(transaction, project, row))
+        .collect::<Result<Vec<_>, _>>()?;
+    let has_more = items.len() > limit;
+    items.truncate(limit);
+    Ok(ProjectCompletedWorkPage { items, has_more })
 }
 
-fn parse_completed_work_row(
+pub(crate) fn parse_completed_work_row(
     transaction: &Transaction<'_>,
     project: ProjectId,
     row: CompletedWorkRow,
@@ -270,6 +241,7 @@ pub(crate) fn read_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId, SeatId};
 
     #[test]
@@ -412,7 +384,7 @@ mod tests {
         deliver(lead, worker, Some(request), true, false);
         deliver(worker, SeatId::HULL_LEAD, None, true, false);
         let page = store
-            .project_completed_work(Scope::of_project(project), 0)
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap();
         assert_eq!(page.items.len(), 2);
         assert!(
@@ -423,7 +395,6 @@ mod tests {
         for _ in 0..PROJECT_COMPLETED_WORK_PAGE_SIZE {
             deliver(worker, SeatId::HULL_LEAD, None, false, true);
         }
-        let home = Scope::of_project(project);
         let dismiss = |task: TaskId, dismissed: bool| {
             let revision = store
                 .with_connection(|connection| {
@@ -446,28 +417,16 @@ mod tests {
                 )
                 .unwrap();
         };
-        let page = store.project_completed_work(home, 0).unwrap();
-        assert!(!page.items.iter().any(|item| item.task == request));
-        let scopes = |page: &ProjectCompletedWorkPage| {
-            page.summaries
-                .iter()
-                .map(|(scope, _)| *scope)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(scopes(&page), [scoped]);
-        let next = store
-            .project_completed_work(home, page.next_offset.unwrap())
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap();
-        assert_eq!(next.summaries, page.summaries);
-        assert!(next.items.iter().any(|item| item.task == request));
+        assert!(!page.items.iter().any(|item| item.task == request));
+        assert!(page.has_more);
+        let more = store
+            .project_completed_work(project, 2 * PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(more.items.iter().any(|item| item.task == request));
         dismiss(request, true);
-        assert!(
-            store
-                .project_completed_work(home, 0)
-                .unwrap()
-                .summaries
-                .is_empty()
-        );
         assert!(
             store
                 .work_snapshot(project, internal, 1)
@@ -492,15 +451,11 @@ mod tests {
             .unwrap();
         let continuation = deliver(lead, worker, Some(assignment), false, false);
         let reply = deliver(lead, worker, Some(assignment), true, false);
-        let mission_page = store.project_completed_work(scoped, 0).unwrap();
-        assert_eq!(mission_page.items.len(), 1);
-        assert!(
-            mission_page
-                .items
-                .iter()
-                .any(|item| item.task == continuation)
-        );
-        assert!(!mission_page.items.iter().any(|item| item.task == reply));
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(page.items.iter().any(|item| item.task == continuation));
+        assert!(!page.items.iter().any(|item| item.task == reply));
 
         let slice = hull_core::SliceId::new();
         store
@@ -527,24 +482,22 @@ mod tests {
             })
             .unwrap();
         deliver(lead, SeatId::HULL_LEAD, None, false, false);
-        for scope in [home, scoped, list] {
-            let page = store.project_completed_work(scope, 0).unwrap();
-            let mut cards = page.items.iter().filter(|item| item.scope == list);
-            let card = cards.next().unwrap();
-            assert_eq!(card.task, update);
-            assert_eq!(cards.next().unwrap().task, independent);
-            assert!(cards.next().is_none());
-            if scope != list {
-                assert_eq!(scopes(&page), [list]);
-            }
-        }
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        let mut cards = page.items.iter().filter(|item| item.scope == list);
+        let card = cards.next().unwrap();
+        assert_eq!(card.task, update);
+        assert_eq!(cards.next().unwrap().task, independent);
+        assert!(cards.next().is_none());
         dismiss(update, true);
         assert!(
             store
-                .project_completed_work(list, 0)
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
                 .unwrap()
                 .items
                 .iter()
+                .filter(|item| item.scope == list)
                 .all(|item| item.task == independent)
         );
         dismiss(update, false);
@@ -557,7 +510,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let page = store.project_completed_work(list, 0).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
         assert!(!page.items.iter().any(|item| item.task == original));
         store
             .with_connection(|connection| {
@@ -568,11 +523,15 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let through = store.project_completed_work(list, 0).unwrap().items[0].latest_delivery;
+        let through = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap()
+            .items[0]
+            .latest_delivery;
         store.dismiss_delivered_through(project, through).unwrap();
         assert!(
             store
-                .project_completed_work(list, 0)
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
                 .unwrap()
                 .items
                 .is_empty()
@@ -590,7 +549,9 @@ mod tests {
         let second_reply = deliver(lead, worker, Some(second_request), true, false);
         // Results through `through` are dismissed, so older ones cannot push these off.
         let replies_shown = || {
-            let page = store.project_completed_work(home, 0).unwrap();
+            let page = store
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                .unwrap();
             [first_reply, second_reply]
                 .map(|reply| page.items.iter().any(|item| item.task == reply))
         };
@@ -690,7 +651,7 @@ mod tests {
         finish(accepted_legacy, lead);
         store.accept_task(accepted_legacy, Actor::User).unwrap();
         let page = store
-            .project_completed_work(Scope::of_project(project), 0)
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap();
         assert!(page.items.iter().any(|item| item.task == requested));
         assert!(page.items.iter().any(|item| item.task == lead_delegation));

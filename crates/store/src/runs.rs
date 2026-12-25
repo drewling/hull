@@ -162,8 +162,13 @@ pub(crate) fn close_ended_task(
                  THEN 'completed' ELSE 'cancelled' END
          FROM runs last
          WHERE tasks.id=?1 AND tasks.state='pending' AND tasks.blocked_reason IS NULL
-             AND last.rowid=(SELECT rowid FROM runs WHERE task_id=tasks.id
-                 ORDER BY started_at DESC,rowid DESC LIMIT 1)
+             -- A request that only ever joined other turns ended with the last one that read it.
+             AND last.rowid=COALESCE(
+                 (SELECT rowid FROM runs WHERE task_id=tasks.id
+                     ORDER BY started_at DESC,rowid DESC LIMIT 1),
+                 (SELECT MAX(held.rowid) FROM transcripts JOIN runs held ON held.id=run_id
+                     WHERE message_id=json_extract(tasks.input_json,'$[0].id')
+                         AND held.seat_id=tasks.owner))
              AND last.state<>'running'
              AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
              AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
@@ -207,27 +212,27 @@ pub(crate) fn end_run(
         let own = context.task();
         let releases = !released.is_empty() && releases_joined(transaction, context)?;
         for message in std::mem::take(&mut released) {
-            // A request whose own work is out waits for that result instead.
-            let Some((_, task)) = message
-                .work
-                .filter(|(_, task)| releases && Some(*task) != own)
-            else {
+            let Some((_, task)) = message.work else {
                 continue;
             };
+            // A request whose own work is out stays open and waits for that result.
             if crate::pending_messages::work_is_out(transaction, context.run, task)? {
                 continue;
             }
-            transaction.execute(
-                "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
-                [message.id.to_string()],
-            )?;
-            released.push(message);
+            if releases && Some(task) != own {
+                transaction.execute(
+                    "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
+                    [message.id.to_string()],
+                )?;
+                released.push(message);
+            } else {
+                transaction.execute(
+                    "UPDATE tasks SET state='completed', revision=revision+1
+                     WHERE state='pending' AND id=?1",
+                    [task.to_string()],
+                )?;
+            }
         }
-        transaction.execute(
-            "UPDATE tasks SET state='completed', revision=revision+1
-             WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE claimed_run=?1)",
-            [context.run.to_string()],
-        )?;
         transaction.execute(
             "DELETE FROM pending_messages WHERE claimed_run=?1",
             [context.run.to_string()],
@@ -294,16 +299,14 @@ fn releases_joined(
     transaction: &Transaction<'_>,
     context: &RunContext,
 ) -> Result<bool, StoreError> {
-    let waits: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)
-             OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
-                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+    let asked: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
         [context.run.to_string()],
         |row| row.get(0),
     )?;
     match context.task() {
-        Some(own) if !waits => crate::pending_messages::work_is_out(transaction, context.run, own),
-        _ => Ok(waits),
+        Some(own) if !asked => crate::pending_messages::work_is_out(transaction, context.run, own),
+        _ => Ok(asked),
     }
 }
 

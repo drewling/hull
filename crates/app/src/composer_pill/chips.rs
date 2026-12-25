@@ -61,27 +61,26 @@ impl Composer {
             let label = if available { "Schedule" } else { "Run now" };
             let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
             let click_handler = handler.clone();
-            let button =
-                action_button(id("schedule"), ActionVariant::Selector, ActionSize::Default)
-                    .accessibility_label(label)
-                    .child(div().text_size(px(META_SIZE)).child(label))
-                    .toggled(available && selected)
-                    .icon(if available && selected {
-                        Icon::new(IconName::Check)
-                    } else {
-                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
-                    })
-                    .when(available && selected, |button| {
-                        button.border_color(theme.accent).bg(theme.selected)
-                    })
-                    .tooltip(if available {
-                        "Schedule this message"
-                    } else {
-                        "Run now"
-                    })
-                    .tab_stop(false)
-                    .on_click(move |event, window, cx| click_handler(event, window, cx))
-                    .w(px(96.));
+            let button = action_button(id("schedule"), ActionVariant::Default, ActionSize::Default)
+                .accessibility_label(label)
+                .child(div().text_size(px(META_SIZE)).child(label))
+                .toggled(available && selected)
+                .icon(if available && selected {
+                    Icon::new(IconName::Check)
+                } else {
+                    Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                })
+                .when(available && selected, |button| {
+                    button.border_color(theme.accent).bg(theme.selected)
+                })
+                .tooltip(if available {
+                    "Schedule this message"
+                } else {
+                    "Run now"
+                })
+                .tab_stop(false)
+                .on_click(move |event, window, cx| click_handler(event, window, cx))
+                .w(px(96.));
             let control = Self::focusable_control(
                 inset_focus_control(
                     button,

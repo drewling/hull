@@ -501,6 +501,90 @@ impl Runtime {
         self.stop_project_seats(project, Some(seat)).await
     }
 
+    /// The user's delete: stops the mission's runs and waiting messages, removes it, then tells
+    /// whoever outside it asked for its unfinished work.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down, a run cannot be stopped, or the Store refuses
+    /// the removal. The mission is then still there.
+    pub async fn delete_mission(
+        &self,
+        project: ProjectId,
+        mission: hull_core::MissionId,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        // Read before a pass cancels runs, which ends their tasks.
+        let mut owed = std::collections::HashSet::new();
+        // A stopped run may have started another one in the mission, so look again after each pass.
+        loop {
+            let submission = self.inner.seat_submission_gate.lock().await;
+            owed.extend(
+                self.store_call(move |store| store.mission_requests_from_outside(project, mission))
+                    .await?,
+            );
+            let tasks = self
+                .store_call(move |store| store.project_mission_snapshot(project))
+                .await?
+                .missions
+                .into_iter()
+                .filter(|candidate| candidate.id == mission)
+                .flat_map(|candidate| candidate.tasks)
+                .map(|task| task.id)
+                .collect::<Vec<_>>();
+            let in_mission = |task: Option<TaskId>| task.is_some_and(|task| tasks.contains(&task));
+            let mut dropped = Vec::new();
+            for queue in self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .values_mut()
+            {
+                let (gone, kept) = std::mem::take(&mut queue.messages)
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|queued| {
+                        in_mission(queued.input.execution.work.map(|(_, task)| task))
+                    });
+                queue.messages = kept.into_iter().collect();
+                if !gone.is_empty() {
+                    queue.changed.notify_one();
+                }
+                dropped.extend(gone);
+            }
+            dropped.into_iter().for_each(withdraw);
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .iter()
+                .filter(|(_, run)| in_mission(run.task))
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>();
+            if active.is_empty() {
+                self.store_change_with_team_definition(
+                    project,
+                    Some(project),
+                    None,
+                    move |store| store.delete_mission(project, mission),
+                )
+                .await?;
+                drop(submission);
+                self.answer_deleted_work(project, owed).await;
+                return Ok(());
+            }
+            drop(submission);
+            for result in
+                futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
+            {
+                match result {
+                    Ok(()) | Err(RuntimeError::RunNotActive) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
     async fn stop_project_seats(
         &self,
         project: ProjectId,

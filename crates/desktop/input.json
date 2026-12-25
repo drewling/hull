@@ -5,19 +5,6 @@
       "additionalProperties": false,
       "description": "Exact, immediate-child application menu path to resolve and invoke through\nthe operating system's accessibility API. Path labels are matched after\ntrimming surrounding whitespace and otherwise remain case-sensitive. On\nmacOS, three periods in a label also match the ellipsis character that\nnative menu titles use (`Save As...` finds `Save As\u2026`).",
       "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
         "path": {
           "items": {
             "maxLength": 200,
@@ -51,7 +38,7 @@
     "name": "invoke_menu"
   },
   {
-    "description": "Press an accessibility element or click window-local coordinates.",
+    "description": "Click an element_token, or x,y in pixels of this window's latest screenshot (window points if you took none).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -71,19 +58,6 @@
         },
         "count": {
           "type": "integer"
-        },
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
         },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
@@ -106,20 +80,14 @@
           "type": "string",
           "description": "Session name."
         },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
         "window_id": {
           "type": "integer"
         },
         "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         }
       },
       "required": [
@@ -144,146 +112,6 @@
     "name": "click"
   },
   {
-    "description": "Double-click window-local coordinates.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
-        "element_token": {
-          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
-          "type": "string",
-          "description": "Fresh accessibility element token from window state."
-        },
-        "pid": {
-          "type": "integer"
-        },
-        "session": {
-          "type": "string",
-          "description": "Session name."
-        },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "window_id": {
-          "type": "integer"
-        },
-        "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        },
-        "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        }
-      },
-      "required": [
-        "pid",
-        "window_id"
-      ],
-      "type": "object",
-      "oneOf": [
-        {
-          "required": [
-            "element_token"
-          ]
-        },
-        {
-          "required": [
-            "x",
-            "y"
-          ]
-        }
-      ]
-    },
-    "name": "double_click"
-  },
-  {
-    "description": "Right-click window-local coordinates.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
-        "element_token": {
-          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
-          "type": "string",
-          "description": "Fresh accessibility element token from window state."
-        },
-        "modifier": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "pid": {
-          "type": "integer"
-        },
-        "session": {
-          "type": "string",
-          "description": "Session name."
-        },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "window_id": {
-          "type": "integer"
-        },
-        "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        },
-        "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        }
-      },
-      "required": [
-        "pid",
-        "window_id"
-      ],
-      "type": "object",
-      "oneOf": [
-        {
-          "required": [
-            "element_token"
-          ]
-        },
-        {
-          "required": [
-            "x",
-            "y"
-          ]
-        }
-      ]
-    },
-    "name": "right_click"
-  },
-  {
     "description": "Drag between window-local coordinates.",
     "inputSchema": {
       "additionalProperties": false,
@@ -296,31 +124,16 @@
           ],
           "type": "string"
         },
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
         "duration_ms": {
           "maximum": 10000,
           "minimum": 0,
           "type": "integer"
         },
         "from_x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "from_y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "from_zoom": {
           "type": "boolean"
@@ -344,16 +157,10 @@
           "type": "integer"
         },
         "to_x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "to_y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
+          "type": "number"
         },
         "window_id": {
           "type": "integer"
@@ -376,14 +183,6 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
         "delay_ms": {
           "description": "Milliseconds between characters for a focused window or x,y. Element tokens use one AX insertion.",
           "minimum": 0,
@@ -397,11 +196,6 @@
         "pid": {
           "type": "integer"
         },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
         "session": {
           "type": "string",
           "description": "Session name."
@@ -409,20 +203,14 @@
         "text": {
           "type": "string"
         },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
         "window_id": {
           "type": "integer"
         },
         "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         }
       },
       "required": [
@@ -435,31 +223,16 @@
     "name": "type_text"
   },
   {
-    "description": "Send a key to the focused target window.",
+    "description": "Send one key, or an array of keys in order, to the focused window.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
         "element_token": {
           "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string",
           "description": "Fresh accessibility element token from window state."
         },
-        "key": {
-          "type": "string"
-        },
+        "key": {"type": ["string", "array"], "items": {"type": "string"}},
         "modifiers": {
           "items": {
             "type": "string"
@@ -473,20 +246,14 @@
           "type": "string",
           "description": "Session name."
         },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
         "window_id": {
           "type": "integer"
         },
         "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         }
       },
       "required": [
@@ -497,68 +264,6 @@
       "type": "object"
     },
     "name": "press_key"
-  },
-  {
-    "description": "Send a key chord to the focused target window.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
-        "element_token": {
-          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
-          "type": "string",
-          "description": "Fresh accessibility element token from window state."
-        },
-        "keys": {
-          "items": {
-            "type": "string"
-          },
-          "minItems": 2,
-          "type": "array"
-        },
-        "pid": {
-          "type": "integer"
-        },
-        "session": {
-          "type": "string",
-          "description": "Session name."
-        },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "window_id": {
-          "type": "integer"
-        },
-        "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        },
-        "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
-        }
-      },
-      "required": [
-        "pid",
-        "window_id",
-        "keys"
-      ],
-      "type": "object"
-    },
-    "name": "hotkey"
   },
   {
     "description": "Set an accessibility element value.",
@@ -573,18 +278,9 @@
         "pid": {
           "type": "integer"
         },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
-          "type": "string"
-        },
         "session": {
           "type": "string",
           "description": "Session name."
-        },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
         },
         "value": {
           "type": "string"
@@ -613,14 +309,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
         "direction": {
           "enum": [
             "up",
@@ -628,11 +316,6 @@
             "left",
             "right"
           ],
-          "type": "string"
-        },
-        "post_action_wait": {
-          "description": "Wait by default for up to 100 ms for the target to process the action. Use none for an immediately following action.",
-          "enum": ["default", "none"],
           "type": "string"
         },
         "element_token": {
@@ -647,20 +330,14 @@
           "type": "string",
           "description": "Session name."
         },
-        "ui_tree_revision": {
-          "minimum": 0,
-          "type": "integer"
-        },
         "window_id": {
           "type": "integer"
         },
         "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         }
       },
       "required": [
@@ -746,43 +423,19 @@
     "name": "clipboard_write"
   },
   {
-    "description": "Get the physical cursor position in screen points.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "session": {
-          "type": "string",
-          "description": "Session name."
-        }
-      },
-      "type": "object"
-    },
-    "name": "get_cursor_position"
-  },
-  {
     "description": "Move only the overlay. Use global screen points or specify pid and window_id for screenshot pixels.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string",
-          "description": "Background by default; foreground requires the target application already be frontmost."
-        },
         "session": {
           "type": "string",
           "description": "Session name."
         },
         "x": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "description": "Window-local screenshot coordinate."
+          "type": "number"
         },
         "pid": {
           "type": "integer"

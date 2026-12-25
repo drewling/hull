@@ -4,9 +4,9 @@ click:51,158
 wait-for-button Message lead
 hover:900,600
 scroll 0 -24000
-wait-for-button More results
-click-button More results
-wait-for-visible Couldn’t load results.
+wait-for-button Show more
+click-button Show more
+wait-for-visible Couldn’t load more results.
 wait-for-button Retry
 shot completed-results-page-failure
 # Do not activate Retry.

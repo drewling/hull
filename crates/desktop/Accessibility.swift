@@ -92,9 +92,56 @@ private func axRow(_ element: AXUIElement) -> [String: Any] {
   return Dictionary(uniqueKeysWithValues: zip(names, values))
 }
 
+/// A page as its window showed it: the selected tab, or where the app shows none, its address.
+struct Page {
+  private var tab: AXUIElement?
+  private(set) var url: URL?
+
+  init(_ window: AXUIElement, opened: URL? = nil) {
+    var pending = [window]
+    var addresses: [URL] = []
+    var index = 0
+    while index < pending.count && index < 2000 {
+      let node = pending[index]
+      let attributes = axRow(node)
+      index += 1
+      if attributes[kAXRoleAttribute] as? String == "AXWebArea" {
+        if let address = axGet(node, "AXURL") as? URL { addresses.append(address) }
+        continue
+      }
+      if attributes[kAXSubroleAttribute] as? String == "AXTabButton",
+        attributes[kAXValueAttribute] as? Bool == true
+      {
+        tab = node
+      }
+      pending += attributes[kAXChildrenAttribute] as? [AXUIElement] ?? []
+    }
+    // A side panel is a web area too, so a web or file address wins.
+    url = addresses.first { ["http", "https", "file"].contains($0.scheme) } ?? addresses.first
+    // The page may still be loading, showing the address of the one before.
+    if let opened, url.map({ Self.sameSite($0, opened) }) != true { url = opened }
+  }
+
+  static func sameSite(_ a: URL, _ b: URL) -> Bool {
+    a.isFileURL
+      ? b.isFileURL && a.deletingLastPathComponent().path == b.deletingLastPathComponent().path
+      : a.host == b.host && a.port == b.port && a.scheme == b.scheme
+  }
+
+  /// Whether a window showing `now` still shows this page. With no tab before or now, the agent's
+  /// own clicks and redirects may have moved it to another site, so it still takes input. Closing
+  /// and reloading need the exact address there, and are refused where there is neither.
+  func shows(_ now: Page, exactly: Bool) -> Bool {
+    if let tab { return now.tab.map { CFEqual($0, tab) } == true }
+    guard let url, let current = now.url else { return !exactly }
+    if !exactly { return now.tab == nil || Self.sameSite(current, url) }
+    return Self.sameSite(current, url) && current.query == url.query
+      && current.path.trimmingPrefix("/") == url.path.trimmingPrefix("/")
+  }
+}
+
 struct Snapshot {
-  let revision = UInt32.random(in: 1...UInt32.max)
-  var id: String { String(format: "s%08x", revision) }
+  let id = String(format: "s%08x", UInt32.random(in: 1...UInt32.max))
   let window: AXUIElement
   private var elements: [AXUIElement] = []
   private(set) var rows: [[String: Any]] = []
@@ -165,6 +212,10 @@ struct Snapshot {
     }
   }
 
+  func row(_ token: String) -> [String: Any]? {
+    rows.first { $0["element_token"] as? String == token }
+  }
+
   func resolve(_ token: String, in current: AXUIElement) throws -> AXUIElement {
     guard CFEqual(current, window), token.hasPrefix(id + ":"),
       let index = Int(token.dropFirst(id.count + 1)), elements.indices.contains(index),
@@ -196,13 +247,13 @@ extension Desktop {
     let window = try axWindow(pid, id)
     var element: AXUIElement?
     if let token = args["element_token"] {
-      guard let snapshot = snapshots[id], let token = token as? String else {
+      guard let reads = snapshots[id], let token = token as? String else {
         throw ToolError("Read this window before using an element_token")
       }
+      guard let snapshot = reads.first(where: { token.hasPrefix($0.id + ":") }) else {
+        throw ToolError("Stale element_token. Read get_window_state again.")
+      }
       element = try snapshot.resolve(token, in: window)
-    }
-    if let revision = args["ui_tree_revision"], revision as? UInt32 != snapshots[id]?.revision {
-      throw ToolError("Stale tree revision")
     }
     return (pid, id, window, try axFrame(window), element)
   }
@@ -214,9 +265,9 @@ extension Desktop {
       && args["capture_mode"] as? String != "vision"
     {
       let window = try axWindow(pid, id)
-      let previous = snapshots[id]
+      let previous = snapshots[id]?.last
       let snapshot = try Snapshot(window: window, args: args)
-      snapshots[id] = snapshot
+      snapshots[id] = Array(((snapshots[id] ?? []) + [snapshot]).suffix(16))
       result["title"] = label(window)
       result["bounds"] = bounds(try axFrame(window))
       if let since = args["since"] as? String,
@@ -235,7 +286,6 @@ extension Desktop {
         if args["since"] != nil { result["since_status"] = "full_snapshot" }
       }
       result["snapshot_id"] = snapshot.id
-      result["ui_tree_revision"] = snapshot.revision
       result["truncated"] = snapshot.partial
     }
     let pixelsOnly =

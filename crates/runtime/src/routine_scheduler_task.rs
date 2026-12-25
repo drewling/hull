@@ -170,6 +170,11 @@ async fn scan_and_fire(
     if stop.is_cancelled() {
         return Ok(None);
     }
+    // A Mac that woke itself for a moment sleeps again before a run can finish. What falls due
+    // then waits for a full wake, where the missed-run rule runs it once.
+    if in_brief_automatic_wake() {
+        return Ok(resync_deadline(now));
+    }
     let mut project_offset = 0;
     let mut earliest = None;
     let mut active_projects = Vec::new();
@@ -440,4 +445,59 @@ fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
         .checked_add(jiff::SignedDuration::from_secs(CLOCK_RESYNC_SECONDS))
         .ok()
         .and_then(Timestamp::from_utc)
+}
+
+/// Whether the Mac is running without its graphics, as in a Power Nap or other "dark wake". A
+/// display that has merely gone to sleep does not count.
+#[cfg(target_os = "macos")]
+fn in_brief_automatic_wake() -> bool {
+    use core_foundation::{
+        base::{CFAllocatorRef, CFType, CFTypeRef, TCFType as _, kCFAllocatorDefault},
+        number::CFNumber,
+        string::{CFString, CFStringRef},
+    };
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+        fn IORegistryEntryCreateCFProperty(
+            entry: u32,
+            key: CFStringRef,
+            allocator: CFAllocatorRef,
+            options: u32,
+        ) -> CFTypeRef;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+    /// `kIOPMSystemCapabilityGraphics` in XNU's power management.
+    const GRAPHICS: i64 = 0x2;
+
+    let key = CFString::from_static_string("System Capabilities");
+    // SAFETY: the name is NUL-terminated; the lookup consumes the matching dictionary and accepts
+    // a null one. The property is owned by this call (Create rule) and released by `CFType`.
+    let capabilities = unsafe {
+        let domain = IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr()));
+        if domain == 0 {
+            return false;
+        }
+        let value = IORegistryEntryCreateCFProperty(
+            domain,
+            key.as_concrete_TypeRef(),
+            kCFAllocatorDefault,
+            0,
+        );
+        IOObjectRelease(domain);
+        (!value.is_null()).then(|| CFType::wrap_under_create_rule(value))
+    };
+    // A Mac that does not say is treated as awake, so routines still run.
+    capabilities
+        .and_then(|value| value.downcast::<CFNumber>())
+        .and_then(|number| number.to_i64())
+        .is_some_and(|capabilities| capabilities & GRAPHICS == 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_brief_automatic_wake() -> bool {
+    false
 }

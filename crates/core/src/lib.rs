@@ -52,11 +52,11 @@ pub use paths::{
 };
 pub use project::{
     CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput,
-    MAX_SEAT_ROLE_PROMPT_BYTES, PodRecord, ProjectCreationOutcome, ProjectLeadDesignation,
-    ProjectLeadProvision, ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission,
-    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
-    ProjectSlice, RenamePodInput, RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
-    TeamObject,
+    MAX_SEAT_ROLE_PROMPT_BYTES, MissionTaskState, PodRecord, ProjectCreationOutcome,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListItem,
+    ProjectListPage, ProjectMission, ProjectMissionSnapshot, ProjectMissionTask, ProjectRecord,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput,
+    RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput, TeamObject,
 };
 pub use project_folders::{ProjectFolder, ProjectFolders};
 pub use routine_commands::{
@@ -81,7 +81,7 @@ pub use todo::{
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,
-    UsageBy, UsageSubject, UsageTotals,
+    UsageTotals,
 };
 pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,

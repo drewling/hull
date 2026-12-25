@@ -36,19 +36,6 @@
     "name": "agent_display"
   },
   {
-    "description": "Get primary display size in points and pixel scale.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "session": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "get_screen_size"
-  },
-  {
     "description": "Capture the primary desktop as PNG or JPEG; use capture_id to parse its visual regions.",
     "inputSchema": {
       "additionalProperties": false,

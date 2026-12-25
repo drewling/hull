@@ -1,17 +1,14 @@
 use gpui::{
     Context, FocusHandle, InteractiveElement, Render, Subscription, Window, actions, div,
-    prelude::*, px,
+    prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
 
 use crate::components::{page_column, settings_page, settings_row, settings_section};
+use crate::keymap::{self, ActionId};
 use crate::theme::ActiveHullTheme as _;
 use crate::voice_preferences::VoicePreferences;
-use crate::{
-    keymap::{self, ActionId},
-    theme::{META_SIZE, spacing},
-};
 use std::collections::HashMap;
 
 actions!(
@@ -299,7 +296,7 @@ impl SettingsView {
 
     pub(super) fn load_active_page_data(&mut self, cx: &mut Context<Self>) {
         match self.page {
-            SettingsPage::Tools => self.refresh_web_search_status(cx),
+            SettingsPage::WebSearch => self.refresh_web_search_status(cx),
             SettingsPage::Instructions => {
                 let data = self.runtime_data.clone();
                 self.instructions
@@ -419,7 +416,7 @@ impl SettingsView {
             ),
             SettingsPage::Mcp => self.mcp.clone().into_any_element(),
             SettingsPage::Hooks => self.render_hooks(cx),
-            SettingsPage::Tools => self.render_tools(cx),
+            SettingsPage::WebSearch => self.render_tools(cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::General => self.render_general(cx),
         }
@@ -495,56 +492,42 @@ impl SettingsView {
         let steer = preferences.is_none_or(|preferences| preferences.steer_busy_messages);
         let hold = preferences.is_none_or(|preferences| preferences.hold_to_talk);
         let keep_awake = preferences.is_some_and(|preferences| preferences.keep_awake);
-        let rows = div()
-            .child(preference_row(
-                (
-                    "steer-busy-messages-switch",
-                    "Steer messages to busy seats",
-                    "Send at the next model call. Turn off to queue a separate turn. ⌘↩ does the other once.",
-                ),
-                steer,
-                VoicePreferences::set_steer_busy_messages,
-                cx,
-            ))
-            .child(preference_row(
-                (
-                    "hold-to-talk-switch",
-                    "Hold to talk",
-                    "Hold the Dictate key or button to talk, release to insert. A tap still toggles dictation.",
-                ),
-                hold,
-                VoicePreferences::set_hold_to_talk,
-                cx,
-            ))
-            .child(preference_row(
-                (
-                    "settings-keep-awake",
-                    "Keep Mac awake while seats work",
-                    "Only while plugged in. The display can still sleep.",
-                ),
-                keep_awake,
-                VoicePreferences::set_keep_awake,
-                cx,
-            ));
-        let page =
-            settings_page("General", "Messages, dictation and this Mac.", None, cx).child(rows);
+        let messages = settings_section("Messages", None, None, cx).child(preference_row(
+            (
+                "steer-busy-messages-switch",
+                "Steer messages to busy seats",
+                "A busy seat gets your message at its next step. Off, it waits until the seat finishes. ⌘↩ does the opposite for one message.",
+            ),
+            steer,
+            VoicePreferences::set_steer_busy_messages,
+            cx,
+        ));
+        let dictation = settings_section("Dictation", None, None, cx).child(preference_row(
+            (
+                "hold-to-talk-switch",
+                "Hold to talk",
+                "Hold the Dictate key or button to talk, release to insert. A tap still toggles dictation.",
+            ),
+            hold,
+            VoicePreferences::set_hold_to_talk,
+            cx,
+        ));
         #[cfg(feature = "voice")]
-        let page = page.children(self.voice_install.clone().map(|card| {
-            settings_section(
-                "Voice model",
-                Some("Audio stays on this Mac. Download only when you choose."),
-                None,
-                cx,
-            )
-            .child(card)
-            .child(
-                div()
-                    .pt(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child("Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."),
-            )
-        }));
+        let dictation = dictation.children(self.voice_install.clone());
+        let this_mac = settings_section("This Mac", None, None, cx).child(preference_row(
+            (
+                "settings-keep-awake",
+                "Keep Mac awake while seats work",
+                "Only while plugged in. The display can still sleep.",
+            ),
+            keep_awake,
+            VoicePreferences::set_keep_awake,
+            cx,
+        ));
+        let page = settings_page("General", "Messages, dictation and this Mac.", None, cx)
+            .child(messages)
+            .child(dictation)
+            .child(this_mac);
         page.when_some(self.notice.clone(), |page, (id, text)| {
             page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
         })

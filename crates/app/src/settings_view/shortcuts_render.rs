@@ -110,7 +110,7 @@ impl SettingsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::MD))
+            .gap(px(spacing::LG))
             .child(crate::components::settings_search_input(
                 Input::new(&self.filter),
                 cx,
@@ -392,7 +392,7 @@ fn render_row(
         .selected(row_selected)
         .keyboard_focused(keyboard_focus == Some(id))
         .px(px(spacing::SM))
-        .py(px(spacing::XS))
+        .py(px(spacing::XXS))
         .gap(px(spacing::MD))
         .items_center()
         // A detail row keeps its controls level with the label while the lines below it grow.
@@ -456,11 +456,7 @@ fn render_row(
         controls = controls.child(div().text_color(theme.status_error).child("Conflict"));
     }
     // The hover fill reaches past the column so the text stays on the column edge.
-    div()
-        .w_full()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().mx(px(-spacing::SM)).child(result.child(controls)))
+    div().mx(px(-spacing::SM)).child(result.child(controls))
 }
 
 fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoElement + use<> {

@@ -42,7 +42,7 @@ fn dismissal(item: &hull_core::ProjectCompletedWorkItem) -> hull_core::WorkDismi
     }
 }
 
-/// The Delivered section of a project, mission or slice page; nothing when there is nothing in it.
+/// Project home's Delivered section; nothing when there is nothing in it.
 pub(super) fn delivered_section(
     results: &Entity<CompletedResults>,
     model: Option<&ProjectHomeModel>,
@@ -76,7 +76,7 @@ pub(super) fn delivered_section(
                         state.busy(),
                         move |_, _, cx| {
                             retry
-                                .update(cx, |results, cx| results.load_page(results.offset, cx))
+                                .update(cx, |results, cx| results.load(results.shown, cx))
                                 .ok();
                         },
                         cx,
@@ -88,20 +88,21 @@ pub(super) fn delivered_section(
         }
         CompletedResultsPage::Ready(page) => page,
     };
-    let (items, next_offset) = (page.items.clone(), page.next_offset);
-    let (offset, busy, notice, failed_offset) = (
-        state.offset,
+    let (items, has_more) = (page.items.clone(), page.has_more);
+    let (shown, busy, notice, loading, failed) = (
+        state.shown,
         state.busy(),
         state.notice,
-        state.failed_offset,
+        state.loading,
+        state.failed,
     );
-    let (scoped, undo) = (state.scope.mission().is_some(), state.undo.is_some());
+    let loading_more = loading.is_some_and(|count| count > shown);
+    let undo = state.undo.is_some();
     let row_focus = state.row_focus.clone();
     if items.is_empty()
         && !undo
         && notice.is_none()
-        && failed_offset.is_none()
-        && offset == 0
+        && failed.is_none()
         && !focus.is_focused(window)
     {
         return None;
@@ -124,16 +125,9 @@ pub(super) fn delivered_section(
     let header = if undo {
         Some(header_action("Undo", ClearResults::Undo))
     } else {
-        items.first().map(|first| {
-            if scoped {
-                header_action(
-                    "Clear shown",
-                    ClearResults::Items(items.iter().map(dismissal).collect()),
-                )
-            } else {
-                header_action("Clear all", ClearResults::Through(first.latest_delivery))
-            }
-        })
+        items
+            .first()
+            .map(|first| header_action("Clear all", ClearResults::Through(first.latest_delivery)))
     };
 
     let rows = items
@@ -210,59 +204,54 @@ pub(super) fn delivered_section(
     if !rows.is_empty() {
         section = section.child(row_list(rows, Some(scroll), window, cx));
     }
-    if let Some(failed) = failed_offset {
+    let more = shown + hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
+    if let Some(failed) = failed {
         let retry = results.downgrade();
         section = section.child(error_state(
             "retry-completed-results",
-            "Couldn’t load results.",
+            if failed > shown {
+                "Couldn’t load more results."
+            } else {
+                "Couldn’t load results."
+            },
             busy,
             move |_, _, cx| {
                 retry
-                    .update(cx, |results, cx| results.load_page(failed, cx))
+                    .update(cx, |results, cx| results.load(failed, cx))
                     .ok();
             },
             cx,
         ));
-    }
-    if offset > 0 || next_offset.is_some() {
-        let page_button = |id: &'static str, label: &'static str, target: Option<usize>| {
-            let results = results.downgrade();
-            let focus = focus.clone();
-            let enabled = target.is_some() && !busy;
-            action_button(id, ActionVariant::Default, ActionSize::Small)
-                .debug_selector(move || id.to_owned())
-                .label(label)
-                .disabled(!enabled)
-                .tab_stop(enabled)
-                .on_click(move |_, window, cx| {
-                    let Some(target) = target else { return };
-                    focus.focus(window, cx);
-                    results
-                        .update(cx, |results, cx| results.load_page(target, cx))
-                        .ok();
-                })
-        };
+    } else if loading_more {
+        section = section.child(h_flex().child(crate::hull_spinner::hull_spinner(
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+            true,
+            cx,
+        )));
+    } else if has_more {
+        let show_more = results.downgrade();
+        let focus = focus.clone();
         section = section.child(
-            h_flex()
-                .gap(px(spacing::SM))
-                .child(page_button(
-                    "completed-results-previous",
-                    "Previous results",
-                    (offset != 0).then(|| {
-                        offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
-                    }),
-                ))
-                .child(page_button(
-                    "completed-results-next",
-                    "More results",
-                    next_offset,
-                )),
+            h_flex().child(
+                action_button(
+                    "completed-results-more",
+                    ActionVariant::Default,
+                    ActionSize::Small,
+                )
+                .debug_selector(|| "completed-results-more".to_owned())
+                .label("Show more")
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    focus.focus(window, cx);
+                    show_more
+                        .update(cx, |results, cx| results.load(more, cx))
+                        .ok();
+                }),
+            ),
         );
     }
-    let status = notice.unwrap_or(if results.read(cx).loading_offset.is_some() {
+    let status = notice.unwrap_or(if loading_more {
         "Loading results…"
-    } else if items.is_empty() && offset > 0 {
-        "No more results"
     } else {
         ""
     });
@@ -318,14 +307,16 @@ pub(super) fn result_page(
         report.content == OutcomeContentState::Missing,
     );
     let evidence = report.evidence.clone();
-    let (focus, scroll, busy, notice, scope) = (
+    let (focus, scroll, busy, notice) = (
         state.focus.clone(),
         state.scroll.clone(),
         state.busy(),
         state.notice,
-        state.scope,
     );
     let project = state.selection.project();
+    // A result opened from its mission may already be cleared, so it has nothing to clear.
+    let listed = matches!(&state.items, CompletedResultsPage::Ready(page)
+        if page.items.iter().any(|listed| listed.task == item.task));
     let (title, _) = result_words(&item);
     let delivered_by = seat(model, item.delivered_by);
     let age = crate::format::age_label(item.delivered_at);
@@ -333,13 +324,7 @@ pub(super) fn result_page(
         || age.clone(),
         |seat| format!("{} · {age}", seat.display_name),
     );
-    let back_name = if scope.slice().is_some() {
-        "slice"
-    } else if scope.mission().is_some() {
-        "mission"
-    } else {
-        model.map_or("project", ProjectHomeModel::project_name)
-    };
+    let back_name = model.map_or("project", ProjectHomeModel::project_name);
     let back = results.downgrade();
     let back = back_button("completed-result-back", back_name).on_click(move |_, window, cx| {
         back.update(cx, |results, cx| results.back(window, cx)).ok();
@@ -389,29 +374,31 @@ pub(super) fn result_page(
                     h_flex()
                         .flex_none()
                         .gap(px(spacing::XS))
-                        .child(
-                            action_button(
-                                "completed-result-clear",
-                                ActionVariant::Default,
-                                ActionSize::Default,
+                        .when(listed, |actions| {
+                            actions.child(
+                                action_button(
+                                    "completed-result-clear",
+                                    ActionVariant::Default,
+                                    ActionSize::Default,
+                                )
+                                .label("Clear")
+                                .accessibility_label(format!("Clear {title}"))
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    clear
+                                        .update(cx, |results, cx| {
+                                            results.focus.focus(window, cx);
+                                            results.clear(
+                                                ClearResults::Items(
+                                                    std::iter::once(cleared.clone()).collect(),
+                                                ),
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }),
                             )
-                            .label("Clear")
-                            .accessibility_label(format!("Clear {title}"))
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                clear
-                                    .update(cx, |results, cx| {
-                                        results.focus.focus(window, cx);
-                                        results.clear(
-                                            ClearResults::Items(
-                                                std::iter::once(cleared.clone()).collect(),
-                                            ),
-                                            cx,
-                                        );
-                                    })
-                                    .ok();
-                            }),
-                        )
+                        })
                         .when(item.delivered_by.is_some(), |actions| {
                             actions.child(
                                 action_button(

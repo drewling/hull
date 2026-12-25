@@ -30,9 +30,8 @@ impl RuntimeHostData {
     }
 
     pub(crate) fn seat_preference(&self) -> hull_runtime::SeatPreference {
-        self.data_dir().map_or_else(Default::default, |dir| {
-            self.runtime.seat_preference(std::path::Path::new(dir))
-        })
+        self.data_dir()
+            .map_or_default(|dir| self.runtime.seat_preference(std::path::Path::new(dir)))
     }
 
     pub(crate) async fn set_seat_preference(

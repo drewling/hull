@@ -1,7 +1,9 @@
 use super::AnswerDecisionInput;
 use crate::{Store, StoreError};
-use hull_core::{Actor, AnswerOrigin, DecisionScope, DecisionSource, DecisionState};
-use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
+use hull_core::{
+    Actor, AnswerOrigin, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState,
+};
+use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
 
 #[derive(Clone, Copy)]
 enum AutomaticAnswerTarget {
@@ -80,52 +82,7 @@ impl Store {
             if request.state != DecisionState::Open {
                 return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
-            let next_revision = request
-                .revision
-                .next()
-                .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-            if let Some(hull_core::AwayTriage::Claimed {
-                message,
-                message_fingerprint,
-                ..
-            }) = snapshot.away_triage
-            {
-                crate::pending_messages::remove_claimed_triage(
-                    &transaction,
-                    self.hull_seat_id(),
-                    message,
-                    message_fingerprint,
-                )?;
-            }
-            transaction.execute(
-                "UPDATE decisions SET state='cancelled', revision=?2 WHERE decision_id=?1",
-                params![
-                    decision.to_string(),
-                    i64::try_from(next_revision.get())
-                        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
-                ],
-            )?;
-            super::append_decision_activity(
-                &transaction,
-                &snapshot,
-                Actor::Seat(owner),
-                super::DecisionActivity::Withdrawn { reason },
-            )?;
-            if let Some(pin) = snapshot.blocker_pin {
-                let changed = transaction.execute(
-                    "UPDATE tasks SET blocked_reason=NULL
-                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
-                    params![pin.task.to_string(), pin.owner.to_string()],
-                )?;
-                if changed == 1 {
-                    crate::work_activity::append_work_activity(
-                        &transaction,
-                        pin.task,
-                        Actor::Seat(owner),
-                        crate::work_activity::WorkActivity::Unblocked,
-                    )?;
-                }
-            }
+            self.withdraw_in(&transaction, &snapshot, Actor::Seat(owner), reason)?;
             let asked: Option<(String, String)> = transaction
                 .query_row(
                     "SELECT asked.id,asked.task_id FROM decisions
@@ -152,6 +109,64 @@ impl Store {
             transaction.commit()?;
             Ok(asked)
         })
+    }
+
+    /// Cancels one open question and frees the task it blocked.
+    pub(crate) fn withdraw_in(
+        &self,
+        transaction: &Transaction<'_>,
+        snapshot: &DecisionSnapshot,
+        actor: Actor,
+        reason: &str,
+    ) -> Result<(), StoreError> {
+        let request = &snapshot.request;
+        let next_revision = request
+            .revision
+            .next()
+            .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
+        if let Some(hull_core::AwayTriage::Claimed {
+            message,
+            message_fingerprint,
+            ..
+        }) = &snapshot.away_triage
+        {
+            crate::pending_messages::remove_claimed_triage(
+                transaction,
+                self.hull_seat_id(),
+                *message,
+                *message_fingerprint,
+            )?;
+        }
+        transaction.execute(
+            "UPDATE decisions SET state='cancelled', revision=?2 WHERE decision_id=?1",
+            params![
+                request.id.to_string(),
+                i64::try_from(next_revision.get())
+                    .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
+            ],
+        )?;
+        super::append_decision_activity(
+            transaction,
+            snapshot,
+            actor,
+            super::DecisionActivity::Withdrawn { reason },
+        )?;
+        if let Some(pin) = &snapshot.blocker_pin {
+            let changed = transaction.execute(
+                "UPDATE tasks SET blocked_reason=NULL
+                 WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
+                params![pin.task.to_string(), pin.owner.to_string()],
+            )?;
+            if changed == 1 {
+                crate::work_activity::append_work_activity(
+                    transaction,
+                    pin.task,
+                    actor,
+                    crate::work_activity::WorkActivity::Unblocked,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     #[expect(

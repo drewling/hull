@@ -15,7 +15,7 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "Apache-2.0"
 
 [profile.dev]
@@ -30,6 +30,8 @@ split-debuginfo = "unpacked"
 lto = "fat"
 opt-level = "s"
 strip = "symbols"
+# Keeps the build Mac's home folder out of the shipped binaries.
+trim-paths = "object"
 
 # On macOS sign-linker strips these before signing. Rust's later strip would erase the signature.
 [profile.release.package.hull-cli]
@@ -46,20 +48,20 @@ codegen-units = 1
 
 [profile.release.package.gpui]
 codegen-units = 1
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui_platform_apple]
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui_platform_macos]
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui-component]
 codegen-units = 1
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui-base]
-opt-level = "z"
+opt-level = 3
 
 [profile.release.package.gpui-kit]
 opt-level = "z"
@@ -130,6 +132,10 @@ gpui-base = { path = "vendor/gpui-base" }
 [workspace.lints.rust]
 # warn, not deny: CI's -D warnings still blocks, and half-finished local edits keep compiling.
 unused = "warn"
+
+[workspace.lints.cargo]
+# deny: cargo's own lints ignore the -D warnings that CI passes to rustc.
+unused_dependencies = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

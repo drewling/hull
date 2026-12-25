@@ -4,8 +4,7 @@ use super::{
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
-    TranscriptCursor, TranscriptMessageBlock, TranscriptPage, UsageBy, UsageSubject, UsageTotals,
-    ViewError,
+    TranscriptCursor, TranscriptMessageBlock, TranscriptPage, UsageTotals, ViewError,
 };
 
 pub(crate) mod active_work;
@@ -199,7 +198,7 @@ fn seat_view_page_in_transaction(
             ))
         },
     )?;
-    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat, None)?;
+    let usage = crate::usage::usage_totals_in(transaction, project)?;
     let mut seats = Vec::with_capacity(limit);
     let mut next_cursor = None;
     let mut has_more = false;
@@ -219,9 +218,9 @@ fn seat_view_page_in_transaction(
         };
         let totals = usage
             .iter()
-            .find(|totals| totals.subject == UsageSubject::Seat(seat))
+            .find(|totals| totals.seat == seat)
             .copied()
-            .unwrap_or(UsageTotals::empty(UsageSubject::Seat(seat)));
+            .unwrap_or(UsageTotals::empty(seat));
         seats.push(project_seat_view(
             transaction,
             project,

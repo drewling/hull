@@ -71,11 +71,21 @@ pub(super) async fn invoke_registered_mcp(
     let target = worker.as_deref().unwrap_or(session);
     #[cfg(not(target_os = "macos"))]
     let target = session.as_ref();
+    let started = std::time::Instant::now();
     let (mut outcome, images) =
         invoke_mcp_tool(&request, session, target, cancellation, move || {
             activity.begin(run, attempt, call_id, None)
         })
         .await?;
+    // The name and the time only: arguments and results can hold window titles and content.
+    if session.run_server().is_some() && started.elapsed() > std::time::Duration::from_secs(2) {
+        let tool = call.name();
+        tracing::warn!(
+            tool,
+            seconds = started.elapsed().as_secs_f32(),
+            "Slow desktop call"
+        );
+    }
     if let ToolOutcome::Success { content } = &mut outcome {
         for (media_type, bytes) in images {
             content.push(
@@ -137,7 +147,7 @@ pub(super) async fn invoke_mcp_tool(
         // These two are rejected before the server runs anything, so the call is safe to repeat.
         McpError::CallFailed(_) if cause == Some(FailureCause::AuthRejected) => ToolOutcome::Error {
             code: "mcp_needs_sign_in".into(),
-            message: "The MCP server rejected authentication, so the call did not run. The user signs in again from Settings > MCP.".into(),
+            message: "The MCP server rejected authentication, so the call did not run. The user signs in again from Settings > MCP servers.".into(),
         },
         McpError::CallFailed(_) if cause == Some(FailureCause::SessionExpired) => ToolOutcome::Error {
             code: "mcp_session_expired".into(),
@@ -157,7 +167,7 @@ pub(super) async fn invoke_mcp_tool(
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
         McpError::SignInNeeded => ToolOutcome::Error {
             code: "mcp_needs_sign_in".into(),
-            message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP.".into(),
+            message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP servers.".into(),
         },
         _ => ToolOutcome::Error {
             code: "mcp_call_not_sent".into(),

@@ -19,9 +19,10 @@ sign() {
     else
         set -- "$@" --timestamp=none
     fi
-    if [ "${binary##*/}" = Hull.app ]; then
-        set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements"
-    fi
+    # The desktop worker sends the Apple events that close and reload its browser tabs.
+    case ${binary##*/} in Hull.app | hull-desktop)
+        set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements" ;;
+    esac
     codesign "$@" "$binary"
 }
 for file in "$@"; do sign "$file"; done

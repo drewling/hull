@@ -79,6 +79,8 @@ struct ShellTaskState {
     /// Set when the command finishes and reset once its completion message is saved; retention
     /// counts from here.
     retained_since: Option<std::time::Instant>,
+    /// Another request still waits for this command, so stopping it is reported too.
+    report_stop: bool,
 }
 
 impl ShellTaskState {
@@ -260,6 +262,7 @@ impl ShellTasks {
                 at_line_start: true,
                 active_permit: None,
                 retained_since: None,
+                report_stop: false,
             }),
             join: AsyncMutex::new(None),
         });
@@ -369,8 +372,8 @@ impl ShellTasks {
             completion.detail
         };
         state.retained_since = Some(std::time::Instant::now());
-        // Stopping the command wakes nobody.
-        state.announced |= state.status == "cancelled";
+        // Stopping the command wakes nobody, unless someone else still waits for it.
+        state.announced |= state.status == "cancelled" && !state.report_stop;
         let wakes = state.wake && !state.announced;
         let active_permit = state.active_permit.take();
         drop(state);
@@ -484,15 +487,21 @@ impl ShellTasks {
         })
     }
 
+    /// Stops a command. Its wake stays when `keep_wake`, to report the stopped command.
     pub(super) async fn cancel(
         self: &Arc<Self>,
         id: &str,
         project: Option<ProjectId>,
         owner: SeatId,
         run: RunId,
+        keep_wake: bool,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
         let task = self.lookup(id, project, owner, run)?;
-        task.suppress_wake();
+        if !keep_wake {
+            task.suppress_wake();
+        } else if let Ok(mut state) = task.state.lock() {
+            state.report_stop = true;
+        }
         task.cancellation.cancel();
         let mut join = task.join.lock().await;
         if let Some(join) = join.take()
@@ -524,18 +533,6 @@ impl ShellTasks {
                 claim.cancel();
             }
         }
-    }
-
-    /// Whether `run` started a waking command that is still running, or has finished without
-    /// the seat hearing of it, so the turn that reads the result still owes the answer.
-    pub(super) fn waiting_for(&self, run: RunId) -> bool {
-        let Ok(tasks) = self.tasks.lock() else {
-            return false;
-        };
-        tasks
-            .values()
-            .filter(|task| task.run == run)
-            .any(|task| task.state.lock().is_ok_and(|state| state.outstanding()))
     }
 
     /// Whether a command of this seat will still wake it.

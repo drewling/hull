@@ -176,25 +176,18 @@ pub(crate) fn format_local_timestamp(
     )
 }
 
-/// Dollars with at least cents and no trailing zeros below them: `$1.50`, `$0.0123`.
-pub(crate) fn usd(micros: u64) -> String {
-    let mut fraction = format!("{:06}", micros % 1_000_000);
-    while fraction.ends_with('0') && fraction.len() > 2 {
-        fraction.pop();
-    }
-    format!("${}.{fraction}", micros / 1_000_000)
-}
-
-/// `Cost $X`, or `At least $X` when some responses had no catalog price. `None` when there is no
-/// amount to show, so an unknown cost never reads as zero.
+/// `$0.12`, or `At least $0.12` when some responses had no catalog price. `None` below a cent or
+/// with no price at all, so an unknown cost never reads as zero.
 pub(crate) fn cost_label(micros: u64, responses: u64, priced_responses: u64) -> Option<String> {
-    if micros == 0 || priced_responses == 0 {
+    let cents = micros / 10_000;
+    if cents == 0 || priced_responses == 0 {
         return None;
     }
+    let amount = format!("${}.{:02}", cents / 100, cents % 100);
     Some(if priced_responses < responses {
-        format!("At least {}", usd(micros))
+        format!("At least {amount}")
     } else {
-        format!("Cost {}", usd(micros))
+        amount
     })
 }
 
@@ -283,11 +276,9 @@ mod tests {
         assert_eq!(cost_label(0, 0, 0), None);
         assert_eq!(cost_label(0, 2, 0), None);
         assert_eq!(cost_label(0, 2, 2), None);
-        assert_eq!(
-            cost_label(12_300, 2, 1).as_deref(),
-            Some("At least $0.0123")
-        );
-        assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("Cost $1.50"));
+        assert_eq!(cost_label(9_999, 2, 2), None);
+        assert_eq!(cost_label(12_300, 2, 1).as_deref(), Some("At least $0.01"));
+        assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("$1.50"));
     }
 
     #[test]

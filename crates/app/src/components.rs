@@ -431,7 +431,7 @@ pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
 pub(crate) use toggle::{checkbox, toggle};
 
 pub(crate) use button_style::native_glass;
-use button_style::{SolidTone, solid};
+use button_style::{SolidTone, glass, solid};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
     empty_state, error_message, error_row, error_row_bindings, error_state,
@@ -497,13 +497,14 @@ pub(crate) fn select_trigger(
 pub(crate) enum ActionVariant {
     /// The one main action on a screen: accent pill.
     Primary,
-    /// Every other standalone action, labelled or icon: raised fill and a border.
+    /// Every other standalone action, labelled or icon: raised fill and a border, in glass at
+    /// regular size. Compact ones repeat on rows, where a glass view each would cost scrolling.
     Default,
     /// Danger pill.
     Destructive,
     /// Icon-only, round and unfilled, for controls repeated on rows and compact bars.
     Quiet,
-    /// FigCraft composer selector and attach controls: native glass.
+    /// The composer's few compact chips: Default in glass.
     Selector,
     /// Not a button treatment: a borderless tab, chip or breadcrumb.
     Plain,
@@ -700,11 +701,12 @@ fn style_action_button(button: Button, variant: ActionVariant, size: ActionSize)
     let button = match variant {
         ActionVariant::Primary => solid(button.primary(), SolidTone::Primary),
         // The kit's default button, in the colours `Theme::apply_to_kit` gives it.
+        ActionVariant::Default if matches!(size, ActionSize::Default | ActionSize::Icon) => {
+            glass(button)
+        }
         ActionVariant::Default => button,
         ActionVariant::Destructive => solid(button.danger(), SolidTone::Danger),
-        ActionVariant::Selector => {
-            native_glass(button.ghost(), "button-glass", gpui::transparent_black())
-        }
+        ActionVariant::Selector => glass(button),
         ActionVariant::Quiet | ActionVariant::Plain => button.ghost(),
     };
     let pill = |button: Button| {
@@ -808,7 +810,7 @@ pub(crate) fn composer_menu_shell(
         format!("{id}-glass"),
         crate::theme::MENU_RADIUS,
         cx.theme().popover,
-        1.,
+        false,
     );
     div()
         .id(id)

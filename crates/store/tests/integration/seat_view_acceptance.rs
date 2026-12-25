@@ -1,6 +1,6 @@
 use hull_core::{
     AttemptId, Message, MissionId, ProjectId, ResponseUsage, Role, RunId, SeatId, TaskId,
-    TokenUsage, TranscriptCursor, UsageBy, UsageSubject, UsageTotals,
+    TokenUsage, TranscriptCursor,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -206,7 +206,7 @@ fn record_response(
 }
 
 #[test]
-fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
+fn usage_totals_sum_by_seat_and_keep_unpriced_responses_visible() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -230,12 +230,14 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
         record_response(&store, (project, seat, mission), run, usage);
     }
 
-    let seats = store.usage_totals(project, UsageBy::Seat).unwrap();
+    let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     let seat_totals = |seat| {
-        *seats
+        snapshot
+            .seats
             .iter()
-            .find(|t| t.subject == UsageSubject::Seat(seat))
+            .find(|view| view.seat == seat)
             .unwrap()
+            .usage
     };
     let first_totals = seat_totals(first);
     assert_eq!(
@@ -253,33 +255,6 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
     assert_eq!(first_totals.cache_hit_percent(), Some(33));
     assert_eq!(seat_totals(second).cost_microusd, 50);
 
-    let missions = store.usage_totals(project, UsageBy::Mission).unwrap();
-    let mission_totals = |mission| {
-        *missions
-            .iter()
-            .find(|t| t.subject == UsageSubject::Mission(mission))
-            .unwrap()
-    };
-    assert_eq!(mission_totals(first_mission).responses, 2);
-    assert_eq!(mission_totals(second_mission).output_tokens, 4);
-    assert_eq!(
-        store.mission_usage_totals(project, second_mission).unwrap(),
-        mission_totals(second_mission)
-    );
-    assert_eq!(
-        store
-            .mission_usage_totals(ProjectId::new(), second_mission)
-            .unwrap(),
-        UsageTotals::empty(UsageSubject::Mission(second_mission))
-    );
-
-    let snapshot = store.seat_view_snapshot(project, 10).unwrap();
-    let view = snapshot
-        .seats
-        .iter()
-        .find(|view| view.seat == first)
-        .unwrap();
-    assert_eq!(view.usage, first_totals);
     drop(store);
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let restored = store.latest_context_reading(first).unwrap().unwrap();

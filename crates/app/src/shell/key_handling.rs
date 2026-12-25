@@ -49,7 +49,7 @@ impl AppShell {
         if self.palette_is_open(cx) {
             return;
         }
-        if self.handle_loading_scroll_key(&normalized_key, window, cx) {
+        if self.handle_page_scroll_key(&normalized_key, window, cx) {
             return;
         }
         if normalized_key == "escape" && !event.is_held && self.ui.roster.sidebar_overlay {
@@ -117,26 +117,36 @@ impl AppShell {
         }
     }
 
-    fn handle_loading_scroll_key(
+    /// Page Up and Page Down scroll what Tab cannot: the loading roster and an open result's report.
+    fn handle_page_scroll_key(
         &mut self,
         key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.snapshot.availability != crate::view_model::RosterAvailability::Loading {
+        let scroll = if self.snapshot.availability == crate::view_model::RosterAvailability::Loading
+        {
+            self.ui.loading_scroll_handle.clone()
+        } else if self.destination == AppDestination::ProjectHome
+            && self.main_content_focus.contains_focused(window, cx)
+            && let Some(results) = &self.completed_results
+            && results.read(cx).open.is_some()
+        {
+            results.read(cx).scroll.clone()
+        } else {
             return false;
-        }
+        };
 
-        let offset = self.ui.loading_scroll_handle.offset();
-        let max_offset = self.ui.loading_scroll_handle.max_offset();
-        let page_height = self.ui.loading_scroll_handle.bounds().size.height;
+        let offset = scroll.offset();
+        let max_offset = scroll.max_offset();
+        let page_height = scroll.bounds().size.height;
         let next_offset = match key {
             "pagedown" => gpui::point(offset.x, (offset.y - page_height).max(-max_offset.y)),
             "pageup" => gpui::point(offset.x, (offset.y + page_height).min(px(0.))),
             _ => return false,
         };
 
-        self.ui.loading_scroll_handle.set_offset(next_offset);
+        scroll.set_offset(next_offset);
         window.prevent_default();
         cx.notify();
         true
@@ -357,6 +367,13 @@ impl AppShell {
             return moved;
         }
 
+        let key = &event.keystroke;
+        if !key.modifiers.modified() && matches!(key.key.as_str(), "left" | "right") {
+            return self.project_home_view.update(cx, |view, cx| {
+                view.expand_selected(key.key == "right", window, cx)
+            });
+        }
+
         if !keymap::matches_state(event, ActionId::OpenProjectHomeRow, keymap) {
             return false;
         }
@@ -383,11 +400,8 @@ impl AppShell {
             return;
         };
         match event.0 {
-            ProjectHomeRow::Mission(mission) => {
-                if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
-                    self.open_project_scope(scope, window, cx);
-                }
-            }
+            // Missions open in place, so the view never emits them.
+            ProjectHomeRow::Mission(_) => {}
             ProjectHomeRow::Question(id) => self.open_notified_decision(project, id, window, cx),
             ProjectHomeRow::Inbox(project) => self.enter_project_inbox(project, window, cx),
         }

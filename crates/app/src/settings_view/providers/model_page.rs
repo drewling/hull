@@ -163,7 +163,7 @@ impl ModelPage {
             let (id, route) = (model.id.clone(), route.clone());
             let weak = cx.weak_entity();
             let focus = self.focus.as_ref().filter(|target| target.model == id);
-            settings_row_shell(cx)
+            settings_row_shell()
                 .flex_nowrap()
                 .when_some(focus, |row, focus| {
                     row.on_prepaint(crate::components::reveal_focused(

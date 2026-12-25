@@ -13,13 +13,10 @@ use crate::runtime_data::{
     ProjectHomeLoadOutcome, ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
     ProjectSelection,
 };
-use hull_core::{ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError};
+use hull_core::{ProjectId, SeatId, SeatView, SeatViewSnapshot, ViewError};
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Debug)]
 pub(crate) enum ProjectHomeSection<T> {
@@ -65,31 +62,6 @@ pub(crate) enum ProjectHomeRow {
 
 /// Questions listed on Project Home before the rest are left to the Inbox.
 pub(crate) const PROJECT_HOME_QUESTION_LIMIT: usize = 5;
-
-#[derive(Default)]
-pub(crate) struct MissionUsageRefresh {
-    in_flight: bool,
-    pending: bool,
-}
-
-impl MissionUsageRefresh {
-    /// Returns true when a read should start. Any number of overlapping requests become one follow-up.
-    pub(crate) fn request(&mut self) -> bool {
-        if self.in_flight {
-            self.pending = true;
-            false
-        } else {
-            self.in_flight = true;
-            true
-        }
-    }
-
-    /// Ends the current read and reports whether one coalesced follow-up is needed.
-    pub(crate) fn finish(&mut self) -> bool {
-        self.in_flight = false;
-        std::mem::take(&mut self.pending)
-    }
-}
 
 /// Cost summed over every seat, or `None` while the seat snapshot is unavailable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -149,30 +121,7 @@ pub(crate) struct ProjectHomeModel {
     pub needs_you: ProjectHomeSection<Vec<hull_core::DecisionSnapshot>>,
     pub active_work_expanded: bool,
     pub cost: Option<ProjectCostSummary>,
-    pub mission_usage: ProjectHomeSection<UsageTotals>,
-    pub mission_usage_mission: Option<hull_core::MissionId>,
     active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
-}
-
-pub(crate) fn scope_is_in_mission_snapshot(
-    scope: hull_core::Scope,
-    snapshot: &ProjectMissionSnapshot,
-) -> bool {
-    if snapshot.project != scope.project() {
-        return false;
-    }
-    let Some(mission_id) = scope.mission() else {
-        return false;
-    };
-    snapshot
-        .missions
-        .iter()
-        .find(|mission| mission.id == mission_id)
-        .is_some_and(|mission| {
-            scope
-                .slice()
-                .is_none_or(|slice_id| mission.slices.iter().any(|slice| slice.id == slice_id))
-        })
 }
 
 impl ProjectHomeModel {
@@ -212,8 +161,6 @@ impl ProjectHomeModel {
             needs_you: ProjectHomeSection::Loading,
             active_work_expanded: false,
             cost: None,
-            mission_usage: ProjectHomeSection::Loading,
-            mission_usage_mission: None,
             active_work_seat_freshness: None,
         }
     }
@@ -238,27 +185,6 @@ impl ProjectHomeModel {
         retrying(&mut self.lead_designation);
         retrying(&mut self.seats);
         retrying(&mut self.needs_you);
-    }
-
-    pub(crate) fn begin_mission_usage_load(&mut self, mission: hull_core::MissionId) {
-        self.mission_usage = ProjectHomeSection::Loading;
-        self.mission_usage_mission = Some(mission);
-    }
-
-    pub(crate) fn apply_mission_usage(
-        &mut self,
-        selection: &ProjectSelection,
-        mission: hull_core::MissionId,
-        result: Result<UsageTotals, ProjectLoadError>,
-    ) -> bool {
-        if &self.selection != selection || self.mission_usage_mission != Some(mission) {
-            return false;
-        }
-        self.mission_usage = match result {
-            Ok(usage) => ProjectHomeSection::Ready(usage),
-            Err(error) => ProjectHomeSection::Failed(error),
-        };
-        true
     }
 
     pub(crate) fn exact_visible_needs_you_count(&self) -> Option<usize> {
@@ -423,7 +349,13 @@ impl ProjectHomeModel {
         let roster_context = self.apply_roster_projection(roster);
         self.apply_seat_view_projection(seat_view, &roster_context);
         self.mission_tree = match mission_tree {
-            Ok(snapshot) if snapshot.project == self.project => ProjectHomeSection::Ready(snapshot),
+            Ok(mut snapshot) if snapshot.project == self.project => {
+                // Finished missions sort after the others; each group keeps its order.
+                snapshot
+                    .missions
+                    .sort_by_key(hull_core::ProjectMission::is_finished);
+                ProjectHomeSection::Ready(snapshot)
+            }
             Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
             Err(error) => ProjectHomeSection::Failed(error),
         };
@@ -582,13 +514,6 @@ impl ProjectHomeModel {
         match &self.metadata {
             ProjectHomeSection::Ready(project) => &project.name,
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => &self.fallback_name,
-        }
-    }
-
-    pub(crate) fn project_root(&self) -> Option<&Path> {
-        match &self.metadata {
-            ProjectHomeSection::Ready(project) => Some(project.root.as_path()),
-            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }
 }

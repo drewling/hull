@@ -21,7 +21,7 @@ pub(super) fn expand_context_files(
             continue;
         }
         let quoted = after.starts_with('"');
-        let after = after.strip_prefix('"').unwrap_or(after);
+        let after = after.trim_prefix('"');
         let end = if quoted {
             after.find('"').ok_or(CommandError::ContextFile)?
         } else {

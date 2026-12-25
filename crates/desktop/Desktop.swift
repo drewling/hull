@@ -1,10 +1,20 @@
 import AppKit
+import ScriptingBridge
+import UniformTypeIdentifiers
 
 typealias Fields = [String: Any]
 
-func windowIsOnscreen(_ id: CGWindowID) -> Bool {
-  let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [Fields]
-  return windows?.first?[kCGWindowIsOnscreen as String] as? Bool == true
+/// One window's owner and frame, hidden or not, without listing the rest.
+func windowInfo(_ id: CGWindowID) -> (pid: Int, frame: CGRect)? {
+  // The one call that answers for a hidden window by number. It takes the numbers as pointers.
+  var ids = [UnsafeRawPointer(bitPattern: UInt(id))]
+  guard let array = CFArrayCreate(nil, &ids, 1, nil),
+    let info = (CGWindowListCreateDescriptionFromArray(array) as? [Fields])?.first,
+    let pid = info[kCGWindowOwnerPID as String] as? Int,
+    let raw = info[kCGWindowBounds as String] as? [String: Any],
+    let frame = CGRect(dictionaryRepresentation: raw as CFDictionary)
+  else { return nil }
+  return (pid, frame)
 }
 
 private func windows(_ args: Fields) throws -> [Fields] {
@@ -75,6 +85,12 @@ private func mainWindows(_ filter: Fields = [:]) throws -> [Fields] {
   }
 }
 
+/// The app the user is in. AppKit only brings this up to date while the run loop turns.
+private func frontmostPid() -> pid_t? {
+  RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+  return NSWorkspace.shared.frontmostApplication?.processIdentifier
+}
+
 /// The app's front window, once it is new or its title changed since `before`. A page that was
 /// already open changes neither, so the front window also counts after a short wait.
 private func openedWindow(_ pid: Int, since before: [Int: String]) throws -> Fields {
@@ -96,10 +112,18 @@ private func openedWindow(_ pid: Int, since before: [Int: String]) throws -> Fie
 
 private func launch(_ args: Fields) throws -> Fields {
   let workspace = NSWorkspace.shared
+  let named = args["bundle_id"] != nil || args["name"] != nil
   let urls = try (args["urls"] as? [String] ?? []).map { value -> URL in
-    guard let link = URL(string: value), ["http", "https"].contains(link.scheme?.lowercased()),
-      link.host != nil
-    else { throw ToolError("Use HTTP(S) URLs") }
+    guard let link = URL(string: value),
+      link.isFileURL || ["http", "https"].contains(link.scheme?.lowercased()) && link.host != nil
+    else { throw ToolError("Use http, https or file:// URLs") }
+    // Another app could run a local file. The default browser only shows it.
+    if link.isFileURL {
+      guard !named else { throw ToolError("Open a local file with urls alone") }
+      guard FileManager.default.fileExists(atPath: link.path) else {
+        throw ToolError("File does not exist")
+      }
+    }
     return link
   }
   let url: URL?
@@ -112,13 +136,14 @@ private func launch(_ args: Fields) throws -> Fields {
     }
     .flatMap { $0["path"] as? String }.map { URL(fileURLWithPath: $0) }
   } else {
-    url = urls.first.flatMap { workspace.urlForApplication(toOpen: $0) }
+    url = urls.isEmpty ? nil : workspace.urlForApplication(toOpen: URL(string: "https://a.example")!)
   }
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
   config.activates = false
   config.arguments = args["additional_arguments"] as? [String] ?? []
   config.createsNewApplicationInstance = args["creates_new_application_instance"] as? Bool ?? false
+  let userApp = urls.isEmpty ? nil : frontmostPid()
   let before = try Dictionary(
     uniqueKeysWithValues: (urls.isEmpty ? [] : mainWindows()).compactMap { window in
       (window["window_id"] as? Int).map { ($0, window["title"] as? String ?? "") }
@@ -145,14 +170,128 @@ private func launch(_ args: Fields) throws -> Fields {
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
   }
   let pid = Int(try result!.get().processIdentifier)
-  return urls.isEmpty ? ["pid": pid] : try openedWindow(pid, since: before)
+  guard let link = urls.last else { return ["pid": pid] }
+  // A browser brings itself forward a moment after it is sent a link, whatever was asked.
+  if let userApp, userApp != pid_t(pid) {
+    let deadline = Date(timeIntervalSinceNow: 1)
+    while Date() < deadline {
+      guard frontmostPid() == pid_t(pid) else { continue }
+      AXUIElementSetAttributeValue(
+        AXUIElementCreateApplication(userApp), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+      break
+    }
+  }
+  let window = try openedWindow(pid, since: before)
+  if let id = (window["window_id"] as? Int).map(CGWindowID.init),
+    let element = try? axWindow(pid_t(pid), id)
+  {
+    openedPages[id, default: []].append(Page(element, opened: link))
+  }
+  return window
+}
+
+/// The pages this worker opened, by window.
+private var openedPages: [CGWindowID: [Page]] = [:]
+
+/// An app that opens web links and pages holds the user's tabs. The kernel names the program, because
+/// AppKit at times reports no application for a running one, which would leave its tabs unguarded.
+func isBrowser(_ pid: pid_t) -> Bool {
+  var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+  // <name>.app/Contents/MacOS/<program>. Safari's path differs from its registered one.
+  let bundle = URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+  guard let id = Bundle(url: bundle)?.bundleIdentifier else { return false }
+  let workspace = NSWorkspace.shared
+  return [
+    workspace.urlsForApplications(toOpen: URL(string: "https://a.example")!),
+    workspace.urlsForApplications(toOpen: .html),
+  ].allSatisfy { apps in apps.contains { Bundle(url: $0)?.bundleIdentifier == id } }
+}
+
+/// The user shares the browser. A window the agent opened a page in takes input only while it
+/// shows such a page, and nothing else in a browser is closed or reloaded. Returns the page's
+/// address when the keys would close or reload it.
+func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, window: AXUIElement)
+  throws -> URL?
+{
+  let modifiers = Set((args["modifiers"] as? [String] ?? []).map { $0.lowercased() })
+  let pressed = pressedKeys(args).map { $0.lowercased() }
+  let keys = Set(pressed)
+  let closing =
+    name == "press_key" && !modifiers.isDisjoint(with: ["cmd", "command"])
+    && !keys.isDisjoint(with: ["w", "r", "q"])
+  let browser = closing && isBrowser(pid)
+  let opened = openedPages[id] ?? []
+  let wholeWindow = keys.contains("w") && modifiers.contains("shift")
+  if browser, pressed.count != 1 {
+    throw ToolError(
+      "Send Command-W or Command-R separately. A browser tab close or reload cannot be combined with other keys.")
+  }
+  if browser, opened.isEmpty || wholeWindow || keys.contains("q") {
+    throw ToolError(
+      "That would close or reload the user's tabs. Only a tab you opened with launch_app can be closed or reloaded.")
+  }
+  if opened.isEmpty { return nil }
+  let now = Page(window)
+  guard let page = opened.first(where: { $0.shows(now, exactly: closing) }) else {
+    throw ToolError(
+      "This window no longer shows the page you opened (the user may have switched tabs), so nothing was sent. Open it again with launch_app.")
+  }
+  guard browser else { return nil }
+  // Only ever a tab on the site that was opened.
+  if let url = now.url, let first = page.url, Page.sameSite(url, first) { return url }
+  return page.url
+}
+
+/// A browser ignores close and reload keys in the background, and raises itself to open a window of
+/// the agent's own. Its scripting dictionary does both behind the user's work.
+func scriptTab(_ pid: pid_t, showing page: URL, reload: Bool) throws {
+  let unsupported = ToolError(
+    reload
+      ? "This browser cannot reload a tab from the background. Click its Reload button instead."
+      : "This browser cannot close a tab from the background, so the page stays open.")
+  let windowsKey = Selector(("windows"))
+  guard let browser = SBApplication(processIdentifier: pid), browser.responds(to: windowsKey),
+    let windows = browser.value(forKey: "windows") as? SBElementArray
+  else { throw unsupported }
+  func checkAllowed() throws {
+    guard let error = browser.lastError() as NSError? else { return }
+    throw ToolError(
+      error.code == errAEEventNotPermitted
+        ? "macOS blocked it. The user can allow Hull to control this browser in System Settings > Privacy & Security > Automation."
+        : "The browser refused: \(error.localizedDescription)")
+  }
+  let matches = windows.flatMap {
+    ($0 as? SBObject)?.value(forKey: "tabs") as? SBElementArray ?? SBElementArray()
+  }
+  .compactMap { $0 as? SBObject }
+  .filter { $0.value(forKey: "URL") as? String == page.absoluteString }
+  try checkAllowed()
+  guard matches.count == 1, let tab = matches.first else {
+    throw ToolError(
+      "\(matches.isEmpty ? "No tab" : "More than one tab") shows \(page.absoluteString), so nothing was done.")
+  }
+  // Chromium's dictionary names these close and reload; Safari's only has the standard close.
+  let plain = Selector((reload ? "reload" : "close"))
+  let saving = Selector(("closeSaving:savingIn:"))
+  if tab.responds(to: plain) {
+    tab.perform(plain)
+  } else if !reload, tab.responds(to: saving) {
+    typealias Close = @convention(c) (AnyObject, Selector, UInt32, AnyObject?) -> Void
+    let neverSave: UInt32 = 0x6E6F_2020  // 'no  '
+    unsafeBitCast(tab.method(for: saving), to: Close.self)(tab, saving, neverSave, nil)
+  } else {
+    throw unsupported
+  }
+  try checkAllowed()
 }
 
 final class Desktop {
   let capture = Capture()
-  var snapshots: [CGWindowID: Snapshot] = [:]
+  /// Recent reads of each window, so a token stays good while its element does.
+  var snapshots: [CGWindowID: [Snapshot]] = [:]
   let cursor: AgentCursor
-  var config: Fields = [:]
 
   init(_ session: String) { cursor = AgentCursor(session) }
   func indicate(_ point: CGPoint, click: Bool) { cursor.show(point, click: click) }
@@ -161,28 +300,14 @@ final class Desktop {
     switch name {
     case "list_apps": return ["apps": applications(matching: args["name"] as? String)]
     case "list_windows": return ["windows": try windows(args)]
-    case "get_accessibility_tree":
-      return ["apps": applications(), "windows": try windows(["on_screen_only": true])]
-    case "get_window_state":
-      var options = args
-      for key in ["max_depth", "max_elements", "max_image_dimension"] where options[key] == nil {
-        options[key] = config["get_window_state." + key] ?? config[key]
-      }
-      return try state(options)
-    case "verify_state": return try verify(args)
+    case "get_window_state": return try state(args)
     case "launch_app": return try launch(args)
     case "kill_app":
-      guard let pid = args["pid"] as? Int32, pid > 0, pid != getpid(),
+      guard let pid = args["pid"] as? Int32, pid > 0, pid != getpid(), !isBrowser(pid),
         let app = NSRunningApplication(processIdentifier: pid),
         app.terminate()
       else { throw ToolError("App unavailable or quit refused") }
       return ["quit_requested": true]
-    case "bring_to_front":
-      let t = try target(args)
-      guard let app = NSRunningApplication(processIdentifier: t.pid), app.activate(),
-        AXUIElementPerformAction(t.window, kAXRaiseAction as CFString) == .success
-      else { throw ToolError("Could not raise window") }
-      return ["raised": true]
     case "set_window_frame":
       let t = try target(args)
       guard let x = args["x"] as? Double, let y = args["y"] as? Double,
@@ -198,85 +323,18 @@ final class Desktop {
         AXUIElementSetAttributeValue(t.window, kAXSizeAttribute as CFString, dimensions) == .success
       else { throw ToolError("Could not set frame. Inspect the current bounds before retrying.") }
       return ["bounds": bounds(try axFrame(t.window))]
-    case "get_screen_size", "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
+    case "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
       return try capture.call(name, args)
-    case "health_report", "check_permissions":
+    case "check_permissions":
       return [
         "accessibility": AXIsProcessTrusted(), "screen_recording": CGPreflightScreenCaptureAccess(),
         "displays": NSScreen.screens.count,
         "system": ProcessInfo.processInfo.operatingSystemVersionString,
-      ]
-    case "set_config":
-      try cursor.configure(args)
-      config.merge(args.filter { $0.key != "session" }) { _, new in new }
-      return config
-    case "get_config": return config
-    case "get_guide":
-      return [
-        "guide":
-          "Select a unique pid and window_id with list_windows. Read get_window_state and act on element_token values from its tree. Actions wait up to 100 ms by default; use post_action_wait:none for a deliberately quick sequence. Batch known actions in run_steps with observe:{}. For pixels, use the latest screenshot coordinates. Re-read after a change. Use one named session for a demonstration and end_session to hide its cursor."
       ]
     case "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion",
       "set_agent_cursor_badge", "set_agent_cursor_theme":
       return try cursor.call(name, args)
     default: return try input(name, args)
     }
-  }
-
-  private func verify(_ args: Fields) throws -> Fields {
-    let (pid, id) = try windowIDs(args)
-    guard let predicates = args["expect"] as? [Fields], !predicates.isEmpty else {
-      throw ToolError("Supply expect predicates")
-    }
-    let deadline =
-      ProcessInfo.processInfo.systemUptime + max(0, args["timeout_ms"] as? Double ?? 1000) / 1000
-    var consecutive = 0
-    let required = max(1, args["stable_samples"] as? Int ?? 1)
-    repeat {
-      let window = try windows(args).first { $0["window_id"] as? Int == Int(id) }
-      var tree: [Fields]?
-      let matches = try predicates.allSatisfy { predicate in
-        if let test = predicate["window"] as? Fields {
-          if let exists = test["exists"] as? Bool, exists != (window != nil) { return false }
-          if let expected = test["bounds"] as? [String: Double] {
-            guard let actual = window?["bounds"] as? [String: Double] else { return false }
-            return actual.allSatisfy {
-              abs($0.value - (expected[$0.key] ?? .infinity)) <= (expected["tolerance_px"] ?? 0)
-            }
-          }
-          guard test["exists"] is Bool else { throw ToolError("Specify window.exists or bounds") }
-          return true
-        }
-        guard let test = predicate["element"] as? Fields,
-          let selector = test["selector"] as? Fields,
-          test["exists"] as? Bool != false
-        else { throw ToolError("Specify a positive element selector") }
-        if tree == nil { tree = try Snapshot(window: axWindow(pid, id), args: [:]).rows }
-        return tree?.contains { row in
-          if let role = selector["role"] as? String, row["role"] as? String != role { return false }
-          if let label = selector["label_contains"] as? String,
-            !(row["title"] as? String ?? "").contains(label)
-          {
-            return false
-          }
-          if let value = test["value_equals"] as? String, row["value"] as? String != value {
-            return false
-          }
-          for key in ["enabled", "selected"]
-          where test[key] != nil && test[key] as? Bool != row[key] as? Bool { return false }
-          return true
-        } ?? false
-      }
-      consecutive = matches ? consecutive + 1 : 0
-      if consecutive >= required || ProcessInfo.processInfo.systemUptime >= deadline { break }
-      RunLoop.current.run(
-        until: Date(
-          timeIntervalSinceNow: min(0.08, deadline - ProcessInfo.processInfo.systemUptime)))
-    } while true
-    var result: Fields = ["satisfied": consecutive >= required, "stable_samples": consecutive]
-    if args["include_screenshot"] as? Bool == true {
-      result.merge(try capture.call("get_window_state", args)) { _, new in new }
-    }
-    return result
   }
 }

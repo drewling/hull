@@ -18,6 +18,9 @@ Published `gpui_platform_apple` 0.3.0 (standalone GPUI `v0.3.0`) plus the render
   pages (1 MiB of BGRA pixels). Images over 512 pixels and glyphs or icons over 256 pixels get dedicated textures.
 - `src/metal_renderer.rs`: the layer is also translucent while a cutout quad is in the scene, not
   only while native views are; on an opaque layer the cleared pixels show black.
+- `src/display_link.rs`: `report_late_frames` hears of a requested frame still not presented after a
+  second, with whether the link was paused, and `src/metal_renderer.rs`'s `last_drawable_ms` says how
+  long the latest `nextDrawable()` blocked. Hull logs them; nothing restarts drawing (#7736).
 - `src/keychain.rs`: `delete_credentials` treats a missing item as success.
 
 Drop the cutout patch when upstream gains an equivalent.

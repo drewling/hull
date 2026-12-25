@@ -237,10 +237,9 @@ pub(super) async fn create_seat(
         }
     };
     let name = arguments.name.clone();
-    let model = runtime.route_registry_snapshot().map_or_else(
-        |_| (None, None),
-        |registry| reads::seat_model_and_effort(&registry, initial_model.as_ref()),
-    );
+    let model = runtime
+        .route_registry_snapshot()
+        .map_or_default(|registry| reads::seat_model_and_effort(&registry, initial_model.as_ref()));
     let worktree = checkout.clone().flatten();
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {

@@ -7,6 +7,7 @@ use crate::bounded_process::{
 };
 use std::{
     ffi::OsString,
+    mem::DropGuard,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, RwLock},
@@ -194,21 +195,6 @@ async fn capture_login_shell_environment_inner(
     shell_environment(crate::project_shell_environment(entries))
 }
 
-struct StartupProcessGuard {
-    process_group: u32,
-    reader: tokio::task::AbortHandle,
-    armed: bool,
-}
-
-impl Drop for StartupProcessGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            kill_group_best_effort(self.process_group, libc::SIGKILL);
-            self.reader.abort();
-        }
-    }
-}
-
 fn shell_environment(values: Vec<(OsString, OsString)>) -> Result<ShellEnvironment, RuntimeError> {
     let user_root = values
         .iter()
@@ -248,11 +234,10 @@ async fn capture_login_output(
         .take()
         .ok_or(RuntimeError::LoginShellEnvironment("output unavailable"))?;
     let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None, Default::default()));
-    let mut guard = StartupProcessGuard {
-        process_group: group,
-        reader: reader.abort_handle(),
-        armed: true,
-    };
+    let kill_on_early_return = DropGuard::new(reader.abort_handle(), move |reader| {
+        kill_group_best_effort(group, libc::SIGKILL);
+        reader.abort();
+    });
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = tokio::select! {
         biased;
@@ -276,7 +261,7 @@ async fn capture_login_output(
         () = cancellation.cancelled() => return Err(RuntimeError::LoginShellEnvironment("cancelled")),
         () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
     };
-    guard.armed = false;
+    DropGuard::dismiss(kill_on_early_return);
     if !status.success() {
         return Err(RuntimeError::LoginShellEnvironment(
             "shell exited unsuccessfully",
@@ -307,14 +292,9 @@ fn parse_login_output(
         if record == end {
             return Ok(entries);
         }
-        let separator = record
-            .iter()
-            .position(|byte| *byte == b'=')
+        let (key, value) = record
+            .split_once(|byte| *byte == b'=')
             .ok_or_else(invalid)?;
-        if separator == 0 {
-            return Err(invalid());
-        }
-        let (key, value) = record.split_at(separator);
         if !key
             .first()
             .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
@@ -324,7 +304,6 @@ fn parse_login_output(
         {
             return Err(invalid());
         }
-        let value = value.get(1..).ok_or_else(invalid)?;
         entries.push((
             OsString::from_vec(key.to_vec()),
             OsString::from_vec(value.to_vec()),

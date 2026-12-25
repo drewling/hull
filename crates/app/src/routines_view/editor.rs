@@ -179,10 +179,10 @@ impl RoutinesView {
         self.selected_target = target;
         let title = routine
             .as_ref()
-            .map_or_else(String::new, |item| item.work.outcome.clone());
+            .map_or_default(|item| item.work.outcome.clone());
         let time = routine
             .as_ref()
-            .map_or_else(String::new, |item| recurrence_time(&item.recurrence));
+            .map_or_default(|item| recurrence_time(&item.recurrence));
         self.outcome_input
             .update(cx, |input, cx| input.set_value(title, window, cx));
         self.time_input
@@ -191,7 +191,7 @@ impl RoutinesView {
         self.date_picker.update(cx, |picker, cx| {
             picker.set_date(date, window, cx);
         });
-        let instruction = routine.map_or_else(String::new, |item| item.work.instruction.clone());
+        let instruction = routine.map_or_default(|item| item.work.instruction.clone());
         self.instruction_input
             .update(cx, |input, cx| input.set_value(instruction, window, cx));
         self.editor_open = true;

@@ -359,8 +359,8 @@ pub(super) async fn run_bounded_process(
         };
         let output = ProcessOutput {
             exit_code: status.code(),
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            stdout: String::from_utf8_lossy_owned(stdout),
+            stderr: String::from_utf8_lossy_owned(stderr),
         };
         let outcome = if status.success() {
             ToolOutcome::Success {

@@ -164,9 +164,7 @@ fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
     );
     assert!(stored_run_now.started_at.is_some());
     assert!(stored_run_now.finished_at.is_none());
-    let delivered = reopened
-        .project_completed_work(Scope::of_project(fixture.project), 0)
-        .unwrap();
+    let delivered = reopened.project_completed_work(fixture.project, 5).unwrap();
     assert_eq!(delivered.items.len(), 1);
     assert_eq!(delivered.items[0].task, task);
     assert_eq!(
@@ -289,7 +287,7 @@ fn requested_routine_reports_failed_and_cancelled_runs() {
 
         let delivered = fixture
             .store
-            .project_completed_work(Scope::of_project(fixture.project), 0)
+            .project_completed_work(fixture.project, 5)
             .unwrap();
         assert_eq!(delivered.items.len(), 1);
         assert_eq!(delivered.items[0].task, occurrence.task.unwrap());
@@ -334,7 +332,7 @@ fn schedule_only_routine_terminal_runs_and_reschedules_do_not_deliver() {
     assert!(
         fixture
             .store
-            .project_completed_work(Scope::of_project(fixture.project), 0,)
+            .project_completed_work(fixture.project, 5,)
             .unwrap()
             .items
             .is_empty()
@@ -361,7 +359,7 @@ fn schedule_only_routine_terminal_runs_and_reschedules_do_not_deliver() {
     assert!(
         rescheduled
             .store
-            .project_completed_work(Scope::of_project(rescheduled.project), 0,)
+            .project_completed_work(rescheduled.project, 5,)
             .unwrap()
             .items
             .is_empty()

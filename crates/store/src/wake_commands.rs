@@ -35,8 +35,8 @@ impl Store {
         })
     }
 
-    /// Persists one request's completed shell commands as one continuation and retires the
-    /// sibling reservations atomically.
+    /// Persists one run's completed shell commands as one continuation for each request they
+    /// serve, and retires the sibling reservations atomically. Returns the commands saved.
     pub fn create_shell_completion_wake_batch(
         &self,
         project: Option<ProjectId>,
@@ -45,89 +45,64 @@ impl Store {
         shell_tasks: &[String],
         continuation_context: &str,
     ) -> Result<Vec<String>, StoreError> {
-        if shell_tasks.is_empty() {
-            return Ok(Vec::new());
-        }
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut active_tasks = Vec::new();
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut requests: Vec<(Option<String>, Vec<&String>)> = Vec::new();
             for shell_task in shell_tasks {
-                let active = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL)",
-                    [shell_task],
-                    |row| row.get::<_, bool>(0),
-                )?;
-                if active {
-                    active_tasks.push(shell_task);
+                let request: Option<Option<String>> = transaction
+                    .query_row(
+                        "SELECT task_id FROM wake_intents WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
+                        [shell_task],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let Some(request) = request else {
+                    continue;
+                };
+                match requests.iter_mut().find(|(known, _)| *known == request) {
+                    Some((_, commands)) => commands.push(shell_task),
+                    None => requests.push((request, vec![shell_task])),
                 }
             }
-            if active_tasks.is_empty() {
-                transaction.commit()?;
-                return Ok(Vec::new());
-            }
-            let mut continuation: serde_json::Value = serde_json::from_str(continuation_context)?;
-            if let Some(results) = continuation
-                .get_mut("results")
-                .and_then(serde_json::Value::as_array_mut)
-            {
-                results.retain(|result| {
-                    result_task_id(result).is_some_and(|id| active_tasks.iter().any(|task| *task == id))
-                });
-            }
-            let continuation_context = serde_json::to_string(&continuation)?;
-            // Workers persist as they exit, including while their source run is still active.
-            // Keep one continuation per source run so those early writes retain the old
-            // one-message batching behavior when the run eventually releases its seat.
-            let existing = transaction
-                .query_row(
-                    "SELECT id,continuation_context FROM wake_intents
-                     WHERE project_id IS ?1 AND target_seat=?2 AND source_run_id=?3
-                       AND state='pending' AND stop_reason IS NULL
-                       AND continuation_context IS NOT NULL AND shell_task_id IS NOT NULL
-                     ORDER BY rowid LIMIT 1",
-                    params![project.map(|id| id.to_string()), seat.to_string(), source_run.to_string()],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .optional()?;
-            if let Some((wake, previous)) = existing {
-                let mut previous: serde_json::Value = serde_json::from_str(&previous)?;
-                let next: serde_json::Value = serde_json::from_str(&continuation_context)?;
-                if let (Some(previous), Some(next)) = (
-                    previous.get_mut("results").and_then(serde_json::Value::as_array_mut),
-                    next.get("results").and_then(serde_json::Value::as_array),
-                ) {
-                    previous.extend(next.iter().cloned());
-                }
-                transaction.execute(
-                    "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL WHERE id=?1",
-                    params![wake, serde_json::to_string(&previous)?],
+            let mut saved = Vec::new();
+            for (request, commands) in requests {
+                save_shell_continuation(
+                    &transaction,
+                    (project, seat, source_run),
+                    request.as_deref(),
+                    &commands,
+                    continuation_context,
                 )?;
-                for shell_task in &active_tasks {
-                    transaction.execute(
-                        "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
-                         WHERE shell_task_id=?1 AND id!=?2 AND state='pending' AND stop_reason IS NULL",
-                        params![shell_task, wake],
-                    )?;
-                }
-                transaction.commit()?;
-                return Ok(active_tasks.into_iter().cloned().collect());
-            }
-            // The first command's reservation becomes the continuation.
-            let primary = active_tasks[0];
-            transaction.execute(
-                "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL
-                 WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
-                params![primary, continuation_context],
-            )?;
-            for sibling in &active_tasks[1..] {
-                transaction.execute(
-                    "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
-                     WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
-                    [sibling],
-                )?;
+                saved.extend(commands.into_iter().cloned());
             }
             transaction.commit()?;
-            Ok(active_tasks.into_iter().cloned().collect())
+            Ok(saved)
+        })
+    }
+
+    /// Whether the command's wake owes its result to a teammate's request that only the wake's
+    /// own turn can answer, so `run` reading or cancelling the command leaves the wake.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn shell_wake_answers_another(
+        &self,
+        shell_task: &str,
+        run: RunId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                concat!(
+                    "SELECT EXISTS(SELECT 1 FROM wake_intents wake
+                     JOIN tasks request ON request.id=wake.task_id
+                     WHERE wake.shell_task_id=?1 AND wake.source_run_id<>?2 AND ",
+                    crate::pending_messages::still_owed!("request"),
+                    ")"
+                ),
+                params![shell_task, run.to_string()],
+                |row| row.get(0),
+            )?)
         })
     }
 
@@ -294,7 +269,7 @@ impl Store {
                    AND revision=?6 AND state='pending' AND stop_reason IS NULL
                    AND task_id IS NULL AND EXISTS(SELECT 1 FROM runs r
                        WHERE r.id=wake_intents.source_run_id AND r.project_id IS wake_intents.project_id AND r.seat_id=wake_intents.target_seat
-                         AND r.source_task_id IS NULL AND r.state IN ('interrupted','failed','cancelled'))",
+                         AND r.state IN ('interrupted','failed','cancelled'))",
                 params![wake.id.to_string(), project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), wake.decision.map(|id| id.to_string()), revision],
             )?;
             if changed != 1 {
@@ -304,6 +279,82 @@ impl Store {
             Ok(())
         })
     }
+}
+
+/// Adds the finished `commands` of one request to its run's live continuation, or makes the
+/// first command's reservation that continuation.
+fn save_shell_continuation(
+    transaction: &rusqlite::Transaction<'_>,
+    (project, seat, source_run): (Option<ProjectId>, SeatId, RunId),
+    request: Option<&str>,
+    commands: &[&String],
+    continuation_context: &str,
+) -> Result<(), StoreError> {
+    let Some((first, siblings)) = commands.split_first() else {
+        return Ok(());
+    };
+    let mut continuation: serde_json::Value = serde_json::from_str(continuation_context)?;
+    if let Some(results) = continuation
+        .get_mut("results")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        results.retain(|result| {
+            result_task_id(result).is_some_and(|id| commands.iter().any(|task| *task == id))
+        });
+    }
+    // Workers persist as they exit, including while their source run is still active. Keep one
+    // continuation per source run and request so those early writes retain one-message batching
+    // when the run eventually releases its seat.
+    let existing = transaction
+        .query_row(
+            "SELECT id,continuation_context FROM wake_intents
+             WHERE project_id IS ?1 AND target_seat=?2 AND source_run_id=?3 AND task_id IS ?4
+               AND state='pending' AND stop_reason IS NULL
+               AND continuation_context IS NOT NULL AND shell_task_id IS NOT NULL
+             ORDER BY rowid LIMIT 1",
+            params![
+                project.map(|id| id.to_string()),
+                seat.to_string(),
+                source_run.to_string(),
+                request
+            ],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let retired = if let Some((wake, previous)) = existing {
+        let mut previous: serde_json::Value = serde_json::from_str(&previous)?;
+        if let (Some(previous), Some(next)) = (
+            previous
+                .get_mut("results")
+                .and_then(serde_json::Value::as_array_mut),
+            continuation
+                .get("results")
+                .and_then(serde_json::Value::as_array),
+        ) {
+            previous.extend(next.iter().cloned());
+        }
+        transaction.execute(
+            "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL WHERE id=?1",
+            params![wake, serde_json::to_string(&previous)?],
+        )?;
+        commands
+    } else {
+        transaction.execute(
+            "UPDATE wake_intents SET continuation_context=?2,next_attempt_at=NULL
+             WHERE shell_task_id=?1 AND state='pending' AND stop_reason IS NULL",
+            params![first, serde_json::to_string(&continuation)?],
+        )?;
+        siblings
+    };
+    for shell_task in retired {
+        transaction.execute(
+            "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+             WHERE shell_task_id=?1 AND continuation_context IS NULL AND state='pending'
+                 AND stop_reason IS NULL",
+            [shell_task],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn stop_shell_completion_wake(

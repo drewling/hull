@@ -59,6 +59,19 @@ pub struct PendingMessage {
     pub user_message: Option<Message>,
 }
 
+/// A request a running turn could be working for; see [`Store::turn_requests`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnRequest {
+    /// The request's task; None for the user's.
+    pub task: Option<TaskId>,
+    /// Whether work counts for it when no request is named.
+    pub own: bool,
+    /// The sender's name, as `send_message` takes it, or `user`.
+    pub from: String,
+    /// What was asked; empty for the user's.
+    pub text: String,
+}
+
 /// What a finished run's answer depends on; see [`Store::run_outcome`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunOutcome {
@@ -1008,27 +1021,42 @@ impl Store {
         Ok(requests)
     }
 
-    /// Whose requests a running turn owes an answer to, by the name `send_message` takes: the
-    /// turn's own work first, with no task, then each other sender whose request joined it.
+    /// Every request a running turn could be working for: the user's, when the turn owes no
+    /// teammate of its own or their message joined it, then each open request.
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn request_senders(
-        &self,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<Vec<(Option<TaskId>, String)>, StoreError> {
+    pub fn turn_requests(&self, run: RunId, owner: SeatId) -> Result<Vec<TurnRequest>, StoreError> {
         let requests = self.open_requests(run, owner)?;
-        let own = match self.transcript_run_context(run)?.task() {
+        let (own, user_joined) = self.with_connection(|connection| {
+            Ok((
+                crate::runs::load_run(connection, run)?.context.task(),
+                connection.query_row(
+                    "SELECT user_joined FROM runs WHERE id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )?,
+            ))
+        })?;
+        let own = match own {
             Some(task) => self.open_request(task, owner)?.map(|(task, ..)| task),
             None => None,
         };
-        let mut senders: Vec<(Option<TaskId>, String)> = Vec::new();
-        if !requests.iter().any(|(task, ..)| Some(*task) == own) {
-            senders.push((None, "user".to_owned()));
+        let own_is_open = requests.iter().any(|(task, ..)| Some(*task) == own);
+        let mut turn = Vec::new();
+        if !own_is_open || user_joined {
+            turn.push(TurnRequest {
+                task: None,
+                own: !own_is_open,
+                from: "user".to_owned(),
+                text: String::new(),
+            });
         }
-        for (task, requester, _) in requests {
-            let name: String = self.with_connection(|connection| {
+        for (task, requester, text) in requests {
+            if turn.iter().any(|known| known.task == Some(task)) {
+                continue;
+            }
+            let from: String = self.with_connection(|connection| {
                 Ok(connection.query_row(
                     "SELECT CASE WHEN project_id IS NULL THEN 'Hull' ELSE name END
                      FROM seats WHERE id=?1",
@@ -1036,14 +1064,14 @@ impl Store {
                     |row| row.get(0),
                 )?)
             })?;
-            if !senders
-                .iter()
-                .any(|(_, known)| known.eq_ignore_ascii_case(&name))
-            {
-                senders.push(((Some(task) != own).then_some(task), name));
-            }
+            turn.push(TurnRequest {
+                task: Some(task),
+                own: Some(task) == own,
+                from,
+                text,
+            });
         }
-        Ok(senders)
+        Ok(turn)
     }
 
     /// The tasks of the messages that joined this running turn.
@@ -1214,8 +1242,18 @@ impl Store {
                  LEFT JOIN tasks origin ON origin.id=joined.origin_task
                  JOIN tasks request ON request.id=CASE
                      WHEN origin.owner=run.seat_id THEN origin.id ELSE joined.id END
-                 WHERE run.state='completed' AND run.rewound=0 AND joined.state='completed'
-                     AND run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
+                 WHERE run.state='completed' AND run.rewound=0
+                     AND CASE joined.state
+                         WHEN 'completed' THEN run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
+                         -- A request still held for its work has no turn or message of its own, so
+                         -- the last turn that read it owes the answer, however long ago that was.
+                         WHEN 'pending' THEN NOT EXISTS(SELECT 1 FROM runs WHERE task_id=joined.id)
+                             AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=joined.id)
+                             AND run.rowid=(SELECT MAX(held.rowid) FROM transcripts read
+                                 JOIN runs held ON held.id=read.run_id
+                                 WHERE read.message_id=json_extract(joined.input_json,'$[0].id')
+                                     AND held.seat_id=run.seat_id)
+                     END
                      AND request.requester_seat<>run.seat_id
                      AND request.reply_message_id IS NULL AND request.needs_no_answer=0 AND request.outcome IS NOT NULL
                      AND joined.id<>run.task_id",
@@ -1348,21 +1386,50 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
     Ok(message.role() == Role::User && message.sender_label().is_none())
 }
 
-/// Whether work passed on for the request `task` serves had not come back to `run`, so a later turn
-/// answers it. Work sent back to the requester never counts. A message the seat sent itself, such
-/// as a command's result, counts while it is pending, unless it is `run`'s own task.
+/// Whether the task aliased `$task` is a teammate's request its owner has yet to answer.
+macro_rules! still_owed {
+    ($task:literal) => {
+        concat!(
+            "(",
+            $task,
+            ".requester_seat IS NOT NULL AND ",
+            $task,
+            ".requester_seat<>",
+            $task,
+            ".owner AND ",
+            $task,
+            ".reply_message_id IS NULL AND ",
+            $task,
+            ".needs_no_answer=0 AND ",
+            $task,
+            ".outcome IS NOT NULL)"
+        )
+    };
+}
+pub(crate) use still_owed;
+
+/// Whether `run` still waits to answer the request `task` serves, so a later turn does: work passed
+/// on for it had not come back to `run`, or a command `run` started for it will wake the seat.
+/// Work sent back to the requester never counts. A message the seat sent itself, such as a
+/// command's result, counts while it is pending, unless it is `run`'s own task.
 pub(crate) fn work_is_out(
     connection: &rusqlite::Connection,
     run: RunId,
     task: TaskId,
 ) -> Result<bool, StoreError> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=?2
+        concat!(
+            "SELECT EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=?2
              LEFT JOIN tasks origin ON origin.id=task.origin_task AND origin.owner=run.seat_id
              JOIN tasks request ON request.id=COALESCE(origin.id,task.id)
              JOIN tasks sent ON sent.requester_seat=run.seat_id
              LEFT JOIN runs source ON source.id=sent.requester_run
-             WHERE run.id=?1 AND COALESCE(sent.origin_task,source.task_id)=request.id
+             -- Work that names no request belongs to the turn that sent it, unless that turn's
+             -- own request was still owed: then the work was the user's.
+             LEFT JOIN tasks sending ON sending.id=source.task_id AND NOT ",
+            still_owed!("sending"),
+            "
+             WHERE run.id=?1 AND COALESCE(sent.origin_task,sending.id)=request.id
                  AND sent.needs_no_answer=0 AND sent.owner IS NOT request.requester_seat
                  AND (sent.owner<>run.seat_id OR (sent.state='pending' AND sent.id<>run.task_id))
                  AND (sent.state<>'cancelled' OR sent.reply_message_id IS NOT NULL)
@@ -1370,7 +1437,15 @@ pub(crate) fn work_is_out(
                      OR EXISTS(SELECT 1 FROM pending_messages
                          WHERE id=sent.reply_message_id AND claimed_run IS NOT ?1)
                      OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
-                         WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))",
+                         WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))
+             -- A command's wake names no task when its turn had none to resume. From a turn
+             -- that had one, it is the user's and no request waits for it.
+             OR EXISTS(SELECT 1 FROM wake_intents wake JOIN runs run ON run.id=wake.source_run_id
+                 WHERE wake.source_run_id=?1 AND wake.shell_task_id IS NOT NULL
+                     AND wake.stop_reason IS NULL
+                     AND (wake.task_id=?2 OR wake.task_id IS NULL
+                         AND run.source_task_id IS NULL AND run.task_id=?2))"
+        ),
         params![run.to_string(), task.to_string()],
         |row| row.get(0),
     )?)

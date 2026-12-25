@@ -6,8 +6,8 @@ use crate::{
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Message, MessageId, MissionId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId,
-    Timestamp, ToolCall, ToolOutcome, ToolSchema,
+    Message, MessageId, MissionId, ProjectId, Role, RunContext, RunId, RunState, Scope, SeatId,
+    TaskId, TaskState, Timestamp, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
@@ -53,6 +53,15 @@ struct SendMessageArguments {
     on_behalf_of: Option<String>,
 }
 
+/// The request a turn's message or command is for, when it is not the turn's own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Serves {
+    /// A request that joined the turn.
+    Request(TaskId),
+    /// The user's, in a turn whose own request is a teammate's.
+    User,
+}
+
 pub(crate) struct SendSeatMessageInput<'a> {
     pub project: Option<ProjectId>,
     pub from_seat: SeatId,
@@ -60,8 +69,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub target: Option<(ProjectId, SeatId)>,
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
-    /// The sender's run and, when the work is for a request that joined it, that request.
-    pub run: Option<(RunId, Option<TaskId>)>,
+    /// The sender's run and, when the work is not for the turn's own request, which it is for.
+    pub run: Option<(RunId, Option<Serves>)>,
     /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
     pub settles: Settle,
@@ -104,7 +113,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
-                "on_behalf_of": {"type": "string", "description": "Whose request this work is for, by seat name, or `user`. Needed only when requests from several senders share your turn; that sender then waits for the result."},
+                "on_behalf_of": {"type": "string", "description": "Whose request this work is for: the sender's name, `user`, or the work ID when one sender has several. Needed only when several requests share your turn; that one then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
             },
             "required": ["text"],
@@ -246,37 +255,16 @@ pub(crate) async fn send_message(
     }
     let to_hull =
         target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
-    let mut request = None;
+    let mut serves = None;
     // Only a project seat's turn is joined by other senders' requests.
     if project.is_some() && !arguments.no_reply && !to_hull {
-        let (run, owner) = (context.run.run, context.run.owner);
-        let Ok(senders) = runtime
-            .store_call(move |store| store.request_senders(run, owner))
+        serves = match runtime
+            .served_request(&context.run, arguments.on_behalf_of.as_deref())
             .await
-        else {
-            return tool_error("send_failed", "The message was not saved.");
+        {
+            Ok(serves) => serves,
+            Err(refused) => return refused,
         };
-        if senders.len() > 1 {
-            let named = arguments.on_behalf_of.as_deref().and_then(|named| {
-                senders
-                    .iter()
-                    .find(|(_, name)| name.eq_ignore_ascii_case(named.trim()))
-            });
-            let Some((joined, _)) = named else {
-                let names: Vec<_> = senders
-                    .iter()
-                    .map(|(_, name)| format!("{name:?}"))
-                    .collect();
-                return tool_error(
-                    "unclear_request",
-                    format!(
-                        "Several senders' requests share this turn. Set `on_behalf_of` to the one this work is for: {}.",
-                        names.join(", ")
-                    ),
-                );
-            };
-            request = *joined;
-        }
     }
     match runtime
         .send_seat_message(SendSeatMessageInput {
@@ -286,7 +274,7 @@ pub(crate) async fn send_message(
             target,
             name_project,
             content: (arguments.text, None),
-            run: Some((context.run.run, request)),
+            run: Some((context.run.run, serves)),
             mission: arguments.mission_id,
             settles: if arguments.interrupt {
                 Settle::Interrupt(
@@ -312,7 +300,7 @@ pub(crate) async fn send_message(
     {
         Ok(Some((recipient_project, seat, work))) => {
             // The turn still owes its own request an answer when the work is for one that joined.
-            let wait_for_reply = arguments.wait_for_reply && work.is_some() && request.is_none();
+            let wait_for_reply = arguments.wait_for_reply && work.is_some() && serves.is_none();
             if work.filter(|_| !arguments.no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
@@ -398,19 +386,45 @@ struct FinalReply {
     requests: Vec<(TaskId, String)>,
 }
 
+/// Adds `request` to the reply that already carries this answer to the same work of the same
+/// sender, or starts one.
+fn add_reply(
+    replies: &mut Vec<FinalReply>,
+    to: SeatId,
+    resumes: Option<(ProjectId, TaskId)>,
+    answer: Option<String>,
+    request: (TaskId, String),
+) {
+    match replies
+        .iter_mut()
+        .find(|reply| reply.to == to && reply.resumes == resumes && reply.answer == answer)
+    {
+        Some(reply) if reply.requests.iter().any(|(id, _)| *id == request.0) => {}
+        Some(reply) => reply.requests.push(request),
+        None => replies.push(FinalReply {
+            to,
+            resumes,
+            answer,
+            requests: vec![request],
+        }),
+    }
+}
+
+fn excerpt(request: &str) -> String {
+    let request = request.trim();
+    let mut excerpt: String = request.chars().take(80).collect();
+    if excerpt.len() < request.len() {
+        excerpt.push_str("...");
+    }
+    excerpt
+}
+
 /// Names the requests an automatic reply answers, so a sender with several outstanding
 /// delegations can tell which one came back.
 fn reply_text(requests: &[(TaskId, String)], answer: &str) -> String {
     let names = requests
         .iter()
-        .map(|(task, request)| {
-            let request = request.trim();
-            let mut excerpt: String = request.chars().take(80).collect();
-            if excerpt.len() < request.len() {
-                excerpt.push_str("...");
-            }
-            format!("work {task}, {excerpt:?}")
-        })
+        .map(|(task, request)| format!("work {task}, {:?}", excerpt(request)))
         .collect::<Vec<_>>();
     let plural = if names.len() == 1 { "" } else { "s" };
     format!(
@@ -499,7 +513,7 @@ impl Runtime {
         } else {
             None
         };
-        let sender_run = run.map(|(run, request)| (run, expected_name, request));
+        let sender_run = run.map(|(run, serves)| (run, expected_name, serves));
         let work = self
             .queue_seat_message(
                 (project, seat),
@@ -524,7 +538,7 @@ impl Runtime {
         (project, seat): (Option<ProjectId>, SeatId),
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
-        sender_run: Option<(RunId, Option<String>, Option<TaskId>)>,
+        sender_run: Option<(RunId, Option<String>, Option<Serves>)>,
         scope: Option<MissionId>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
@@ -726,9 +740,10 @@ impl Runtime {
                 };
                 // No request waits for a message that gets no reply.
                 let serves = match &sender_run {
-                    Some((_, _, Some(request))) if !no_reply => Some(*request),
-                    Some((run, ..)) if !no_reply => store.transcript_run_context(*run)?.task(),
-                    _ => None,
+                    _ if no_reply => None,
+                    Some((_, _, Some(Serves::Request(request)))) => Some(*request),
+                    Some((run, _, None)) => store.transcript_run_context(*run)?.task(),
+                    Some((_, _, Some(Serves::User))) | None => None,
                 };
                 let origin = match serves {
                     Some(task) => store
@@ -1062,8 +1077,6 @@ impl Runtime {
             seat,
         } = answer;
         let hull = self.hull_seat_id();
-        // A command this turn started will wake the seat with its result, which the answer waits for.
-        let waiting = self.inner.shell_tasks.waiting_for(run);
         let read = self
             .store_call(move |store| {
                 let Some(record) = store.run_record(Some(project), run)? else {
@@ -1081,7 +1094,6 @@ impl Runtime {
                             "I withdrew the question this work was waiting on: {reason}"
                         ));
                     }
-                    outcome.handed_off |= waiting && record.context.task() == Some(task);
                     // A seat's own wake has no one to answer. A seat that passed the work on, or
                     // is waiting for its command, keeps the request open until that result comes
                     // back, and one that asked the user waits for the answer or the withdrawal. Interrupted and
@@ -1100,18 +1112,7 @@ impl Runtime {
                     // A result resumes one piece of the requester's work, so requests made for
                     // different ones are answered separately.
                     let resumes = store.reply_continuation_task(request, to)?;
-                    match replies.iter_mut().find(|reply| {
-                        reply.to == to && reply.resumes == resumes && reply.answer == answer
-                    }) {
-                        Some(reply) if reply.requests.iter().any(|(id, _)| *id == request) => {}
-                        Some(reply) => reply.requests.push((request, text)),
-                        None => replies.push(FinalReply {
-                            to,
-                            resumes,
-                            answer,
-                            requests: vec![(request, text)],
-                        }),
-                    }
+                    add_reply(&mut replies, to, resumes, answer, (request, text));
                 }
                 Ok(replies)
             })
@@ -1147,6 +1148,47 @@ impl Runtime {
             Ok(true) => {}
             Ok(false) => self.send_final_answer(answer).await,
             Err(error) => tracing::warn!(%error, "withdrawn work could not be read"),
+        }
+    }
+
+    /// Tells whoever asked from outside a deleted mission that its unfinished work was cancelled,
+    /// since no turn of its owner will.
+    pub(crate) async fn answer_deleted_work(
+        &self,
+        project: ProjectId,
+        work: std::collections::HashSet<(TaskId, SeatId)>,
+    ) {
+        let read = self
+            .store_call(move |store| {
+                let mut replies = std::collections::HashMap::<SeatId, Vec<FinalReply>>::new();
+                for (task, seat) in work {
+                    // One that finished before the delete keeps its own answer.
+                    if store.work_snapshot(project, task, 1)?.state != TaskState::Cancelled {
+                        continue;
+                    }
+                    let Some((request, to, text)) = store.open_request(task, seat)? else {
+                        continue;
+                    };
+                    let resumes = store.reply_continuation_task(request, to)?;
+                    let answer = Some(
+                        "The user deleted the mission, so this work was cancelled before it finished."
+                            .to_owned(),
+                    );
+                    let replies = replies.entry(seat).or_default();
+                    add_reply(replies, to, resumes, answer, (request, text));
+                }
+                Ok(replies)
+            })
+            .await;
+        match read {
+            Ok(replies) => {
+                for (seat, replies) in replies {
+                    for reply in replies {
+                        self.send_final_reply(project, seat, reply).await;
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, "deleted work could not be read"),
         }
     }
 
@@ -1194,6 +1236,65 @@ impl Runtime {
         if !matches!(sent, Ok(Some(_))) {
             tracing::warn!(?sent, "final answer was not sent");
         }
+    }
+
+    /// Which of the turn's requests `on_behalf_of` names, or the refusal to give the model when
+    /// several share the turn and it names none. None is the turn's own.
+    pub(crate) async fn served_request(
+        &self,
+        context: &RunContext,
+        on_behalf_of: Option<&str>,
+    ) -> Result<Option<Serves>, ToolOutcome> {
+        let (run, owner) = (context.run, context.owner);
+        let requests = self
+            .store_call(move |store| store.turn_requests(run, owner))
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "the turn's requests could not be read");
+                tool_error(
+                    "request_unavailable",
+                    "The turn's requests could not be read, so nothing was sent or started.",
+                )
+            })?;
+        if requests.len() < 2 {
+            return Ok(None);
+        }
+        let named = on_behalf_of.map(str::trim).and_then(|named| {
+            let id = named.strip_prefix("work ").unwrap_or(named);
+            let by_id = requests
+                .iter()
+                .find(|request| request.task.is_some_and(|task| task.to_string() == id));
+            let user = requests
+                .iter()
+                .find(|request| request.task.is_none() && named.eq_ignore_ascii_case("user"));
+            by_id.or(user).or_else(|| {
+                let mut from = requests
+                    .iter()
+                    .filter(|request| request.from.eq_ignore_ascii_case(named));
+                from.next().filter(|_| from.next().is_none())
+            })
+        });
+        let Some(named) = named else {
+            let choices: Vec<_> = requests
+                .iter()
+                .map(|request| match request.task {
+                    Some(task) => format!(
+                        "- {:?} (work {task}): {:?}",
+                        request.from,
+                        excerpt(&request.text)
+                    ),
+                    None => format!("- {:?}", request.from),
+                })
+                .collect();
+            return Err(tool_error(
+                "unclear_request",
+                format!(
+                    "Several requests share this turn. Set `on_behalf_of` to the sender this work is for, or to the work ID when that sender has several:\n{}",
+                    choices.join("\n")
+                ),
+            ));
+        };
+        Ok((!named.own).then(|| named.task.map_or(Serves::User, Serves::Request)))
     }
 
     /// Who a message is from, in words the receiving seat can answer.

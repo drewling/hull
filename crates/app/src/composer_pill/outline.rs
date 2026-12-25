@@ -213,7 +213,7 @@ pub(super) fn outline_layers(
     #[cfg(target_os = "macos")]
     let panel = gpui::ParentElement::child(
         panel,
-        super::control_glass::underlay(glass_id, COMPOSER_RADIUS - 1.0, fill.into(), 1.),
+        super::control_glass::underlay(glass_id, COMPOSER_RADIUS - 1.0, fill.into(), false),
     );
     #[cfg(not(target_os = "macos"))]
     let panel = panel.bg(fill).id(glass_id);

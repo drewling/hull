@@ -207,30 +207,6 @@
     }
   },
   {
-    "name": "get_session",
-    "description": "Read a session’s lifecycle state.",
-    "inputSchema": {
-      "additionalProperties": true,
-      "properties": {
-        "session": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "type": "object"
-    }
-  },
-  {
-    "name": "list_sessions",
-    "description": "List active sessions for this run.",
-    "inputSchema": {
-      "additionalProperties": true,
-      "properties": {},
-      "required": [],
-      "type": "object"
-    }
-  },
-  {
     "name": "end_session",
     "description": "End a session and hide its cursor.",
     "inputSchema": {
@@ -246,7 +222,7 @@
   },
   {
     "name": "run_steps",
-    "description": "Run ordered {tool,args} steps for pid and window_id. Use observe:{} to return fresh controls. Stops on failure.",
+    "description": "Act and look in one call: ordered {tool,args} steps for pid and window_id, then observe:{include_screenshot:true} returns controls and a screenshot. Stops on failure.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -257,23 +233,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "delivery_mode": {
-          "enum": [
-            "background",
-            "foreground"
-          ],
-          "type": "string"
-        },
         "observe": {
           "type": "object"
-        },
-        "post_action_wait": {
-          "description": "Wait by default after each action for up to 100 ms; a step with expect waits on that check instead. Use none to keep a batch moving.",
-          "enum": [
-            "default",
-            "none"
-          ],
-          "type": "string"
         },
         "pid": {
           "type": "integer"
@@ -301,12 +262,9 @@
               "tool": {
                 "enum": [
                   "click",
-                  "double_click",
-                  "right_click",
                   "set_value",
                   "type_text",
                   "press_key",
-                  "hotkey",
                   "scroll",
                   "drag",
                   "move_cursor"
@@ -331,34 +289,6 @@
       },
       "required": [
         "steps"
-      ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "run_script",
-    "description": "Run an async JavaScript body. Return JSON. Use desktop.call(tool,args), desktop.sleep(ms) or desktop.getApp({pid,windowId}) for getState, query, waitFor and actions.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "script": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "session": {
-          "type": "string"
-        },
-        "timeout_ms": {
-          "minimum": 100,
-          "type": "integer"
-        },
-        "max_calls": {
-          "type": "integer",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "script"
       ],
       "type": "object"
     }

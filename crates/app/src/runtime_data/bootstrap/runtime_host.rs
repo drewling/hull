@@ -7,6 +7,7 @@ use hull_runtime::ShutdownMode;
 use std::thread;
 use std::{
     fs,
+    mem::DropGuard,
     path::Path,
     sync::{Mutex, PoisonError},
 };
@@ -65,14 +66,6 @@ pub(super) struct ShellEnvironmentCapture {
     task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
-struct ShellCaptureCompletion(hull_runtime::ShellEnvironmentState);
-
-impl Drop for ShellCaptureCompletion {
-    fn drop(&mut self) {
-        self.0.capture_finished();
-    }
-}
-
 impl ShellEnvironmentCapture {
     pub(super) fn new(
         shell_path: PathBuf,
@@ -103,7 +96,7 @@ impl ShellEnvironmentCapture {
         let state = self.state.clone();
         state.capture_started();
         *task = Some(executor.spawn(async move {
-            let _completion = ShellCaptureCompletion(state);
+            let _completion = DropGuard::new(state, |state| state.capture_finished());
             match hull_runtime::capture_login_shell_environment(
                 &shell_path,
                 inherited_environment,

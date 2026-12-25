@@ -4,8 +4,12 @@ mod editor_render;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Render, Task, Window, div, prelude::*, px};
-use gpui_component::{Disableable as _, tooltip::Tooltip};
+use gpui::{Anchor, Context, Render, Task, Window, div, prelude::*, px};
+use gpui_component::{
+    Disableable as _,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
+};
 use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary};
 use std::{collections::HashMap, rc::Rc};
 use tokio_util::sync::CancellationToken;
@@ -13,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     components::{
         ActionSize, ActionVariant, action_button, empty_state, loading_status, muted_note,
-        settings_page, settings_row,
+        settings_page, settings_row, settings_section,
     },
     runtime_data::RuntimeHostData,
     theme::{ActiveHullTheme as _, spacing},
@@ -40,6 +44,8 @@ pub(super) struct McpSettingsView {
     testing: Option<(String, Task<()>)>,
     /// Last test line per server name, and whether it is a failure.
     test_results: HashMap<String, actions::TestOutcome>,
+    /// The configuration to paste elsewhere is open.
+    show_setup: bool,
     /// The client configuration was just copied.
     config_copied: crate::copy_feedback::CopyFeedback<()>,
 }
@@ -70,6 +76,7 @@ impl McpSettingsView {
             editor: None,
             testing: None,
             test_results: HashMap::new(),
+            show_setup: false,
             config_copied: Default::default(),
         };
         view.set_context(data, runtime_starting, cx);
@@ -230,7 +237,7 @@ impl McpSettingsView {
         );
     }
 
-    /// The "Hull MCP server" switch and, when on, the configuration another app pastes in.
+    /// The "Hull MCP server" switch and, when on and asked for, the configuration another app pastes in.
     fn render_hull_server(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let on = cx
@@ -265,8 +272,23 @@ impl McpSettingsView {
             Some("Lets other apps on this Mac work with your running Hull team."),
             cx,
         )
-        .child(switch)
         .when(on, |row| {
+            row.child(
+                action_button("mcp-hull-setup", ActionVariant::Default, ActionSize::Small)
+                    .label(if self.show_setup {
+                        "Hide setup"
+                    } else {
+                        "Show setup"
+                    })
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_setup = !view.show_setup;
+                        cx.notify();
+                    })),
+            )
+        })
+        .child(switch)
+        .when(on && self.show_setup, |row| {
             row.child(
                 div()
                     .w_full()
@@ -323,27 +345,35 @@ impl McpSettingsView {
         .into_any_element()
     }
 
+    /// "Your servers": the ones added here, whatever state the list is in.
     fn render_servers(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let section = settings_section("Your servers", None, None, cx);
         let Some(servers) = &self.servers else {
             if self.error.is_some() || self.read_error.is_some() {
                 return div().into_any_element();
             }
             return if self.data.is_some() || self.runtime_starting {
-                loading_status("mcp-servers-loading", "Reading MCP servers…", cx).into_any_element()
+                section.child(loading_status(
+                    "mcp-servers-loading",
+                    "Reading MCP servers…",
+                    cx,
+                ))
             } else {
-                muted_note("MCP servers are unavailable.", cx).into_any_element()
-            };
+                section.child(muted_note("MCP servers are unavailable.", cx))
+            }
+            .into_any_element();
         };
         if servers.is_empty() {
-            return empty_state(
-                gpui_kit::assets::IconName::Server,
-                "No MCP servers yet",
-                "Add a server to give every seat more tools.",
-                cx,
-            )
-            .into_any_element();
+            return section
+                .child(empty_state(
+                    gpui_kit::assets::IconName::Server,
+                    "No MCP servers yet",
+                    "Add a server to give every seat more tools.",
+                    cx,
+                ))
+                .into_any_element();
         }
-        div()
+        section
             .children(
                 servers
                     .iter()
@@ -372,6 +402,10 @@ impl McpSettingsView {
                 .test_results
                 .get(&server.name)
                 .is_some_and(|result| result.needs_sign_in);
+        let testing = self
+            .testing
+            .as_ref()
+            .is_some_and(|(n, _)| *n == server.name);
         let status_label = self.test_results.get(&server.name).map_or_else(
             || match server.status {
                 HostMcpRecordedStatus::NotObserved => "Not checked yet".to_owned(),
@@ -384,15 +418,16 @@ impl McpSettingsView {
             },
             |result| result.line.clone(),
         );
+        let status_label = if testing {
+            "Testing…".to_owned()
+        } else {
+            status_label
+        };
         let status_tooltip = status_label.clone();
         let remove = server.clone();
         let toggle = server.clone();
         let sign_in = server.clone();
         let test = server.clone();
-        let testing = self
-            .testing
-            .as_ref()
-            .is_some_and(|(n, _)| *n == server.name);
         let test_context = self.context.clone();
         let sign_in_context = self.context.clone();
         let weak = cx.weak_entity();
@@ -433,6 +468,47 @@ impl McpSettingsView {
                 )
             })
             .child(
+                action_button(
+                    format!("mcp-more-{index}"),
+                    ActionVariant::Quiet,
+                    ActionSize::Small,
+                )
+                .icon(gpui_kit::assets::IconName::Ellipsis)
+                .tooltip("More actions")
+                .accessibility_label(format!("More actions for {name}"))
+                .disabled(self.busy || self.testing.is_some())
+                .dropdown_menu_with_anchor(Anchor::TopRight, {
+                    let (weak, built_in) = (cx.weak_entity(), server.built_in);
+                    move |menu, _, _| {
+                        let (view, test, context) =
+                            (weak.clone(), test.clone(), test_context.clone());
+                        let menu =
+                            menu.item(PopupMenuItem::new("Test").on_click(move |_, _, app| {
+                                if !context.is_cancelled() {
+                                    drop(view.update(app, |view, cx| {
+                                        view.test_server(test.clone(), cx)
+                                    }));
+                                }
+                            }));
+                        if built_in {
+                            return menu;
+                        }
+                        let (view, remove, context) =
+                            (weak.clone(), remove.clone(), remove_context.clone());
+                        menu.item(
+                            PopupMenuItem::new("Remove").on_click(move |_, window, app| {
+                                if !context.is_cancelled() {
+                                    drop(view.update(app, |view, cx| {
+                                        view.confirm_remove(remove.clone(), window, cx);
+                                    }));
+                                }
+                            }),
+                        )
+                    }
+                }),
+            )
+            // Last, so switches line up whatever else a row offers.
+            .child(
                 crate::components::toggle(
                     format!("mcp-enabled-{index}"),
                     server.enabled,
@@ -446,40 +522,6 @@ impl McpSettingsView {
                     }
                 }),
             )
-            .child(
-                action_button(
-                    format!("mcp-test-{index}"),
-                    ActionVariant::Default,
-                    ActionSize::Small,
-                )
-                .label(if testing { "Testing…" } else { "Test" })
-                .flex_shrink_0()
-                .accessibility_label(format!("Test {name}"))
-                .disabled(self.busy || self.testing.is_some())
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if !test_context.is_cancelled() {
-                        view.test_server(test.clone(), cx);
-                    }
-                })),
-            )
-            .when(!server.built_in, |row| {
-                row.child(
-                    action_button(
-                        format!("mcp-remove-{index}"),
-                        ActionVariant::Default,
-                        ActionSize::SmallIcon,
-                    )
-                    .icon(gpui_kit::assets::IconName::Trash)
-                    .tooltip("Remove")
-                    .accessibility_label(format!("Remove {name}"))
-                    .disabled(self.busy || self.testing.is_some())
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if !remove_context.is_cancelled() {
-                            view.confirm_remove(remove.clone(), window, cx);
-                        }
-                    })),
-                )
-            })
             .into_any_element()
     }
 }
@@ -513,11 +555,8 @@ impl Render for McpSettingsView {
                         .aria_label(message.clone()),
                 )
             })
-            .child(
-                div()
-                    .child(self.render_hull_server(cx))
-                    .child(self.render_servers(cx)),
-            )
+            .child(self.render_hull_server(cx))
+            .child(self.render_servers(cx))
             .when(self.read_error.is_some() && self.read_dismissed, |body| {
                 body.child(
                     action_button("mcp-read-reload", ActionVariant::Default, ActionSize::Small)

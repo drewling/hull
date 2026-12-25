@@ -1606,7 +1606,7 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
 }
 
 #[gpui::test]
-async fn consecutive_tool_images_open_independently(test_cx: &mut gpui::TestAppContext) {
+async fn images_an_agent_looked_at_stay_in_the_activity_row(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let root = tempfile::tempdir().unwrap();
     let (executor, host) = open_seeded_host_history(root.path());
@@ -1614,9 +1614,7 @@ async fn consecutive_tool_images_open_independently(test_cx: &mut gpui::TestAppC
         project: None,
         seat: host.hull_seat_id(),
     };
-    let run = RunId::new();
-    let mut rows = Vec::new();
-    for width in [100, 180] {
+    let image = |width| {
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbaImage::new(width, 90)
             .write_to(&mut png, image::ImageFormat::Png)
@@ -1627,25 +1625,47 @@ async fn consecutive_tool_images_open_independently(test_cx: &mut gpui::TestAppC
                     .write_image_attachment(png.into_inner(), "image/png".into()),
             )
             .unwrap();
-        let result = ToolResult::new(
-            ToolCallId::new(),
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Image { artifact }],
-            },
-        );
-        rows.push(TranscriptRow {
-            run,
-            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                sequence: rows.len() as u64 + 1,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::Tool,
-                    vec![ContentBlock::ToolResult(result)],
-                ),
-                committed_at: None,
-            }),
-        });
+        ContentBlock::Image { artifact }
+    };
+    // Two calls make one stretch; a later run's single call is a row of its own.
+    let (stretch, lone) = (RunId::new(), RunId::new());
+    let mut rows = Vec::new();
+    for (run, content) in [
+        (stretch, vec![image(100)]),
+        (stretch, vec![image(180), image(140)]),
+        (lone, vec![image(120)]),
+    ] {
+        let call = ToolCall::new(ToolCallId::new(), "screenshot", serde_json::json!({})).unwrap();
+        let result = ToolResult::new(call.id(), ToolOutcome::Success { content });
+        for (role, block) in [
+            (Role::Assistant, ContentBlock::ToolCall(call)),
+            (Role::Tool, ContentBlock::ToolResult(result)),
+        ] {
+            rows.push(TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                    sequence: rows.len() as u64 + 1,
+                    message: Message::new(MessageId::new(), role, vec![block]),
+                    committed_at: None,
+                }),
+            });
+        }
     }
+    let group: &'static str = format!("transcript-tool-group-{}", rows[0].key().suffix()).leak();
+    let lone_call: &'static str = {
+        let Some(ContentBlock::ToolCall(call)) = rows[4]
+            .message()
+            .and_then(|message| message.content().first())
+        else {
+            panic!("the lone call")
+        };
+        format!(
+            "transcript-tool-call-{}-{}",
+            rows[4].key().suffix(),
+            call.id()
+        )
+        .leak()
+    };
     let (view, window) = mount_host_history(test_cx, host, target);
     window
         .condition(&view, |view, _| {
@@ -1666,22 +1686,68 @@ async fn consecutive_tool_images_open_independently(test_cx: &mut gpui::TestAppC
                 .values()
                 .filter(|image| matches!(image, super::super::images::Thumbnail::Ready(..)))
                 .count()
-                == 2
+                == 4
         })
         .await;
-    for width in [100., 180.] {
-        let bounds = window.update(|window, cx| {
+    let labelled = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.run_until_parked();
+        window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
+            let mut bounds: Vec<_> = gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .find(|item| {
-                    item.label() == Some("Open image")
-                        && item.bounds().size.width == gpui::px(width)
-                })
-                .expect("image button")
-                .bounds()
-        });
+                .filter(|item| item.label() == Some(label))
+                .map(|item| item.bounds())
+                .collect();
+            bounds.sort_by(|a, b| {
+                (a.top(), a.left())
+                    .partial_cmp(&(b.top(), b.left()))
+                    .unwrap()
+            });
+            bounds
+        })
+    };
+    assert!(
+        labelled(window, "Open image").is_empty(),
+        "closed rows show no images"
+    );
+    assert_eq!(labelled(window, "Show 2 steps: Read 3 images").len(), 1);
+    let toggle = window.debug_bounds(group).expect("one activity row");
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    // The steps grow open.
+    window.run_until_parked();
+    window
+        .executor()
+        .timer(std::time::Duration::from_millis(500))
+        .await;
+    let thumbnails = labelled(window, "Open image");
+    let [first, second, third] = thumbnails.as_slice() else {
+        panic!("an open stretch shows its images: {thumbnails:?}")
+    };
+    for bounds in [first, second, third] {
+        assert_eq!(bounds.size, gpui::size(gpui::px(96.), gpui::px(64.)));
+    }
+    assert_eq!(third.left() - second.right(), gpui::px(8.));
+    for (bounds, width) in [(*first, 100.), (*third, 140.)] {
         let opened = crate::test_wait::open_and_close_image(window, bounds).await;
         assert_eq!(opened.size.width, gpui::px(width));
     }
+    let toggle = window.debug_bounds(lone_call).expect("the lone call row");
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window
+        .executor()
+        .timer(std::time::Duration::from_millis(500))
+        .await;
+    let thumbnails = labelled(window, "Open image");
+    assert_eq!(thumbnails.len(), 4);
+    // They line up with the row's title, past its icon.
+    let title = toggle.left() + gpui::px(crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP);
+    assert_eq!(
+        thumbnails
+            .iter()
+            .map(|b| b.left())
+            .filter(|left| *left == title)
+            .count(),
+        1
+    );
 }

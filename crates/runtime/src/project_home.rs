@@ -51,7 +51,8 @@ impl Runtime {
                 Err(_) => self.project_active_work_snapshot(project).await,
             }
         };
-        let completed_work = self.project_completed_work_page(project, 0);
+        let completed_work =
+            self.project_completed_work_page(project, hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE);
         let lead_designation = self.project_lead_designation(project);
         let (
             roster,

@@ -224,8 +224,7 @@ async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
 
 #[test]
 fn pipe_usage_delta_reports_cost_only_when_every_response_was_priced() {
-    let seat = hull_core::UsageSubject::Seat(hull_core::SeatId::new());
-    let mut before = hull_core::UsageTotals::empty(seat);
+    let mut before = hull_core::UsageTotals::empty(hull_core::SeatId::new());
     before.input_tokens = 2;
     before.responses = 1;
     before.priced_responses = 1;

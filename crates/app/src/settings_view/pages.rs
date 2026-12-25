@@ -11,7 +11,7 @@ use crate::hull_row::HullRow;
 use crate::sidebar::{
     SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, spacing};
 
 /// The "Settings" heading above the Settings page list.
 const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
@@ -28,21 +28,22 @@ pub(crate) enum SettingsPage {
     General,
     Mcp,
     Hooks,
-    Tools,
+    WebSearch,
 }
 
 impl SettingsPage {
     pub(super) const ALL: [Self; 10] = [
-        Self::Providers,
-        Self::Learned,
-        Self::Instructions,
-        Self::Shortcuts,
+        // Hull and this Mac first, then what agents use.
         Self::General,
+        Self::Appearance,
+        Self::Shortcuts,
+        Self::Providers,
+        Self::Instructions,
         Self::Skills,
         Self::Mcp,
         Self::Hooks,
-        Self::Tools,
-        Self::Appearance,
+        Self::WebSearch,
+        Self::Learned,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -54,9 +55,9 @@ impl SettingsPage {
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
             Self::General => "General",
-            Self::Mcp => "MCP",
+            Self::Mcp => "MCP servers",
             Self::Hooks => "Hooks",
-            Self::Tools => "Tools",
+            Self::WebSearch => "Web search",
         }
     }
 
@@ -71,7 +72,7 @@ impl SettingsPage {
             Self::General => Icon::new(gpui_kit::assets::IconName::SlidersHorizontal),
             Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
             Self::Hooks => Icon::new(gpui_kit::assets::IconName::Webhook),
-            Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
+            Self::WebSearch => Icon::new(IconName::Search),
         }
     }
 }
@@ -249,7 +250,7 @@ impl SettingsView {
             )
             .child(
                 div()
-                    .px(px(SIDEBAR_ROW_PAD_X))
+                    .px(px(SIDEBAR_ROW_INSET + SIDEBAR_ROW_PAD_X))
                     .pt(px(heading_top))
                     .pb(px(heading_bottom))
                     .text_size(px(SETTINGS_NAV_TITLE_SIZE))
@@ -299,17 +300,7 @@ impl SettingsView {
             } else {
                 page.label().to_owned()
             })
-            .when(page == SettingsPage::Tools, |row| {
-                row.child(
-                    gpui::svg()
-                        .path("seat/hammer.svg")
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_faint),
-                )
-            })
-            .when(page != SettingsPage::Tools, |row| {
-                row.child(page.icon().text_color(theme.text_faint))
-            })
+            .child(page.icon().text_color(theme.text_faint))
             .child(page.label())
             .on_click(cx.listener(move |this, _, window, cx| {
                 if page == SettingsPage::Learned {
@@ -323,6 +314,10 @@ impl SettingsView {
             .debug_selector(|| format!("settings-nav-{}", page.label()))
             .w_full()
             .px(px(SIDEBAR_ROW_INSET))
+            // Space alone sets the agents' pages apart.
+            .when(page == SettingsPage::Providers, |item| {
+                item.pt(px(spacing::XS))
+            })
             .child(row)
             .into_any_element()
     }

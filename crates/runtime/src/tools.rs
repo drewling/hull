@@ -1735,7 +1735,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         "shell",
         serde_json::json!({
             "type": "object",
-            "description": "Run /bin/sh with the login environment. Only your own project's shell gets its secrets. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat. Open pages with open and no -a, so they use the default browser.",
+            "description": "Run /bin/sh with the login environment. Only your own project's shell gets its secrets. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {
@@ -1746,7 +1746,11 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "command": {"type": "string"},
                 "wake_on_exit": {
                     "type": "boolean",
-                    "description": "With start only: keep the command running after this run ends and, when it exits, send you its task_id and exit status once, starting a turn if you are idle. Output stays readable with read for an hour. cancel also cancels the wake. Start `sleep N` with it as a timer."
+                    "description": "With start only: keep the command running after this run ends and, when it exits, send you its task_id and exit status once, starting a turn if you are idle. Output stays readable with read for an hour. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it as a timer."
+                },
+                "on_behalf_of": {
+                    "type": "string",
+                    "description": "Whose request a background command is for: the sender's name, `user`, or the work ID. Needed for wake_on_exit when several requests share your turn; that one then waits for the result."
                 },
                 "timeout_seconds": {
                     "type": "integer",

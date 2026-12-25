@@ -414,7 +414,7 @@ impl Render for Notice {
                                 id,
                                 TOAST_RADIUS,
                                 glass_tint.into(),
-                                1.,
+                                false,
                             ))
                         });
                         card

@@ -58,7 +58,7 @@ pub(crate) struct Updater {
 
 /// Release tags read `v0.1.0-alpha.6`; people read `0.1.0-alpha.6`.
 pub(crate) fn display_version(tag: &str) -> &str {
-    tag.strip_prefix('v').unwrap_or(tag)
+    tag.trim_prefix('v')
 }
 
 fn running_host(cx: &App) -> Result<RuntimeHostData, String> {

@@ -1,16 +1,19 @@
 use crate::theme::ActiveHullTheme as _;
 use std::{
     cell::Cell,
+    ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Entity, FocusHandle, KeyDownEvent, Pixels, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 use gpui_component::{
     Colorize as _, Disableable as _, Icon, IconName,
     button::{ButtonCustomVariant, ButtonVariant, ButtonVariants},
+    input::TextareaState,
     tooltip::Tooltip,
 };
 
@@ -202,11 +205,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     };
     let mut control = crate::components::action_button(
         id.clone(),
-        if spec.suffix == "voice-record" {
-            crate::components::ActionVariant::Selector
-        } else {
-            crate::components::ActionVariant::Default
-        },
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Icon,
     )
     .debug_selector(move || selector)
@@ -340,24 +339,113 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     ))
 }
 
-/// Lines of the live draft that show at once; earlier words scroll off the top.
-const DRAFT_WORD_LINES: f32 = 3.0;
+/// The editor's own right margin, which its text wraps before.
+const EDITOR_WRAP_MARGIN: f32 = 10.0;
 
-/// The words heard so far, muted and italic so they read as provisional. The caller sets the size.
-pub(crate) fn draft_words(words: gpui::SharedString, cx: &gpui::App) -> gpui::Div {
-    let line = crate::theme::RELAXED_LINE_HEIGHT;
+/// The editor `field`, with the words heard so far drawn where they will land: the draft and the
+/// words, muted and italic so they read as provisional, fill the editor's own text box, so nothing
+/// moves. The editor stays underneath, unseen, to keep focus and keys.
+pub(crate) fn editor_with_draft_words(
+    editor: &Entity<TextareaState>,
+    field: impl IntoElement,
+    preview: Option<(SharedString, Range<usize>)>,
+    text_size: f32,
+) -> gpui::Div {
+    let editor = editor.clone();
     div()
-        .debug_selector(|| "dictation-draft".to_owned())
+        .relative()
         .w_full()
-        .flex()
-        .flex_col()
-        .justify_end()
-        .max_h(px(line * DRAFT_WORD_LINES))
-        .overflow_hidden()
-        .line_height(px(line))
-        .italic()
-        .text_color(cx.hull_theme().text_muted)
-        .child(div().flex_none().w_full().child(words))
+        .child(
+            div()
+                .w_full()
+                .when(preview.is_some(), |field| field.opacity(0.))
+                .child(field),
+        )
+        .children(preview.map(|(text, words)| {
+            div()
+                .debug_selector(|| "dictation-draft".to_owned())
+                .absolute()
+                .inset_0()
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |_, (), window, cx| {
+                            paint_draft_words(&editor, &text, &words, px(text_size), window, cx);
+                        },
+                    )
+                    .size_full(),
+                )
+        }))
+}
+
+/// Paints `text` over the editor's last laid-out text box, keeping the editor's scroll unless the
+/// end of the new words would fall outside it.
+fn paint_draft_words(
+    editor: &Entity<TextareaState>,
+    text: &SharedString,
+    words: &Range<usize>,
+    text_size: Pixels,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let state = editor.read(cx);
+    let (Some(bounds), Some(line_height)) = (state.text_bounds(), state.line_height()) else {
+        return;
+    };
+    let scrolled = -state.scroll_offset().y;
+    let theme = cx.hull_theme();
+    let font = window.text_style().font();
+    let run = |len, color: gpui::Rgba, font: gpui::Font| gpui::TextRun {
+        len,
+        font,
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = [
+        run(words.start, theme.text, font.clone()),
+        run(words.len(), theme.text_muted, font.clone().italic()),
+        run(text.len() - words.end, theme.text, font),
+    ];
+    let wrap = bounds.size.width - px(EDITOR_WRAP_MARGIN);
+    // A shaping failure only costs this frame of the preview.
+    let Ok(lines) =
+        window
+            .text_system()
+            .shape_text(text.clone(), text_size, &runs, Some(wrap), None)
+    else {
+        return;
+    };
+    let (mut start, mut top, mut words_end) = (0, px(0.), px(0.));
+    for line in &lines {
+        if (start..=start + line.len()).contains(&words.end)
+            && let Some(at) = line.position_for_index(words.end - start, line_height)
+        {
+            words_end = top + at.y;
+        }
+        start += line.len() + 1;
+        top += line.size(line_height).height;
+    }
+    let scroll = scrolled
+        .max(words_end + line_height - bounds.size.height)
+        .min(words_end);
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        let mut origin = bounds.origin - gpui::point(px(0.), scroll);
+        for line in &lines {
+            // As above: a paint failure leaves a gap for one frame.
+            line.paint(
+                origin,
+                line_height,
+                gpui::TextAlign::Left,
+                Some(bounds),
+                window,
+                cx,
+            )
+            .ok();
+            origin.y += line.size(line_height).height;
+        }
+    });
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {

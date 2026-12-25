@@ -36,6 +36,7 @@ use parking_lot::Mutex;
 
 #[cfg(feature = "bench-support")]
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{cell::Cell, mem, mem::MaybeUninit, ops::Range, ptr, slice, sync::Arc};
 
 #[cfg(not(feature = "runtime_shaders"))]
@@ -128,6 +129,13 @@ impl InstanceBufferPool {
             self.buffers.push(buffer)
         }
     }
+}
+
+static LAST_DRAWABLE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Hull patch: how long the latest `nextDrawable()` blocked, in milliseconds.
+pub fn last_drawable_ms() -> u64 {
+    LAST_DRAWABLE_MS.load(Ordering::Relaxed)
 }
 
 pub struct MetalRenderer {
@@ -497,7 +505,10 @@ impl MetalRenderer {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
         }
-        let Some(drawable) = layer.nextDrawable() else {
+        let asked = std::time::Instant::now();
+        let drawable = layer.nextDrawable();
+        LAST_DRAWABLE_MS.store(asked.elapsed().as_millis() as u64, Ordering::Relaxed);
+        let Some(drawable) = drawable else {
             log::error!(
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()

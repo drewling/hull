@@ -5,8 +5,10 @@ Job: See the global profile Hull has learned from answers and corrections, and c
 ## Layout
 
 The page is titled "Learned" and follows [Settings](settings.md): a scope explanation, the learning toggle,
-Profile prose, Update now and Reset profile actions, and the evidence list. Settings scrolls as one
-column. Each evidence row is a divider row, not a card, with its text and a Forget action. Selecting Forget replaces that
+Profile prose with Update now, Reset profile and the evidence list. Settings scrolls as one
+column. The profile is body text, at most 560pt wide. Anything about the profile's state (learning off,
+out of date) is said once, on the line beside Update now. Each evidence row shows two lines at most; selecting
+the text shows all of it. Forget sits on the first line. Selecting Forget replaces that
 row's action with Confirm and Cancel, so the affected evidence stays visible. Reset asks for
 confirmation before forgetting all evidence and clearing the profile.
 
@@ -26,7 +28,7 @@ confirmation before forgetting all evidence and clearing the profile.
 
 ## Keys
 
-Tab and Shift-Tab reach the learning control, actions, and each evidence action in order. Enter or
+Tab and Shift-Tab reach the learning control, actions, and each evidence row and its action in order. Enter or Space on a row expands or collapses it. Enter or
 Space activates a focused Forget, Confirm or Cancel; opening a confirmation moves focus to Confirm,
 and Cancel or Escape returns focus to the same evidence action. A confirmation never mutates data
 until the user confirms it.

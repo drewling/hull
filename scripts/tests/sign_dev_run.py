@@ -264,6 +264,11 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         self.assertEqual(arguments[arguments.index("--sign") + 1], self.env["FAKE_FINGERPRINT"])
         self.assertIn("--timestamp", arguments)
         self.assertEqual(arguments[arguments.index("--options") + 1], "runtime")
+        # Without it the desktop worker's Apple events to browsers are refused.
+        worker = self.root / "hull-desktop"
+        worker.touch()
+        subprocess.run([signer, worker], env=env, check=True)
+        self.assertIn(str(entitlements), json.loads(log.read_text()))
         env["HULL_RELEASE_TEAM"] = "WRONGTEAM0"
         self.assertNotEqual(subprocess.run([signer, bundle], env=env, capture_output=True).returncode, 0)
 

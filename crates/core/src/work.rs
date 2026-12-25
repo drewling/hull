@@ -171,12 +171,11 @@ pub struct WorkDismissalIdentity {
     pub revision: u64,
 }
 
-/// The current Delivered page and each child scope's newest visible delivery time.
+/// The newest results Delivered shows.
 #[derive(Clone, Debug)]
 pub struct ProjectCompletedWorkPage {
     pub items: Vec<ProjectCompletedWorkItem>,
-    pub next_offset: Option<usize>,
-    pub summaries: Vec<(Scope, Timestamp)>,
+    pub has_more: bool,
 }
 
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.

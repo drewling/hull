@@ -1243,7 +1243,7 @@ impl FilePreview {
         if matches!(viewer.content, FileContent::Browse) {
             return "Project files".to_owned();
         }
-        let mut subtitle = viewer.path.parent().map_or_else(String::new, |parent| {
+        let mut subtitle = viewer.path.parent().map_or_default(|parent| {
             let folder = match self
                 .project_folders
                 .as_ref()

@@ -148,11 +148,14 @@ fn glass_clip(
     )
 }
 
+/// Native glass under its parent's bounds. `over_fill` is for a control that keeps a fill of its own:
+/// nothing is drawn, so that fill shows, while the control is disabled or fading (the cutout ignores
+/// element opacity) and under Reduce transparency or Increase contrast.
 pub(crate) fn underlay(
     id: String,
     radius: f32,
     tint: gpui::Hsla,
-    opacity: f32,
+    over_fill: bool,
 ) -> impl IntoElement {
     let tint: gpui::Rgba = tint.into();
     canvas(
@@ -160,6 +163,13 @@ pub(crate) fn underlay(
             let theme = crate::theme::ActiveHullTheme::hull_theme(&*cx);
             let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
             let radius = radius.min(diameter / 2.);
+            if over_fill
+                && (window.element_opacity() < 1.
+                    || theme.reduce_transparency
+                    || theme.increase_contrast)
+            {
+                return (false, radius, None);
+            }
             if theme.reduce_transparency {
                 // A glass view kept from before is dropped by not asking for it again.
                 return (false, radius, Some(theme));
@@ -181,9 +191,7 @@ pub(crate) fn underlay(
                 let mask = native(window.content_mask().bounds, window);
                 let bounds = native(bounds, window);
                 let clip = bounds.intersect(&mask);
-                let visible = opacity > 0.
-                    && clip.size.width > gpui::px(0.)
-                    && clip.size.height > gpui::px(0.);
+                let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
                 let clip = glass_clip(bounds, clip, mask);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
@@ -207,7 +215,7 @@ pub(crate) fn underlay(
                         clip.size.width.into(),
                         clip.size.height.into(),
                         visible,
-                        opacity,
+                        1.,
                         radius * zoom,
                     );
                 }

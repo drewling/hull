@@ -683,7 +683,8 @@ impl DecisionsView {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(
+                    .child(crate::voice_controls::editor_with_draft_words(
+                        &self.editor,
                         Textarea::new(&self.editor)
                             .appearance(true)
                             .bordered(true)
@@ -694,13 +695,10 @@ impl DecisionsView {
                             .aria_label("Your answer")
                             .readonly(!self.state.can_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
-                    ),
+                        self.dictation.read(cx).draft_preview(cx),
+                        META_SIZE,
+                    )),
             )
-            .children(self.dictation.read(cx).draft_words(cx).map(|words| {
-                crate::voice_controls::draft_words(words, cx)
-                    .px(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-            }))
             .child(
                 div()
                     .w_full()

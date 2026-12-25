@@ -209,13 +209,14 @@ impl VoicePreferences {
         self.save_value("appearance", value.into())
     }
 
-    pub(crate) fn set_increase_contrast(&mut self, enabled: bool) -> Result<(), String> {
-        self.increase_contrast = Some(enabled);
+    /// `None` follows macOS again.
+    pub(crate) fn set_increase_contrast(&mut self, enabled: Option<bool>) -> Result<(), String> {
+        self.increase_contrast = enabled;
         self.save_value("increase_contrast", enabled.into())
     }
 
-    pub(crate) fn set_reduce_transparency(&mut self, enabled: bool) -> Result<(), String> {
-        self.reduce_transparency = Some(enabled);
+    pub(crate) fn set_reduce_transparency(&mut self, enabled: Option<bool>) -> Result<(), String> {
+        self.reduce_transparency = enabled;
         self.save_value("reduce_transparency", enabled.into())
     }
 
@@ -353,8 +354,8 @@ mod tests {
         ] {
             preferences.set_appearance(appearance).unwrap();
             preferences.set_app_icon(AppIcon::Ember).unwrap();
-            preferences.set_increase_contrast(true).unwrap();
-            preferences.set_reduce_transparency(false).unwrap();
+            preferences.set_increase_contrast(Some(true)).unwrap();
+            preferences.set_reduce_transparency(Some(false)).unwrap();
             let reopened = VoicePreferences::load(Some(root.path()));
             assert_eq!(reopened.appearance, appearance);
             assert_eq!(reopened.app_icon, AppIcon::Ember);
@@ -362,6 +363,12 @@ mod tests {
             assert_eq!(reopened.reduce_transparency, Some(false));
             assert!(!reopened.hold_to_talk);
         }
+        // Following macOS again survives a reopen.
+        preferences.set_increase_contrast(None).unwrap();
+        preferences.set_reduce_transparency(None).unwrap();
+        let reopened = VoicePreferences::load(Some(root.path()));
+        assert_eq!(reopened.increase_contrast, None);
+        assert_eq!(reopened.reduce_transparency, None);
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(saved["unrelated"], "keep");
     }

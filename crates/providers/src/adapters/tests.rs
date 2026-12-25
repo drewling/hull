@@ -103,7 +103,7 @@ fn fixture(
             .expect("send captured request");
         let retry_header = retry_after
             .as_deref()
-            .map_or(String::new(), |value| format!("Retry-After: {value}\r\n"));
+            .map_or_default(|value| format!("Retry-After: {value}\r\n"));
         write!(
             stream,
             "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n{retry_header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",

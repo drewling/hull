@@ -244,7 +244,6 @@ fn render_submit_action(
 }
 
 fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
-    let theme = cx.hull_theme();
     let configured = |provider| {
         weak.read_with(cx, |view, _| {
             view.provider_profiles
@@ -293,37 +292,20 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
             "Local servers and compatible APIs",
         ),
     ]);
-    let rows = choices
-        .enumerate()
-        .map(|(index, (choice, title, description))| {
-            div()
-                .relative()
-                .w_full()
-                .child(render_provider_choice(
-                    choice,
-                    title,
-                    description,
-                    weak.clone(),
-                    cx,
-                ))
-                .when(index > 0, |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(1.))
-                            .bg(theme.border),
-                    )
-                })
-        });
+    let rows = choices.map(|(choice, title, description)| {
+        div().w_full().child(render_provider_choice(
+            choice,
+            title,
+            description,
+            weak.clone(),
+            cx,
+        ))
+    });
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(spacing::XS))
-        .child(div().w_full().flex().flex_col().children(rows))
+        .children(rows)
         .into_any_element()
 }
 

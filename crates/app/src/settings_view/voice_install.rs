@@ -427,7 +427,7 @@ impl Render for VoiceInstall {
             .child(status)
             .test_support()
             .into_any_element();
-        settings_row_shell(cx)
+        settings_row_shell()
             .id("voice-model-card")
             .track_focus(&self.focus_anchor)
             .child(
@@ -444,7 +444,12 @@ impl Render for VoiceInstall {
             )
             .child(settings_row_text(
                 "Parakeet v3",
-                std::iter::once(status).chain(detail.map(IntoElement::into_any_element)),
+                std::iter::once(status)
+                    .chain(detail.map(IntoElement::into_any_element))
+                    .chain(std::iter::once(
+                        "Audio stays on this Mac. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."
+                            .into_any_element(),
+                    )),
                 cx,
             ))
             .when_some(action, |row, label| {

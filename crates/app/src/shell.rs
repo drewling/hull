@@ -19,10 +19,7 @@ use crate::sidebar::{SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
-        spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing},
     view_model::{AppSeatStatus, SeatRoster},
 };
 
@@ -69,9 +66,9 @@ mod project_home_rendering;
 mod project_home_view;
 mod project_instructions;
 mod project_management;
+mod project_missions_rendering;
 mod project_rename;
 mod project_root_recovery;
-mod project_scope_slices;
 mod project_secrets;
 mod run_changes;
 use crate::routines_view::RoutinesView;
@@ -211,9 +208,6 @@ pub struct AppShell {
     completed_results: Option<gpui::Entity<completed_results::CompletedResults>>,
     completed_results_subscription: Option<gpui::Subscription>,
     completed_results_observation: Option<gpui::Subscription>,
-    mission_usage_task: Option<Task<()>>,
-    mission_usage_failure: Option<Rc<()>>,
-    mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
     run_change_task: Option<Task<()>>,
     unread: unread::UnreadState,
@@ -659,9 +653,6 @@ impl AppShell {
             completed_results: None,
             completed_results_subscription: None,
             completed_results_observation: None,
-            mission_usage_task: None,
-            mission_usage_failure: None,
-            mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
             run_change_task: None,
             actionable_decisions: None,

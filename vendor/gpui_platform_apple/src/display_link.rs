@@ -7,6 +7,18 @@ use objc2::{
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
 pub use objc2_quartz_core::CADisplayLink;
 use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// Hull patch: a requested frame still not presented after this long is late.
+const LATE_FRAME: Duration = Duration::from_secs(1);
+static LATE_FRAME_REPORT: OnceLock<fn(Duration, bool)> = OnceLock::new();
+
+/// Hull patch: `report` hears, once per late frame, how long it has waited and whether the display
+/// link was paused. It may be called while the window is hidden, where no frame is expected.
+pub fn report_late_frames(report: fn(waited: Duration, link_paused: bool)) {
+    LATE_FRAME_REPORT.set(report).ok();
+}
 
 struct DisplayLinkTargetIvars {
     callback: Box<dyn Fn()>,
@@ -171,12 +183,31 @@ struct FrameDemand {
     woken: Cell<bool>,
     /// Whether GPUI has presented since the previous tick began.
     presented: Cell<bool>,
+    /// When the oldest unpresented frame was asked for, and whether it was reported late.
+    wanted: Cell<Option<(Instant, bool)>>,
 }
 
 impl FrameDemand {
     fn stop(&self) {
         self.active.set(false);
         self.presented.set(false);
+        self.wanted.set(None);
+    }
+
+    /// Notes that a frame is wanted, and returns how long one has waited the first time it is late.
+    fn waiting(&self, now: Instant) -> Option<Duration> {
+        let (since, reported) = self.wanted.get().unwrap_or((now, false));
+        let waited = now.saturating_duration_since(since);
+        let late = !reported && waited >= LATE_FRAME;
+        self.wanted.set(Some((since, reported || late)));
+        late.then_some(waited)
+    }
+
+    /// Notes a present, and returns how long it was waited for if that is late and unreported.
+    fn served(&self, now: Instant) -> Option<Duration> {
+        let (since, reported) = self.wanted.take()?;
+        let waited = now.saturating_duration_since(since);
+        (!reported && waited >= LATE_FRAME).then_some(waited)
     }
 
     fn wake(&self) -> bool {
@@ -221,6 +252,8 @@ impl DisplayLinkFrames {
     }
 
     pub fn resume(&self) {
+        // Anything asked for while hidden is not late.
+        self.demand.wanted.set(None);
         self.demand.active.set(true);
         self.link.borrow().set_paused(false);
     }
@@ -241,7 +274,17 @@ impl DisplayLinkFrames {
         self.link.borrow_mut().recreate(create);
     }
 
+    fn report_late(&self, waited: Option<Duration>) {
+        if let (Some(waited), Some(report)) = (waited, LATE_FRAME_REPORT.get()) {
+            // AppKit can ask for a frame while the link is being rebuilt.
+            let paused = self.link.try_borrow().is_ok_and(|link| link.is_paused());
+            report(waited, paused);
+        }
+    }
+
     pub fn wake(&self) {
+        // Read before the link is unpaused below. A window that missed its resume keeps asking.
+        self.report_late(self.demand.waiting(Instant::now()));
         if self.demand.wake() {
             self.link.borrow().set_paused(false);
         }
@@ -256,6 +299,7 @@ impl DisplayLinkFrames {
     }
 
     pub fn did_present(&self) {
+        self.report_late(self.demand.served(Instant::now()));
         self.demand.presented.set(true);
     }
 
@@ -274,6 +318,8 @@ impl DisplayLinkFrames {
     pub fn end_frame(&self) -> bool {
         let pause = self.demand.should_pause_after_frame();
         if pause {
+            // Nothing needed presenting.
+            self.demand.wanted.set(None);
             self.link.borrow().set_paused(true);
         }
         pause

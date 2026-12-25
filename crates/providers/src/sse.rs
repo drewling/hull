@@ -53,7 +53,7 @@ impl SseDecoder {
                 chunk
             } else {
                 self.skip_lf = false;
-                chunk.strip_prefix(b"\n").unwrap_or(chunk)
+                chunk.trim_prefix(b"\n")
             }
         } else {
             chunk
@@ -123,7 +123,7 @@ impl SseDecoder {
         events: &mut Vec<String>,
     ) -> Result<(), SseError> {
         let bytes = if first_line {
-            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+            bytes.trim_prefix(b"\xef\xbb\xbf")
         } else {
             bytes
         };
@@ -145,7 +145,7 @@ impl SseDecoder {
             return Ok(());
         }
 
-        let value = value.strip_prefix(' ').unwrap_or(value);
+        let value = value.trim_prefix(' ');
         let added_bytes = value.len() + usize::from(*has_data);
         if data.len().saturating_add(added_bytes) > MAX_SSE_EVENT_BYTES {
             return Err(SseError::EventTooLarge);

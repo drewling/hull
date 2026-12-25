@@ -55,7 +55,7 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
-    /// Reads a page of newest completed work without exposing the lookahead row.
+    /// Reads the newest `limit` results Delivered shows, leaving out dismissed ones.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -64,22 +64,9 @@ impl Runtime {
     pub async fn project_completed_work_page(
         &self,
         project: ProjectId,
-        offset: usize,
+        limit: usize,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.visible_completed_work_page(hull_core::Scope::of_project(project), offset)
-            .await
-    }
-
-    /// Reads a page of one scope's Delivered results, leaving out dismissed ones.
-    ///
-    /// # Errors
-    /// Returns an error if the project or its results cannot be read.
-    pub async fn visible_completed_work_page(
-        &self,
-        scope: hull_core::Scope,
-        offset: usize,
-    ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.store_call(move |store| store.project_completed_work(scope, offset))
+        self.store_call(move |store| store.project_completed_work(project, limit))
             .await
     }
 

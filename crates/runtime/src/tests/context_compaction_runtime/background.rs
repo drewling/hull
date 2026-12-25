@@ -1,5 +1,6 @@
 use super::*;
 use hull_core::{ProjectId, RunId, SeatId, TaskId};
+use std::mem::DropGuard;
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 
 /// The test answers each model request: a context reading asks for another tool call at that
@@ -13,22 +14,6 @@ struct GatedSummaryProvider {
     summary_cancelled: Arc<Notify>,
 }
 
-struct Abandoned(Option<Arc<Notify>>);
-
-impl Abandoned {
-    fn disarm(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for Abandoned {
-    fn drop(&mut self) {
-        if let Some(abandoned) = &self.0 {
-            abandoned.notify_one();
-        }
-    }
-}
-
 impl Provider for GatedSummaryProvider {
     fn stream(
         &self,
@@ -39,9 +24,11 @@ impl Provider for GatedSummaryProvider {
             if request.tools().is_empty() {
                 self.summary_started.notify_one();
                 // Runtime drops a cancelled request's future.
-                let unfinished = Abandoned(Some(self.summary_cancelled.clone()));
+                let unfinished = DropGuard::new(self.summary_cancelled.clone(), |cancelled| {
+                    cancelled.notify_one()
+                });
                 self.summary_gate.acquire().await.unwrap().forget();
-                unfinished.disarm();
+                DropGuard::dismiss(unfinished);
                 return Ok(Box::pin(stream::iter([
                     Ok(ProviderEvent::TextDelta("Objective: done so far.".into())),
                     Ok(ProviderEvent::Completed),

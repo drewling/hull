@@ -58,6 +58,8 @@ offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "hull-r
 cc = "1.11.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Already under gpui; read for its late-frame report.
+gpui_platform_apple = "=0.3.0"
 raw-window-handle = "0.6.2"
 core-foundation = "0.10.1"
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }

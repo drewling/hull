@@ -1,6 +1,6 @@
 //! The Thinking row: the reasoning summary a model shared, closed until the user opens it.
 
-use super::{TranscriptMessageKey, TranscriptView, div, px, tool_calls::tool_row_button};
+use super::{TranscriptMessageKey, TranscriptView, div, px, tool_calls::ActivityRow};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
@@ -46,56 +46,36 @@ pub(in crate::transcript) fn render_thinking_row(
             .text_color(theme.text_muted)
             .into_any_element()
     };
-    let header = div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::ICON_GAP))
-        .child(div().flex_none().child(icon))
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .text_left()
-                .text_size(px(crate::theme::BODY_SIZE))
-                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                .text_color(theme.text_muted)
-                .child("Thinking"),
-        )
-        .child(
-            div().flex_none().child(
-                crate::components::DisclosureChevron::new(
-                    gpui::ElementId::Name(format!("{id}-chevron").into()),
-                    open,
-                    crate::theme::ICON_SIZE,
-                )
-                .color(theme.text_muted),
-            ),
-        );
     let link_owner = weak.clone();
     let path_context = path_context.cloned();
     let weak = weak.clone();
-    let toggle = tool_row_button(
-        id.clone(),
-        format!("{} thinking summary", if open { "Hide" } else { "Show" }),
-        if open {
+    let toggle = ActivityRow {
+        id: id.clone(),
+        icon,
+        label: "Thinking".to_owned(),
+        problem: 0,
+        preview: None,
+        trailing: None,
+        open,
+        accessibility_label: format!("{} thinking summary", if open { "Hide" } else { "Show" }),
+        tooltip: if open {
             "Hide thinking"
         } else {
             "Show thinking"
         },
-        header,
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| this.toggle_thinking(which, cx));
         },
+        cx,
     );
     let mut row = div().w_full().flex().flex_col().child(toggle);
     if let (Some(summary), Some(state)) = (summary, state) {
         // Line the text up under the row's title, past the icon.
-        let inset = crate::theme::spacing::MD
-            + crate::theme::spacing::XS
-            + crate::theme::ICON_SIZE
-            + crate::theme::spacing::ICON_GAP;
+        let inset =
+            crate::theme::spacing::MD + crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP;
         let summary = div()
             .id(format!("{id}-summary"))
             .debug_selector(|| "transcript-thinking-summary".to_owned())

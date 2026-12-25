@@ -661,7 +661,22 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
     let executor = event_executor();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let route = RouteId::from("primary");
+    let mission = hull_core::MissionId::new();
+    let scope = Scope::new(project, Some(mission), None).unwrap();
     let runtime = executor.block_on(async {
+        // Only agents create missions, so the Store seeds one before Runtime owns it.
+        let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
+        store.create_project(project, "Hull", root.path()).unwrap();
+        store
+            .create_mission(hull_core::CreateMissionInput {
+                project,
+                mission,
+                name: "Release checklist".into(),
+                goal: None,
+                done_condition: None,
+            })
+            .unwrap();
+        drop(store);
         let runtime = Runtime::open_with_providers(
             root.path(),
             vec![Route::new(
@@ -675,9 +690,10 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
                 id: ProviderId::from("primary"),
                 name: "scripted".into(),
                 adapter: std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![
-                    hull_runtime::testing::text_turn(
-                        "Install instructions checked. They work on a clean Mac.",
-                    ),
+                    hull_runtime::testing::text_turn(&format!(
+                        "Install instructions checked. They work on a clean Mac.{}",
+                        "\n\nAnother step was checked.".repeat(80)
+                    )),
                 ])),
             }],
         )
@@ -690,17 +706,13 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
             })
             .unwrap();
         runtime
-            .create_project(project, "Hull".into(), root.path().into())
-            .await
-            .unwrap();
-        runtime
             .create_seat(project, seat, "Builder".into(), "builder".into())
             .await
             .unwrap();
         runtime
             .create_user_requested_work(CreateWorkInput {
                 task,
-                scope: Scope::of_project(project),
+                scope,
                 title: "Check the instructions".into(),
                 outcome: "Check the instructions".into(),
                 done_condition: Some("Checked".into()),
@@ -716,7 +728,7 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
                 message: Message::from_text(Role::User, "Check the instructions"),
                 execution: hull_runtime::SeatMessageExecution {
                     run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
+                    work: Some((scope, task)),
                     route: route.clone(),
                     max_output_tokens: None,
                 },
@@ -769,6 +781,9 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
         .await;
     window.run_until_parked();
     assert!(window.debug_bounds("completed-result-report").is_some());
+    // A long report has nothing below to Tab to, so Page Down scrolls it.
+    window.simulate_keystrokes("pagedown");
+    window.update(|_, cx| assert!(results.read(cx).scroll.offset().y < gpui::px(0.)));
 
     let cleared = window.update(|_, cx| {
         let item = &results.read(cx).open.as_ref().unwrap().item;
@@ -791,6 +806,29 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
     window
         .real_condition(&results, "cleared again", listed(0))
         .await;
+    // Its mission still lists the finished task, which opens the cleared result.
+    window.update(|_, cx| {
+        let view = shell.read(cx).project_home_view.clone();
+        view.update(cx, |view, cx| {
+            assert!(view.open(crate::shell::ProjectHomeRow::Mission(mission), cx));
+        });
+    });
+    window.run_until_parked();
+    // Tab goes from the mission row past its menu to the task.
+    window.update(|window, cx| {
+        let row = crate::shell::ProjectHomeRow::Mission(mission);
+        let focus = shell.read(cx).project_home_view.read(cx).row_focus()[&row].clone();
+        focus.focus(window, cx);
+        window.focus_next(cx);
+        window.focus_next(cx);
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert_eq!(results.read(cx).open.as_ref().unwrap().item.task, task);
+        results.update(cx, |results, cx| results.back(window, cx));
+    });
     clear(window, ClearResults::Restore);
     window
         .real_condition(&results, "cleared results shown", listed(1))

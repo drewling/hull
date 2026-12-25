@@ -24,7 +24,7 @@ const MAX_QUERY_BYTES: usize = 512;
 const MAX_RESULT_COUNT: usize = 20;
 const MAX_SNIPPET_BYTES: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
-const KEY_HINT: &str = "Keyless search is limited. A Firecrawl, Exa, Parallel or Tavily key in Settings > Tools also works.";
+const KEY_HINT: &str = "Keyless search is limited. A Firecrawl, Exa, Parallel or Tavily key in Settings > Web search also works.";
 const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
 

@@ -1,5 +1,7 @@
 mod row;
 
+pub(super) use row::ActivityRow;
+
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, ToolCallId, ToolFileCardDetails, ToolResult,
@@ -12,7 +14,6 @@ use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
-use gpui_component::button::ButtonVariants as _;
 use std::collections::HashMap;
 
 /// The first line of a shell command shown in its row; the full script stays in the call.
@@ -239,7 +240,7 @@ pub(super) fn render_tool_call_row(
         | ContentBlock::File { .. }
         | ContentBlock::ToolResult(_) => None,
     }) {
-        let card = || render_tool_call_card(call, key, render_context);
+        let card = || render_tool_call_card(call, key, group.is_some(), render_context);
         if group.is_none() {
             row = row.child(card());
         } else if stays_visible_in_group(call) {
@@ -327,27 +328,37 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
     };
     let outcomes = tool_group_outcomes(&calls, now.is_some());
     let summary = || tool_group_summary(thoughts, &calls);
-    let (label, row) = if let Some((now, pending)) = now {
+    let (label, problem, icon) = if let Some((now, pending)) = now {
         let label = join_present(&[&now, &outcomes]);
-        let row = row::render_tool_call_row(&id, &label, None, None, None, pending, open, cx);
-        (label, row)
+        (label, 0, row::status_icon(None, pending, cx))
     } else if let Some(result) = leading_problem(&calls) {
         let label = join_present(&[&outcomes, &summary()]);
-        let quiet = Some(outcomes.len());
-        let row = row::render_tool_call_row(&id, &label, quiet, None, Some(result), None, open, cx);
-        (label, row)
+        let problem = if is_failure_or_denied(Some(result)) {
+            outcomes.len()
+        } else {
+            0
+        };
+        (label, problem, row::status_icon(Some(result), None, cx))
     } else {
-        let label = summary();
-        let row = row::render_collapsed_success_tool_row(&id, &label, None, open, None, cx);
-        (label, row)
+        let icon = gpui_component::Icon::new(gpui_component::IconName::Check)
+            .text_color(cx.hull_theme().text_muted)
+            .into_any_element();
+        (summary(), 0, icon)
     };
     let action = if open { "Hide" } else { "Show" };
     let weak = render_context.weak.clone();
-    tool_row_button(
+    ActivityRow {
         id,
-        format!("{action} {} steps: {label}", thoughts + calls.len()),
-        if open { "Hide steps" } else { "Show steps" },
-        row,
+        icon,
+        accessibility_label: format!("{action} {} steps: {label}", thoughts + calls.len()),
+        label,
+        problem,
+        preview: None,
+        trailing: None,
+        open,
+        tooltip: if open { "Hide steps" } else { "Show steps" },
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
@@ -369,6 +380,7 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
                 cx.notify();
             });
         },
+        cx,
     )
 }
 
@@ -377,8 +389,14 @@ fn tool_group_summary(
     thoughts: usize,
     calls: &[(&hull_core::ToolCall, Option<&ToolResult>)],
 ) -> String {
-    let (mut commands, mut read, mut edited, mut other) = (0, 0, 0, 0);
-    for (call, _) in calls {
+    let (mut commands, mut read, mut images, mut edited, mut other) = (0, 0, 0, 0, 0);
+    for (call, result) in calls {
+        // A call that showed the agent images counts as those images.
+        let looked_at = looked_at(*result).len();
+        if looked_at > 0 {
+            images += looked_at;
+            continue;
+        }
         match decode_provider_tool_name(call.name()).as_deref() {
             Some("shell") => commands += 1,
             Some("project.read_file") => read += 1,
@@ -399,11 +417,14 @@ fn tool_group_summary(
     if read > 0 {
         parts.push(format!("read {}", plural(read, "file", "files")));
     }
+    if images > 0 {
+        parts.push(format!("read {}", plural(images, "image", "images")));
+    }
     if edited > 0 {
         parts.push(format!("edited {}", plural(edited, "file", "files")));
     }
     if other > 0 {
-        let other_tools = if commands + read + edited == 0 {
+        let other_tools = if commands + read + images + edited == 0 {
             plural(other, "tool", "tools")
         } else {
             plural(other, "other tool", "other tools")
@@ -412,9 +433,20 @@ fn tool_group_summary(
     }
     let summary = parts.join(", ");
     let mut letters = summary.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+    letters
+        .next()
+        .map_or_default(|first| first.to_uppercase().chain(letters).collect())
+}
+
+/// The images a tool returned for the agent to look at.
+fn looked_at(result: Option<&ToolResult>) -> Vec<&hull_core::ArtifactRef> {
+    let mut images = Vec::new();
+    if let Some(hull_core::ToolOutcome::Success { content }) = result.map(ToolResult::outcome) {
+        for block in content {
+            block.visit_images(&mut |artifact| images.push(artifact));
+        }
+    }
+    images
 }
 
 /// "4 done, 1 failed" while a stretch runs; only what went wrong once it has finished.
@@ -467,39 +499,16 @@ fn join_present(parts: &[&str]) -> String {
     present.join(" · ")
 }
 
-/// A quiet, full-width transcript row control: one per tool call or group.
-pub(super) fn tool_row_button(
-    id: String,
-    accessibility_label: String,
-    tooltip: &'static str,
-    row: gpui::Div,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> gpui::Div {
-    let button = gpui_component::button::Button::new(id.clone())
-        .ghost()
-        .debug_selector(move || id.clone())
-        .accessibility_label(accessibility_label)
-        .tooltip(tooltip)
-        .child(row)
-        .on_click(on_click)
-        .w_full()
-        .min_w_0()
-        .h(px(crate::theme::LIST_ROW_HEIGHT))
-        .px(px(crate::theme::spacing::XS));
-    // Same inset as message text, so a row's edges line up with the text around it.
-    div()
-        .w_full()
-        .min_w_0()
-        .px(px(crate::theme::spacing::MD))
-        .child(button)
-}
-
 /// A row's title: what the call did, or is doing.
 fn tool_call_title(
     call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
     live: Option<&hull_runtime::LiveShellOutput>,
 ) -> String {
+    let images = looked_at(result).len();
+    if images > 1 {
+        return format!("Read {images} images");
+    }
     if let Some(details) = tool_file_card_details(call, result) {
         return details.title;
     }
@@ -722,6 +731,7 @@ impl TranscriptView {
 fn render_tool_call_card(
     call: &hull_core::ToolCall,
     message_key: TranscriptMessageKey,
+    in_stretch: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let cx = render_context.cx;
@@ -767,10 +777,12 @@ fn render_tool_call_card(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
         );
-    let preview = file_details
-        .as_ref()
-        .and_then(|details| details.preview.as_deref());
-    let count = collapsed_success_preview(call.name(), preview);
+    let count = collapsed_success_preview(
+        call.name(),
+        file_details
+            .as_ref()
+            .and_then(|details| details.preview.as_deref()),
+    );
     let expanded_count = expanded
         && count.is_some()
         && matches!(
@@ -801,44 +813,38 @@ fn render_tool_call_card(
                 .into_any_element()
         });
     let accessible_title = visible_tool_call_title(&name, result);
-    let row = if collapsed_success || message_success || expanded_count {
-        row::render_collapsed_success_tool_row(
-            &format!("{:?}", call_key),
-            &name,
-            count,
-            expanded,
-            open_recipient,
-            cx,
-        )
-    } else {
-        row::render_tool_call_row(
-            &format!("{:?}", call_key),
-            &accessible_title,
-            None,
-            file_details
-                .as_ref()
-                .filter(|_| !expanded || !failed_or_denied),
-            result,
-            (!unloaded).then_some(LoaderMode::Working),
-            expanded,
-            cx,
-        )
+    // A success that needs no more words than its title and, for lists, how many it found.
+    let settled = collapsed_success || message_success || expanded_count;
+    let label = match count {
+        Some(count) if settled => format!("{name} · {count}"),
+        _ => accessible_title.clone(),
     };
+    let preview = file_details
+        .as_ref()
+        .filter(|_| !settled && (!expanded || !failed_or_denied))
+        .and_then(|details| details.preview.clone());
     let action = if expanded { "Hide" } else { "Show" };
     let accessibility_label = if failed_or_denied {
         format!("{action} details for {accessible_title}")
     } else {
         format!("{action} details for {accessible_title}, status {status}")
     };
-    let mut card = tool_row_button(
+    let mut card = ActivityRow {
         id,
+        icon: row::status_icon(result, (!unloaded).then_some(LoaderMode::Working), cx),
+        problem: if failed_or_denied { label.len() } else { 0 },
+        label,
+        preview,
+        trailing: open_recipient,
+        open: expanded,
         accessibility_label,
-        if expanded {
+        tooltip: if expanded {
             "Hide tool details"
         } else {
             "Show tool details"
         },
-        row,
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
@@ -862,7 +868,32 @@ fn render_tool_call_card(
                     cx.notify();
                 });
         },
+        cx,
     );
+    let images = looked_at(result);
+    let mut thumbnails = render_context
+        .tool_pairs
+        .result_message(render_context.rows, message_key.run(), call.id())
+        .and_then(|message| {
+            super::super::images::render_message_images(
+                message,
+                super::super::images::ImageRow::LookedAt(&images),
+                render_context.message_images,
+                render_context.weak,
+                cx,
+            )
+        })
+        .map(|thumbnails| {
+            // Level with the row's title.
+            thumbnails
+                .pl(px(crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP))
+                .py(px(crate::theme::spacing::XS))
+        });
+    // In an opened stretch they sit under their call; a lone call's row is the activity row, so
+    // they open with it.
+    if in_stretch {
+        card = card.children(thumbnails.take());
+    }
     if let Some(state) = disclosure {
         let describe = || {
             let shell_text = shell_result_text(call, result).or_else(|| {
@@ -895,14 +926,16 @@ fn render_tool_call_card(
             Some(saved) if result.is_some() => saved.get_or_init(describe).clone(),
             _ => describe(),
         };
-        if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, prose, message_success, cx);
+        if !details.is_empty() || thumbnails.is_some() {
+            let result_block = (!details.is_empty())
+                .then(|| render_tool_result_block(&details, prose, message_success, cx));
             let result_card = div()
                 .w_full()
                 .min_w_0()
                 .mt(px(crate::theme::spacing::XS))
                 .pb(px(crate::theme::spacing::XS))
-                .child(result_block);
+                .children(thumbnails)
+                .children(result_block);
             card = card.child(
                 crate::components::DisclosureReveal::new(
                     gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
@@ -1253,9 +1286,9 @@ fn run_state_line(state: &str) -> String {
         "completed" => "Finished".to_owned(),
         other => {
             let mut letters = other.chars();
-            letters.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(letters).collect()
-            })
+            letters
+                .next()
+                .map_or_default(|first| first.to_uppercase().chain(letters).collect())
         }
     }
 }
@@ -1405,9 +1438,9 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
                 return word.to_uppercase();
             }
             let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().collect::<String>() + chars.as_str()
-            })
+            chars
+                .next()
+                .map_or_default(|first| first.to_uppercase().collect::<String>() + chars.as_str())
         })
         .collect::<Vec<_>>()
         .join(" ");

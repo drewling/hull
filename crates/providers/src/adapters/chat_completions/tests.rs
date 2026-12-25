@@ -200,7 +200,7 @@ fn fixture(body: String) -> (String, mpsc::Receiver<String>, thread::JoinHandle<
                 }
             }
         }
-        send.send(String::from_utf8_lossy(&bytes).into_owned())
+        send.send(String::from_utf8_lossy_owned(bytes))
             .expect("send captured request");
         write!(
             socket,

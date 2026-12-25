@@ -806,7 +806,7 @@ impl FindResults {
         self.segments
             .iter()
             .find(|(segment_key, segment)| segment_key.0 == key && segment.code == Some(index))
-            .map_or_else(Vec::new, |(key, _)| self.ranges(*key, cx))
+            .map_or_default(|(key, _)| self.ranges(*key, cx))
     }
 
     /// Where a segment's matches sit in `matches`, which is ordered by row and then segment.

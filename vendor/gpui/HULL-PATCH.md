@@ -11,6 +11,8 @@ Pairs with the patch in `../gpui_platform_apple`. The `Cargo.lock`,
   kind draws it before that primitive's text and icons, so a cutout painted after a button label
   cannot cover it.
 - `src/window.rs`: `Window::paint_glass_cutout(bounds, radius)` (macOS only) inserts the `Clear` quad.
+- `src/window.rs`: `Window::element_opacity` is public. A cutout ignores opacity, so control glass
+  behind a button checks it and leaves the button's own fill while disabled or fading.
 
 - `src/arena.rs` starts element and event arenas at up to 256 KiB. Normal overflow chunks use
   the same bound. An allocation larger than that still gets the configured chunk size, and a

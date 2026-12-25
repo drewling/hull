@@ -1,13 +1,6 @@
 use super::*;
 use crate::runtime_data::RuntimeProjectData;
-
-struct ReleaseProvider(Arc<Notify>);
-
-impl Drop for ReleaseProvider {
-    fn drop(&mut self) {
-        self.0.notify_one();
-    }
-}
+use std::mem::DropGuard;
 
 #[gpui::test]
 async fn project_command_failure_keeps_draft_then_user_can_send_once(
@@ -67,7 +60,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
             ..Default::default()
         })
         .unwrap();
-    let release_guard = ReleaseProvider(provider_release.clone());
+    let release_guard = DropGuard::new(provider_release.clone(), |release| release.notify_one());
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     executor
@@ -198,5 +191,112 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn a_skill_is_suggested_at_the_cursor_anywhere_in_the_message(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    for name in ["audit-fixture", "tidy-fixture"] {
+        let skill = root.path().join(".agents/skills").join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Fixture skill.\n---\nbody"),
+        )
+        .unwrap();
+    }
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(root.path(), vec![], vec![]))
+        .unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_project(project, "Project".into(), root.path().to_owned()))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(project, seat, "Builder".into(), "worker".into()))
+        .unwrap();
+    let seat_view = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .pop()
+        .unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Project",
+    );
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let (view, window) = super::add_rooted_seat(test_cx, move |window, cx| {
+        SeatView::new(
+            data.host_data(),
+            target,
+            Some((data, seat_view)),
+            window,
+            cx,
+        )
+        .unwrap()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+
+    for (typed, expected) in [
+        ("please /audit-fix", "please /audit-fixture "),
+        (
+            "then /tidy-fix",
+            "please /audit-fixture then /tidy-fixture ",
+        ),
+    ] {
+        window.simulate_input(typed);
+        window
+            .condition(&view, |view, _| view.command_registry.is_some())
+            .await;
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_keystrokes("enter");
+        window.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), expected));
+    }
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).tokens().len(), 2);
+    });
+
+    // Commands run only from the start of a message, so none is offered later in one.
+    window.simulate_input("/compact");
+    window
+        .condition(&view, |view, _| view.command_registry.is_some())
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.render_command_suggestions(window, cx).is_none());
+            assert!(!view.handle_command_suggestion_action(
+                super::super::command_suggestions::CommandSuggestionKeyAction::Enter {
+                    secondary: false,
+                    shift: false,
+                },
+                window,
+                cx,
+            ));
+        });
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::CancelActive))
         .unwrap();
 }

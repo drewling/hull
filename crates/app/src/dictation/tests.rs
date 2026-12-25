@@ -2,10 +2,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, TestAppContext,
-    Window, div,
+    Window, div, px,
 };
 use gpui_component::{
-    input::TextareaState,
+    input::{InlineToken, Textarea, TextareaState},
     speech::{
         AudioFormat, AudioInput, AudioSink, RecognitionSession, SpeechError, SpeechRecognizer,
         SpeechSink, SpeechState,
@@ -67,9 +67,30 @@ struct Harness {
 }
 
 impl Render for Harness {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+        let preview = self.dictation.read(cx).draft_preview(cx);
+        // The window stretches the root, so the field is measured one level down.
+        div().child(
+            div()
+                .w(px(300.))
+                .debug_selector(|| "field".to_owned())
+                .child(crate::voice_controls::editor_with_draft_words(
+                    &self.editor,
+                    Textarea::new(&self.editor).h(px(60.)),
+                    preview,
+                    14.,
+                )),
+        )
     }
+}
+
+fn drawn_field(cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    cx.debug_bounds("field").expect("the field")
 }
 
 fn harness(test_cx: &mut TestAppContext) -> (Entity<Harness>, &mut gpui::VisualTestContext) {
@@ -133,15 +154,23 @@ fn act(
 fn draft_words(harness: &Entity<Harness>, cx: &mut gpui::VisualTestContext) -> Option<String> {
     cx.update(|_, cx| {
         let dictation = harness.read(cx).dictation.clone();
-        dictation
-            .read(cx)
-            .draft_words(cx)
-            .map(|words| words.to_string())
+        dictation.read(cx).draft_preview(cx).map(|(text, words)| {
+            format!(
+                "{}[{}]{}",
+                &text[..words.start],
+                &text[words.clone()],
+                &text[words.end..]
+            )
+        })
     })
 }
 
 fn text(harness: &Entity<Harness>, cx: &mut gpui::VisualTestContext) -> String {
     cx.update(|_, cx| harness.read(cx).editor.read(cx).value().to_string())
+}
+
+fn cursor(harness: &Entity<Harness>, cx: &mut gpui::VisualTestContext) -> std::ops::Range<usize> {
+    cx.update(|_, cx| harness.read(cx).editor.read(cx).selected_range())
 }
 
 #[gpui::test]
@@ -165,22 +194,49 @@ fn released_hold_does_not_start_recording_during_a_new_press(test_cx: &mut TestA
 }
 
 #[gpui::test]
-fn transcript_lands_at_the_cursor_and_discard_restores_the_text(test_cx: &mut TestAppContext) {
+fn transcript_lands_at_the_cursor_and_discard_restores_text_and_cursor(
+    test_cx: &mut TestAppContext,
+) {
     let (harness, cx) = harness(test_cx);
-    type_text(&harness, "ship the ", cx);
+    cx.update(|window, cx| {
+        let editor = harness.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value("/review ship the  today", window, cx);
+            let token = InlineToken::new("review", "/review").with_label("/review");
+            editor
+                .replace_range_with_token(0..7, token, window, cx)
+                .unwrap();
+            editor.set_selected_range(17..17, cx);
+        });
+    });
 
+    let idle = drawn_field(cx);
     act(&harness, cx, |dictation, _, cx| dictation.begin(cx));
     assert_eq!(state(&harness, cx), VoiceControlState::Recording);
-    // The words so far stay out of the text, where they could be sent.
-    assert_eq!(draft_words(&harness, cx).as_deref(), Some("fi"));
-    assert_eq!(text(&harness, cx), "ship the ");
+    // The words are drawn over the editor, so the field does not grow to hold them.
+    assert_eq!(drawn_field(cx), idle);
+    assert_eq!(cx.debug_bounds("dictation-draft"), Some(idle));
+    // The words so far are drawn where they will land, and stay out of the text, where they
+    // could be sent.
+    assert_eq!(
+        draft_words(&harness, cx).as_deref(),
+        Some("/review ship the [fi] today")
+    );
+    assert_eq!(text(&harness, cx), "/review ship the  today");
     act(&harness, cx, |dictation, _, cx| dictation.stop(cx));
     assert_eq!(draft_words(&harness, cx), None);
 
-    assert_eq!(text(&harness, cx), "ship the fix");
+    assert_eq!(text(&harness, cx), "/review ship the fix today");
+    assert_eq!(cursor(&harness, cx), 20..20);
     assert_eq!(state(&harness, cx), VoiceControlState::Draft);
     act(&harness, cx, Dictation::discard);
-    assert_eq!(text(&harness, cx), "ship the ");
+    assert_eq!(text(&harness, cx), "/review ship the  today");
+    assert_eq!(cursor(&harness, cx), 17..17);
+    // Dictating leaves a skill chip elsewhere in the draft alone.
+    assert_eq!(
+        harness.read_with(cx, |harness, cx| harness.editor.read(cx).tokens().len()),
+        1
+    );
     assert_eq!(state(&harness, cx), VoiceControlState::Ready);
 }
 

@@ -331,52 +331,6 @@ impl AppShell {
         }
     }
 
-    /// Opens a mission or slice, or the project home when it is gone, from a Back button.
-    pub(super) fn return_to_scope(
-        &mut self,
-        scope: hull_core::Scope,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_project_scope(scope, window, cx);
-        if self.destination != AppDestination::ProjectScope(scope) {
-            self.show_project_home(cx);
-            self.main_content_focus.focus(window, cx);
-        }
-    }
-
-    /// Opens a mission or slice and moves focus into the page, so Tab starts at Back
-    /// rather than on the row that opened it, which is no longer drawn.
-    pub(crate) fn open_project_scope(
-        &mut self,
-        scope: hull_core::Scope,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scope_is_present = self.project_home.as_ref().is_some_and(|home| {
-            home.project == scope.project()
-                && matches!(
-                    &home.mission_tree,
-                    crate::project_home::ProjectHomeSection::Ready(snapshot)
-                        if crate::project_home::scope_is_in_mission_snapshot(scope, snapshot)
-                )
-        });
-        if !scope_is_present
-            || self
-                .runtime_data
-                .as_ref()
-                .is_none_or(|data| data.project() != scope.project())
-        {
-            return;
-        }
-        self.set_destination(AppDestination::ProjectScope(scope), cx);
-        self.selected_index = None;
-        self.started_seat_to_select = None;
-        self.request_project_home_load(cx);
-        self.main_content_focus.focus(window, cx);
-        cx.notify();
-    }
-
     pub(super) fn reset_project_event_consumer(&mut self) {
         drop(self.project_home_task.take());
     }

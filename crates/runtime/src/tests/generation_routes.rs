@@ -196,15 +196,6 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         .unwrap()
         .expect("the incomplete run remains readable");
     assert_eq!(record.state, RunState::Failed);
-    let usage = runtime
-        .usage_totals(project, hull_core::UsageBy::Seat)
-        .await
-        .unwrap();
-    assert!(
-        usage
-            .iter()
-            .any(|totals| totals.input_tokens == 7 && totals.output_tokens == 3)
-    );
     let view = runtime.seat_view_snapshot(project, 10).await.unwrap();
     let seat_usage = view
         .seats
@@ -212,6 +203,7 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         .find(|view| view.seat == seat)
         .unwrap()
         .usage;
+    assert_eq!((seat_usage.input_tokens, seat_usage.output_tokens), (7, 3));
     assert_eq!(
         (seat_usage.responses, seat_usage.priced_responses),
         (1, 0),
@@ -294,15 +286,15 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
             )
             .await,
     );
-    let totals = runtime
-        .usage_totals(project, hull_core::UsageBy::Seat)
-        .await
-        .unwrap();
-    assert_eq!(
-        (totals[0].input_tokens, totals[0].cache_read_tokens),
-        (10, 90)
-    );
-    assert_eq!(totals[0].cache_hit_percent(), Some(90));
+    let view = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    let totals = view
+        .seats
+        .iter()
+        .find(|view| view.seat == seat)
+        .unwrap()
+        .usage;
+    assert_eq!((totals.input_tokens, totals.cache_read_tokens), (10, 90));
+    assert_eq!(totals.cache_hit_percent(), Some(90));
 }
 
 #[tokio::test]

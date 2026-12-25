@@ -190,13 +190,11 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             .is_none()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let usage = runtime
-        .usage_totals(project, hull_core::UsageBy::Seat)
-        .await
-        .unwrap();
+    let view = runtime.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(
-        usage
+        view.seats
             .iter()
+            .map(|view| view.usage)
             .filter(|totals| totals.responses == 2
                 && totals.input_tokens == 107
                 && totals.output_tokens == 3)

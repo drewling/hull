@@ -158,24 +158,15 @@ fn folder_dialog_content(
         .child(header)
         .children(render_folder_status(&state, cx));
     if let Some(sources) = &state.sources {
-        let rows = sources.iter().enumerate().map(|(index, source)| {
-            render_folder_row(source, index + 1 < sources.len(), &state, cx)
-        });
-        body = body
-            .child(
-                crate::components::outlined_surface(div(), theme)
-                    .w_full()
-                    .debug_selector(|| "skill-folder-list".into())
-                    .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .overflow_hidden()
-                    .children(rows),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Removing a folder keeps its files on your Mac."),
-            );
+        let rows = sources
+            .iter()
+            .map(|source| render_folder_row(source, &state, cx));
+        body = body.child(div().w_full().children(rows)).child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Removing a folder keeps its files on your Mac."),
+        );
     }
     content
         .min_h_0()
@@ -324,12 +315,7 @@ fn add_folder_button(state: &FolderDialogState) -> impl IntoElement {
     })
 }
 
-fn render_folder_row(
-    source: &SkillSourceView,
-    has_next: bool,
-    state: &FolderDialogState,
-    cx: &App,
-) -> AnyElement {
+fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &App) -> AnyElement {
     let source_id = source.id.clone();
     let remove_source = (*source).clone();
     let remove_weak = state.weak.clone();
@@ -341,9 +327,10 @@ fn render_folder_row(
         Some(SkillSourceScope::Project(_)) => "Project",
         None => "",
     };
-    let full_path = source.path.as_deref().map_or_else(String::new, |path| {
-        crate::format::without_control_and_bidi(&path.to_string_lossy())
-    });
+    let full_path = source
+        .path
+        .as_deref()
+        .map_or_default(|path| crate::format::without_control_and_bidi(&path.to_string_lossy()));
     let path = display_folder_path(
         Path::new(&full_path),
         source.scope == Some(SkillSourceScope::User),
@@ -357,9 +344,7 @@ fn render_folder_row(
         .items_center()
         .min_h(px(51.))
         .gap(px(spacing::SM))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .when(has_next, |row| row.border_b_1().border_color(theme.border))
+        .py(px(spacing::XS))
         .child(
             div()
                 .id(format!("skill-folder-path-{}", source_id.0))

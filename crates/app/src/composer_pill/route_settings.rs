@@ -46,9 +46,9 @@ fn effort_label(level: &str) -> String {
         "max" => "Max".to_owned(),
         _ => {
             let mut letters = level.chars();
-            letters.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(letters).collect()
-            })
+            letters
+                .next()
+                .map_or_default(|first| first.to_uppercase().chain(letters).collect())
         }
     }
 }
@@ -260,7 +260,7 @@ impl Composer {
             .iter()
             .find(|choice| choice.value == saved)
             .map_or_else(
-                || saved.as_deref().map_or_else(String::new, effort_label),
+                || saved.as_deref().map_or_default(effort_label),
                 |choice| choice.label.clone(),
             );
         let (name, tooltip, suffix, disabled, focus) = match setting {
@@ -289,8 +289,6 @@ impl Composer {
         )
         .label(current.clone())
         .text_color(cx.hull_theme().text)
-        .border_1()
-        .border_color(cx.hull_theme().border)
         .accessibility_label(format!("{name}: {current}"))
         .tooltip(tooltip)
         .disabled(disabled);

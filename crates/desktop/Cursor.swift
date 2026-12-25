@@ -117,16 +117,6 @@ final class AgentCursor {
       || motion["dwell_after_click_ms"] as? Double ?? 0 > 0
   }
 
-  func configure(_ config: Fields) throws {
-    var update: Fields = [:]
-    for (key, value) in config where key.hasPrefix("cursor.motion.") {
-      update[String(key.dropFirst("cursor.motion.".count))] = value
-    }
-    try setMotion(update)
-    if let value = config["cursor.badges"] as? String { badge = value != "off" }
-    if let value = config["cursor.motion"] as? String { reduced = value == "off" ? "on" : "auto" }
-  }
-
   private func setMotion(_ args: Fields) throws {
     var updated = motion
     for (key, value) in args where key != "session" && !(value is NSNull) {
@@ -165,7 +155,8 @@ final class AgentCursor {
     guard let panel, panel.isVisible, !panel.frame.isEmpty,
       let id = CGWindowID(exactly: panel.windowNumber)
     else { return false }
-    return windowIsOnscreen(id)
+    let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [Fields]
+    return windows?.first?[kCGWindowIsOnscreen as String] as? Bool == true
   }
 
   func call(_ name: String, _ args: Fields) throws -> Fields {

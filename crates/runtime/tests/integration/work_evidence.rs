@@ -27,7 +27,7 @@ async fn ordinary_final_answer_is_delivered_and_keeps_transcript_evidence() {
     run_task(&runtime, project, seat, task, run).await.unwrap();
     assert!(
         runtime
-            .project_completed_work_page(project, 0)
+            .project_completed_work_page(project, 5)
             .await
             .unwrap()
             .items
@@ -69,7 +69,7 @@ async fn ordinary_final_answer_keeps_a_file_deliverable_path_and_its_path_contex
 
     let page = Store::open(root.path().join("hull.sqlite"))
         .unwrap()
-        .project_completed_work(Scope::of_project(project), 0)
+        .project_completed_work(project, 5)
         .unwrap();
     let item = page.items.iter().find(|item| item.task == task).unwrap();
     assert!(
