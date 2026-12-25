@@ -151,6 +151,7 @@
  .inner .desk{width:min(100%,520px);margin-inline:auto}
  .anywhere .scene{order:2;width:min(100%,520px);margin-inline:auto}
  .leaving-in{text-align:center}
+ .inner .limits .more{margin-inline:auto}
 }
 @media(max-width:700px){
  .inner .mailbox{grid-template-columns:minmax(0,1fr)}

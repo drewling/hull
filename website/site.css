@@ -8,7 +8,6 @@
 .page p{font-size:clamp(16px,1.25vw,18px);line-height:1.55;letter-spacing:-.01em}
 .page .more{font-size:16px;margin:.9em 0 0}
 .page .section-head .more,.page #team>.more,.page .steps>.more{margin-inline:auto}
-.page #away .more{margin-left:0}
 .page .download{display:inline-flex;font-size:16px;min-height:52px}
 .download svg{order:-1}
 code{font:.9em ui-monospace,SFMono-Regular,Menlo,monospace;background:#f4f2ef;border-radius:5px;padding:.08em .32em;overflow-wrap:anywhere}
