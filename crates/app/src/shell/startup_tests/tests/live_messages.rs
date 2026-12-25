@@ -225,7 +225,9 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
         .await;
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
-            shell.switch_project(project, "Test project".into(), true, cx)
+            shell.switch_project(project, "Test project".into(), true, cx);
+            // The page shows this project loading, never "No project open".
+            assert_eq!(shell.snapshot.project_name.as_deref(), Some("Test project"));
         })
     });
     window
