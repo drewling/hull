@@ -59,8 +59,7 @@ impl Store {
         self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Project)))
     }
 
-    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued. Returns
-    /// the run and task that asked when nothing else is left to continue that task.
+    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued.
     ///
     /// # Errors
     /// Returns an error when the decision is missing, answered, withdrawn already, asked by
@@ -71,7 +70,7 @@ impl Store {
         owner: hull_core::SeatId,
         project: Option<hull_core::ProjectId>,
         reason: &str,
-    ) -> Result<Option<(hull_core::RunId, hull_core::TaskId)>, StoreError> {
+    ) -> Result<WithdrawnQuestion, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -96,7 +95,12 @@ impl Store {
             let asked =
                 self.withdraw_settling(&transaction, &snapshot, Actor::Seat(owner), reason)?;
             transaction.commit()?;
-            Ok(asked)
+            Ok(WithdrawnQuestion {
+                decision,
+                project,
+                requester: owner,
+                asked,
+            })
         })
     }
 
@@ -146,16 +150,11 @@ impl Store {
         seat: hull_core::SeatId,
         actor: Actor,
     ) -> Result<Vec<WithdrawnQuestion>, StoreError> {
-        let questions = {
-            let mut statement = transaction
-                .prepare("SELECT * FROM decisions WHERE about_seat_id=?1 AND state='open'")?;
-            let mut rows = statement.query([seat.to_string()])?;
-            let mut questions = Vec::new();
-            while let Some(row) = rows.next()? {
-                questions.push(super::read_decision_snapshot(row)?);
-            }
-            questions
-        };
+        let questions = decision_snapshots(
+            transaction,
+            "SELECT * FROM decisions WHERE about_seat_id=?1 AND state='open'",
+            &seat.to_string(),
+        )?;
         if questions.is_empty() {
             return Ok(Vec::new());
         }
@@ -176,6 +175,30 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// Withdraws Hull chat's open questions about a project's seats, which would otherwise
+    /// outlive the deleted project. Hull chat has no tasks, so nobody is waiting on them.
+    pub(crate) fn withdraw_about_project(
+        &self,
+        transaction: &Transaction<'_>,
+        project: hull_core::ProjectId,
+    ) -> Result<(), StoreError> {
+        let questions = decision_snapshots(
+            transaction,
+            "SELECT * FROM decisions WHERE state='open' AND project_id IS NULL
+                 AND about_seat_id IN (SELECT id FROM seats WHERE project_id=?1)",
+            &project.to_string(),
+        )?;
+        for question in &questions {
+            self.withdraw_in(
+                transaction,
+                question,
+                Actor::User,
+                "Its project was deleted.",
+            )?;
+        }
+        Ok(())
     }
 
     /// Cancels one open question and frees the task it blocked.
@@ -417,4 +440,18 @@ fn acknowledge_answer_retry(
             crate::CommandErrorKind::PayloadConflict,
         ))
     }
+}
+
+fn decision_snapshots(
+    transaction: &Transaction<'_>,
+    sql: &str,
+    id: &str,
+) -> Result<Vec<DecisionSnapshot>, StoreError> {
+    let mut statement = transaction.prepare(sql)?;
+    let mut rows = statement.query([id])?;
+    let mut snapshots = Vec::new();
+    while let Some(row) = rows.next()? {
+        snapshots.push(super::read_decision_snapshot(row)?);
+    }
+    Ok(snapshots)
 }

@@ -706,12 +706,14 @@ impl Runtime {
                 }
                 Err(error) => {
                     tracing::warn!(%error, ?task_ids, "shell completion wake could not be stored");
-                    if self
-                        .inner
-                        .shutting_down
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .is_some()
+                    // A rejected batch says nothing about the other seats' results.
+                    if matches!(&error, crate::RuntimeError::Store(failure) if failure.0.is_locked())
+                        && self
+                            .inner
+                            .shutting_down
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .is_some()
                     {
                         self.inner
                             .shell_tasks

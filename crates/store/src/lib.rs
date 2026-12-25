@@ -542,6 +542,20 @@ impl StoreError {
         }
     }
 
+    /// Whether another connection held the database, so every other write would wait it out too.
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        match self {
+            Self::Caused { context, .. } => context.is_locked(),
+            Self::Persistence(PersistenceError::Sqlite(error)) => matches!(
+                error.sqlite_error_code(),
+                Some(DatabaseBusy | DatabaseLocked)
+            ),
+            _ => false,
+        }
+    }
+
     /// Reports whether this error, including a source-wrapped error, has the requested category.
     #[must_use]
     pub fn is_kind(&self, expected: &Self) -> bool {

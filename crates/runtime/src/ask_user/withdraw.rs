@@ -79,38 +79,20 @@ impl RuntimeTool for WithdrawQuestionTool {
             }
             let (owner, project) = (context.run.owner, context.run.project());
             let decision = arguments.decision_id;
-            let changes = context.runtime.inner.changes.clone();
             if cancellation.is_cancelled() {
                 return Ok(ToolOutcome::Cancelled);
             }
             // Once withdrawn, the work it held up is answered even if this turn is stopped.
             let result = context
                 .runtime
-                .store_call(move |store| {
-                    let asked = store.withdraw_decision(decision, owner, project, &reason)?;
-                    drop(changes.send(crate::RuntimeChange::Data {
-                        project,
-                        decision: Some(decision),
-                    }));
-                    Ok(asked)
-                })
+                .store_call(move |store| store.withdraw_decision(decision, owner, project, &reason))
                 .await;
             match result {
-                Ok(asked) => {
-                    if let (Some((run, task)), Some(project)) = (asked, project) {
-                        context
-                            .runtime
-                            .answer_withdrawn_work(
-                                context.run.run,
-                                FinalAnswer {
-                                    run,
-                                    project,
-                                    tasks: vec![task],
-                                    seat: owner,
-                                },
-                            )
-                            .await;
-                    }
+                Ok(question) => {
+                    context
+                        .runtime
+                        .settle_withdrawn_questions(context.run.run, vec![question])
+                        .await;
                     Ok(crate::tools::tool_success(
                         serde_json::to_string(
                             &json!({"decision_id": decision, "outcome": "withdrawn"}),

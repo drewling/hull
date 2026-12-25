@@ -50,7 +50,6 @@ impl SeatPreference {
 
 pub(crate) struct ModelChoice {
     pub(crate) model: String,
-    pub(crate) display_name: Option<String>,
     source_route: RouteId,
     /// Effort levels the provider catalog lists for this model; none means no override is offered.
     pub(crate) efforts: Vec<String>,
@@ -151,9 +150,6 @@ impl Runtime {
                     .find(|choice| choice.model == model.id && choice.source_route == source_route)
                 {
                     existing.configured |= configured;
-                    if existing.display_name.is_none() {
-                        existing.display_name.clone_from(&model.display_name);
-                    }
                     if existing.context_window_tokens.is_none() {
                         existing.context_window_tokens = model.context_window_tokens;
                     }
@@ -170,7 +166,6 @@ impl Runtime {
                 } else {
                     choices.push(ModelChoice {
                         model: model.id.clone(),
-                        display_name: model.display_name.clone(),
                         source_route: source_route.clone(),
                         efforts: if route.supports_effort {
                             model.supported_efforts.clone()
@@ -459,7 +454,6 @@ mod tests {
     fn configured_model_keeps_its_saved_effort() {
         let choice = ModelChoice {
             model: "model".into(),
-            display_name: None,
             source_route: RouteId::from("route"),
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             configured: true,
@@ -478,7 +472,6 @@ mod tests {
     fn explicit_effort_can_override_the_configured_default() {
         let choice = ModelChoice {
             model: "model".into(),
-            display_name: None,
             source_route: RouteId::from("route"),
             efforts: vec!["low".into(), "high".into()],
             configured: true,
