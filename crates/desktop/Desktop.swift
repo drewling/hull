@@ -240,8 +240,7 @@ func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, win
   guard browser else { return nil }
   // Only ever a tab on the site that was opened. Once this one is on another site, the address it
   // was opened with would find some other tab.
-  guard let url = now.url, ["http", "https", "file"].contains(url.scheme), let first = page.url
-  else { return page.url }
+  guard let url = now.url, let first = page.url else { return page.url }
   guard Page.sameSite(url, first) else { throw moved }
   return url
 }
