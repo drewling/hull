@@ -1288,10 +1288,11 @@ fn render_relayed_message(
     };
     let toggle_id = format!("transcript-relayed-message-toggle-{suffix}");
     div()
-        .w_full()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
+        // The surface reaches past the text edges, so the name, body and chevron sit on them.
+        .mx(px(-crate::theme::spacing::SM))
         .px(px(crate::theme::spacing::SM))
         .py(px(crate::theme::spacing::SM))
         .rounded(px(crate::theme::SURFACE_RADIUS))
@@ -1390,22 +1391,6 @@ fn render_message_row_labels(
                 })
                 .child(role.to_owned())
         }))
-        // Shown while the pointer is over the message or an action on it has keyboard focus.
-        .children(committed_at.map(|at| {
-            let shown = render_context
-                .copy_focus
-                .contains_focused(render_context.window, cx);
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text_muted)
-                .opacity(if shown { 1. } else { 0. })
-                .group_hover("transcript-message", |style| style.opacity(1.))
-                .child(crate::format::message_time(
-                    at,
-                    hull_core::Timestamp::now(),
-                    &jiff::tz::TimeZone::system(),
-                ))
-        }))
         .children(research_result.map(|result| {
             result_details_button(
                 key,
@@ -1427,6 +1412,22 @@ fn render_message_row_labels(
                 weak,
                 cx,
             )
+        }))
+        // Shown while the pointer is over the message or an action on it has keyboard focus.
+        .children(committed_at.map(|at| {
+            let shown = render_context
+                .copy_focus
+                .contains_focused(render_context.window, cx);
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .opacity(if shown { 1. } else { 0. })
+                .group_hover("transcript-message", |style| style.opacity(1.))
+                .child(crate::format::message_time(
+                    at,
+                    hull_core::Timestamp::now(),
+                    &jiff::tz::TimeZone::system(),
+                ))
         }))
 }
 
