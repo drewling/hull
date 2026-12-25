@@ -320,8 +320,8 @@ pub(super) async fn execute(
 struct CallLog {
     started: Vec<String>,
     refused: usize,
-    /// Says which team file the calls wrote.
-    team_file: Option<String>,
+    /// Says which team files the calls wrote.
+    team_files: Vec<String>,
 }
 
 /// The calls made so far, one per line, or nothing when the script made none.
@@ -353,7 +353,7 @@ fn call_summary(calls: &Mutex<CallLog>) -> String {
             },
         )
     };
-    if let Some(note) = &calls.team_file {
+    for note in &calls.team_files {
         summary.push('\n');
         summary.push_str(note);
     }
@@ -538,8 +538,10 @@ impl NestedCalls {
             *entry = format!("{name}: {status}");
         }
         result.map(|(output, _, nested, team_file)| {
-            if team_file.is_some() {
-                calls.team_file = team_file;
+            if let Some(note) = team_file
+                && !calls.team_files.contains(&note)
+            {
+                calls.team_files.push(note);
             }
             let mut returned = self.returned.borrow_mut();
             for image in nested {
