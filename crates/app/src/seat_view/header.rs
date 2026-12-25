@@ -175,6 +175,9 @@ impl SeatView {
         let title = self.render_breadcrumb(seat, cx);
         let plan_trigger = self.render_plan_trigger(cx);
         let team_toggle = self.render_team_toggle(cx);
+        // The open panel has its own close button.
+        let files = (!self.file_preview.read(cx).is_open())
+            .then(|| self.render_project_files_button(window, cx));
         let back = self.render_back(cx);
         let pull_request = self.render_pull_request(window, cx);
         let overflow = self.render_seat_overflow(window, cx);
@@ -197,11 +200,42 @@ impl SeatView {
                     .children(back)
                     .child(title)
                     .children(pull_request)
+                    .children(files)
                     .child(team_toggle)
                     .child(overflow)
                     // Last, so the plan popover's right edge sits at the header padding like FigCraft.
                     .when_some(plan_trigger, gpui::ParentElement::child),
             )
+    }
+
+    fn render_project_files_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let button = header_button("seat-project-files")
+            .icon(gpui_kit::assets::IconName::Folder)
+            .tab_stop(false)
+            .accessibility_id("seat-project-files")
+            .accessibility_label("Browse project files")
+            .tooltip("Browse project files")
+            .on_click(cx.listener(|this, _, window, cx| this.browse_project_files(window, cx)));
+        crate::theme::focus_ring(button, &self.files_focus, window, cx).on_key_down(cx.listener(
+            |this, event: &gpui::KeyDownEvent, window, cx| {
+                if crate::components::is_plain_activation(event) {
+                    this.browse_project_files(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            },
+        ))
+    }
+
+    /// Focus moves to the button first, so closing the panel returns it here.
+    fn browse_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.files_focus.focus(window, cx);
+        self.file_preview
+            .update(cx, |preview, cx| preview.open_project_files(window, cx));
     }
 
     fn render_team_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
