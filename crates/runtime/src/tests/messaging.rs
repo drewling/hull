@@ -3833,10 +3833,142 @@ async fn busy_seat_shell_runtime(
     runtime
 }
 
+/// Alpha's request joins Dora's turn, which starts a command for it. Dora is answered at once and
+/// Alpha by the command's own turn, even when a later turn of Dora's stops the command.
+async fn a_command_for_a_request_that_joined(stopped_later: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let turns = std::sync::atomic::AtomicUsize::new(0);
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_responder(move |_, messages| {
+                // Only Bravo has heard from Dora.
+                if !side_reply::said(messages).contains("Message from Dora") {
+                    return text_turn("noted");
+                }
+                let start = |named: Option<&str>| {
+                    let mut arguments = serde_json::json!({"action":"start","wake_on_exit":true,
+                        "command":"echo run >> runs; while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds"});
+                    if let Some(named) = named {
+                        arguments["on_behalf_of"] = named.into();
+                    }
+                    tool_turn("count", "shell", arguments)
+                };
+                match turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => tool_turn("read", "todo", serde_json::json!({"action":"read"})),
+                    1 => start(None),
+                    2 => {
+                        let refused = format!("{:?}", messages.last());
+                        assert!(refused.contains("unclear_request"), "{refused}");
+                        start(Some("Alpha"))
+                    }
+                    3 => text_turn("the garden is fine"),
+                    4 if stopped_later => {
+                        let result = messages
+                            .iter()
+                            .filter(|message| message.role() == Role::Tool)
+                            .map(|message| format!("{message:?}"))
+                            .find(|result| result.contains("task_id"))
+                            .unwrap();
+                        let id: String = result[result.find("task_id").unwrap() + 7..]
+                            .chars()
+                            .skip_while(|character| !character.is_ascii_hexdigit())
+                            .take(36)
+                            .collect();
+                        let arguments = serde_json::json!({"action":"cancel","task_id":id});
+                        tool_turn("stop", "shell", arguments)
+                    }
+                    5 if stopped_later => text_turn("stopped it"),
+                    _ if stopped_later => text_turn("the count was stopped"),
+                    _ => {
+                        let heard = format!("{messages:?}");
+                        assert!(heard.contains("42 beds"), "{heard}");
+                        text_turn("Alpha has 42 beds")
+                    }
+                }
+            })
+            .with_gate_at_call(0, started.clone(), release.clone()),
+    );
+    let runtime = busy_seat_shell_runtime(root.path(), provider.clone(), ids).await;
+    let dora = SeatId::new();
+    runtime
+        .create_seat(ids.project, dora, "Dora".into(), "worker".into())
+        .await
+        .unwrap();
+    let ask = async |from: SeatId, text: &str| {
+        ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await
+    };
+    let heard = |seat: SeatId| {
+        let seat = seat.to_string();
+        provider.requests(|requests| {
+            requests
+                .iter()
+                .filter(|request| request.cache_key.as_deref() == Some(seat.as_str()))
+                .map(|request| side_reply::said(&request.messages))
+                .collect::<Vec<_>>()
+        })
+    };
+    ask(dora, "check the garden").await;
+    started.notified().await;
+    let joined = ask(ids.alpha, "how many beds").await;
+    release.notify_one();
+    eventually("Dora is answered while the command runs", || async {
+        !heard(dora).is_empty() && runtime.inner.active.lock().unwrap().is_empty()
+    })
+    .await;
+    assert!(heard(ids.alpha).is_empty());
+    let state = async || {
+        runtime
+            .store_call(move |store| store.work_snapshot(ids.project, joined, 1))
+            .await
+            .unwrap()
+            .state
+    };
+    assert_eq!(state().await, hull_core::TaskState::Pending);
+    if stopped_later {
+        ask(dora, "stop that").await;
+    } else {
+        std::fs::write(root.path().join("go"), "").unwrap();
+    }
+    eventually("Alpha is answered", || async {
+        !heard(ids.alpha).is_empty()
+            && heard(dora).len() == 1 + usize::from(stopped_later)
+            && state().await == hull_core::TaskState::Completed
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let answer = if stopped_later {
+        "the count was stopped"
+    } else {
+        "Alpha has 42 beds"
+    };
+    let alpha = heard(ids.alpha);
+    assert_eq!(alpha.len(), 1, "{alpha:?}");
+    assert!(alpha[0].contains(answer), "{alpha:?}");
+    assert!(!alpha[0].contains("the garden is fine"), "{alpha:?}");
+    let ran = std::fs::read_to_string(root.path().join("runs")).unwrap();
+    assert_eq!(ran.lines().count(), 1);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert!(store.unanswered_requests().unwrap().is_empty());
+}
+
 /// A request is not answered by the interim text of a turn that left a command running. The turn
-/// the command's exit wakes answers it, once.
+/// the command's exit wakes answers it, once. A command started for a request that joined the turn
+/// is waited for by that request alone.
 #[tokio::test]
 async fn a_request_waits_for_the_command_its_turn_left_running() {
+    for stopped_later in [false, true] {
+        a_command_for_a_request_that_joined(stopped_later).await;
+    }
     for (from_hull, stop) in [(false, false), (true, false), (false, true)] {
         let root = tempfile::tempdir().unwrap();
         let provider = Arc::new(ScriptedProvider::new(vec![

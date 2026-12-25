@@ -1386,26 +1386,49 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
     Ok(message.role() == Role::User && message.sender_label().is_none())
 }
 
-/// Whether work passed on for the request `task` serves had not come back to `run`, so a later turn
-/// answers it. Work sent back to the requester never counts. A message the seat sent itself, such
-/// as a command's result, counts while it is pending, unless it is `run`'s own task.
+/// Whether the task aliased `$task` is a teammate's request its owner has yet to answer.
+macro_rules! still_owed {
+    ($task:literal) => {
+        concat!(
+            "(",
+            $task,
+            ".requester_seat IS NOT NULL AND ",
+            $task,
+            ".requester_seat<>",
+            $task,
+            ".owner AND ",
+            $task,
+            ".reply_message_id IS NULL AND ",
+            $task,
+            ".needs_no_answer=0 AND ",
+            $task,
+            ".outcome IS NOT NULL)"
+        )
+    };
+}
+pub(crate) use still_owed;
+
+/// Whether `run` still waits to answer the request `task` serves, so a later turn does: work passed
+/// on for it had not come back to `run`, or a command `run` started for it will wake the seat.
+/// Work sent back to the requester never counts. A message the seat sent itself, such as a
+/// command's result, counts while it is pending, unless it is `run`'s own task.
 pub(crate) fn work_is_out(
     connection: &rusqlite::Connection,
     run: RunId,
     task: TaskId,
 ) -> Result<bool, StoreError> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=?2
+        concat!(
+            "SELECT EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=?2
              LEFT JOIN tasks origin ON origin.id=task.origin_task AND origin.owner=run.seat_id
              JOIN tasks request ON request.id=COALESCE(origin.id,task.id)
              JOIN tasks sent ON sent.requester_seat=run.seat_id
              LEFT JOIN runs source ON source.id=sent.requester_run
-             -- Work that names no request belongs to the turn that sent it, unless that turn's own
-             -- request was still owed: then the work was the user's.
-             LEFT JOIN tasks sending ON sending.id=source.task_id
-                 AND NOT (sending.requester_seat IS NOT NULL AND sending.requester_seat<>run.seat_id
-                     AND sending.reply_message_id IS NULL AND sending.needs_no_answer=0
-                     AND sending.outcome IS NOT NULL)
+             -- Work that names no request belongs to the turn that sent it, unless that turn's
+             -- own request was still owed: then the work was the user's.
+             LEFT JOIN tasks sending ON sending.id=source.task_id AND NOT ",
+            still_owed!("sending"),
+            "
              WHERE run.id=?1 AND COALESCE(sent.origin_task,sending.id)=request.id
                  AND sent.needs_no_answer=0 AND sent.owner IS NOT request.requester_seat
                  AND (sent.owner<>run.seat_id OR (sent.state='pending' AND sent.id<>run.task_id))
@@ -1414,7 +1437,15 @@ pub(crate) fn work_is_out(
                      OR EXISTS(SELECT 1 FROM pending_messages
                          WHERE id=sent.reply_message_id AND claimed_run IS NOT ?1)
                      OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
-                         WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))",
+                         WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))
+             -- A command's wake names no task when its turn had none to resume. From a turn
+             -- that had one, it is the user's and no request waits for it.
+             OR EXISTS(SELECT 1 FROM wake_intents wake JOIN runs run ON run.id=wake.source_run_id
+                 WHERE wake.source_run_id=?1 AND wake.shell_task_id IS NOT NULL
+                     AND wake.stop_reason IS NULL
+                     AND (wake.task_id=?2 OR wake.task_id IS NULL
+                         AND run.source_task_id IS NULL AND run.task_id=?2))"
+        ),
         params![run.to_string(), task.to_string()],
         |row| row.get(0),
     )?)

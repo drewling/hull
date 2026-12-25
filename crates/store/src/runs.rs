@@ -299,16 +299,14 @@ fn releases_joined(
     transaction: &Transaction<'_>,
     context: &RunContext,
 ) -> Result<bool, StoreError> {
-    let waits: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)
-             OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
-                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+    let asked: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
         [context.run.to_string()],
         |row| row.get(0),
     )?;
     match context.task() {
-        Some(own) if !waits => crate::pending_messages::work_is_out(transaction, context.run, own),
-        _ => Ok(waits),
+        Some(own) if !asked => crate::pending_messages::work_is_out(transaction, context.run, own),
+        _ => Ok(asked),
     }
 }
 

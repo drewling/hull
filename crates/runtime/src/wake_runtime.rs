@@ -604,10 +604,7 @@ impl Runtime {
         let Some(task) = source.context.task() else {
             return Ok(None);
         };
-        if source.context.project() != Some(project)
-            || source.context.owner != seat
-            || source.source_task_id.is_some()
-        {
+        if source.context.project() != Some(project) || source.context.owner != seat {
             return Ok(None);
         }
         Ok(Some((task, source.state)))

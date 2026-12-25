@@ -1053,8 +1053,6 @@ impl Runtime {
             seat,
         } = answer;
         let hull = self.hull_seat_id();
-        // A command this turn started will wake the seat with its result, which the answer waits for.
-        let waiting = self.inner.shell_tasks.waiting_for(run);
         let read = self
             .store_call(move |store| {
                 let Some(record) = store.run_record(Some(project), run)? else {
@@ -1072,7 +1070,6 @@ impl Runtime {
                             "I withdrew the question this work was waiting on: {reason}"
                         ));
                     }
-                    outcome.handed_off |= waiting && record.context.task() == Some(task);
                     // A seat's own wake has no one to answer. A seat that passed the work on, or
                     // is waiting for its command, keeps the request open until that result comes
                     // back, and one that asked the user waits for the answer or the withdrawal. Interrupted and
