@@ -546,9 +546,9 @@ impl Runtime {
     }
 
     /// Saves a seat's finished waking commands as one completion wake per request they serve and
-    /// starts wake dispatch. The wake is due once its source run ends, so a burst of exits during
-    /// a busy turn is one later turn, not one per command. A failed save is retried once; what is
-    /// still unsaved stays claimable for the seat's next turn end, next command or shutdown.
+    /// starts wake dispatch. The wake is due once its source run ends, unless that turn takes the
+    /// result into its next step first. A failed save is retried once; what is still unsaved is
+    /// tried again at each scheduler scan and by shutdown.
     pub(super) async fn announce_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
@@ -560,6 +560,16 @@ impl Runtime {
         }
         if delivery.saved {
             self.start_shell_completion_scheduler();
+        }
+    }
+
+    /// Saves results whose earlier save failed, so an idle seat is still woken. The scheduler
+    /// calls this on each scan.
+    pub(super) async fn save_unsaved_shell_completions(&self) {
+        let seats: std::collections::BTreeSet<_> =
+            self.inner.shell_tasks.outstanding_seats().collect();
+        for (project, owner) in seats {
+            self.deliver_shell_completions(project, owner).await;
         }
     }
 

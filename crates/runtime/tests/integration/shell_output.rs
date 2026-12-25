@@ -776,29 +776,36 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-/// A final shutdown must not tear down retained output when the durable completion write is still
-/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
-#[tokio::test(flavor = "current_thread")]
-async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An idle seat whose command result could not be saved twice because SQLite stayed locked. The
+/// returned connection still holds the writer lock. Needs a `current_thread` runtime.
+async fn unsaved_shell_result() -> (
+    tempfile::TempDir,
+    Runtime,
+    Arc<ScriptedProvider>,
+    rusqlite::Connection,
+    ProjectId,
+    RunId,
+) {
     // No Runtime change reports the worker's failed completion write, so the test reads the log.
     // `set_default` is thread-local, hence the current_thread flavor.
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
-        type Writer = Self;
-        fn make_writer(&'a self) -> Self {
-            self.clone()
-        }
-    }
-    impl Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
     let _subscriber = tracing::subscriber::set_default(subscriber);
@@ -812,6 +819,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
             json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
         ),
         text_turn("source finished"),
+        text_turn("result read"),
     ]));
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
@@ -846,6 +854,30 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         },
     )
     .await;
+    (root, runtime, provider, connection, project, run)
+}
+
+/// Without a later turn or command to retry it, the scheduler's next scan saves the result.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unsaved_shell_result_wakes_its_idle_seat_at_the_next_scheduler_scan() {
+    let (_root, runtime, provider, connection, ..) = unsaved_shell_result().await;
+    connection.execute_batch("COMMIT").unwrap();
+    // Starting a running scheduler wakes it, as its clock resync does.
+    runtime.start_routine_scheduler(None).unwrap();
+    crate::eventually(
+        Duration::from_secs(10),
+        "the saved result must wake the seat",
+        || provider.request_count() == 3 && !runtime.has_outstanding_work(),
+    )
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A final shutdown must not tear down retained output when the durable completion write is still
+/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
+#[tokio::test(flavor = "current_thread")]
+async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    let (root, runtime, _provider, connection, project, run) = unsaved_shell_result().await;
     let first = tokio::time::timeout(
         Duration::from_secs(10),
         runtime.shutdown(ShutdownMode::Drain),

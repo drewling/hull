@@ -175,6 +175,7 @@ async fn scan_and_fire(
     if in_brief_automatic_wake() {
         return Ok(resync_deadline(now));
     }
+    runtime.save_unsaved_shell_completions().await;
     let mut project_offset = 0;
     let mut earliest = None;
     let mut active_projects = Vec::new();
