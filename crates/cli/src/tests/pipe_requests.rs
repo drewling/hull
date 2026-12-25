@@ -1,14 +1,15 @@
 use std::{path::Path, sync::Arc};
 
-use hull_core::{ProjectId, SeatId};
+use hull_core::{CreateWorkInput, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_runtime::{
-    HostProviderRouteSettings, Provider, ProviderId, ProviderRegistration, Route, RouteId, Runtime,
-    ShutdownMode,
+    DeliverSeatMessageInput, HostProviderRouteSettings, Provider, ProviderId, ProviderRegistration,
+    Route, RouteId, Runtime, SeatMessageExecution, ShutdownMode,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 struct ForegroundFixture {
     runtime: Runtime,
     project: ProjectId,
+    seat: SeatId,
     provider: Arc<ScriptedProvider>,
 }
 
@@ -53,6 +54,7 @@ async fn foreground_fixture(directory: &Path, scripted: ScriptedProvider) -> For
     ForegroundFixture {
         runtime,
         project,
+        seat,
         provider: scripted,
     }
 }
@@ -143,4 +145,76 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
     assert!(result.unwrap().unwrap_err().to_string().contains("cancel"));
     assert_eq!(fixture.provider.request_count(), 14);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_exits() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path();
+    let provider = ScriptedProvider::new(vec![
+        tool_turn(
+            "start",
+            "shell",
+            serde_json::json!({"action":"start","wake_on_exit":true,"command":"sleep 3"}),
+        ),
+        text_turn("Waiting"),
+        text_turn("It finished"),
+    ]);
+    let fixture = foreground_fixture(data, provider).await;
+    let runtime = &fixture.runtime;
+    runtime.replace_shell_environment(
+        hull_runtime::capture_login_shell_environment(
+            Path::new("/bin/sh"),
+            vec![("HOME".into(), data.as_os_str().to_owned())],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap(),
+    );
+    runtime
+        .register_host_project_context(data, fixture.project)
+        .await
+        .unwrap();
+    let task = TaskId::new();
+    let message = Message::from_text(Role::User, "Run it");
+    runtime
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::of_project(fixture.project),
+            title: "Run it".into(),
+            outcome: "Done".into(),
+            done_condition: Some("Answer".into()),
+            owner: fixture.seat,
+            input: vec![message.clone()],
+        })
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: fixture.seat,
+            message,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(fixture.project), task)),
+                route: RouteId::from("foreground-test-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(fixture.provider.request_count(), 2);
+
+    // The command outlasts the one-second idle timeout, and its wake turn runs before the exit.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        crate::run_foreground(runtime, fixture.project, data, Some(1)),
+    )
+    .await
+    .expect("an idle hull run exits")
+    .unwrap();
+    assert_eq!(fixture.provider.request_count(), 3);
 }
