@@ -42,6 +42,10 @@ pub enum OAuthError {
     /// The pasted text is not a sign-in code.
     #[error("sign-in code was not recognized")]
     InvalidPastedCode,
+    /// The token endpoint answered a renewal with something other than a token, such as a captive
+    /// portal page, so it judged nothing.
+    #[error("sign-in failed")]
+    NotAToken(#[source] Arc<serde_json::Error>),
     /// An operation failure with its original diagnostic retained as a source.
     #[error("sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -95,21 +99,16 @@ impl OAuthError {
             Self::Refused { status, .. } if *status == 408 || *status >= 500 => {
                 Some(ProviderError::Transient)
             }
-            // A success reply that is not a token, such as a captive portal page, judged nothing.
-            Self::OtherCause(cause)
-                if cause.is::<serde_json::Error>()
-                    || cause.downcast_ref::<reqwest::Error>().is_some_and(|error| {
-                        error.is_request()
-                            || error.is_body()
-                            || error.is_decode()
-                            || error.is_timeout()
-                    }) =>
-            {
-                Some(ProviderError::with_source(
-                    crate::FailureKind::Transient,
-                    self.clone(),
-                ))
-            }
+            Self::NotAToken(_) => Some(ProviderError::with_source(
+                crate::FailureKind::Transient,
+                self.clone(),
+            )),
+            Self::OtherCause(cause) => cause
+                .downcast_ref::<reqwest::Error>()
+                .filter(|error| {
+                    error.is_request() || error.is_body() || error.is_decode() || error.is_timeout()
+                })
+                .map(|_| ProviderError::with_source(crate::FailureKind::Transient, self.clone())),
             _ => None,
         }
     }

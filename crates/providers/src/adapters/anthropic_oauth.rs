@@ -393,7 +393,7 @@ impl AnthropicOAuthSessionManager {
             .await
             .map_err(OAuthError::with_source)?;
         let response = checked_response(response).await?;
-        serde_json::from_slice(&response).map_err(OAuthError::with_source)
+        serde_json::from_slice(&response).map_err(|error| OAuthError::NotAToken(Arc::new(error)))
     }
 
     async fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
