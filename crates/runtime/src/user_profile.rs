@@ -1,56 +1,21 @@
 use hull_core::{EventId, Message, Role, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot};
-use hull_providers::{ProviderRequest, RouteId};
+use hull_providers::{ProviderError, ProviderRequest, RouteId};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::{Runtime, RuntimeError};
 
-impl Runtime {
-    pub(super) async fn rewrite_due_user_profile(
-        &self,
-        stop: &CancellationToken,
-        attempted_revision: Option<u64>,
-    ) -> Option<u64> {
-        let _rewrite = tokio::select! {
-            () = stop.cancelled() => return attempted_revision,
-            guard = self.inner.user_profile_rewrite_gate.lock() => guard,
-        };
-        let Some((route, profile)) = (match self
-            .profile_rewrite_input(None, false, attempted_revision)
-            .await
-        {
-            Ok(input) => input,
-            Err(error) => {
-                tracing::warn!(%error, "automatic profile rewrite could not start");
-                return self
-                    .store_call(|store| store.user_profile())
-                    .await
-                    .ok()
-                    .map(|profile| profile.revision)
-                    .or(attempted_revision);
-            }
-        }) else {
-            return attempted_revision;
-        };
-        let revision = profile.revision;
-        let cancellation = CancellationToken::new();
-        let rewrite = self.rewrite_profile_snapshot(route, cancellation.clone(), profile);
-        tokio::pin!(rewrite);
-        let timeout = tokio::time::sleep(Duration::from_secs(30));
-        tokio::pin!(timeout);
-        tokio::select! {
-            () = stop.cancelled() => cancellation.cancel(),
-            result = &mut rewrite => {
-                if let Err(error) = result { tracing::warn!(%error, "automatic profile rewrite failed"); }
-            }
-            () = &mut timeout => {
-                cancellation.cancel();
-                tracing::warn!("automatic profile rewrite timed out");
-            }
-        }
-        Some(revision)
-    }
+/// Which evidence makes the profile worth rewriting.
+#[derive(Clone, Copy, Debug)]
+pub enum ProfileUpdate {
+    /// The scheduler, and a change on the profile page, wait for a batch of evidence or a
+    /// forgotten item.
+    WhenDue,
+    /// Opening the profile page brings in any new evidence.
+    WhenStale,
+}
 
+impl Runtime {
     /// Reads the global user profile and its bounded evidence.
     ///
     /// # Errors
@@ -103,73 +68,37 @@ impl Runtime {
             .await
     }
 
-    /// Rewrites the global profile with one bounded, tool-free provider call.
+    /// Rewrites the global profile with one bounded, tool-free provider call, if `update` asks
+    /// for one. A revision is attempted once: after a failure the next call waits for the profile
+    /// to change or for Hull to restart. Without a `route` the default one is used.
     ///
     /// # Errors
-    /// Returns an error for a paused profile, stale revision, provider failure or invalid output.
-    pub async fn rewrite_user_profile(
-        &self,
-        route_id: RouteId,
-        cancellation: CancellationToken,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let _rewrite = tokio::select! {
-            () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
-            guard = self.inner.user_profile_rewrite_gate.lock() => guard,
-        };
-        let Some((route_id, snapshot)) = self
-            .profile_rewrite_input(Some(route_id), true, None)
-            .await?
-        else {
-            return Ok(());
-        };
-        self.rewrite_profile_snapshot(route_id, cancellation, snapshot)
-            .await
-    }
-
-    /// Rewrites only when the shared profile cadence says a rebuild is due.
-    pub async fn rewrite_due_user_profile_with_route(
-        &self,
-        route_id: RouteId,
-        cancellation: CancellationToken,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let _rewrite = tokio::select! {
-            () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
-            guard = self.inner.user_profile_rewrite_gate.lock() => guard,
-        };
-        let Some((route_id, snapshot)) = self
-            .profile_rewrite_input(Some(route_id), false, None)
-            .await?
-        else {
-            return Ok(());
-        };
-        self.rewrite_profile_snapshot(route_id, cancellation, snapshot)
-            .await
-    }
-
-    async fn profile_rewrite_input(
+    /// Returns an error for shutdown, Store or provider failure, a timeout or invalid output.
+    pub async fn update_user_profile(
         &self,
         route: Option<RouteId>,
-        force: bool,
-        attempted_revision: Option<u64>,
-    ) -> Result<Option<(RouteId, UserProfileSnapshot)>, RuntimeError> {
+        update: ProfileUpdate,
+        cancellation: CancellationToken,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let mut attempted = tokio::select! {
+            () = cancellation.cancelled() => return Err(RuntimeError::ShuttingDown),
+            attempted = self.inner.user_profile_rewrite_gate.lock() => attempted,
+        };
         let profile = self.store_call(|store| store.user_profile()).await?;
-        if attempted_revision == Some(profile.revision) {
-            return Ok(None);
-        }
-        if !profile.learning_enabled {
-            return if force {
-                Err(RuntimeError::UserModelRewriteUnavailable)
-            } else {
-                Ok(None)
-            };
-        }
-        if profile.text.is_empty() && profile.evidence.is_empty() {
-            return Ok(None);
-        }
-        if !force && profile.new_evidence_count < 8 && !profile.forget_rebuild_required {
-            return Ok(None);
+        let wanted = match update {
+            ProfileUpdate::WhenDue => {
+                profile.new_evidence_count >= 8 || profile.forget_rebuild_required
+            }
+            ProfileUpdate::WhenStale => profile.rewrite_required,
+        };
+        let nothing_to_read = profile.text.is_empty() && profile.evidence.is_empty();
+        if !wanted
+            || nothing_to_read
+            || !profile.learning_enabled
+            || *attempted == Some(profile.revision)
+        {
+            return Ok(());
         }
         let route = route.or_else(|| {
             self.route_registry_snapshot().ok().and_then(|registry| {
@@ -179,13 +108,22 @@ impl Runtime {
             })
         });
         let Some(route) = route else {
-            return Ok(None);
+            return Ok(());
         };
         let revision = profile.revision;
+        *attempted = Some(revision);
         let profile = self
             .store_call(move |store| store.prepare_profile_rewrite(revision))
             .await?;
-        Ok(Some((route, profile)))
+        *attempted = Some(profile.revision);
+        // A rejected stream cancels its token, which must not be the caller's.
+        let rewrite = self.rewrite_profile_snapshot(route, cancellation.child_token(), profile);
+        match tokio::time::timeout(Duration::from_secs(30), rewrite).await {
+            // The user changed the profile meanwhile, so there is nothing to report.
+            Ok(Err(error)) if error.is_revision_conflict() => Ok(()),
+            Ok(result) => result,
+            Err(_) => Err(ProviderError::TimedOut { source: None }.into()),
+        }
     }
 
     async fn rewrite_profile_snapshot(

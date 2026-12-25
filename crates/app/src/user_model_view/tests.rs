@@ -17,22 +17,18 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
     drop(data);
     drop(runtime);
     use hull_runtime::testing::{ScriptedProvider, text_turn};
-    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
-        text_turn("Previous profile"),
-        text_turn("Current profile"),
-    ]));
+    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![text_turn("Current profile")]));
     let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
         root.path(),
         provider,
     ));
-    for _ in 0..2 {
-        executor
-            .block_on(runtime.rewrite_user_profile(
-                hull_runtime::RouteId::from("host-wake-test"),
-                tokio_util::sync::CancellationToken::new(),
-            ))
-            .unwrap();
-    }
+    executor
+        .block_on(runtime.update_user_profile(
+            Some(hull_runtime::RouteId::from("host-wake-test")),
+            hull_runtime::ProfileUpdate::WhenStale,
+            tokio_util::sync::CancellationToken::new(),
+        ))
+        .unwrap();
     let seeded = executor.block_on(runtime.user_profile()).unwrap();
     assert_eq!(seeded.text, "Current profile");
     assert!(seeded.previous_text.is_none());

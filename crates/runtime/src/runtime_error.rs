@@ -305,8 +305,6 @@ pub enum RuntimeError {
     InvalidChatHistoryQuery(String),
     #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
-    #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
-    UserModelRewriteUnavailable,
     #[error("user-model rewrite output is invalid or does not match its evidence")]
     InvalidUserModelRewriteOutput,
     #[error("seat message must be a non-empty user text message")]

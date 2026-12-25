@@ -98,14 +98,15 @@ impl RuntimeHostData {
                     .map_err(|_| ProfileChangeError::Rebuild)?;
                 if profile.learning_enabled && !profile.evidence.is_empty() {
                     let route = route.map_err(|_| ProfileChangeError::RebuildRoute)?;
-                    if matches!(change, ProfileChange::Rewrite) {
-                        runtime.rewrite_user_profile(route, cancellation).await
+                    let update = if matches!(change, ProfileChange::Rewrite) {
+                        hull_runtime::ProfileUpdate::WhenStale
                     } else {
-                        runtime
-                            .rewrite_due_user_profile_with_route(route, cancellation)
-                            .await
-                    }
-                    .map_err(|_| ProfileChangeError::Rebuild)?;
+                        hull_runtime::ProfileUpdate::WhenDue
+                    };
+                    runtime
+                        .update_user_profile(Some(route), update, cancellation)
+                        .await
+                        .map_err(|_| ProfileChangeError::Rebuild)?;
                 }
                 Ok(())
             })

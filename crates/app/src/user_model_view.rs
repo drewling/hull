@@ -68,6 +68,8 @@ pub(crate) struct UserModelView {
     reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
+    /// The automatic update, which leaves the page's controls usable.
+    update_task: Option<Task<()>>,
     /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
     reload_error: Option<Rc<str>>,
 }
@@ -101,6 +103,7 @@ impl UserModelView {
             reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
+            update_task: None,
             reload_error: None,
         };
         view.reload(None, cx);
@@ -342,7 +345,7 @@ impl UserModelView {
                                 && this.active
                                 && !this.busy
                             {
-                                this.change(ProfileChange::Rewrite, cx);
+                                this.update_profile(cx);
                             }
                             #[cfg(feature = "offscreen-capture")]
                             if capture_first_read {
@@ -366,6 +369,26 @@ impl UserModelView {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Brings an out-of-date profile up to date without locking the page.
+    fn update_profile(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        self.update_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.change_user_profile(ProfileChange::Rewrite).await;
+            // The view may have closed while the provider was answering.
+            this.update(cx, |this, cx| {
+                // A change in flight reports and reloads when it finishes.
+                if this.busy {
+                    return;
+                }
+                if let Err(error) = result {
+                    this.notice = Some(profile_change_error_copy(error, ProfileChange::Rewrite));
+                }
+                this.reload(None, cx);
+            })
+            .ok();
+        }));
     }
 
     fn forget(&mut self, evidence: EventId, window: &mut Window, cx: &mut Context<Self>) {

@@ -27,7 +27,8 @@ pub(super) struct RuntimeInner {
     pub(super) route_registry: RwLock<RouteRegistry>,
     pub(super) provider_config_writes: Mutex<()>,
     /// One profile rewrite can prepare evidence and call a provider at a time.
-    pub(super) user_profile_rewrite_gate: AsyncMutex<()>,
+    /// Serializes profile rewrites and holds the last revision one was attempted for.
+    pub(super) user_profile_rewrite_gate: AsyncMutex<Option<u64>>,
     pub(super) skill_config_lock: Arc<Mutex<()>>,
     pub(super) discovered_github_skills: RwLock<
         HashMap<
@@ -483,7 +484,7 @@ impl Runtime {
                     auto_compact_percent: super::DEFAULT_AUTO_COMPACT_PERCENT,
                 }),
                 provider_config_writes: Mutex::new(()),
-                user_profile_rewrite_gate: AsyncMutex::new(()),
+                user_profile_rewrite_gate: AsyncMutex::new(None),
                 skill_config_lock: Arc::new(Mutex::new(())),
                 discovered_github_skills: RwLock::new(HashMap::new()),
                 provider_rate_limits: Mutex::new(HashMap::new()),
