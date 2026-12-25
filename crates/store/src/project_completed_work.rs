@@ -21,7 +21,8 @@ pub(crate) type CompletedWorkRow = (
 );
 
 /// The `deliveries` common table: results shown in Delivered for project `?1`, ranked so
-/// `newest_revision=1` marks the latest revision of each assignment. Accepted results show, as do
+/// `newest_revision=1` marks the latest revision of each assignment, and one of the requests a
+/// single reply answered, which are one handoff. Accepted results show, as do
 /// results of work the user requested and work that continues it. A reply goes back to its
 /// requester, so it shows once accepted. Dismissal filters apply after this ranking, so clearing
 /// a revision never revives its predecessor. Only assignments saved by earlier versions have
@@ -29,8 +30,10 @@ pub(crate) type CompletedWorkRow = (
 pub(crate) const DELIVERIES: &str = "deliveries AS (
      SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at,
             t.outcome_declared_at, t.mission_id AS mission, t.slice_id AS slice,
-            ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
-                ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC) AS newest_revision
+            MAX(ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
+                    ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC),
+                ROW_NUMBER() OVER (PARTITION BY COALESCE(t.reply_message_id,t.id)
+                    ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC)) AS newest_revision
      FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                   AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
            FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
