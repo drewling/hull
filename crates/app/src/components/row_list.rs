@@ -41,7 +41,7 @@ pub(crate) fn question_row(
     asked_at: hull_core::Timestamp,
 ) -> ListRow {
     let title = crate::decisions_view::join_question_punctuation(
-        crate::components::plain_text(question).replace('\n', " "),
+        crate::components::plain_text(question).replace(['\r', '\n'], " "),
     );
     let label = source
         .as_ref()

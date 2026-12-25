@@ -103,6 +103,7 @@ pub struct Theme {
     pub increase_contrast: bool,
     /// The sidebar and buttons are solid.
     pub reduce_transparency: bool,
+    sidebar_material: bool,
     pub bg: Rgba,
     pub surface: Rgba,
     pub raised: Rgba,
@@ -149,10 +150,16 @@ impl Theme {
         reduce_transparency: bool,
         cx: &mut gpui::App,
     ) {
-        let theme = Self {
-            reduce_transparency,
-            ..Self::for_appearance(appearance, increase_contrast)
-        };
+        let mut theme = Self::for_appearance(appearance, increase_contrast);
+        theme.reduce_transparency = reduce_transparency;
+        theme.sidebar_material = cfg!(target_os = "macos") && !reduce_transparency;
+        #[cfg(feature = "offscreen-capture")]
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some()
+        {
+            theme.sidebar_material = false;
+        }
         cx.set_global(theme);
         theme.apply_to_kit(cx);
         cx.refresh_windows();
@@ -205,8 +212,7 @@ impl Theme {
     /// Whether the sidebar shows the native window material. Offscreen captures cannot render it;
     /// they show the solid surface FigCraft draws.
     pub(crate) fn sidebar_material(self) -> bool {
-        cfg!(all(target_os = "macos", not(feature = "offscreen-capture")))
-            && !self.reduce_transparency
+        self.sidebar_material
     }
 
     /// Fill for loading placeholder bars. Dark mode uses a distinct neutral
@@ -232,6 +238,7 @@ impl Theme {
                 dark,
                 increase_contrast,
                 reduce_transparency: false,
+                sidebar_material: cfg!(target_os = "macos"),
                 bg: rgb(0x000f_0f10),
                 surface: rgb(0x0016_1618),
                 raised: rgb(0x001c_1c1f),
@@ -270,6 +277,7 @@ impl Theme {
                 dark,
                 increase_contrast,
                 reduce_transparency: false,
+                sidebar_material: cfg!(target_os = "macos"),
                 bg: rgb(0x00ff_ffff),
                 surface: rgb(0x00f4_f4f5),
                 raised: rgb(0x00ff_ffff),
