@@ -153,10 +153,10 @@ fn sha256_hex(path: &Path) -> Result<String, DynError> {
 }
 
 /// Shared across profiles so the archive downloads once. OUT_DIR is
-/// `<target-dir>/[<triple>/]<profile>/build/<pkg>-<hash>/out`.
+/// `<target-dir>/[<triple>/]<profile>/build/<pkg>/<hash>/out`.
 fn target_dir_from_out_dir(out_dir: &Path) -> PathBuf {
     match env::var_os("CARGO_TARGET_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => out_dir.ancestors().nth(4).unwrap_or(out_dir).to_path_buf(),
+        None => out_dir.ancestors().nth(5).unwrap_or(out_dir).to_path_buf(),
     }
 }

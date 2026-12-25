@@ -73,7 +73,7 @@ def wipe_if_free(path):
             profile_lock = child / ".cargo-lock"
             if child.name in ("debug", "release") and child.is_dir() and not child.is_symlink() and profile_lock.exists():
                 for profile_child in child.iterdir():
-                    if profile_child.name == ".cargo-lock":
+                    if profile_child.name.startswith(".cargo-"):  # Cargo's lock files
                         continue
                     if profile_child.is_dir() and not profile_child.is_symlink():
                         shutil.rmtree(profile_child, ignore_errors=True)
