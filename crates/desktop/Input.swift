@@ -148,6 +148,7 @@ extension Desktop {
           let event = CGEvent(
             mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
         else { throw ToolError("Cannot create mouse event") }
+        event.flags = []
         try post(event)
       }
       indicate(p, click: true)
@@ -180,6 +181,8 @@ extension Desktop {
           guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else {
             throw ToolError("Cannot create text event")
           }
+          // A new event takes whatever the person is holding, and Command would swallow the letter.
+          event.flags = []
           event.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
           event.postToPid(t.pid)
         }
@@ -389,6 +392,7 @@ extension Desktop {
           wheel1: direction == "up" || direction == "down" ? delta : 0,
           wheel2: direction == "left" || direction == "right" ? delta : 0, wheel3: 0)
       else { throw ToolError("Cannot create scroll event") }
+      event.flags = []
       event.location = p
       dispatched = ProcessInfo.processInfo.systemUptime
       try post(event)
