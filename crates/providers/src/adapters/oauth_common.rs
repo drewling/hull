@@ -125,6 +125,22 @@ impl OAuthError {
     }
 }
 
+/// Records how renewing a saved sign-in ended, so a failed run can be explained afterwards.
+/// `failure` is `None` for a renewal that worked. No token or account reaches the log.
+pub(super) fn log_renewal(started_at: std::time::Instant, failure: Option<&OAuthError>) {
+    let outcome = match failure {
+        None => "renewed".to_owned(),
+        Some(error) if error.temporary_provider_error().is_some() => "unreachable".to_owned(),
+        Some(OAuthError::Refused { status, .. }) => format!("refused_{status}"),
+        Some(_) => "unreadable".to_owned(),
+    };
+    tracing::info!(name: "hull.timing.sign_in_renewal",
+        reason = outcome.as_str(),
+        elapsed_ms = started_at.elapsed().as_millis(),
+        "saved sign-in renewal ended"
+    );
+}
+
 pub(super) async fn oauth_http_error(mut response: reqwest::Response) -> OAuthError {
     let status = response.status().as_u16();
     let mut body = Vec::new();
