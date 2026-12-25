@@ -34,9 +34,9 @@ enum Item {
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
-    /// Lowercase search text and duplicate-label flag per choice, built once per `choices`.
+    /// Lowercase search text and disambiguating details per choice, built once per `choices`.
     keys: Vec<String>,
-    duplicate: Vec<bool>,
+    suffixes: Vec<Option<String>>,
     /// The lowercase search box text the items were filtered with.
     query: String,
     items: Vec<Item>,
@@ -70,7 +70,7 @@ impl ModelMenu {
         let mut menu = Self {
             selected: choices.len(),
             keys: Vec::new(),
-            duplicate: Vec::new(),
+            suffixes: Vec::new(),
             query: String::new(),
             items: Vec::new(),
             choices,
@@ -145,16 +145,36 @@ impl ModelMenu {
         .unwrap_or(self.choices.len())
     }
 
-    /// Builds the search keys and duplicate-name flags once for the current choices.
+    /// Builds the search keys and duplicate-name details once for the current choices.
     fn index_choices(&mut self) {
         let mut names: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        let mut routes: std::collections::HashMap<(&str, Option<&str>), usize> =
+            std::collections::HashMap::new();
         for choice in self.choices.iter().filter(|choice| choice.is_model()) {
             *names.entry(&choice.label).or_default() += 1;
+            *routes
+                .entry((&choice.label, choice.route_label.as_deref()))
+                .or_default() += 1;
         }
-        self.duplicate = self
+        self.suffixes = self
             .choices
             .iter()
-            .map(|choice| choice.is_model() && names[choice.label.as_str()] > 1)
+            .map(|choice| {
+                if !choice.is_model() || names[choice.label.as_str()] == 1 {
+                    return None;
+                }
+                let route = choice.route_label.as_deref();
+                if routes[&(choice.label.as_str(), route)] > 1 {
+                    match (route, choice.model_id.as_deref()) {
+                        (Some(route), Some(model)) => Some(format!(" · {route} · {model}")),
+                        (_, Some(model)) => Some(format!(" · {model}")),
+                        (Some(route), None) => Some(format!(" · {route}")),
+                        (None, None) => None,
+                    }
+                } else {
+                    route.map(|route| format!(" · {route}"))
+                }
+            })
             .collect();
         self.keys = self
             .choices
@@ -317,14 +337,8 @@ impl ModelMenu {
         }
     }
 
-    /// Show the safe route label only for duplicate model names.
     fn route_suffix(&self, index: usize) -> Option<String> {
-        self.choices
-            .get(index)?
-            .route_label
-            .as_deref()
-            .filter(|_| self.duplicate.get(index) == Some(&true))
-            .map(|route| format!(" · {route}"))
+        self.suffixes.get(index).cloned().flatten()
     }
 
     fn accessible_label(&self, index: usize) -> String {

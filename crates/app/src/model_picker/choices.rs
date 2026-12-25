@@ -133,6 +133,7 @@ pub(crate) fn choices(
             .push(ModelPickerChoice {
                 label: crate::model_display::name(&route.model),
                 route_label: names.get(route.id.as_str()).cloned(),
+                model_id: Some(crate::format::without_control_and_bidi(&route.model)),
                 selected: is_selected,
                 disabled: !route.enabled || signed_out(route),
                 target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
@@ -168,6 +169,8 @@ pub(crate) fn choices(
         }
         candidates.push(ModelPickerChoice {
             label: crate::model_display::name(&found.model.id),
+            route_label: names.get(source.as_str()).cloned(),
+            model_id: Some(crate::format::without_control_and_bidi(&found.model.id)),
             target: Some(ModelChoiceTarget::ManageDiscovered {
                 route: source.as_str().to_owned(),
                 model: found.model.id.clone(),

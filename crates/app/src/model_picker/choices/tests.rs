@@ -57,6 +57,8 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].route_label.as_deref(), Some("OpenAI-compatible 1"));
     assert_eq!(shown[1].route_label.as_deref(), Some("OpenAI-compatible 2"));
+    assert_eq!(shown[0].model_id.as_deref(), Some("shared-model"));
+    assert_eq!(shown[1].model_id.as_deref(), Some("shared-model"));
     assert!(matches!(
         &shown[0].target,
         Some(ModelChoiceTarget::Configured(route))

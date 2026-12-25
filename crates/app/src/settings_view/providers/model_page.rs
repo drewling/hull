@@ -12,9 +12,8 @@ use crate::model_catalog;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui_kit::base::CheckboxState;
 
-/// How many of the provider's models show before "Show older models". The list is the provider's own
-/// order, newest first where it says when each was made; it marks none as current.
-const CURRENT_MODELS: usize = 6;
+/// How many of the provider's models are initially visible.
+const INITIAL_MODELS: usize = 6;
 
 struct ModelFocus {
     model: String,
@@ -154,7 +153,7 @@ impl ModelPage {
         let theme = cx.hull_theme();
         let route = self.route.clone();
         let current = |index: usize, id: &String| {
-            index < CURRENT_MODELS
+            index < INITIAL_MODELS
                 || self.selected.contains(id)
                 || self.touched.contains(id)
                 || self.default_model.as_ref() == Some(id)
@@ -274,9 +273,9 @@ impl ModelPage {
                     crate::components::ActionSize::Default,
                 )
                 .label(if self.show_older {
-                    "Hide older models"
+                    "Hide extra models"
                 } else {
-                    "Show older models"
+                    "Show more models"
                 })
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) {

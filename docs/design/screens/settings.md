@@ -21,7 +21,7 @@ Job: find a setting and change it, with every page built the same way.
 ## Providers
 [Light](../previews/settings-providers-new-seats-light.png), [dark](../previews/settings-providers-new-seats-dark.png).
 - **Connected:** one row per account, subscription or saved key, with its tile. The line under the name says the plan or key type, then " · Default". A status shows only when something is wrong. A row opens the account's page.
-- **Account page:** back link "Providers", then Models, "Shown in the model menu", one checkbox row per model. The six newest the provider lists, every ticked one and the default come first; the rest sit behind "Show older models". Two models that read the same name show their ID on a second line. An account that lost access shows the status and its Sign in action under the title. Disconnect is after the group.
+- **Account page:** back link "Providers", then Models, "Shown in the model menu", one checkbox row per model. The first six the provider lists, every ticked one and the default come first; the rest sit behind "Show more models". Two models that read the same name show their ID on a second line. An account that lost access shows the status and its Sign in action under the title. Disconnect is after the group.
 - **New seats:** Default model ("New seats start with this model.", or why it is unavailable), Reasoning ("Used when you haven’t picked an effort for the model.") and Auto-compact at ("Shorten a long chat when it is this full."). Each menu is as wide as its value.
 
 ## General
