@@ -4016,6 +4016,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit",
  "gpui_platform",
+ "gpui_platform_apple",
  "hull-cli",
  "hull-core",
  "hull-runtime",

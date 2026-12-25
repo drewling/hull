@@ -234,6 +234,8 @@ fn main() {
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            timing::watch_frames();
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
             cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(

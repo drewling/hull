@@ -5,11 +5,6 @@ use tracing::{
     field::{Field, Visit},
 };
 use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
-use tracing::{
-    Event, Subscriber,
-    field::{Field, Visit},
-};
-use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
 #[cfg(target_os = "macos")]
 use {
     core_foundation::{
@@ -54,6 +49,18 @@ impl Visit for Milliseconds {
         }
     }
 
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        if field.name() == "link_paused" {
+            self.details.push_str(&format!(" link_paused={value}"));
+        }
+    }
+
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "next_drawable_ms" {
+            self.details.push_str(&format!(" next_drawable_ms={value}"));
+        }
+    }
+
     fn record_u128(&mut self, field: &Field, value: u128) {
         if matches!(field.name(), "elapsed_ms" | "delay_ms") {
             self.ms = u64::try_from(value).unwrap_or(u64::MAX);
@@ -91,5 +98,61 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timings {
         };
         // SAFETY: the event name is NUL-terminated and copied during this call.
         unsafe { hull_log_timing(stage.as_ptr(), turn, timing.ms) };
+    }
+}
+
+/// Logs a late frame or a stalled main thread, so a frozen window can be told apart afterwards.
+/// Call once, on the main thread. Nothing here restarts drawing.
+#[cfg(target_os = "macos")]
+pub(super) fn watch_frames() {
+    gpui_platform_apple::display_link::report_late_frames(|waited, link_paused| {
+        // A hidden window is not expected to draw.
+        let visible = MainThreadMarker::new().is_some_and(|main| {
+            NSApplication::sharedApplication(main)
+                .occlusionState()
+                .contains(NSApplicationOcclusionState::Visible)
+        });
+        if visible {
+            tracing::warn!(name: "hull.timing.frame_late",
+                elapsed_ms = waited.as_millis(),
+                link_paused,
+                next_drawable_ms = last_drawable_ms(),
+                "a requested frame was late"
+            );
+        }
+    });
+    // SAFETY: the callback ignores its null context, and the observer is never removed. The run
+    // loop retains it.
+    unsafe {
+        let observer = CFRunLoopObserverCreate(
+            kCFAllocatorDefault,
+            kCFRunLoopAfterWaiting | kCFRunLoopBeforeWaiting,
+            1,
+            0,
+            main_thread_turned,
+            std::ptr::null_mut(),
+        );
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+    }
+}
+
+/// Times the main run loop from waking to sleeping again, which includes handling events.
+#[cfg(target_os = "macos")]
+extern "C" fn main_thread_turned(
+    _: CFRunLoopObserverRef,
+    activity: CFRunLoopActivity,
+    _: *mut std::ffi::c_void,
+) {
+    thread_local!(static WOKE: Cell<Option<Instant>> = const { Cell::new(None) });
+    if activity == kCFRunLoopAfterWaiting {
+        WOKE.set(Some(Instant::now()));
+    } else if let Some(busy) = WOKE.take().map(|woke| woke.elapsed())
+        && busy >= Duration::from_secs(1)
+    {
+        tracing::warn!(name: "hull.timing.main_thread_stalled",
+            elapsed_ms = busy.as_millis(),
+            next_drawable_ms = last_drawable_ms(),
+            "the main thread stalled"
+        );
     }
 }
