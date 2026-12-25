@@ -41,7 +41,7 @@ DELIVERED                                          Clear all
 ```
 Missions sit above Delivered so a growing result list never pushes them out of sight. Words are for a person: never "wake", "admission", "recovery", "lease" or "obligation".
 
-**Header facts.** One line, facts separated by dots, holding only what needs the user or says something is happening. Seats that need the user lead, as borderless text links in their status colour: "{seat} waiting on you", "{seat} failed" or "{seat} interrupted" ("{n} failed" for several); each opens the first of them. Then "{n} working" (when n > 0) and the cost. A quiet project has no line: no folder, seat count, idle or queued summary, and no loading placeholders. Cost shows from one cent: "$0.12", or "At least $0.12" when some responses had no price; never "$0.00", "Cost unknown", "Tokens only" or "No cost yet". A failed read says so here with Retry. The frames still draw the folder, seat count and "Cost" label.
+**Header facts.** One line, facts separated by dots, holding only what needs the user or says something is happening. Seats that need the user lead, as borderless text links in their status colour: "{seat} waiting on you", "{seat} failed" or "{seat} interrupted" ("{n} failed" for several); each opens the first of them. Then "{n} working" (when n > 0) and the cost. A quiet project has no line: no folder, seat count, idle or queued summary, and no loading placeholders. Cost shows from one cent: "$0.12", or "At least $0.12" when some responses had no price; never "$0.00", "Cost unknown", "Tokens only" or "No cost yet". A failed read says so here with Retry.
 
 ## States
 | State | What shows |
