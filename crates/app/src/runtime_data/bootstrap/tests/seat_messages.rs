@@ -173,7 +173,7 @@ fn quitting_interrupts_the_answered_message_and_keeps_the_waiting_ones() {
                 .expect("the run record is readable")
                 .expect("the follow-up run was admitted")
                 .state,
-            RunState::Cancelled
+            RunState::Interrupted
         );
         let waiting = store
             .pending_messages(Some(fixture.project))

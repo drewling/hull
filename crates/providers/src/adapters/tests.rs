@@ -387,7 +387,8 @@ async fn a_stuck_upload_is_sent_again_on_a_new_connection() {
     let client = || super::provider_client(Duration::from_secs(5), None, None);
 
     let response = super::shared::send_upload(
-        client().expect("client").post(url).body(vec![b'x'; length]),
+        client().expect("client").post(url),
+        vec![b'x'; length],
         client,
         &CancellationToken::new(),
     )

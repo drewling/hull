@@ -406,7 +406,7 @@ fn load_decision_record(
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT d.*,w.stop_reason,w.last_failure FROM decisions d LEFT JOIN wake_intents w ON w.decision_id=d.decision_id WHERE d.project_id IS ?1 AND d.decision_id=?2",
+        "SELECT d.*,w.stop_reason FROM decisions d LEFT JOIN wake_intents w ON w.decision_id=d.decision_id WHERE d.project_id IS ?1 AND d.decision_id=?2",
     )?;
     let mut rows = statement.query(params![
         project.map(|id| id.to_string()),
@@ -417,7 +417,6 @@ fn load_decision_record(
         .ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
     let answer: Option<String> = row.get("answer_command_json")?;
     let continuation_stop: Option<String> = row.get("stop_reason")?;
-    let continuation_failure: Option<String> = row.get("last_failure")?;
     let record = DecisionRecord {
         snapshot: read_decision_snapshot(row)?,
         answer: answer
@@ -428,10 +427,6 @@ fn load_decision_record(
         continuation_stop: continuation_stop
             .as_deref()
             .map(crate::parse_wake_stop_reason)
-            .transpose()?,
-        continuation_failure: continuation_failure
-            .as_deref()
-            .map(crate::parse_wake_failure)
             .transpose()?,
     };
     // The caller already verified the authorized project set in this transaction.

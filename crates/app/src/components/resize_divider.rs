@@ -1,5 +1,5 @@
-//! The focusable divider between two panes. The file panels, the Terminal, the team tiles and the
-//! sidebar all use it, so keyboard focus, hit area and the accessible name stay the same.
+//! The focusable divider between two panes. The file panels, the Terminal and the sidebar all
+//! use it, so keyboard focus, hit area and the accessible name stay the same.
 
 use gpui::{
     FocusHandle, InteractiveElement, IntoElement, KeyBinding, Render, Styled, Window, div,

@@ -103,7 +103,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`, `no_reply: true`, and `requires_work: false`. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"` and `no_reply: true`. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -111,8 +111,8 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
-                "no_reply": {"type": "boolean", "description": "Set true with requires_work to send a one-way assignment or an FYI. Omit when the recipient should answer."},
-                "requires_work": {"type": "boolean", "description": "Required with no_reply: true when the recipient must perform work; false for an FYI or progress update. Omit otherwise; ordinary messages are assignments expecting an answer."},
+                "no_reply": {"type": "boolean", "description": "Set true to send an FYI, or a one-way assignment with requires_work. Omit when the recipient should answer."},
+                "requires_work": {"type": "boolean", "description": "With no_reply, set true when the recipient must perform work. Omit otherwise; ordinary messages are assignments expecting an answer."},
                 "on_behalf_of": {"type": "string", "description": "Whose request this work is for: the sender's name, `user`, or the work ID when one sender has several. Needed only when several requests share your turn; that one then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
             },
@@ -176,12 +176,6 @@ pub(crate) async fn send_message(
         return tool_error(
             "invalid_message",
             "Interrupt is for urgent instructions to project seats only.",
-        );
-    }
-    if arguments.no_reply && arguments.requires_work.is_none() {
-        return tool_error(
-            "invalid_message",
-            "Set requires_work to true for a one-way assignment or false for information when no_reply is true.",
         );
     }
     if arguments.requires_work == Some(false) && !arguments.no_reply {

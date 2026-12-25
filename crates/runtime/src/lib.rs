@@ -225,7 +225,7 @@ pub use tools::{
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,
-    WakeUnavailableReason,
+    WakeUnavailableReason, is_command_result,
 };
 
 use active_run::{ActiveRun, ActiveRunGuard};

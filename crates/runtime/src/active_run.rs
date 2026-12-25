@@ -5,6 +5,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
+    /// Set when quitting Hull is what cancelled the turn, so it ends Interrupted, not Stopped.
+    pub(super) quit: std::sync::atomic::AtomicBool,
     #[cfg(target_os = "macos")]
     pub(super) desktop_worker: crate::project_mcp_config::DesktopWorkerSlot,
     /// Serializes a selected user correction with the loop's final boundary.

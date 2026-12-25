@@ -98,23 +98,27 @@ impl AnthropicAdapter {
         let digests: Vec<_> = sources.iter().map(|source| digest(source)).collect();
         // This request keeps its own IDs: another chat may forget a shared one meanwhile.
         let mut named = HashMap::new();
-        let mut missing: HashMap<Digest256, Value> = HashMap::new();
+        let mut missing: HashMap<Digest256, &Value> = HashMap::new();
         for (digest, source) in digests.iter().zip(&sources) {
             match self.files.get(digest) {
                 Some(id) => {
                     named.insert(*digest, id);
                 }
                 None => {
-                    missing.insert(*digest, (**source).clone());
+                    missing.insert(*digest, source);
                 }
             }
         }
-        let uploaded: Vec<(Digest256, String)> = futures_util::stream::iter(missing)
+        // Made before the stream, which cannot prove a closure over borrowed sources is `Send`.
+        let uploads: Vec<_> = missing
+            .into_iter()
             .map(|(digest, source)| async move {
-                let id = self.upload(&source, secret, cancellation).await?;
+                let id = self.upload(source, secret, cancellation).await?;
                 self.files.insert(digest, id.clone());
                 Ok::<_, ProviderError>((digest, id))
             })
+            .collect();
+        let uploaded: Vec<(Digest256, String)> = futures_util::stream::iter(uploads)
             .buffer_unordered(PARALLEL_UPLOADS)
             .try_collect()
             .await?;
@@ -133,9 +137,6 @@ impl AnthropicAdapter {
         cancellation: &CancellationToken,
     ) -> Result<String, ProviderError> {
         let media_type = source["media_type"].as_str().unwrap_or_default();
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(source["data"].as_str().unwrap_or_default())
-            .map_err(|_| ProviderError::InvalidRequest)?;
         let extension = media_type.rsplit('/').next().unwrap_or("bin");
         let boundary = format!("hull-{:032x}", uuid::Uuid::now_v7().as_u128());
         let mut form = format!(
@@ -143,7 +144,9 @@ impl AnthropicAdapter {
             LIFETIME.as_secs()
         )
         .into_bytes();
-        form.extend(bytes);
+        base64::engine::general_purpose::STANDARD
+            .decode_vec(source["data"].as_str().unwrap_or_default(), &mut form)
+            .map_err(|_| ProviderError::InvalidRequest)?;
         form.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
 
         let request = self
@@ -156,9 +159,9 @@ impl AnthropicAdapter {
                 format!("multipart/form-data; boundary={boundary}"),
             )
             .header("authorization", format!("Bearer {}", secret.expose()))
-            .header("anthropic-beta", OAUTH_BETA_HEADERS)
-            .body(form);
-        let response = shared::send_upload(request, || self.client.renew(), cancellation).await?;
+            .header("anthropic-beta", OAUTH_BETA_HEADERS);
+        let response =
+            shared::send_upload(request, form, || self.client.renew(), cancellation).await?;
         // The sign-in works for messages, so do not send the person to check it.
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err(ProviderError::HttpResponse {
@@ -228,7 +231,11 @@ mod tests {
                         break;
                     }
                 }
-                reader.read_exact(&mut vec![0; length]).expect("body");
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("body");
+                // The file goes up as its bytes, not as the request's base64.
+                let body = String::from_utf8_lossy(&body);
+                assert!(body.contains("\r\n\r\nhi\r\n--") || body.contains("\r\n\r\nyo\r\n--"));
                 let reply = format!(r#"{{"id":"file_{upload}"}}"#);
                 write!(
                     reader.get_mut(),

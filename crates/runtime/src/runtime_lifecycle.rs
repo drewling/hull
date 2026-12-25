@@ -5,14 +5,14 @@ use super::{
     ToolActivitySubscription, close_mcp_sessions,
 };
 
-use std::sync::PoisonError;
+use std::sync::{PoisonError, atomic::Ordering};
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 /// Shutdown behavior for active provider streams.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShutdownMode {
-    /// Cancel every active run, wait for accepted work to end, and leave waiting messages saved
-    /// for the next launch.
+    /// Quit: cancel every active run, which ends Interrupted, wait for accepted work to end, and
+    /// leave waiting messages saved for the next launch.
     CancelActive,
     /// Stop accepting new commands and wait for accepted work to finish before returning.
     Drain,
@@ -244,6 +244,10 @@ impl Runtime {
                     .map(|(id, run)| (*id, run.clone()))
                     .collect::<Vec<_>>();
                 for (_, run) in &active {
+                    // A turn the user already stopped stays Stopped.
+                    if !run.cancellation.is_cancelled() {
+                        run.quit.store(true, Ordering::Release);
+                    }
                     run.cancellation.cancel();
                 }
                 for (id, run) in &active {

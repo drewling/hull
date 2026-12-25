@@ -108,7 +108,7 @@ impl super::RuntimeHostData {
             vec![hull_core::ContentBlock::Image { artifact }],
         );
         self.executor
-            .spawn(async move { runtime.load_image_attachments(&[one], &[]).await })
+            .spawn(async move { runtime.load_image_attachments(&[one]).await })
             .await
             .ok()
             .and_then(Result::ok)
@@ -535,7 +535,7 @@ pub(super) async fn composer_message(
         } else {
             let one = Message::new(message.id(), Role::User, vec![block.clone()]);
             runtime
-                .load_image_attachments(&[one], &[])
+                .load_image_attachments(&[one])
                 .await
                 .ok()
                 .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))

@@ -7,6 +7,7 @@ pub(super) enum Outcome {
     WaitingForReply,
     WaitingForUser,
     Cancelled,
+    Interrupted,
     Failed(RuntimeError),
 }
 
@@ -15,8 +16,14 @@ impl Outcome {
         match self {
             Self::Completed | Self::WaitingForReply | Self::WaitingForUser => RunState::Completed,
             Self::Cancelled => RunState::Cancelled,
+            Self::Interrupted => RunState::Interrupted,
             Self::Failed(_) => RunState::Failed,
         }
+    }
+
+    /// Stop or Quit ended the turn, which keeps what it had said so far.
+    pub(super) fn was_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled | Self::Interrupted)
     }
 
     pub(super) fn failure_detail(&self) -> Option<String> {
@@ -29,7 +36,9 @@ impl Outcome {
     pub(super) fn into_result(self) -> Result<(), RuntimeError> {
         match self {
             Self::Failed(error) => Err(error),
-            Self::Cancelled => Err(RuntimeError::Provider(crate::ProviderError::Cancelled)),
+            Self::Cancelled | Self::Interrupted => {
+                Err(RuntimeError::Provider(crate::ProviderError::Cancelled))
+            }
             _ => Ok(()),
         }
     }

@@ -98,29 +98,43 @@ impl Runtime {
 
     /// Reads back the files and images the messages cite, validating each against its hash.
     ///
-    /// Attachments already in `loaded` are reused instead of read again, so one provider request
-    /// reads each artifact once; ones the messages no longer cite are dropped.
-    ///
     /// # Errors
     /// Returns an error if an attachment is missing, changed or cannot be read.
     pub async fn load_image_attachments(
         &self,
         messages: &[Message],
-        loaded: &[LoadedAttachment],
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
-        let (attachments, missing) = self.read_attachments(messages, loaded).await?;
-        if !missing.is_empty() {
-            return Err(RuntimeError::AttachmentUnavailable);
-        }
-        Ok(attachments)
+        let artifacts = cited_attachments(messages);
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            artifacts
+                .into_iter()
+                .map(|artifact| {
+                    let bytes = read_attachment(&root, &artifact)
+                        .ok_or(RuntimeError::AttachmentUnavailable)?;
+                    Ok((artifact, bytes))
+                })
+                .collect()
+        })
+        .await
     }
 
-    /// Only finished turns can continue without their files. New input is checked strictly.
-    pub(super) async fn load_history_attachments(
+    /// Only finished turns can continue without their files. New input is checked strictly. Each
+    /// file is checked and dropped, so a long chat's images are not all held at once.
+    pub(super) async fn leave_out_missing_attachments(
         &self,
         history: &mut [Message],
-    ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
-        let (attachments, missing) = self.read_attachments(history, &[]).await?;
+    ) -> Result<(), RuntimeError> {
+        let artifacts = cited_attachments(history);
+        let root = self.inner.artifact_root.clone();
+        let missing: Vec<ArtifactRef> = self
+            .blocking_call(move || {
+                Ok(artifacts
+                    .into_iter()
+                    .filter(|artifact| read_attachment(&root, artifact).is_none())
+                    .collect())
+            })
+            .await?;
         if !missing.is_empty() {
             for message in history
                 .iter_mut()
@@ -136,51 +150,7 @@ impl Runtime {
                 });
             }
         }
-        Ok(attachments)
-    }
-
-    async fn read_attachments(
-        &self,
-        messages: &[Message],
-        loaded: &[LoadedAttachment],
-    ) -> Result<(Vec<LoadedAttachment>, Vec<ArtifactRef>), RuntimeError> {
-        let mut artifacts = image_artifacts(messages);
-        for message in messages
-            .iter()
-            .filter(|message| message.role() == Role::User)
-        {
-            for block in message.content() {
-                if let ContentBlock::File { artifact, .. } = block
-                    && !artifact.is_local_file()
-                    && !artifacts.contains(artifact)
-                {
-                    artifacts.push(artifact.clone());
-                }
-            }
-        }
-        let mut attachments = Vec::new();
-        artifacts.retain(|artifact| {
-            let reused = loaded.iter().find(|(candidate, _)| candidate == artifact);
-            if let Some(attachment) = reused {
-                attachments.push(attachment.clone());
-            }
-            reused.is_none()
-        });
-        if artifacts.is_empty() {
-            return Ok((attachments, Vec::new()));
-        }
-        let root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            let mut missing = Vec::new();
-            for artifact in artifacts {
-                match read_attachment(&root, &artifact) {
-                    Some(bytes) => attachments.push((artifact, bytes)),
-                    None => missing.push(artifact),
-                }
-            }
-            Ok((attachments, missing))
-        })
-        .await
+        Ok(())
     }
 
     pub(super) async fn load_completed_chat_history(
@@ -446,6 +416,26 @@ pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
         .collect()
 }
 
+/// Every attachment a request for these messages loads, once each: their images, and the files
+/// a user sent that are small enough to go inline.
+pub(super) fn cited_attachments(messages: &[Message]) -> Vec<ArtifactRef> {
+    let mut artifacts = image_artifacts(messages);
+    for message in messages
+        .iter()
+        .filter(|message| message.role() == Role::User)
+    {
+        for block in message.content() {
+            if let ContentBlock::File { artifact, .. } = block
+                && !artifact.is_local_file()
+                && !artifacts.contains(artifact)
+            {
+                artifacts.push(artifact.clone());
+            }
+        }
+    }
+    artifacts
+}
+
 pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
     let mut artifacts = Vec::new();
     for message in messages {
@@ -467,7 +457,7 @@ pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<Artifa
     }
 }
 
-fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
+pub(super) fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
     if !artifact.is_image()
         && !matches!(
             artifact.media_type.as_deref(),

@@ -1078,7 +1078,8 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
             text: "found".to_owned(),
         }],
     };
-    let mut messages = vec![text(Role::User, "look it up")];
+    // Large enough that the socket's buffers are let go after it; what follows still reuses it.
+    let mut messages = vec![text(Role::User, &"look it up ".repeat(30_000))];
     let turns = [
         vec![],
         vec![

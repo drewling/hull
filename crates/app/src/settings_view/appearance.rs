@@ -202,7 +202,7 @@ impl SettingsView {
                     .ok();
                 });
             let follow = chosen.then(|| {
-                action_button(follow_id, ActionVariant::Plain, ActionSize::Small)
+                action_button(follow_id, ActionVariant::Default, ActionSize::Small)
                     .label("Follow macOS")
                     .accessibility_label(format!("Follow macOS for {title}"))
                     .on_click(cx.listener(move |view, _, window, cx| {

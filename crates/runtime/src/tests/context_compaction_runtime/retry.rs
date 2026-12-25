@@ -112,6 +112,69 @@ async fn assert_rejection_compacts_and_retries(still_too_long: bool) {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// The connection drops while the summary for a refused request is written.
+#[tokio::test]
+async fn a_refused_request_waits_for_the_connection_to_be_summarized() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    // Limits unknown, so only the refusal starts a summary.
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedCompactionProvider {
+            calls: calls.clone(),
+            observed_requests: Arc::default(),
+            options: CompactionProviderOptions {
+                context_window_calls: vec![1],
+                second_tool_call: None,
+                transient_summary_call: Some(2),
+                fail_after_summary: false,
+                saved_plan: None,
+                plan_read_started: Arc::default(),
+            },
+        }),
+        vec![large_output_tool(tool_calls.clone())],
+    );
+    let (network, path) = tokio::sync::watch::channel(false);
+    runtime.follow_network(path);
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let run = RunId::new();
+    let mut activity = runtime.prepare_tool_activity(run).unwrap();
+    let generating = runtime.clone();
+    let generation = tokio::spawn(async move {
+        generate_with_compaction_fixture_for_run(&generating, project, seat, task, run).await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        activity.receiver_mut().wait_for(|snapshot| {
+            snapshot.description.as_deref() == Some("Waiting for your internet connection")
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "nothing is sent while offline"
+    );
+
+    network.send(true).unwrap();
+    generation.await.unwrap().unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        5,
+        "the summary again, then the request"
+    );
+    assert_eq!(
+        tool_calls.load(Ordering::SeqCst),
+        1,
+        "the tool is not replayed"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn oversized_first_input_stops_without_replaying() {
     let root = tempfile::tempdir().unwrap();

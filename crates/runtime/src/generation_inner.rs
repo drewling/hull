@@ -126,7 +126,8 @@ impl Runtime {
                 let mut tool_round: u64 = 1;
                 let mut prompt_messages = prompt_context::system_messages(prompt_layers.iter().cloned());
                 prompt_messages.insert(0, default_system_message.clone());
-                let mut loaded = self.load_history_attachments(&mut prior_chat_history).await?;
+                self.leave_out_missing_attachments(&mut prior_chat_history).await?;
+                let mut sent = Vec::new();
                 let mut images;
                 let context::RouteContext {
                     protected: mut protected_context,
@@ -215,7 +216,13 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    let incoming = match self.store_call(move |store| store.claim_waiting_messages(run, attempt)).await {
+                    let claim = move |store: hull_store::Store| {
+                        let mut incoming = store.claim_waiting_messages(run, attempt)?;
+                        let message = crate::wake_runtime::command_result_message;
+                        incoming.extend(store.claim_command_results(run, attempt, message)?);
+                        Ok(incoming)
+                    };
+                    let incoming = match self.store_call(claim).await {
                         Ok(incoming) => incoming,
                         Err(error) => {
                             provider_error = Some(error);
@@ -343,7 +350,7 @@ impl Runtime {
                             &*provider.adapter,
                             &route,
                             &mut outbound_messages,
-                            &mut loaded,
+                            &mut sent,
                             KeepAttachments::Turn(&current_message),
                         )
                         .await?;
@@ -376,7 +383,7 @@ impl Runtime {
                         content_bytes = ?model_call::context_sizes(outbound_request.messages()).ok(),
                         "starting automatic compaction"
                     );
-                    let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
+                    let compacting = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
                     // One already being written is waited for first; if it frees too little,
                     // fails or no longer fits, the next pass writes one from the whole history.
                     let (pending, fresh) = match self.take_pending_summary(summary_seat, &compaction_history, false) {
@@ -406,14 +413,36 @@ impl Runtime {
                         // Nothing to summarize: send it, and let the provider decide.
                         Ok(None) if fresh => break 'prepare_compaction,
                         Err(error) if fresh || cancellation.is_cancelled() => {
-                            let retry_original = matches!(
-                                &error,
-                                RuntimeError::Provider(provider_error)
-                                    if matches!(provider_error.failure_kind(),
-                                        hull_providers::FailureKind::UnsupportedCapability
-                                            | hull_providers::FailureKind::Transient)
-                            );
-                            if retry_original {
+                            let failure = match &error {
+                                RuntimeError::Provider(failure) => Some(failure),
+                                _ => None,
+                            };
+                            let kind = failure.map(ProviderError::failure_kind);
+                            // A refused request cannot go again as it is, so its summary waits
+                            // and retries as any request does.
+                            if context_window_retry_pending
+                                && !cancellation.is_cancelled()
+                                && kind != Some(hull_providers::FailureKind::UnsupportedCapability)
+                                && let Some(failure) = failure
+                            {
+                                // The chat then says what the run waits for.
+                                drop(compacting);
+                                match self.wait_to_retry(run, route.endpoint(), &mut recovery, failure, false, &cancellation).await {
+                                    retry::Waited::Retry => {
+                                        final_landing = final_landing_turn;
+                                        continue 'generation_turns;
+                                    }
+                                    retry::Waited::Stopped => {
+                                        provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                        break 'generation_turns;
+                                    }
+                                    retry::Waited::Failed => {}
+                                }
+                            } else if matches!(
+                                kind,
+                                Some(hull_providers::FailureKind::UnsupportedCapability
+                                    | hull_providers::FailureKind::Transient)
+                            ) {
                                 break 'prepare_compaction;
                             }
                             provider_error = Some(error);
@@ -642,12 +671,20 @@ impl Runtime {
                 }
             }
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
+            // How a cancelled turn ends: quitting Hull interrupts it, anything else stopped it.
+            let stopped = || {
+                if active_run.quit.load(std::sync::atomic::Ordering::Acquire) {
+                    generation_finalization::Outcome::Interrupted
+                } else {
+                    generation_finalization::Outcome::Cancelled
+                }
+            };
             let mut outcome = if cancellation.is_cancelled()
                 || matches!(
                     provider_error,
                     Some(RuntimeError::Provider(ProviderError::Cancelled))
                 ) {
-                generation_finalization::Outcome::Cancelled
+                stopped()
             } else if let Some(error) = provider_error {
                 generation_finalization::Outcome::Failed(error)
             } else if yielding_for_reply {
@@ -664,9 +701,7 @@ impl Runtime {
                 outcome,
                 generation_finalization::Outcome::Completed
                     | generation_finalization::Outcome::WaitingForUser
-            ) || (!final_text.is_empty()
-                && (matches!(outcome, generation_finalization::Outcome::Cancelled)
-                    || prompt_blocked))
+            ) || (!final_text.is_empty() && (outcome.was_cancelled() || prompt_blocked))
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
@@ -723,7 +758,7 @@ impl Runtime {
             if cancellation.is_cancelled()
                 && !matches!(outcome, generation_finalization::Outcome::Failed(_))
             {
-                outcome = generation_finalization::Outcome::Cancelled;
+                outcome = stopped();
             }
             let mut joined_tasks = Vec::new();
             if outcome.state() == RunState::Completed && claimed_updates {
@@ -735,9 +770,9 @@ impl Runtime {
             if cancellation.is_cancelled()
                 && !matches!(outcome, generation_finalization::Outcome::Failed(_))
             {
-                outcome = generation_finalization::Outcome::Cancelled;
+                outcome = stopped();
             }
-            if matches!(outcome, generation_finalization::Outcome::Cancelled) {
+            if outcome.was_cancelled() {
                 self.discard_pending_summary((project, owner));
                 self.discard_side_replies(|seat| seat == (project, owner));
             }

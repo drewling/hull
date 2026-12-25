@@ -776,29 +776,36 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-/// A final shutdown must not tear down retained output when the durable completion write is still
-/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
-#[tokio::test(flavor = "current_thread")]
-async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An idle seat whose command result could not be saved twice because SQLite stayed locked. The
+/// returned connection still holds the writer lock. Needs a `current_thread` runtime.
+async fn unsaved_shell_result() -> (
+    tempfile::TempDir,
+    Runtime,
+    Arc<ScriptedProvider>,
+    rusqlite::Connection,
+    ProjectId,
+    RunId,
+) {
     // No Runtime change reports the worker's failed completion write, so the test reads the log.
     // `set_default` is thread-local, hence the current_thread flavor.
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
-        type Writer = Self;
-        fn make_writer(&'a self) -> Self {
-            self.clone()
-        }
-    }
-    impl Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
     let _subscriber = tracing::subscriber::set_default(subscriber);
@@ -812,6 +819,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
             json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
         ),
         text_turn("source finished"),
+        text_turn("result read"),
     ]));
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
@@ -837,13 +845,39 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     std::fs::write(root.path().join("project/go"), "").unwrap();
     crate::eventually(
         Duration::from_secs(30),
-        "completion write must fail under the lock",
+        "the completion write and its one retry must fail under the lock",
         || {
             String::from_utf8_lossy(&log.0.lock().unwrap())
-                .contains("shell completion wake could not be stored")
+                .matches("shell completion wake could not be stored")
+                .count()
+                == 2
         },
     )
     .await;
+    (root, runtime, provider, connection, project, run)
+}
+
+/// Without a later turn or command to retry it, the scheduler's next scan saves the result.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unsaved_shell_result_wakes_its_idle_seat_at_the_next_scheduler_scan() {
+    let (_root, runtime, provider, connection, ..) = unsaved_shell_result().await;
+    connection.execute_batch("COMMIT").unwrap();
+    // Starting a running scheduler wakes it, as its clock resync does.
+    runtime.start_routine_scheduler(None).unwrap();
+    crate::eventually(
+        Duration::from_secs(10),
+        "the saved result must wake the seat",
+        || provider.request_count() == 3 && !runtime.has_outstanding_work(),
+    )
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A final shutdown must not tear down retained output when the durable completion write is still
+/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
+#[tokio::test(flavor = "current_thread")]
+async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    let (root, runtime, _provider, connection, project, run) = unsaved_shell_result().await;
     let first = tokio::time::timeout(
         Duration::from_secs(10),
         runtime.shutdown(ShutdownMode::Drain),
@@ -910,6 +944,10 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    // The turn's end also retires a wake it read, so look right after the read.
+    let database_path = root.path().join("hull.sqlite");
+    let after_read = Arc::new(Mutex::new(None::<String>));
+    let recorded = after_read.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
             0 => tool_turn("start", "shell", json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
@@ -918,7 +956,13 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
                 let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
                 tool_turn("read", "shell", json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
             }
-            _ => text_turn("consumed"),
+            _ => {
+                *recorded.lock().unwrap() = rusqlite::Connection::open(&database_path)
+                    .unwrap()
+                    .query_row("SELECT stop_reason FROM wake_intents", [], |row| row.get(0))
+                    .unwrap();
+                text_turn("consumed")
+            }
         }),
     );
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
@@ -936,19 +980,19 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
         .await
         .unwrap();
     assert_eq!(provider.request_count(), 4);
+    assert!(
+        after_read.lock().unwrap().is_some(),
+        "source read must durably retire its wake"
+    );
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let (context, stopped): (Option<String>, Option<String>) = database
+    let context: Option<String> = database
         .query_row(
-            "SELECT continuation_context,stop_reason FROM wake_intents WHERE source_run_id=?1",
+            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .unwrap();
     assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
-    assert!(
-        stopped.is_some(),
-        "source read must durably retire its wake"
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
@@ -1012,7 +1056,7 @@ async fn stopping_a_waking_command_cancels_its_wake() {
 }
 
 #[tokio::test]
-async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_commands() {
+async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task) = (SeatId::new(), TaskId::new());
@@ -1031,9 +1075,9 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
                     "shell",
                     json!({"project_id":project,"action":"run","command":"sleep 1"}),
                 ),
-                4 => text_turn("Waiting for the jobs"),
                 _ => {
-                    *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
+                    *recorded.lock().unwrap() =
+                        messages.iter().filter(|message| hull_runtime::is_command_result(message)).map(message_text).collect::<Vec<_>>().join("\n");
                     text_turn("Saw them")
                 }
             }),
@@ -1053,10 +1097,6 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
         .wait_for_completion()
         .await
         .unwrap();
-    crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-        provider.request_count() == 6
-    })
-    .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let seen = seen.lock().unwrap();
@@ -1070,7 +1110,16 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
             && seen.contains("echo job-2")
             && seen.contains("bytes of output")
     );
-    assert_eq!(provider.request_count(), 6, "one wake for all three");
+    assert_eq!(provider.request_count(), 5, "no wake turn follows");
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let live: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM wake_intents WHERE state='pending' AND stop_reason IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(live, 0, "nothing is left to wake the seat after a restart");
 }
 
 #[tokio::test]

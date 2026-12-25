@@ -13,7 +13,7 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 `scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
 (`crates/cli/src/main.rs`). With the app open, the app serves CLI commands on `hull.sock` in the data dir (`crates/cli/src/remote.rs`) and the CLI forwards to it, so both run one `execute` path on one Runtime. Each crate README says what it owns and where to start.
 
-The macOS Runtime reads named project secrets through `vendor/hull-keychain`. Its manifest builds only the vendored Apple Keychain module, keeping GPUI and Metal out of headless tools. Each project has one Keychain item. New project shell commands inherit its values as environment variables. Only the names belong in model context. Literal output masking is a safeguard against accidental echoes. Commands and their children can read, transform or forward values, so only use secrets in trusted projects.
+The macOS Runtime reads named project secrets through `vendor/hull-keychain`, a small crate adapted from GPUI's Apple Keychain module, which keeps GPUI and Metal out of headless tools. Each project has one Keychain item. New project shell commands inherit its values as environment variables. Only the names belong in model context. Literal output masking is a safeguard against accidental echoes. Commands and their children can read, transform or forward values, so only use secrets in trusted projects.
 
 ## One store, one process
 
@@ -78,8 +78,10 @@ Hull chat reads each saved answer once. It keeps the original request and later 
 incomplete work honestly and incorporate later answers without polling teammates.
 
 A foreground shell command does not hold a message back. Once something is waiting, the command
-has two seconds to finish, then moves to the background and wakes the seat when it exits. A
-command that has run for two minutes moves the same way with nothing waiting.
+has two seconds to finish, then moves to the background. A command that has run for two minutes
+moves the same way with nothing waiting. A background command that exits while the turn that
+started it is still running reaches that turn at its next model request; otherwise it wakes the
+seat.
 Stopping the run that was waiting for it still stops it.
 
 A turn that ends with a question to the user, work passed on or a command still running keeps only

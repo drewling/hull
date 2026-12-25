@@ -220,7 +220,6 @@ async fn no_reply_receipt_keeps_the_resolved_recipient_project() {
             "seat_id": recipient,
             "text": "A one-way update",
             "no_reply": true,
-            "requires_work": false,
         }),
     )
     .unwrap();
@@ -1515,15 +1514,14 @@ async fn queued_user_messages_survive_a_relaunch(quit: bool) {
         task: TaskId::new(),
     };
     let runtime = busy_seat_runtime(root.path(), provider, ids).await;
-    runtime
-        .send_to_seat(user_input(
-            ids,
-            vec![ContentBlock::Text {
-                text: "first".into(),
-            }],
-        ))
-        .await
-        .unwrap();
+    let message = user_input(
+        ids,
+        vec![ContentBlock::Text {
+            text: "first".into(),
+        }],
+    );
+    let first = message.execution.run;
+    runtime.send_to_seat(message).await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -1620,6 +1618,17 @@ async fn queued_user_messages_survive_a_relaunch(quit: bool) {
             .unwrap()
             .is_empty()
     );
+    if quit {
+        // A quit is not the user's Stop.
+        assert_eq!(
+            store
+                .run_record(Some(ids.project), first)
+                .unwrap()
+                .unwrap()
+                .state,
+            hull_core::RunState::Interrupted
+        );
+    }
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {

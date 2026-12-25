@@ -385,7 +385,7 @@ fn briefing_item(
         BriefingKind::DecisionAnswered => "Decision answered",
         BriefingKind::Failure => "A failure was recorded",
         BriefingKind::Blocked | BriefingKind::Waiting => "Work is blocked",
-        BriefingKind::Interrupted => "Interrupted by a restart",
+        BriefingKind::Interrupted => "Interrupted",
     };
     let project_reference = briefing_project_name(item, project);
     let references = item

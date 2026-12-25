@@ -235,6 +235,7 @@ impl Runtime {
         let active = std::sync::Arc::new(crate::ActiveRun {
             replies: cancellation.child_token(),
             cancellation,
+            quit: Default::default(),
             #[cfg(target_os = "macos")]
             desktop_worker: Default::default(),
             steering_gate: tokio::sync::Mutex::new(true),

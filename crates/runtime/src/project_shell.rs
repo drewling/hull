@@ -23,7 +23,7 @@ enum ForegroundWait {
 #[derive(Default)]
 struct ShellCompletionDelivery {
     saved: bool,
-    retry: Vec<String>,
+    failed: bool,
 }
 
 /// Background commands from one run. A saved batch supersedes its individual reservations.
@@ -229,13 +229,12 @@ impl Runtime {
                 if wake
                     && let Err(error) = self.reserve_shell_wake(context, id.clone(), serves).await
                 {
-                    manager.discard_unstarted(&id);
+                    manager.discard(&id);
                     return tool_error(
                         "shell_wake_unavailable",
                         format!("background command was not started: {error}"),
                     );
                 }
-                let foreground = action == "run";
                 let (finished, finished_receiver) = tokio::sync::oneshot::channel();
                 let worker_output = handle.output.clone();
                 let worker_manager = manager.clone();
@@ -245,43 +244,24 @@ impl Runtime {
                 let command = command.to_owned();
                 let task_cancellation = handle.cancellation.clone();
                 let join = tokio::spawn(async move {
-                    let permit = if foreground {
-                        Ok(None)
-                    } else {
-                        worker_manager
-                            .acquire_active_slot(&task_cancellation)
-                            .await
-                            .map(Some)
-                    };
-                    let outcome = match permit
-                        .and_then(|permit| worker_manager.mark_running(&worker_id, permit))
-                    {
-                        Ok(()) => {
-                            run_bounded_process(
-                                ProcessRunConfig {
-                                    authority,
-                                    root,
-                                    executable: PathBuf::from("/bin/sh"),
-                                    fixed_args: vec!["-c".into(), command].into(),
-                                    stdin_data: None,
-                                    timeout,
-                                    environment,
-                                    max_input_bytes: 0,
-                                    max_output_bytes: 64 * 1024,
-                                },
-                                &worker_context,
-                                task_cancellation,
-                                Some(worker_output.clone()),
-                            )
-                            .await
-                            .0
-                        }
-                        Err(shell::ShellTaskAdmissionError::Cancelled) => ToolOutcome::Cancelled,
-                        Err(shell::ShellTaskAdmissionError::Unavailable) => ToolOutcome::Error {
-                            code: "shell_task_unavailable".into(),
-                            message: "shell task could not enter the running state; command was not started".into(),
+                    let outcome = run_bounded_process(
+                        ProcessRunConfig {
+                            authority,
+                            root,
+                            executable: PathBuf::from("/bin/sh"),
+                            fixed_args: vec!["-c".into(), command].into(),
+                            stdin_data: None,
+                            timeout,
+                            environment,
+                            max_input_bytes: 0,
+                            max_output_bytes: 64 * 1024,
                         },
-                    };
+                        &worker_context,
+                        task_cancellation,
+                        Some(worker_output.clone()),
+                    )
+                    .await
+                    .0;
                     let completion = shell_task_completion(&outcome, &worker_output);
                     let Ok(wakes) = tokio::task::spawn_blocking(move || {
                         worker_manager.finish(&worker_id, completion)
@@ -312,6 +292,7 @@ impl Runtime {
                     return tool_error("shell_task_unavailable", "worker attach failed");
                 }
                 let mut moved_note = None;
+                let foreground = action == "run";
                 let outcome = if foreground {
                     let Ok(waited) = self
                         .wait_for_foreground(
@@ -565,19 +546,30 @@ impl Runtime {
     }
 
     /// Saves a seat's finished waking commands as one completion wake per request they serve and
-    /// starts wake dispatch. The wake is due once its source run ends, so a burst of exits during
-    /// a busy turn is one later turn, not one per command.
+    /// starts wake dispatch. The wake is due once its source run ends, unless that turn takes the
+    /// result into its next step first. A failed save is retried once; what is still unsaved is
+    /// tried again at each scheduler scan and by shutdown.
     pub(super) async fn announce_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
     ) {
-        let delivery = self.deliver_shell_completions(project, owner, None).await;
-        if !delivery.retry.is_empty() {
-            self.retry_shell_completion_persistence(project, owner, delivery.retry);
+        let mut delivery = self.deliver_shell_completions(project, owner).await;
+        if delivery.failed {
+            delivery.saved |= self.deliver_shell_completions(project, owner).await.saved;
         }
         if delivery.saved {
             self.start_shell_completion_scheduler();
+        }
+    }
+
+    /// Saves results whose earlier save failed, so an idle seat is still woken. The scheduler
+    /// calls this on each scan.
+    pub(super) async fn save_unsaved_shell_completions(&self) {
+        let seats: std::collections::BTreeSet<_> =
+            self.inner.shell_tasks.outstanding_seats().collect();
+        for (project, owner) in seats {
+            self.deliver_shell_completions(project, owner).await;
         }
     }
 
@@ -595,8 +587,7 @@ impl Runtime {
         }
         let mut unsaved = false;
         for (project, owner) in self.inner.shell_tasks.outstanding_seats() {
-            let delivery = self.deliver_shell_completions(project, owner, None).await;
-            unsaved |= !delivery.retry.is_empty();
+            unsaved |= self.deliver_shell_completions(project, owner).await.failed;
         }
         if unsaved {
             tracing::error!(
@@ -607,54 +598,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Retries only the pre-dispatch durable write, with one retry chain per command. Once the
-    /// wake is stored, the scheduler owns every delivery retry and busy-seat decision. Shutdown
-    /// makes the final attempt and reports results that still could not be saved.
-    fn retry_shell_completion_persistence(
-        &self,
-        project: Option<hull_core::ProjectId>,
-        owner: hull_core::SeatId,
-        task_ids: Vec<String>,
-    ) {
-        let task_ids = self.inner.shell_tasks.own_retries(task_ids);
-        if task_ids.is_empty() {
-            return;
-        }
-        let Ok(operation) = self.begin_public_operation() else {
-            self.inner.shell_tasks.release_retries(&task_ids);
-            return;
-        };
-        let runtime = self.clone();
-        let shutdown = self.inner.shutdown.clone();
-        drop(tokio::spawn(async move {
-            let _operation = operation;
-            let mut pending = task_ids;
-            let mut delay = std::time::Duration::from_secs(1);
-            loop {
-                tokio::select! {
-                    () = shutdown.cancelled() => break,
-                    () = tokio::time::sleep(delay) => {},
-                }
-                let delivery = runtime
-                    .deliver_shell_completions(project, owner, Some(&pending))
-                    .await;
-                if delivery.saved {
-                    runtime.start_shell_completion_scheduler();
-                }
-                let (failed, settled) = pending
-                    .into_iter()
-                    .partition::<Vec<_>, _>(|id| delivery.retry.contains(id));
-                runtime.inner.shell_tasks.release_retries(&settled);
-                if failed.is_empty() {
-                    return;
-                }
-                pending = failed;
-                delay = (delay * 2).min(std::time::Duration::from_secs(60));
-            }
-            runtime.inner.shell_tasks.release_retries(&pending);
-        }));
-    }
-
     /// Starts wake dispatch only after a shell completion has been stored. Finalizing unrelated
     /// runs must not claim routine work before the app has supplied its project contexts.
     pub(super) fn start_shell_completion_scheduler(&self) {
@@ -663,19 +606,17 @@ impl Runtime {
         }
     }
 
-    /// Returns whether a completion wake was made durable and the task IDs whose durable write
-    /// should be retried. The worker always persists a completed result; scheduler dispatch is
+    /// Returns whether a completion wake was made durable and whether a durable write failed.
+    /// The worker always persists a completed result; scheduler dispatch is
     /// deliberately separate so busy seats do not lose output on process exit.
     /// Once stored, the normal wake dispatcher owns busy-seat backoff and delivery.
     async fn deliver_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
-        only: Option<&[String]>,
     ) -> ShellCompletionDelivery {
-        let mut completions = self.inner.shell_tasks.take_completions_for(owner, only);
-        let mut saved_any = false;
-        let mut retry = Vec::new();
+        let mut completions = self.inner.shell_tasks.take_completions_for(owner);
+        let mut delivery = ShellCompletionDelivery::default();
         while let Some(completion) = completions.pop() {
             let run = completion.run;
             let mut batch = vec![completion];
@@ -731,7 +672,7 @@ impl Runtime {
                 .await;
             match saved {
                 Ok(retained) if !retained.is_empty() => {
-                    saved_any = true;
+                    delivery.saved = true;
                     for task_id in &task_ids {
                         self.inner
                             .shell_tasks
@@ -755,14 +696,11 @@ impl Runtime {
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
-                    retry.extend(task_ids);
+                    delivery.failed = true;
                 }
             }
         }
-        ShellCompletionDelivery {
-            saved: saved_any,
-            retry,
-        }
+        delivery
     }
 }
 

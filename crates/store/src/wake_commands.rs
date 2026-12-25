@@ -1,8 +1,72 @@
 use super::{ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, WakeId, parse_id};
+use hull_core::{AttemptId, Message, MessageId, RunState};
 pub use hull_core::{WakeFailure, WakeStopReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
+/// Whether the command's run has read the result this wake holds. The message that brought it
+/// carries the wake's id.
+macro_rules! command_read {
+    ($wake:literal) => {
+        concat!(
+            "EXISTS(SELECT 1 FROM transcripts WHERE message_id=",
+            $wake,
+            ".id AND run_id=",
+            $wake,
+            ".source_run_id)"
+        )
+    };
+}
+pub(crate) use command_read;
+
 impl Store {
+    /// Adds the finished commands `run` started to it, for its next model call. Their wakes stay
+    /// until the run completes, so a run that fails after reading them is still woken.
+    ///
+    /// # Errors
+    /// Rolls back the whole batch if the attempt changed or a transcript write failed.
+    pub fn claim_command_results(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+        message: impl Fn(MessageId, &str) -> Message,
+    ) -> Result<Vec<Message>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let record = crate::runs::load_run(&transaction, run)?;
+            if record.state != RunState::Running || record.attempt != attempt {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            let unread = {
+                let mut statement = transaction.prepare(concat!(
+                    "SELECT id,continuation_context FROM wake_intents wake
+                     WHERE source_run_id=?1 AND shell_task_id IS NOT NULL
+                       AND continuation_context IS NOT NULL AND state='pending'
+                       AND stop_reason IS NULL AND NOT ",
+                    command_read!("wake"),
+                    " ORDER BY rowid"
+                ))?;
+                let rows = statement.query_map([run.to_string()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            let mut claimed = Vec::with_capacity(unread.len());
+            for (wake, context) in unread {
+                let message = message(parse_id(&wake)?, &context);
+                crate::transcript::insert_transcript(
+                    &transaction,
+                    &record.context,
+                    attempt,
+                    &message,
+                )?;
+                claimed.push(message);
+            }
+            transaction.commit()?;
+            Ok(claimed)
+        })
+    }
+
     /// Stops a reserved shell-completion wake whose worker can no longer deliver a result.
     /// This is idempotent because cancellation and shutdown may observe the same worker.
     pub fn stop_shell_completion_wake(&self, shell_task: &str) -> Result<(), StoreError> {
@@ -303,15 +367,19 @@ fn save_shell_continuation(
         });
     }
     // Workers persist as they exit, including while their source run is still active. Keep one
-    // continuation per source run and request so those early writes retain one-message batching
-    // when the run eventually releases its seat.
+    // unread continuation per source run and request, so those early writes retain one-message
+    // batching.
     let existing = transaction
         .query_row(
-            "SELECT id,continuation_context FROM wake_intents
-             WHERE project_id IS ?1 AND target_seat=?2 AND source_run_id=?3 AND task_id IS ?4
-               AND state='pending' AND stop_reason IS NULL
-               AND continuation_context IS NOT NULL AND shell_task_id IS NOT NULL
-             ORDER BY rowid LIMIT 1",
+            concat!(
+                "SELECT id,continuation_context FROM wake_intents
+                 WHERE project_id IS ?1 AND target_seat=?2 AND source_run_id=?3 AND task_id IS ?4
+                   AND state='pending' AND stop_reason IS NULL
+                   AND continuation_context IS NOT NULL AND shell_task_id IS NOT NULL
+                   AND NOT ",
+                command_read!("wake_intents"),
+                " ORDER BY rowid LIMIT 1"
+            ),
             params![
                 project.map(|id| id.to_string()),
                 seat.to_string(),
@@ -352,6 +420,58 @@ fn save_shell_continuation(
              WHERE shell_task_id=?1 AND continuation_context IS NULL AND state='pending'
                  AND stop_reason IS NULL",
             [shell_task],
+        )?;
+    }
+    Ok(())
+}
+
+/// A failed run is woken for the results it read too, and those were saved apart from the ones
+/// that followed. Puts each request's results back into one wake, so they are one turn.
+pub(crate) fn merge_shell_continuations(
+    transaction: &rusqlite::Transaction<'_>,
+    source_run: RunId,
+) -> Result<(), StoreError> {
+    let wakes = {
+        let mut statement = transaction.prepare(
+            "SELECT id,task_id,continuation_context FROM wake_intents
+             WHERE source_run_id=?1 AND shell_task_id IS NOT NULL
+               AND continuation_context IS NOT NULL AND state='pending' AND stop_reason IS NULL
+             ORDER BY rowid",
+        )?;
+        let rows = statement.query_map([source_run.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let mut merged: Vec<(String, Option<String>, serde_json::Value)> = Vec::new();
+    for (wake, request, context) in wakes {
+        let mut context: serde_json::Value = serde_json::from_str(&context)?;
+        let Some((target, _, kept)) = merged.iter_mut().find(|(_, known, _)| *known == request)
+        else {
+            merged.push((wake, request, context));
+            continue;
+        };
+        if let (Some(kept), Some(next)) = (
+            kept.get_mut("results")
+                .and_then(serde_json::Value::as_array_mut),
+            context
+                .get_mut("results")
+                .and_then(serde_json::Value::as_array_mut),
+        ) {
+            kept.append(next);
+        }
+        transaction.execute(
+            "UPDATE wake_intents SET continuation_context=?2 WHERE id=?1",
+            params![target.as_str(), serde_json::to_string(kept)?],
+        )?;
+        transaction.execute(
+            "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+             WHERE id=?1",
+            [wake],
         )?;
     }
     Ok(())
@@ -478,17 +598,14 @@ pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, Stor
 pub(super) fn wake_failure_text(failure: WakeFailure) -> &'static str {
     match failure {
         WakeFailure::Transient => "transient",
-        WakeFailure::TargetUnavailable => "target_unavailable",
-        WakeFailure::StaleOwner => "stale_owner",
         WakeFailure::Cancelled => "cancelled",
     }
 }
 
 pub(super) fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError> {
     match value {
-        "transient" => Ok(WakeFailure::Transient),
-        "target_unavailable" => Ok(WakeFailure::TargetUnavailable),
-        "stale_owner" => Ok(WakeFailure::StaleOwner),
+        // The schema still allows the last two, which nothing writes.
+        "transient" | "target_unavailable" | "stale_owner" => Ok(WakeFailure::Transient),
         "cancelled" => Ok(WakeFailure::Cancelled),
         _ => Err(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,
@@ -659,6 +776,60 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_result_its_run_read_wakes_the_seat_only_if_the_run_fails() {
+        for (state, due) in [(RunState::Completed, 0), (RunState::Failed, 1)] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+            let run = persisted_host_run(&store);
+            for task in ["a", "b"] {
+                store
+                    .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, run, task)
+                    .unwrap();
+            }
+            // `b` exits after the run read `a`, so it is read on its own.
+            for task in ["a", "b"] {
+                store
+                    .create_shell_completion_wake_batch(
+                        None,
+                        SeatId::HULL_LEAD,
+                        run,
+                        &[task.into()],
+                        &shell_context(task),
+                    )
+                    .unwrap();
+                let read = || {
+                    store
+                        .claim_command_results(run, hull_core::AttemptId::FIRST, |id, context| {
+                            Message::new(
+                                id,
+                                hull_core::Role::User,
+                                vec![hull_core::ContentBlock::Text {
+                                    text: context.into(),
+                                }],
+                            )
+                        })
+                        .unwrap()
+                };
+                assert_eq!(read().len(), 1);
+                assert!(read().is_empty(), "read once");
+            }
+            store
+                .finish_run(run, state, SeatId::HULL_LEAD, None)
+                .unwrap();
+            let wakes = store
+                .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+                .unwrap()
+                .wakes;
+            assert_eq!(wakes.len(), due, "{state:?}");
+            // Both results wake the failed run's seat as one turn.
+            for wake in wakes {
+                let context = wake.continuation_context.unwrap();
+                assert!(context.contains(r#""a""#) && context.contains(r#""b""#));
+            }
+        }
     }
 
     #[test]

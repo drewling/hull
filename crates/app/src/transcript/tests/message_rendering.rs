@@ -92,7 +92,7 @@ fn saved_instruction_layer_is_hidden_and_the_typed_message_is_shown() {
     );
 }
 
-/// A reply too long to draw whole every frame: `vendor/gpui-base` draws only
+/// A reply too long to draw whole every frame: the patched `gpui-base` draws only
 /// the blocks in view, without losing what copy and Find need from the rest.
 #[gpui::test]
 fn a_long_reply_draws_only_what_shows_and_still_copies_and_finds_the_rest(

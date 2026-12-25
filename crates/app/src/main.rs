@@ -458,7 +458,38 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
     open_about(cx).detach();
 }
 
+/// Brings the open About window forward, or opens one. There is never a second.
 fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::Entity<AboutWindow>>> {
+    // Looked up from a task: the action may come from the About window itself, which cannot be
+    // reached while it is being updated.
+    cx.spawn(async move |cx| {
+        if let Some(about) = cx.update(focus_about) {
+            return Some(about);
+        }
+        cx.update(open_about_window).await
+    })
+}
+
+fn focus_about(cx: &mut App) -> Option<gpui::Entity<AboutWindow>> {
+    cx.windows().into_iter().find_map(|window| {
+        window
+            .update(cx, |root, window, cx| {
+                let root = root.downcast::<gpui_kit::base::Root>().ok()?;
+                let about = root
+                    .read(cx)
+                    .view()
+                    .clone()
+                    .downcast::<AboutWindow>()
+                    .ok()?;
+                window.activate_window();
+                Some(about)
+            })
+            .ok()
+            .flatten()
+    })
+}
+
+fn open_about_window(cx: &mut App) -> gpui::Task<Option<gpui::Entity<AboutWindow>>> {
     // A starting height only: the window fits its content once it is laid out.
     let bounds = Bounds::centered(None, size(px(about::ABOUT_WIDTH), px(324.)), cx);
     let opening = gpui_kit::open_window(
@@ -739,6 +770,37 @@ mod tests {
         let mut main_context = VisualTestContext::from_window(main.into(), cx);
         assert!(!main_context.simulate_close());
         assert!(!state.begin_shutdown(), "shutdown has already started");
+    }
+
+    #[gpui::test]
+    fn choosing_about_again_brings_the_open_window_forward(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            let updater = cx.new(|_| crate::updater::Updater::new(None));
+            cx.set_global(crate::updater::UpdaterGlobal(updater));
+            cx.on_action(super::show_about);
+        });
+        let opening = cx.update(super::open_about);
+        let about = cx.foreground_executor().block_test(opening);
+        let about_window = cx.windows()[0];
+        // From the About window itself, then from another window in front of it.
+        for other_in_front in [false, true] {
+            let front = if other_in_front {
+                open_guarded_window(cx).into()
+            } else {
+                about_window
+            };
+            let mut front = VisualTestContext::from_window(front, cx);
+            front.update(|window, cx| {
+                window.activate_window();
+                window.dispatch_action(Box::new(super::ShowAbout), cx);
+            });
+            front.run_until_parked();
+            assert_eq!(cx.windows().len(), 1 + usize::from(other_in_front));
+            assert_eq!(cx.update(|cx| cx.active_window()), Some(about_window));
+        }
+        let opening = cx.update(super::open_about);
+        assert_eq!(cx.foreground_executor().block_test(opening), about);
     }
 
     #[gpui::test]

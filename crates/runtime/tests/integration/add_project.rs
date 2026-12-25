@@ -27,17 +27,26 @@ async fn open_runtime(root: &std::path::Path, provider: &Arc<ScriptedProvider>) 
     runtime
 }
 
-/// Hull chat with no project yet adds a folder twice and a bad path; one project appears.
+/// Hull chat with no project yet adds two folders, repeats one and tries a bad path.
 #[tokio::test]
 async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("garden");
+    let second_folder = root.path().join("orchard");
     std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&second_folder).unwrap();
     let path = folder.canonicalize().unwrap();
+    let second_path = second_folder.canonicalize().unwrap();
     let call =
         |id: &str, path: &str| tool_turn(id, "add_project", serde_json::json!({"path": path}));
+    // A script parses the first add's result, which also wrote the team file.
+    let script = format!(
+        "return [(await tools.add_project({})).json, (await tools.add_project({})).json];",
+        serde_json::json!({"path": path}),
+        serde_json::json!({"path": second_path}),
+    );
     let provider = Arc::new(ScriptedProvider::new(vec![
-        call("first", path.to_str().unwrap()),
+        tool_turn("first", "code_mode", serde_json::json!({"code": script})),
         call("again", path.to_str().unwrap()),
         call("relative", "garden"),
         text_turn("Done"),
@@ -61,7 +70,7 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     .await;
 
     let projects = runtime.list_projects(0, 10).await.unwrap().projects;
-    assert_eq!(projects.len(), 1);
+    assert_eq!(projects.len(), 2);
     assert_eq!(projects[0].name, "garden");
     let project = projects[0].id;
     let lead = runtime
@@ -90,7 +99,20 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
         assert!(results.contains(r#"\"created\":true"#), "{results}");
         assert!(results.contains(r#"\"created\":false"#), "{results}");
         assert!(results.contains("invalid_path"), "{results}");
+        // The result that wrote the team file into the folder says so; adding it again did not.
+        let written = format!(
+            "Hull saved this team change to {}",
+            path.join(".hull/team.toml").display()
+        );
+        assert_eq!(results.matches(&written).count(), 1, "{results}");
+        let second_written = format!(
+            "Hull saved this team change to {}",
+            second_path.join(".hull/team.toml").display()
+        );
+        assert_eq!(results.matches(&second_written).count(), 1, "{results}");
     });
+    assert!(path.join(".hull/team.toml").is_file());
+    assert!(second_path.join(".hull/team.toml").is_file());
 }
 
 /// Freshly delegated project runs install their project context before their first tool catalog.

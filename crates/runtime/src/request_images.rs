@@ -2,7 +2,10 @@
 //! them, and the rest are made smaller and fitted to the provider's limits. Only the outbound
 //! copy changes; stored attachments keep their original bytes.
 
-use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
+use crate::{
+    Runtime, RuntimeError,
+    transcript_artifacts::{LoadedAttachment, cited_attachments, read_attachment},
+};
 use futures_util::{StreamExt, TryStreamExt};
 use hull_core::{ArtifactRef, ContentBlock, ContentHash, Message, MessageId, Role, ToolOutcome};
 use hull_providers::{ImageLimits, Provider, Route, RouteId};
@@ -31,6 +34,9 @@ const RESIZED_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The file and the limits a copy was resized for.
 type ResizedKey = (ContentHash, usize);
+
+/// An attachment as a turn's last request sent it, and the image size it was fitted to.
+pub(crate) type SentAttachment = (LoadedAttachment, Option<usize>);
 
 /// Resized copies kept across turns, least recently sent first, so a chat's images are not
 /// decoded and encoded again every turn.
@@ -85,56 +91,79 @@ impl<'a> KeepAttachments<'a> {
 
 impl Runtime {
     /// Projects and loads what the messages cite, as this route's provider accepts it. Every
-    /// request goes through here. `loaded` holds the stored bytes read so far, so later steps
-    /// read only what is new. Smaller copies are reused across turns.
+    /// request goes through here. `sent` holds what the turn's last request carried, so later
+    /// steps read only what is new. An image's original is dropped once it has a smaller copy,
+    /// and smaller copies are reused across turns.
     pub(super) async fn load_request_attachments(
         &self,
         adapter: &dyn Provider,
         route: &Route,
         messages: &mut [Message],
-        loaded: &mut Vec<LoadedAttachment>,
+        sent: &mut Vec<SentAttachment>,
         keep: KeepAttachments<'_>,
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
         self.project_request_attachments(route, messages).await;
         leave_out_old_images(messages, keep.current(), |artifact| {
             self.attachment_path(artifact)
         });
-        *loaded = self.load_image_attachments(messages, loaded).await?;
-        let attachments = loaded.clone();
-        let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
-            return Ok(attachments);
-        };
-        let attachments: Vec<_> = futures_util::stream::iter(attachments)
-            .map(|(artifact, bytes)| {
-                let model = route.model.clone();
+        let limits = adapter.image_limits(route, image_count(messages));
+        let prepared: Vec<SentAttachment> = futures_util::stream::iter(cited_attachments(messages))
+            .map(|artifact| {
+                let limits = limits.filter(|_| artifact.is_image());
+                let fitted_to = limits.map(|limits| limits.max_bytes);
+                let earlier = sent
+                    .iter()
+                    .find(|((kept, _), to)| *kept == artifact && *to == fitted_to)
+                    .cloned();
+                let root = self.inner.artifact_root.clone();
                 let resized_images = self.inner.resized_images.clone();
-                self.blocking_call(move || {
-                    if !artifact.is_image() {
-                        return Ok((artifact, bytes));
+                let model = route.model.clone();
+                async move {
+                    if let Some(earlier) = earlier {
+                        return Ok(earlier);
                     }
-                    let key = (artifact.content_hash.clone(), limits.max_bytes);
-                    let cache = || {
-                        resized_images
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                    };
-                    if let Some(copy) = cache().get(&key) {
-                        return Ok((artifact, copy));
-                    }
-                    let copy =
-                        fit(&bytes, limits).map_err(|error| RuntimeError::ImagePreparation {
-                            model,
-                            reason: error.to_string(),
+                    self.blocking_call(move || {
+                        let read = || {
+                            read_attachment(&root, &artifact)
+                                .ok_or(RuntimeError::AttachmentUnavailable)
+                        };
+                        let Some(limits) = limits else {
+                            let bytes = read()?;
+                            return Ok(((artifact, bytes), None));
+                        };
+                        let key = (artifact.content_hash.clone(), limits.max_bytes);
+                        let cache = || {
+                            resized_images
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                        };
+                        // A kept copy was made from bytes that matched this hash.
+                        if let Some(copy) = cache().get(&key) {
+                            return Ok(((artifact, copy), fitted_to));
+                        }
+                        let bytes = read()?;
+                        let copy = fit(&bytes, limits).map_err(|error| {
+                            RuntimeError::ImagePreparation {
+                                model,
+                                reason: error.to_string(),
+                            }
                         })?;
-                    let copy = copy.unwrap_or(bytes);
-                    cache().insert(key, copy.clone());
-                    Ok((artifact, copy))
-                })
+                        let copy = copy.unwrap_or(bytes);
+                        cache().insert(key, copy.clone());
+                        Ok(((artifact, copy), fitted_to))
+                    })
+                    .await
+                }
             })
             .buffered(PARALLEL_RESIZES)
             .try_collect()
             .await?;
-        if let Some(budget) = limits.attachment_budget {
+        *sent = prepared;
+        let attachments: Vec<_> = sent
+            .iter()
+            .map(|(attachment, _)| attachment.clone())
+            .collect();
+        if let Some(budget) = limits.and_then(|limits| limits.attachment_budget) {
             fit_attachments(messages, &attachments, budget, keep.current()).map_err(|names| {
                 RuntimeError::AttachmentsTooLarge {
                     model: route.model.clone(),

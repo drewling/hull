@@ -268,6 +268,17 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
+        // Until this project's seats arrive, its page shows them loading.
+        if ensure_project_context
+            && (self.snapshot.project_name.as_deref() != Some(data.project_name())
+                || self
+                    .snapshot
+                    .seats
+                    .iter()
+                    .any(|seat| seat.project != data.project()))
+        {
+            self.snapshot = SeatRoster::loading(data.project_name().to_owned());
+        }
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         drop(self.lead_read_retry_task.take());
         self.lead_read_failure = self.lead_read_failure.take().and_then(|failure| {

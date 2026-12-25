@@ -298,13 +298,14 @@ impl Runtime {
         &self,
         mut input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let mut loaded = self.load_history_attachments(&mut input.history).await?;
+        self.leave_out_missing_attachments(&mut input.history)
+            .await?;
         let images = self
             .load_request_attachments(
                 &*input.adapter,
                 input.route,
                 &mut input.history,
-                &mut loaded,
+                &mut Vec::new(),
                 KeepAttachments::None,
             )
             .await?;

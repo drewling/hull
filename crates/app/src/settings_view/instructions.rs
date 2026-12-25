@@ -210,7 +210,7 @@ impl Render for InstructionsView {
                         .child(
                             action_button(
                                 "use-default-instructions",
-                                ActionVariant::Plain,
+                                ActionVariant::Default,
                                 ActionSize::Default,
                             )
                             .label("Use default")

@@ -132,7 +132,8 @@ pub(super) fn delivered_section(
 
     let rows = items
         .iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(index, item)| {
             let task = item.task;
             let (title, summary) = result_words(item);
             let delivered_by = seat(model, item.delivered_by);
@@ -149,7 +150,13 @@ pub(super) fn delivered_section(
             .join(", ");
             let clear = {
                 let results = results.downgrade();
-                let focus = focus.clone();
+                // Focus goes to the row that takes this one's place, so Tab carries on from here.
+                let next = items
+                    .get(index + 1)
+                    .or_else(|| items.get(index.checked_sub(1)?))
+                    .and_then(|next| row_focus.get(&next.task))
+                    .unwrap_or(&focus)
+                    .clone();
                 let cleared = dismissal(item);
                 crate::components::quiet_icon_action(
                     format!("clear-result-{task}"),
@@ -159,7 +166,7 @@ pub(super) fn delivered_section(
                 )
                 .disabled(busy)
                 .on_click(move |_, window, cx| {
-                    focus.focus(window, cx);
+                    next.focus(window, cx);
                     results
                         .update(cx, |results, cx| {
                             results.clear(
