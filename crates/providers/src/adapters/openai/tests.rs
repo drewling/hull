@@ -215,7 +215,7 @@ fn fixture(
     let thread = thread::spawn(move || {
         let (mut socket, _) = listener.accept().expect("accept request");
         let request = read_request(&mut socket);
-        send.send(String::from_utf8_lossy(&request).into_owned())
+        send.send(String::from_utf8_lossy_owned(request))
             .expect("send captured request");
         write!(socket, "HTTP/1.1 {status}\r\n{headers}content-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).expect("write response");
         socket.flush().expect("flush response");

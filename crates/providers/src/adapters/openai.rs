@@ -545,14 +545,9 @@ fn openai_citations(value: &Value, max_results: usize) -> Vec<ProviderSearchResu
                     let excerpt: String = text.chars().skip(start).take(length).collect();
                     // A citation range can cover just the rendered link, without any prose.
                     let body = excerpt.trim().trim_end_matches(['.', ',']);
-                    let body = body
-                        .strip_prefix('(')
-                        .and_then(|s| s.strip_suffix(')'))
-                        .unwrap_or(body)
-                        .trim();
+                    let body = body.strip_circumfix('(', ')').unwrap_or(body).trim();
                     let link_only = body
-                        .strip_prefix('[')
-                        .and_then(|link| link.strip_suffix(')'))
+                        .strip_circumfix('[', ')')
                         .and_then(|link| link.split_once("]("))
                         .is_some_and(|(_, target)| {
                             !target.contains(char::is_whitespace) && safe_web_url(target)

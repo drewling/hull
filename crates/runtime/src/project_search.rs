@@ -477,7 +477,7 @@ fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), (
 }
 
 fn relative_display(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path);
+    let relative = path.trim_prefix(root);
     let relative = if relative.as_os_str().is_empty() {
         path.file_name().map(Path::new).unwrap_or(path)
     } else {

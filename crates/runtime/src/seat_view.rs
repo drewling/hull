@@ -236,7 +236,7 @@ impl Runtime {
         let mut runs = Vec::with_capacity(sources.len());
         for source in sources {
             let user_messages = if source.task.is_some_and(|task| seen_tasks.insert(task)) {
-                source.input.map_or_else(Vec::new, |input| {
+                source.input.map_or_default(|input| {
                     input
                         .into_iter()
                         .filter(|message| message.role() == Role::User)

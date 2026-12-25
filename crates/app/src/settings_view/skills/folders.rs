@@ -341,9 +341,10 @@ fn render_folder_row(
         Some(SkillSourceScope::Project(_)) => "Project",
         None => "",
     };
-    let full_path = source.path.as_deref().map_or_else(String::new, |path| {
-        crate::format::without_control_and_bidi(&path.to_string_lossy())
-    });
+    let full_path = source
+        .path
+        .as_deref()
+        .map_or_default(|path| crate::format::without_control_and_bidi(&path.to_string_lossy()));
     let path = display_folder_path(
         Path::new(&full_path),
         source.scope == Some(SkillSourceScope::User),

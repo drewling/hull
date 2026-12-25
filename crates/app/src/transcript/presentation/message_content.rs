@@ -209,9 +209,9 @@ pub(super) fn render_message_content(
                     color: Some(context.cx.hull_theme().accent.into()),
                     ..Default::default()
                 };
-                let found = context.find.map_or_else(Vec::new, |find| {
-                    find.ranges((key, segment_index), context.cx)
-                });
+                let found = context
+                    .find
+                    .map_or_default(|find| find.ranges((key, segment_index), context.cx));
                 // A find match wins over link colour where they overlap; the link still clicks.
                 let mut highlights: Vec<_> = links
                     .iter()
@@ -386,9 +386,9 @@ fn render_code_viewport(
         .filter(|control| !control.large)
         .map(|control| syntax_highlights(control, context))
         .unwrap_or_default();
-    let matches = context.find.map_or_else(Vec::new, |find| {
-        find.code_ranges(key, code_index, context.cx)
-    });
+    let matches = context
+        .find
+        .map_or_default(|find| find.code_ranges(key, code_index, context.cx));
     let highlights = if matches.is_empty() {
         syntax
     } else {

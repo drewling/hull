@@ -2,6 +2,7 @@ use super::{Runtime, RuntimeError};
 use crate::{RunAdmitted, generation_payload};
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
+use std::mem::DropGuard;
 use tokio::sync::oneshot;
 
 struct FinalizationNotification {
@@ -296,7 +297,10 @@ impl Runtime {
             let _turn = turn;
             let active_guard = active_guard;
             let _done = done.drop_guard();
-            let _tool_activity = runtime.inner.tool_activity.finish_guard(run);
+            let _tool_activity =
+                DropGuard::new(runtime.inner.tool_activity.clone(), move |activity| {
+                    activity.finish(run)
+                });
             let mut notification = FinalizationNotification {
                 sender: runtime.inner.changes.clone(),
                 change: crate::RunChange {

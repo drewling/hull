@@ -107,7 +107,7 @@ struct ReleaseAsset {
 }
 
 fn parse_version(tag: &str) -> Option<semver::Version> {
-    semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+    semver::Version::parse(tag.trim_prefix('v')).ok()
 }
 
 /// The newest non-draft release newer than `current` that has a downloadable archive, with the

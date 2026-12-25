@@ -306,7 +306,7 @@ impl ProviderProfiles {
             },
         );
         // The chat picker's rows, so a model appears once per account here too.
-        let choices = settings.as_ref().map_or_else(Vec::new, |settings| {
+        let choices = settings.as_ref().map_or_default(|settings| {
             crate::model_picker::choices::choices(
                 settings,
                 selected.as_ref().map(hull_runtime::RouteId::as_str),

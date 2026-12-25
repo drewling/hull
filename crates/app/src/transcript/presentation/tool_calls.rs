@@ -433,9 +433,9 @@ fn tool_group_summary(
     }
     let summary = parts.join(", ");
     let mut letters = summary.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+    letters
+        .next()
+        .map_or_default(|first| first.to_uppercase().chain(letters).collect())
 }
 
 /// The images a tool returned for the agent to look at.
@@ -1286,9 +1286,9 @@ fn run_state_line(state: &str) -> String {
         "completed" => "Finished".to_owned(),
         other => {
             let mut letters = other.chars();
-            letters.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(letters).collect()
-            })
+            letters
+                .next()
+                .map_or_default(|first| first.to_uppercase().chain(letters).collect())
         }
     }
 }
@@ -1438,9 +1438,9 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
                 return word.to_uppercase();
             }
             let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().collect::<String>() + chars.as_str()
-            })
+            chars
+                .next()
+                .map_or_default(|first| first.to_uppercase().collect::<String>() + chars.as_str())
         })
         .collect::<Vec<_>>()
         .join(" ");

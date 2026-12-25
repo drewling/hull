@@ -51,7 +51,7 @@ impl ProjectHomeView {
             self.missions = MissionRows::default();
         }
         self.project = project;
-        let rows = model.map_or_else(Vec::new, ProjectHomeModel::selectable_rows);
+        let rows = model.map_or_default(ProjectHomeModel::selectable_rows);
         if !project_changed && self.rows == rows {
             return;
         }

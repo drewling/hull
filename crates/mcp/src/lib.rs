@@ -933,7 +933,6 @@ impl McpSession {
         let mut state = self.service.lock().await;
         if let Some(completed) = state.1 {
             return completed
-                .then_some(())
                 .ok_or_else(|| McpError::Connection("MCP close did not complete".into()));
         }
         // RMCP detaches its cleanup on timeout, so later calls cannot establish completion.

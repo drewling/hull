@@ -98,10 +98,7 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
             "Too many Git changes to display",
         )));
     }
-    parse_status(
-        &bytes,
-        Path::new(prefix.strip_suffix('\n').unwrap_or(prefix)),
-    )
+    parse_status(&bytes, Path::new(prefix.trim_suffix('\n')))
 }
 
 async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, RuntimeError> {
@@ -138,7 +135,7 @@ async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, 
     }
     let (bytes, truncated) = git(root, &args, Some(relative)).await?;
     Ok(Some(GitFileDiff {
-        text: String::from_utf8_lossy(&bytes).into_owned(),
+        text: String::from_utf8_lossy_owned(bytes),
         truncated,
     }))
 }

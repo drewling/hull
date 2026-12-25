@@ -368,7 +368,7 @@ fn is_seat_recovery_wait(item: &TodoItem, needs_restart: bool) -> bool {
 }
 
 fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) {
-    let title = item.title.strip_prefix("Blocked: ").unwrap_or(&item.title);
+    let title = item.title.trim_prefix("Blocked: ");
     if is_seat_recovery_wait(item, needs_restart) {
         (title, Some(SEAT_RECOVERY_WAIT))
     } else {

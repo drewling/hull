@@ -154,7 +154,7 @@ impl RoutinesView {
             routine,
             self.state.scheduled_occurrences.contains(&routine.id),
         );
-        let next = next.strip_prefix("Next: ").unwrap_or(&next).to_owned();
+        let next = next.trim_prefix("Next: ").to_owned();
         div()
             .id(format!("routine-next-{}", routine.id))
             .min_w_0()

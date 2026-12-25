@@ -768,7 +768,7 @@ impl SeatView {
             .as_ref()
             .and_then(|result| result.as_ref().ok());
         let skills_only = skills_only(&text, range.start);
-        let indices = registry.map_or_else(Vec::new, |registry| {
+        let indices = registry.map_or_default(|registry| {
             command_suggestion_indices(registry, &query, skills_only)
         });
         // No menu shows mid-message without a skill to offer, so the keys stay the editor's.

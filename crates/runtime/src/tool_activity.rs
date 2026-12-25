@@ -358,13 +358,6 @@ impl ToolActivityRegistry {
             sessions.remove(&run);
         }
     }
-
-    pub(crate) fn finish_guard(self: &Arc<Self>, run: RunId) -> ToolActivityRunGuard {
-        ToolActivityRunGuard {
-            registry: self.clone(),
-            run,
-        }
-    }
 }
 
 pub(crate) struct ToolActivityGuard {
@@ -376,17 +369,6 @@ pub(crate) struct ToolActivityGuard {
 impl Drop for ToolActivityGuard {
     fn drop(&mut self) {
         self.session.end(self.attempt, self.call);
-    }
-}
-
-pub(crate) struct ToolActivityRunGuard {
-    registry: Arc<ToolActivityRegistry>,
-    run: RunId,
-}
-
-impl Drop for ToolActivityRunGuard {
-    fn drop(&mut self) {
-        self.registry.finish(self.run);
     }
 }
 

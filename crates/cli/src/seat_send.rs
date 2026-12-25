@@ -120,7 +120,6 @@ async fn require_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) -> Re
         .seats
         .iter()
         .any(|row| row.seat == seat)
-        .then_some(())
         .ok_or_else(|| CliError("seat was not found in this project".into()))
 }
 

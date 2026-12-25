@@ -111,7 +111,7 @@ fn format_routine_status(
     };
     let task = occurrence
         .task
-        .map_or_else(String::new, |task| format!(" Task ID: {task}."));
+        .map_or_default(|task| format!(" Task ID: {task}."));
     let detail = if item
         .last_run
         .is_some_and(|run| run.occurrence == occurrence.id && run.has_declared_result)

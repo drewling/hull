@@ -1,13 +1,6 @@
 use super::*;
 use crate::runtime_data::RuntimeProjectData;
-
-struct ReleaseProvider(Arc<Notify>);
-
-impl Drop for ReleaseProvider {
-    fn drop(&mut self) {
-        self.0.notify_one();
-    }
-}
+use std::mem::DropGuard;
 
 #[gpui::test]
 async fn project_command_failure_keeps_draft_then_user_can_send_once(
@@ -67,7 +60,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
             ..Default::default()
         })
         .unwrap();
-    let release_guard = ReleaseProvider(provider_release.clone());
+    let release_guard = DropGuard::new(provider_release.clone(), |release| release.notify_one());
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     executor

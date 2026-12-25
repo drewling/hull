@@ -53,7 +53,6 @@ impl TranscriptView {
             requested_cursor.and_then(TranscriptCursor::after_sequence),
             cx,
         )
-        .then_some(())
         .ok_or(MISMATCH)
     }
 

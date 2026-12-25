@@ -129,7 +129,7 @@ fn render_empty_repositories(
     let suggestions = view
         .repositories
         .as_ref()
-        .map_or_else(Vec::new, |repositories| repositories.suggestions.clone());
+        .map_or_default(|repositories| repositories.suggestions.clone());
     let can_add = view.data.is_some() && !view.busy;
     let has_suggestions = !suggestions.is_empty();
     let rows = suggestions
@@ -403,17 +403,14 @@ fn render_manage_button(
         window.open_owned_dialog(cx, move |dialog, _, cx| {
             let theme = cx.hull_theme();
             let current = !context.is_cancelled();
-            let rows = weak
-                .upgrade()
-                .filter(|_| current)
-                .map_or_else(Vec::new, |view| {
-                    let view = view.read(cx);
-                    view.repositories
-                        .iter()
-                        .flat_map(|repositories| &repositories.sources)
-                        .map(|source| render_repository_row(source, view, weak.clone(), theme))
-                        .collect::<Vec<_>>()
-                });
+            let rows = weak.upgrade().filter(|_| current).map_or_default(|view| {
+                let view = view.read(cx);
+                view.repositories
+                    .iter()
+                    .flat_map(|repositories| &repositories.sources)
+                    .map(|source| render_repository_row(source, view, weak.clone(), theme))
+                    .collect::<Vec<_>>()
+            });
             let empty = rows.is_empty();
             dialog
                 .title("Repositories")

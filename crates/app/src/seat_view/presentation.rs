@@ -279,20 +279,20 @@ impl SeatView {
                 .as_ref()
                 .map(|follow_up| format!("Result: {}", follow_up.title)),
             attachment_busy: self.attachment_task.is_some(),
-            model: picker.map_or_else(Default::default, |picker| picker.label()),
+            model: picker.map_or_default(|picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
                 ModelChipState::Hidden
             } else {
                 picker.map_or(ModelChipState::Quiet, |picker| picker.chip_state())
             },
-            model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
+            model_choices: picker.map_or_default(|picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
             compact_model_menu: !welcome
                 && window.viewport_size().height
                     <= px(crate::shell::TITLEBAR_HEIGHT
                         + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT),
-            model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
+            model_menu: picker.map_or_default(|picker| picker.menu.clone()),
             recovery_notice,
             error_action: error_action_identity.as_ref().map(|action| match action {
                 ComposerErrorAction::SaveDraft(_) => "Retry",
@@ -333,7 +333,7 @@ impl SeatView {
             effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
             effort_levels,
             effort_saving: self.effort_task.is_some(),
-            speeds: picker.map_or_else(Vec::new, |picker| picker.speeds().to_vec()),
+            speeds: picker.map_or_default(|picker| picker.speeds().to_vec()),
             speed,
             speed_saving: picker.is_some_and(|picker| picker.submission_blocker().is_some()),
             ..ComposerStatus::default()

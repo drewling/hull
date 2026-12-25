@@ -49,9 +49,9 @@ fn issue_text(issue: HookIssue) -> String {
         }
         HookIssue::Entry(message) => {
             let mut chars = message.chars();
-            chars.next().map_or_else(String::new, |first| {
-                format!("{}{}.", first.to_uppercase(), chars.as_str())
-            })
+            chars
+                .next()
+                .map_or_default(|first| format!("{}{}.", first.to_uppercase(), chars.as_str()))
         }
     }
 }

@@ -168,7 +168,7 @@ impl RouteManagement {
             models: flow
                 .preview
                 .as_ref()
-                .map_or_else(Vec::new, |preview| preview.model_ids.clone()),
+                .map_or_default(|preview| preview.model_ids.clone()),
             model_focus: flow.model_focus.clone(),
             scroll: self.dialog_scroll.clone(),
             model_scroll: self.model_scroll.clone(),

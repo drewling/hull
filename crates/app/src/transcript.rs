@@ -632,8 +632,7 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
             || (event == "UserPromptSubmit" && detail == "accepted")
             || (event == "SessionStart"
                 && detail
-                    .strip_prefix("completed (")
-                    .and_then(|count| count.strip_suffix(" handler(s))"))
+                    .strip_circumfix("completed (", " handler(s))")
                     .is_some_and(|count| count.parse::<usize>().is_ok())))
     {
         return None;

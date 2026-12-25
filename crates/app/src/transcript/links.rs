@@ -53,7 +53,7 @@ const FILE_EXTENSIONS: &[&str] = &[
 pub(crate) type CitedLines = std::ops::RangeInclusive<usize>;
 
 fn line_number(value: &str) -> Option<usize> {
-    let value = value.strip_prefix('L').unwrap_or(value);
+    let value = value.trim_prefix('L');
     (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
         .then(|| value.parse().ok())
         .flatten()
