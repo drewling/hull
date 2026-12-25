@@ -162,6 +162,36 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     );
     assert!(turn.send(text_turn("dated")).is_ok());
     idle(&runtime).await;
+    // A final answer written while the reply lands may already have done what was asked. The
+    // follow-up that finds nothing left saves no reply of its own.
+    let (_, satisfied) = send("write the summary").await;
+    let (_, turn) = requests.recv().await.unwrap();
+    let (_, question) = send("stop looking and report now").await;
+    reply_requests.recv().await.unwrap();
+    reply_gate.add_permits(1);
+    assert!(matches!(
+        question.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    assert!(turn.send(text_turn("summary")).is_ok());
+    satisfied.wait_for_completion().await.unwrap();
+    let (request, turn) = requests.recv().await.unwrap();
+    assert!(request.iter().any(crate::is_side_reply_follow_up));
+    assert!(turn.send(text_turn("")).is_ok());
+    idle(&runtime).await;
+    // Newest first.
+    let runs = runtime.seat_transcript_runs(None, seat).await.unwrap();
+    let follow_up = runtime
+        .load_transcript_history(runs.first().unwrap().run)
+        .await
+        .unwrap();
+    assert!(follow_up.iter().any(crate::is_side_reply_follow_up));
+    assert!(
+        follow_up
+            .iter()
+            .all(|message| message.role() != Role::Assistant),
+        "{follow_up:?}"
+    );
     // Clearing the chat also drops what was not read.
     runtime.side_replies().insert(
         (None, seat),

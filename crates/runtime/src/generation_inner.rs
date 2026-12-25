@@ -705,7 +705,15 @@ impl Runtime {
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
-                match self.persist_transcript(run, attempt, message.clone()).await {
+                // A follow-up that found nothing left to do adds no reply to the chat.
+                let silent = final_text.trim().is_empty()
+                    && messages.iter().any(crate::is_side_reply_follow_up);
+                let saved = if silent {
+                    Ok(())
+                } else {
+                    self.persist_transcript(run, attempt, message.clone()).await
+                };
+                match saved {
                     Ok(()) => final_assistant_message = Some(message),
                     Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
