@@ -1176,7 +1176,12 @@ mod tests {
                 message.contains(advice) && message.contains("not a function"),
                 "{message}"
             );
-            assert!(message.lines().next().is_some_and(|line| line.ends_with("not a function")));
+            assert!(
+                message
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.ends_with("not a function"))
+            );
         }
         assert_eq!(
             fail("return [tools.nope === undefined, 'nope' in tools]"),
@@ -1187,10 +1192,7 @@ mod tests {
             assert!(!message.contains("is not a tool"), "{message}");
         }
         let long_name = "a".repeat(129);
-        assert!(
-            !fail(&format!("await tools.{long_name}({{}})"))
-                .contains("is not a tool")
-        );
+        assert!(!fail(&format!("await tools.{long_name}({{}})")).contains("is not a tool"));
     }
 
     #[test]
