@@ -216,13 +216,18 @@ func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, win
   throws -> URL?
 {
   let modifiers = Set((args["modifiers"] as? [String] ?? []).map { $0.lowercased() })
-  let keys = Set(pressedKeys(args).map { $0.lowercased() })
+  let pressed = pressedKeys(args).map { $0.lowercased() }
+  let keys = Set(pressed)
   let closing =
     name == "press_key" && !modifiers.isDisjoint(with: ["cmd", "command"])
     && !keys.isDisjoint(with: ["w", "r", "q"])
   let browser = closing && isBrowser(pid)
   let opened = openedPages[id] ?? []
   let wholeWindow = keys.contains("w") && modifiers.contains("shift")
+  if browser, pressed.count != 1 {
+    throw ToolError(
+      "Send Command-W or Command-R separately. A browser tab close or reload cannot be combined with other keys.")
+  }
   if browser, opened.isEmpty || wholeWindow || keys.contains("q") {
     throw ToolError(
       "That would close or reload the user's tabs. Only a tab you opened with launch_app can be closed or reloaded.")
