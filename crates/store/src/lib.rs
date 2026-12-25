@@ -81,7 +81,7 @@ use hull_core::{
 };
 pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
-pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion};
+pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion, TurnRequest};
 pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;

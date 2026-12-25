@@ -3080,6 +3080,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
 
 /// A turn that passes work on keeps only the request it was started for. One that joined it is
 /// answered once, by a turn of its own, before the result is back and even if the turn is stopped.
+/// Work the user adds to a teammate's turn holds neither.
 #[tokio::test]
 async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() {
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3088,12 +3089,14 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
         ForDora,
         Waiting,
         Cancelled,
+        UserJoins,
     }
     for case in [
         Turn::ForTheUser,
         Turn::ForDora,
         Turn::Waiting,
         Turn::Cancelled,
+        Turn::UserJoins,
     ] {
         let root = tempfile::tempdir().unwrap();
         let ids = BusySeat {
@@ -3159,8 +3162,26 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
         let ask = async |from: SeatId, text: &str| {
             ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await;
         };
-        if case == Turn::ForDora {
-            ask(dora, "check the garden").await;
+        let mut theirs = None;
+        if matches!(case, Turn::ForDora | Turn::UserJoins) {
+            let (_, run) = begin_requester(&runtime, ids.project, dora).await;
+            theirs = runtime
+                .queue_seat_message(
+                    (Some(ids.project), ids.bravo),
+                    dora,
+                    ("check the garden".into(), None),
+                    Some((run, None, None)),
+                    None,
+                    Settle::No,
+                )
+                .await
+                .unwrap();
+            runtime
+                .store_call(move |store| {
+                    store.finish_run(run, hull_core::RunState::Completed, dora, None)
+                })
+                .await
+                .unwrap();
         } else {
             let text = "Where are we?".into();
             drop(
@@ -3171,7 +3192,15 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
             );
         }
         gates[0].0.notified().await;
-        ask(ids.alpha, "how many beds").await;
+        if case == Turn::UserJoins {
+            let text = "how many beds".into();
+            let mut input = user_input(ids, vec![ContentBlock::Text { text }]);
+            input.steer_busy = true;
+            input.execution.work = theirs.map(|(_, task)| (Scope::of_project(ids.project), task));
+            drop(runtime.send_to_seat(input).await.unwrap());
+        } else {
+            ask(ids.alpha, "how many beds").await;
+        }
         gates[0].1.notify_one();
         gates[1].0.notified().await;
         gates[2].0.notified().await;
@@ -3201,11 +3230,16 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
         let helper = calls(charlie)[0].0 - 1;
         gates[3 - helper].1.notify_one();
         // Charlie is still working.
-        eventually("Alpha is answered", || async {
-            !calls(ids.alpha).is_empty()
+        let (first, held) = if case == Turn::UserJoins {
+            (dora, ids.alpha)
+        } else {
+            (ids.alpha, dora)
+        };
+        eventually("the request that waits for nothing is answered", || async {
+            !calls(first).is_empty()
         })
         .await;
-        assert!(calls(dora).is_empty(), "{case:?}");
+        assert!(calls(held).is_empty(), "{case:?}");
         gates[helper].1.notify_one();
         // A stopped turn is only shown the result.
         eventually("the result comes back", || async {
@@ -3226,12 +3260,21 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
         })
         .await;
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        let answered = [(ids.alpha, "five beds"), (dora, "the garden has roses")];
-        for (seat, answer) in &answered[..if case == Turn::ForDora { 2 } else { 1 }] {
-            let heard = calls(*seat);
+        let answered = match case {
+            // The user's addition shared this turn, so its last words answer Dora.
+            Turn::UserJoins => vec![(dora, "asked Charlie")],
+            Turn::ForDora => vec![(ids.alpha, "five beds"), (dora, "the garden has roses")],
+            _ => vec![(ids.alpha, "five beds")],
+        };
+        for (seat, answer) in answered {
+            let heard = calls(seat);
             assert_eq!(heard.len(), 1, "{case:?}: {heard:?}");
             assert!(heard[0].1.contains(answer), "{case:?}: {heard:?}");
-            assert!(!heard[0].1.contains("asked Charlie"), "{case:?}: {heard:?}");
+            assert_eq!(
+                heard[0].1.contains("asked Charlie"),
+                case == Turn::UserJoins,
+                "{case:?}: {heard:?}"
+            );
         }
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         assert!(store.unanswered_requests().unwrap().is_empty(), "{case:?}");
@@ -3243,9 +3286,23 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
 /// Work passed on for a request that joined a turn holds that request alone, and a request that
 /// joins a turn still waiting for a second result does not get its progress as the answer. A held
 /// request stays unfinished until its answer, which still comes when Hull restarts in between.
+/// A second request from the same sender, or from a seat of the same name, is told apart by its
+/// work ID, and the two that share the first reply show as one delivery.
 #[tokio::test]
 async fn work_passed_on_holds_only_the_request_it_is_for() {
-    for (for_alpha, restart) in [(true, false), (false, false), (true, true)] {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Joiner {
+        Alpha,
+        DoraAgain,
+        DorasNamesake,
+    }
+    for (for_alpha, restart, joiner) in [
+        (true, false, Joiner::Alpha),
+        (false, false, Joiner::Alpha),
+        (true, true, Joiner::Alpha),
+        (true, false, Joiner::DoraAgain),
+        (true, false, Joiner::DorasNamesake),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let ids = BusySeat {
             project: ProjectId::new(),
@@ -3280,8 +3337,15 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
                 (true, 2) => {
                     let refused = format!("{:?}", messages.last());
                     assert!(refused.contains("unclear_request"), "{refused}");
+                    // A name when it says which request, else the work ID the refusal lists.
+                    let named = if joiner == Joiner::Alpha {
+                        "alpha".to_owned()
+                    } else {
+                        let before = &refused[..refused.find("what do we have").unwrap()];
+                        before[before.rfind("work ").unwrap() + 5..][..36].to_owned()
+                    };
                     send(serde_json::json!({"to":"Charlie", "text":"count the beds",
-                            "on_behalf_of":"alpha", "wait_for_reply":true}))
+                            "on_behalf_of": named, "wait_for_reply":true}))
                 }
                 (true, 3) => text_turn("the garden is fine"),
                 (true, _) => text_turn("Alpha has forty beds"),
@@ -3336,6 +3400,16 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         let ask = async |from: SeatId, text: &str| {
             ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await
         };
+        let namesake = SeatId::new();
+        runtime
+            .create_seat(ids.project, namesake, "Dora".into(), "worker".into())
+            .await
+            .unwrap();
+        let joining = match joiner {
+            Joiner::Alpha => ids.alpha,
+            Joiner::DoraAgain => dora,
+            Joiner::DorasNamesake => namesake,
+        };
         ask(dora, "survey the garden").await;
         // Alpha asks while Bravo is on its first call, or on the one Charlie's result resumes.
         let joins = if for_alpha { 0 } else { 3 };
@@ -3349,11 +3423,11 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
             calls(ids.bravo).len() > joins
         })
         .await;
-        let joined = ask(ids.alpha, "what do we have").await;
+        let joined = ask(joining, "what do we have").await;
         let (first, second, helper) = if for_alpha {
             (
                 (dora, "the garden is fine"),
-                (ids.alpha, "Alpha has forty beds"),
+                (joining, "Alpha has forty beds"),
                 charlie,
             )
         } else {
@@ -3367,6 +3441,8 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         for turn in joins..resumes {
             step(ids.bravo, turn).await;
         }
+        // One sender's two answers reach it one after the other.
+        let again = usize::from(first.0 == second.0);
         step(first.0, 0).await;
         eventually("Bravo is idle", || async {
             !runtime
@@ -3376,7 +3452,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         .await;
         // The helper is still working.
         assert_eq!(calls(ids.bravo).len(), resumes, "{for_alpha}");
-        assert!(calls(second.0).is_empty(), "{for_alpha}");
+        assert_eq!(calls(second.0).len(), again, "{for_alpha} {joiner:?}");
         let state = async || {
             runtime
                 .store_call(move |store| store.work_snapshot(ids.project, joined, 1))
@@ -3420,7 +3496,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         }
         step(helper, 0).await;
         step(ids.bravo, resumes).await;
-        step(second.0, 0).await;
+        step(second.0, again).await;
         eventually("every request is answered", || async {
             runtime
                 .store_call(|store| store.unanswered_requests())
@@ -3429,13 +3505,18 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
                 .is_empty()
         })
         .await;
-        assert_eq!(state().await, hull_core::TaskState::Completed, "{for_alpha}");
+        assert_eq!(
+            state().await,
+            hull_core::TaskState::Completed,
+            "{for_alpha}"
+        );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        for (seat, answer) in [first, second] {
+        for (turn, (seat, answer)) in [(0, first), (again, second)] {
             let heard = calls(seat);
-            assert_eq!(heard.len(), 1, "{for_alpha}: {heard:?}");
-            assert!(heard[0].1.contains(answer), "{for_alpha}: {heard:?}");
+            assert_eq!(heard.len(), 1 + again, "{for_alpha} {joiner:?}: {heard:?}");
+            assert!(heard[turn].1.contains(answer), "{joiner:?}: {heard:?}");
         }
+        assert!(!calls(first.0)[0].1.contains(second.1), "{joiner:?}");
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let left = store.pending_messages(Some(ids.project)).unwrap();
         assert!(left.is_empty(), "{for_alpha}: {left:?}");
