@@ -642,12 +642,20 @@ impl Runtime {
                 }
             }
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
+            // How a cancelled turn ends: quitting Hull interrupts it, anything else stopped it.
+            let stopped = || {
+                if active_run.quit.load(std::sync::atomic::Ordering::Acquire) {
+                    generation_finalization::Outcome::Interrupted
+                } else {
+                    generation_finalization::Outcome::Cancelled
+                }
+            };
             let mut outcome = if cancellation.is_cancelled()
                 || matches!(
                     provider_error,
                     Some(RuntimeError::Provider(ProviderError::Cancelled))
                 ) {
-                generation_finalization::Outcome::Cancelled
+                stopped()
             } else if let Some(error) = provider_error {
                 generation_finalization::Outcome::Failed(error)
             } else if yielding_for_reply {
@@ -664,9 +672,7 @@ impl Runtime {
                 outcome,
                 generation_finalization::Outcome::Completed
                     | generation_finalization::Outcome::WaitingForUser
-            ) || (!final_text.is_empty()
-                && (matches!(outcome, generation_finalization::Outcome::Cancelled)
-                    || prompt_blocked))
+            ) || (!final_text.is_empty() && (outcome.was_cancelled() || prompt_blocked))
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
@@ -723,7 +729,7 @@ impl Runtime {
             if cancellation.is_cancelled()
                 && !matches!(outcome, generation_finalization::Outcome::Failed(_))
             {
-                outcome = generation_finalization::Outcome::Cancelled;
+                outcome = stopped();
             }
             let mut joined_tasks = Vec::new();
             if outcome.state() == RunState::Completed && claimed_updates {
@@ -735,9 +741,9 @@ impl Runtime {
             if cancellation.is_cancelled()
                 && !matches!(outcome, generation_finalization::Outcome::Failed(_))
             {
-                outcome = generation_finalization::Outcome::Cancelled;
+                outcome = stopped();
             }
-            if matches!(outcome, generation_finalization::Outcome::Cancelled) {
+            if outcome.was_cancelled() {
                 self.discard_pending_summary((project, owner));
                 self.discard_side_replies(|seat| seat == (project, owner));
             }

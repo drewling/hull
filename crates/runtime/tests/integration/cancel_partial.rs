@@ -436,7 +436,7 @@ async fn shutdown_reports_failure_to_persist_cancelled_run() {
         .await
         .unwrap();
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    connection.execute_batch("CREATE TRIGGER reject_shutdown_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_shutdown_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='interrupted' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
     assert!(runtime.shutdown(ShutdownMode::CancelActive).await.is_err());
     assert!(generation.await.unwrap().is_err());
     assert_eq!(provider.request_count(), 1);
@@ -493,7 +493,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
     assert_eq!(provider.request_count(), 1);
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let state = store.run_record(Some(project), run).unwrap().unwrap().state;
-    assert_eq!(state, RunState::Cancelled);
+    assert_eq!(state, RunState::Interrupted);
     Ok(())
 }
 
