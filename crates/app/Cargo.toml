@@ -22,7 +22,7 @@ gpui-component = { version = "=1.1.0", default-features = false, features = ["gp
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-cmake", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-diff", "tree-sitter-go", "tree-sitter-graphql", "tree-sitter-html", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-lua", "tree-sitter-make", "tree-sitter-proto", "tree-sitter-python", "tree-sitter-ruby", "tree-sitter-rust", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-tsx", "tree-sitter-typescript", "tree-sitter-yaml", "tree-sitter-zig"] }
 jiff.workspace = true
 # Wakes the open file viewer when the file is saved or replaced (FSEvents on macOS); gpui-component already links it.
-notify = "9.0.0"
+notify = "9.0.1"
 serde.workspace = true
 serde_json.workspace = true
 shlex.workspace = true
@@ -55,7 +55,7 @@ voice = ["dep:hull-voice", "gpui-component/speech-capture"]
 offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "hull-runtime/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
 
 [build-dependencies]
-cc = "1.11.3"
+cc = "1.15.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already under gpui; read for its late-frame report.
