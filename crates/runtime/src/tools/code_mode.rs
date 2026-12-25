@@ -931,6 +931,26 @@ fn output_page_bounds(
     Ok((offset, end))
 }
 
+/// What to call instead of a name the script's `tools` does not have, such as
+/// `project__read_file` for `project.read_file`.
+fn unlisted_tool(name: &str, listed: &[String]) -> String {
+    let spelling = |name: &str| {
+        name.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    let wanted = spelling(name);
+    let advice = if let Some(tool) = DIRECT_ONLY.iter().find(|tool| spelling(tool) == wanted) {
+        format!("Call {tool} directly, not from code.")
+    } else if let Some(tool) = listed.iter().find(|tool| spelling(tool) == wanted) {
+        format!("The listed name is tools[\"{tool}\"].")
+    } else {
+        "Object.keys(tools) lists the names you can call.".into()
+    };
+    format!("tools[\"{name}\"] is not a tool here. {advice}")
+}
+
 struct RunFailure {
     message: String,
     output: String,
@@ -1026,6 +1046,7 @@ globalThis.image = result => {{
 globalThis.codeOutput = (id, offset = 0, maxBytes = {OUTPUT_PAGE_BYTES}) => toolResult(__code_output(id, offset, maxBytes));
 globalThis.setTimeout = (callback, milliseconds = 0) => {{ __sleep(milliseconds); callback(); }};
 const known = new Set(ALL_TOOLS);
+let __unlisted;
 const toolResult = value => {{
   const result = JSON.parse(value);
   if (result.status === 'success') result.text = result.detail.content
@@ -1051,7 +1072,10 @@ const callTool = (name, args) => {{
   return value.startsWith('{{"pending":') ? overlapping(JSON.parse(value).pending) : toolResult(value);
 }};
 globalThis.tools = new Proxy(Object.create(null), {{
-  get: (_, name) => known.has(name) ? args => callTool(name, JSON.stringify(args ?? {{}})) : undefined,
+  get: (_, name) => {{
+    if (known.has(name)) return args => callTool(name, JSON.stringify(args ?? {{}}));
+    if (typeof name === 'string') __unlisted = name;
+  }},
   has: (_, name) => known.has(name),
   ownKeys: () => ALL_TOOLS,
   getOwnPropertyDescriptor: (_, name) => known.has(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
@@ -1072,7 +1096,15 @@ globalThis.tools = new Proxy(Object.create(null), {{
             .map_err(|error| error.to_string())?;
         match result {
             Ok(()) => Ok(output),
-            Err(message) => Err(RunFailure { message, output }),
+            Err(mut message) => {
+                // Reading an unlisted name stays undefined, so only a failed call explains it.
+                if message.lines().next().is_some_and(|line| line.ends_with("not a function"))
+                    && let Ok(name) = ctx.eval::<String, _>("__unlisted")
+                {
+                    message = format!("{}\n{message}", unlisted_tool(&name, tools));
+                }
+                Err(RunFailure { message, output })
+            }
         }
     })
 }
@@ -1109,6 +1141,47 @@ mod tests {
             output.contains("readable") && output.contains("tail") && output.contains("date-time")
         );
         assert!(output.contains("\"outside\":true"));
+    }
+
+    #[test]
+    fn code_mode_explains_a_failed_call_to_an_unlisted_name() {
+        let fail = |code: &str| {
+            run(
+                code,
+                &["project.read_file".into()],
+                Vec::new(),
+                (
+                    CancellationToken::new(),
+                    Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT)),
+                ),
+                |_, _, _| String::new(),
+                |_, _| Err("no call may start".into()),
+                |_| Err("nothing overlaps".into()),
+            )
+            .unwrap_or_else(|failure| failure.message)
+        };
+        for (code, advice) in [
+            (
+                "await tools.project__read_file({path: 'a'})",
+                "The listed name is tools[\"project.read_file\"].",
+            ),
+            ("await tools.send_message({})", "Call send_message directly"),
+            ("await tools.fetch({})", "Object.keys(tools)"),
+        ] {
+            let message = fail(code);
+            assert!(
+                message.contains(advice) && message.contains("not a function"),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            fail("return [tools.nope === undefined, 'nope' in tools]"),
+            "[true,false]"
+        );
+        for code in ["const value = 1; value()", "if (tools.nope) {} null.field"] {
+            let message = fail(code);
+            assert!(!message.contains("is not a tool"), "{message}");
+        }
     }
 
     #[test]
