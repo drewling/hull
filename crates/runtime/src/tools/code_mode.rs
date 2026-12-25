@@ -948,7 +948,7 @@ fn unlisted_tool(name: &str, listed: &[String]) -> String {
     } else {
         "Object.keys(tools) lists the names you can call.".into()
     };
-    format!("The script read tools[\"{name}\"], which is not a tool here. {advice}")
+    format!("The script read tools[{name:?}], which is not a tool here. {advice}")
 }
 
 struct RunFailure {
@@ -1100,8 +1100,11 @@ globalThis.tools = new Proxy(Object.create(null), {{
                 // Reading an unlisted name stays undefined, so a later failed call mentions it.
                 if message.lines().next().is_some_and(|line| line.ends_with("not a function"))
                     && let Ok(name) = ctx.eval::<String, _>("__unlisted")
+                    // A property name comes from the script, so it cannot make an error large.
+                    && name.len() <= 128
                 {
-                    message = format!("{}\n{message}", unlisted_tool(&name, tools));
+                    message.push('\n');
+                    message.push_str(&unlisted_tool(&name, tools));
                 }
                 Err(RunFailure { message, output })
             }
@@ -1173,6 +1176,7 @@ mod tests {
                 message.contains(advice) && message.contains("not a function"),
                 "{message}"
             );
+            assert!(message.lines().next().is_some_and(|line| line.ends_with("not a function")));
         }
         assert_eq!(
             fail("return [tools.nope === undefined, 'nope' in tools]"),
@@ -1182,6 +1186,11 @@ mod tests {
             let message = fail(code);
             assert!(!message.contains("is not a tool"), "{message}");
         }
+        let long_name = "a".repeat(129);
+        assert!(
+            !fail(&format!("await tools.{long_name}({{}})"))
+                .contains("is not a tool")
+        );
     }
 
     #[test]

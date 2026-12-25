@@ -64,6 +64,9 @@ def exercise(panel, first, second, directory):
     call("press_key", **window, key="shift+e")
     state = call("get_window_state", **window, include_screenshot=False)
     assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced12E"
+    call("press_key", **window, key=["shift+f"])
+    state = call("get_window_state", **window, include_screenshot=False)
+    assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced12EF"
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]

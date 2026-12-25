@@ -7,7 +7,9 @@ extension Desktop {
   func input(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     var args = args
     // Split "cmd+a" here, so the browser tab guard sees its modifiers too.
-    if name == "press_key", let chord = args["key"] as? String {
+    let keys = pressedKeys(args)
+    if name == "press_key", keys.count == 1 {
+      let chord = keys[0]
       let parts = chord.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
       if parts.count > 1, !parts.contains("") {
         args["key"] = parts[parts.count - 1]
