@@ -690,9 +690,10 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
                 id: ProviderId::from("primary"),
                 name: "scripted".into(),
                 adapter: std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![
-                    hull_runtime::testing::text_turn(
-                        "Install instructions checked. They work on a clean Mac.",
-                    ),
+                    hull_runtime::testing::text_turn(&format!(
+                        "Install instructions checked. They work on a clean Mac.{}",
+                        "\n\nAnother step was checked.".repeat(80)
+                    )),
                 ])),
             }],
         )
@@ -780,6 +781,9 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
         .await;
     window.run_until_parked();
     assert!(window.debug_bounds("completed-result-report").is_some());
+    // A long report has nothing below to Tab to, so Page Down scrolls it.
+    window.simulate_keystrokes("pagedown");
+    window.update(|_, cx| assert!(results.read(cx).scroll.offset().y < gpui::px(0.)));
 
     let cleared = window.update(|_, cx| {
         let item = &results.read(cx).open.as_ref().unwrap().item;

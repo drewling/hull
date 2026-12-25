@@ -49,7 +49,7 @@ impl AppShell {
         if self.palette_is_open(cx) {
             return;
         }
-        if self.handle_loading_scroll_key(&normalized_key, window, cx) {
+        if self.handle_page_scroll_key(&normalized_key, window, cx) {
             return;
         }
         if normalized_key == "escape" && !event.is_held && self.ui.roster.sidebar_overlay {
@@ -117,26 +117,36 @@ impl AppShell {
         }
     }
 
-    fn handle_loading_scroll_key(
+    /// Page Up and Page Down scroll what Tab cannot: the loading roster and an open result's report.
+    fn handle_page_scroll_key(
         &mut self,
         key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.snapshot.availability != crate::view_model::RosterAvailability::Loading {
+        let scroll = if self.snapshot.availability == crate::view_model::RosterAvailability::Loading
+        {
+            self.ui.loading_scroll_handle.clone()
+        } else if self.destination == AppDestination::ProjectHome
+            && self.main_content_focus.contains_focused(window, cx)
+            && let Some(results) = &self.completed_results
+            && results.read(cx).open.is_some()
+        {
+            results.read(cx).scroll.clone()
+        } else {
             return false;
-        }
+        };
 
-        let offset = self.ui.loading_scroll_handle.offset();
-        let max_offset = self.ui.loading_scroll_handle.max_offset();
-        let page_height = self.ui.loading_scroll_handle.bounds().size.height;
+        let offset = scroll.offset();
+        let max_offset = scroll.max_offset();
+        let page_height = scroll.bounds().size.height;
         let next_offset = match key {
             "pagedown" => gpui::point(offset.x, (offset.y - page_height).max(-max_offset.y)),
             "pageup" => gpui::point(offset.x, (offset.y + page_height).min(px(0.))),
             _ => return false,
         };
 
-        self.ui.loading_scroll_handle.set_offset(next_offset);
+        scroll.set_offset(next_offset);
         window.prevent_default();
         cx.notify();
         true

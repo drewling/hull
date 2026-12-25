@@ -232,7 +232,7 @@ fn task_row(
     shell: &WeakEntity<AppShell>,
     window: &mut Window,
     cx: &mut App,
-) -> HullRow {
+) -> AnyElement {
     let status = match task.state {
         MissionTaskState::Done => task.moved_at.map_or_else(
             || "Done".to_owned(),
@@ -246,11 +246,17 @@ fn task_row(
     let theme = cx.hull_theme();
     let id = format!("mission-task-{}", task.id);
     let mut row = HullRow::new(gpui::SharedString::from(id.clone()))
-        .accessibility_label(format!(
-            "{}, {}, {status}",
-            task.title,
-            task.owner_name.as_deref().unwrap_or_default()
-        ))
+        .accessibility_label(
+            [
+                Some(task.title.as_str()),
+                task.owner_name.as_deref(),
+                Some(&status),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", "),
+        )
         .w_full()
         .items_center()
         .gap(px(spacing::SM))
@@ -289,14 +295,24 @@ fn task_row(
     });
     let result = task.result.clone().zip(input.completed_results.cloned());
     if result.is_none() && seat.is_none() {
-        return row.interaction_feedback(false);
+        return row.interaction_feedback(false).into_any_element();
     }
     let focus: FocusHandle = window
-        .use_keyed_state(gpui::SharedString::from(id), cx, |_, cx| {
+        .use_keyed_state(gpui::SharedString::from(id.clone()), cx, |_, cx| {
             cx.focus_handle().tab_stop(true)
         })
         .read(cx)
         .clone();
+    let was_focused = window
+        .use_keyed_state(
+            gpui::SharedString::from(format!("{id}-reveal")),
+            cx,
+            |_, _| std::rc::Rc::<std::cell::Cell<bool>>::default(),
+        )
+        .read(cx)
+        .clone();
+    let reveal =
+        crate::components::reveal_focused(input.scroll.clone(), focus.clone(), was_focused);
     let shell = shell.clone();
     let back = focus.clone();
     row = row
@@ -315,7 +331,8 @@ fn task_row(
                     .ok();
             }
         });
-    row
+    // A task reached by Tab scrolls into view like any other row.
+    gpui_component::ElementExt::on_prepaint(div().child(row), reveal).into_any_element()
 }
 
 impl AppShell {
