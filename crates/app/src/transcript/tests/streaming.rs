@@ -61,7 +61,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     drop(started);
     let mut early = data.runtime.observe_live_response(run).unwrap();
     begin.send(()).unwrap();
-    let mut deadline = Box::pin(window.executor().timer(std::time::Duration::from_secs(5)));
+    let mut deadline = std::pin::pin!(window.executor().timer(std::time::Duration::from_secs(5)));
     while data
         .runtime
         .live_response(run)

@@ -76,53 +76,6 @@ fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     }
 }
 
-#[cfg(test)]
-mod handoff_message_tests {
-    use super::*;
-
-    #[test]
-    fn cancelled_decision_is_never_presented_as_an_answer() {
-        let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
-
-        let mut messages = Vec::new();
-        apply_continuation_context(&mut messages, context);
-        let [framing, data] = messages.as_slice() else {
-            panic!("expected cancellation framing and metadata");
-        };
-
-        assert_eq!(framing.role(), Role::System);
-        assert_eq!(data.role(), Role::User);
-        assert!(framing.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("not an answer") && text.contains("do not infer one"))
-        }));
-        assert!(data.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
-        }));
-    }
-
-    #[test]
-    fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
-        let context = serde_json::json!({
-            "kind": "shell_completion",
-            "results": [{"call_id": "call", "result": {"status": "completed", "output": "done"}}],
-        })
-        .to_string();
-        let mut messages = Vec::new();
-        apply_continuation_context(&mut messages, &context);
-
-        let [message] = messages.as_slice() else {
-            panic!("expected one tool result");
-        };
-        assert_eq!(message.role(), Role::User);
-        assert!(message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("status completed") && text.contains("done"))
-        }));
-    }
-}
-
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
 #[derive(Clone, Debug)]
 pub struct WakeDispatchInput {
@@ -817,5 +770,52 @@ impl Runtime {
         };
         persistence?;
         Ok(decision)
+    }
+}
+
+#[cfg(test)]
+mod handoff_message_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_decision_is_never_presented_as_an_answer() {
+        let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
+
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, context);
+        let [framing, data] = messages.as_slice() else {
+            panic!("expected cancellation framing and metadata");
+        };
+
+        assert_eq!(framing.role(), Role::System);
+        assert_eq!(data.role(), Role::User);
+        assert!(framing.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("not an answer") && text.contains("do not infer one"))
+        }));
+        assert!(data.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
+        }));
+    }
+
+    #[test]
+    fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
+        let context = serde_json::json!({
+            "kind": "shell_completion",
+            "results": [{"call_id": "call", "result": {"status": "completed", "output": "done"}}],
+        })
+        .to_string();
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, &context);
+
+        let [message] = messages.as_slice() else {
+            panic!("expected one tool result");
+        };
+        assert_eq!(message.role(), Role::User);
+        assert!(message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("status completed") && text.contains("done"))
+        }));
     }
 }

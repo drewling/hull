@@ -257,7 +257,7 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
         futures_util::future::Either::Left((Ok(()), _))
     ));
     let mut observer = host.runtime.observe_live_response(run).unwrap();
-    let mut deadline = Box::pin(window.executor().timer(std::time::Duration::from_secs(10)));
+    let mut deadline = std::pin::pin!(window.executor().timer(std::time::Duration::from_secs(10)));
     while host
         .runtime
         .live_response(run)
