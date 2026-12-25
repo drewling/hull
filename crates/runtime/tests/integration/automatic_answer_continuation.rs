@@ -153,6 +153,7 @@ fn create_block(
             actor: Actor::Seat(seat),
             owner: seat,
             request,
+            about_seat: None,
         })
         .unwrap();
     store

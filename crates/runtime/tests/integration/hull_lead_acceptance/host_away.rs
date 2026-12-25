@@ -669,6 +669,7 @@ pub(crate) fn seed_host_approval(
             actor: Actor::Seat(seat),
             owner: seat,
             request,
+            about_seat: None,
         })
         .unwrap();
     record_seed_result(&store, run, call);

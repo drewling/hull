@@ -601,6 +601,8 @@ CREATE INDEX transcripts_by_created_at ON transcripts(created_at);",
     // Unread replies: the sidebar's dot and the finished-work notification read them.
     "ALTER TABLE runs ADD COLUMN user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1));
 ALTER TABLE seats ADD COLUMN unread_reply TEXT CHECK(unread_reply IN ('reply','failed'));",
+    // The seat a question only matters for, so removing that seat takes the question with it.
+    "ALTER TABLE decisions ADD COLUMN about_seat_id TEXT",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

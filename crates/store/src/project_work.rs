@@ -3,7 +3,7 @@ use super::{
     parse_id, parse_timestamp, timestamp_text, validate_project_exists,
 };
 use hull_core::{
-    PodRecord, ProjectCreationOutcome, ProjectLeadState, ProjectListItem, ProjectListPage,
+    Actor, PodRecord, ProjectCreationOutcome, ProjectLeadState, ProjectListItem, ProjectListPage,
     ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatRecord,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -441,6 +441,17 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_exists(&transaction, project)?;
+            // Hull chat's questions about these seats are not the project's, so they would outlive it.
+            let members = {
+                let mut statement =
+                    transaction.prepare("SELECT id FROM seats WHERE project_id=?1")?;
+                statement
+                    .query_map([project.to_string()], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for seat in members {
+                self.withdraw_about_seat(&transaction, crate::parse_id(&seat)?, Actor::User)?;
+            }
             // Projects and their seats reference each other; check at commit instead of per row.
             transaction.execute_batch("PRAGMA defer_foreign_keys=ON")?;
             let seats = "SELECT id FROM seats WHERE project_id=?1";

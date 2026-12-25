@@ -89,6 +89,7 @@ fn create_host_tool_decision(store: &Store) -> HostDecision {
             actor: hull_core::Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     HostDecision {

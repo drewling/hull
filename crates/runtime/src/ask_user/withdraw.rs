@@ -128,6 +128,35 @@ impl RuntimeTool for WithdrawQuestionTool {
     }
 }
 
+impl crate::Runtime {
+    /// Clears questions withdrawn because what they were about is gone, and tells whoever asked
+    /// for the work that stopped on one.
+    pub(crate) async fn settle_withdrawn_questions(
+        &self,
+        withdrawing: hull_core::RunId,
+        questions: Vec<hull_store::WithdrawnQuestion>,
+    ) {
+        for question in questions {
+            drop(self.inner.changes.send(crate::RuntimeChange::Data {
+                project: question.project,
+                decision: Some(question.decision),
+            }));
+            if let (Some((run, task)), Some(project)) = (question.asked, question.project) {
+                self.answer_withdrawn_work(
+                    withdrawing,
+                    FinalAnswer {
+                        run,
+                        project,
+                        tasks: vec![task],
+                        seat: question.requester,
+                    },
+                )
+                .await;
+            }
+        }
+    }
+}
+
 fn store_error(error: &StoreError) -> ToolOutcome {
     use StoreError::Decision;
     if error.is_kind(&Decision(DecisionErrorKind::NotFound))

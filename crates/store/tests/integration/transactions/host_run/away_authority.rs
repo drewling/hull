@@ -167,6 +167,7 @@ fn another_host_question(
             actor: Actor::Seat(first.owner),
             owner: first.owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     (

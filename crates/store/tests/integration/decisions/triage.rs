@@ -44,6 +44,7 @@ fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId
             actor: Actor::Seat(requester),
             owner: requester,
             request: question,
+            about_seat: None,
         })
         .unwrap();
     let result =

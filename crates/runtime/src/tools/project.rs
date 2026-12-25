@@ -139,7 +139,7 @@ pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
         "project.remove_seat",
         serde_json::json!({
             "type": "object",
-            "description": "Remove an idle seat from the team. The project lead and your own seat cannot be removed. The seat's pending work is cancelled and its queued messages, open questions and routines are dropped; its past transcript stays in history. Its own Git worktree is removed only when it has no uncommitted files and no commits the project's current commit lacks; the result says what was kept.",
+            "description": "Remove an idle seat from the team. The project lead and your own seat cannot be removed. The seat's pending work is cancelled and its queued messages, open questions and routines are dropped, and open questions asked about it are withdrawn; its past transcript stays in history. Its own Git worktree is removed only when it has no uncommitted files and no commits the project's current commit lacks; the result says what was kept.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "seat": {"type": "string", "description": "ID of the seat to remove."}

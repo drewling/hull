@@ -37,6 +37,8 @@ struct AskUserArguments {
     options: Vec<String>,
     #[serde(default)]
     references: Vec<ReviewReferenceInput>,
+    #[serde(default)]
+    about_seat: Option<hull_core::SeatId>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +135,10 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
                         }
                     ]
                 }
+            },
+            "about_seat": {
+                "type": "string",
+                "description": "ID of a seat, only when the answer stops mattering once that seat is removed. The question is then withdrawn with the seat."
             }
         },
         "required": ["question"],
@@ -199,6 +205,7 @@ impl RuntimeTool for AskUserTool {
                     "Could not load the references for this Inbox question.",
                 ));
             };
+            let about_seat = arguments.about_seat;
             let request =
                 match build_decision_request(&context, call.id(), arguments, &run_artifacts) {
                     Ok(request) => request,
@@ -210,6 +217,7 @@ impl RuntimeTool for AskUserTool {
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,
                 request,
+                about_seat,
             };
             let run = context.run.run;
             let project = context.run.project();
@@ -451,6 +459,11 @@ fn store_error(error: &StoreError) -> ToolOutcome {
         (
             "request_conflict",
             "This tool call conflicts with an existing Inbox request.",
+        )
+    } else if error.is_kind(&StoreError::Team(hull_store::TeamErrorKind::SeatNotFound)) {
+        (
+            "invalid_arguments",
+            "about_seat must be the ID of a seat on this team.",
         )
     } else if error.is_kind(&Decision(InvalidPayload)) || error.is_kind(&Decision(InvalidState)) {
         (

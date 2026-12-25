@@ -186,6 +186,53 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn removing_a_seat_withdraws_only_the_questions_that_were_about_it() {
+    let root = TempDir::new().unwrap();
+    let (project, lead, scout) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "about",
+            "project.ask_user",
+            serde_json::json!({"question":"Keep Scout?","about_seat":scout}),
+        ),
+        tool_turn(
+            "unrelated",
+            "project.ask_user",
+            serde_json::json!({"question":"Which logs?"}),
+        ),
+        tool_turn(
+            "remove",
+            "project.remove_seat",
+            serde_json::json!({"seat":scout}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
+    for _ in 0..3 {
+        run_team_request(&runtime, project, lead, &RouteId::from("cheap")).await;
+    }
+
+    provider.requests(|requests| assert_eq!(tool_errors(&requests[3]), vec![None; 3]));
+    let context = hull_runtime::DecisionReadContext::for_local_user_including_host(vec![project]);
+    let waiting = runtime
+        .decision_inbox_page(
+            &context,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    let questions: Vec<_> = waiting
+        .decisions
+        .iter()
+        .map(|decision| decision.request.question.as_str())
+        .collect();
+    assert_eq!(questions, ["Which logs?"]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 /// Staffing names every seat, the lead included, that has no standing instructions (including a
 /// legacy whitespace-only prompt), and never one that has its own.
 #[tokio::test]
