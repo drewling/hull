@@ -105,7 +105,7 @@ pub(super) fn seat_role_prompt_schema() -> hull_core::ToolSchema {
         "project.seat_role_prompt",
         serde_json::json!({
             "type": "object",
-            "description": "Read or change a seat's role_prompt, its standing instructions for every task. Change it only for lasting guidance, never to fit one request. Starts no turn.",
+            "description": "Read or change a seat's role_prompt, its standing instructions for every task. Change it only for lasting guidance. For one request, say the exception in your message to the seat instead. Starts no turn.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "seat": {"type": "string", "description": "Seat ID from project.list_seats."},
