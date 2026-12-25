@@ -17,7 +17,9 @@ or unpaired tasks invalidate the comparison.
 
 Each attempt starts with an empty home, a project and a separate temporary data directory.
 The runner copies only provider configuration and authentication files from `--host-data`
-(default `~/Library/Application Support/Hull`). It never opens the original store. These are
+(default `~/Library/Application Support/Hull`), with every refresh token replaced so a run cannot
+renew a sign-in; if the default route's access token has expired, use it once in Hull first. It
+never opens the original store. These are
 temporary directories, not a security sandbox. Use a dedicated test account for sensitive work.
 The signed CLI uses `hull -p` for ordinary tasks. The longer scenarios use seat messages, an
 explicit compaction and work assigned through the project lead.

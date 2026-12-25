@@ -161,12 +161,14 @@ def run(args):
                 home.mkdir(mode=0o700)
                 # Keep host metadata outside the project root, where project tools cannot read it.
                 # It is copied only into this short-lived private directory and deleted with it.
-                for name in ("credentials.json", "provider-auth.json"):
-                    source = host_data / name
-                    if source.is_file():
-                        destination = data / name
-                        shutil.copy2(source, destination)
-                        destination.chmod(0o600)
+                if (host_data / "provider-auth.json").is_file():
+                    shutil.copy2(host_data / "provider-auth.json", data / "provider-auth.json")
+                    (data / "provider-auth.json").chmod(0o600)
+                if subprocess.run(
+                    [sys.executable, ROOT / "scripts/scratch-credentials", host_data, data],
+                    check=False,
+                ).returncode:
+                    raise SystemExit(2)
                 command = [
                     str(Path(args.binary).resolve()),
                     "-p",
