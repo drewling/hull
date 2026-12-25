@@ -2531,10 +2531,8 @@ fn delegation(
     }
 }
 
-/// A delegated assignment joins an existing mission, its question carries that mission, a
-/// foreign or missing mission saves nothing, and the user's delete takes the unfinished work and
-/// tells the seat that asked for it.
-/// A background command outlives its run, so deleting the mission stops it too.
+/// A background command outlives its run, so deleting the mission stops the ones serving it,
+/// whichever run started them, and leaves the mission run's command for someone else.
 #[tokio::test]
 async fn deleting_a_mission_stops_the_commands_its_finished_runs_left() {
     use hull_core::{CreateMissionInput, MissionId};
@@ -2580,42 +2578,59 @@ async fn deleting_a_mission_stops_the_commands_its_finished_runs_left() {
     })
     .await;
     let run = latest().await.unwrap().context.run;
-    let command = runtime
-        .inner
-        .shell_tasks
-        .start(
-            Some(ids.project),
-            (Some(ids.project), ids.bravo),
-            (run, hull_core::ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "sleep 300",
-            true,
-            Vec::new(),
-        )
+    let (_, other) = begin_requester(&runtime, ids.project, ids.alpha).await;
+    let mut stopped = Vec::new();
+    // Each command's seat and run, and the request its wake serves when it has one.
+    for (seat, run, serves) in [
+        (ids.bravo, run, None),
+        (ids.alpha, other, Some(Some(task))),
+        (ids.bravo, run, Some(None)),
+    ] {
+        let command = runtime
+            .inner
+            .shell_tasks
+            .start(
+                Some(ids.project),
+                (Some(ids.project), seat),
+                (run, hull_core::ToolCallId::new()),
+                tempfile::tempfile().unwrap(),
+                "sleep 300",
+                true,
+                Vec::new(),
+            )
+            .unwrap();
+        if let Some(task) = serves {
+            let id = command.id.clone();
+            runtime
+                .store_call(move |store| {
+                    store.reserve_shell_completion_wake(Some(ids.project), task, seat, run, &id)
+                })
+                .await
+                .unwrap();
+        }
+        // A worker that ends without recording an outcome must not hold up the delete.
+        let cancelled = command.cancellation.clone();
+        let worker = tokio::spawn(async move { cancelled.cancelled().await });
+        let attached = runtime.inner.shell_tasks.attach(&command.id, worker).await;
+        attached.unwrap();
+        stopped.push(command.cancellation);
+    }
+    runtime
+        .store_call(move |store| {
+            store.finish_run(other, hull_core::RunState::Completed, ids.alpha, None)
+        })
+        .await
         .unwrap();
-    assert!(runtime.inner.shell_tasks.move_to_background(&command.id));
-    // The command's worker, which reports it cancelled once stopped.
-    let (tasks, id, stopped) = (
-        runtime.inner.shell_tasks.clone(),
-        command.id.clone(),
-        command.cancellation.clone(),
-    );
-    let worker = tokio::spawn(async move {
-        stopped.cancelled().await;
-        let completion = crate::shell::ShellTaskCompletion {
-            status: "cancelled",
-            exit_code: None,
-            detail: None,
-        };
-        tasks.finish(&id, completion);
-    });
-    let attached = runtime.inner.shell_tasks.attach(&command.id, worker).await;
-    attached.unwrap();
     runtime.delete_mission(ids.project, mission).await.unwrap();
-    assert!(command.cancellation.is_cancelled());
+    let stopped = stopped.iter().map(|stop| stop.is_cancelled());
+    assert_eq!(stopped.collect::<Vec<_>>(), [true, true, false]);
+    assert!(!runtime.inner.shell_tasks.seat_waiting(ids.alpha));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// A delegated assignment joins an existing mission, its question carries that mission, a
+/// foreign or missing mission saves nothing, and the user's delete takes the unfinished work and
+/// tells the seat that asked for it.
 #[tokio::test]
 async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     use hull_core::{CreateMissionInput, MissionId};

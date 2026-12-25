@@ -83,6 +83,7 @@ impl ShellTaskState {
 }
 
 struct ShellTask {
+    id: String,
     // A command can target another project. Its originating seat still owns the wake.
     owner_project: Option<ProjectId>,
     project: Option<ProjectId>,
@@ -101,6 +102,26 @@ impl ShellTask {
     fn suppress_wake(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.announced = true;
+        }
+    }
+
+    /// Waits for a stopped command's worker. One that ended without recording an outcome is
+    /// recorded as failed, so nothing waits for it.
+    async fn join(&self, operation: &'static str) {
+        let mut join = self.join.lock().await;
+        let Some(worker) = join.take() else { return };
+        if let Err(error) = worker.await {
+            tracing::warn!(
+                cancelled = error.is_cancelled(),
+                %operation,
+                "shell task join failed"
+            );
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.retained_since.is_none() {
+            state.status = "failed";
+            state.detail = Some("the command's outcome could not be recorded".into());
+            state.retained_since = Some(std::time::Instant::now());
         }
     }
 }
@@ -185,6 +206,7 @@ impl ShellTasks {
         redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
+            id: id.clone(),
             owner_project,
             project,
             owner,
@@ -426,16 +448,7 @@ impl ShellTasks {
             state.report_stop = true;
         }
         task.cancellation.cancel();
-        let mut join = task.join.lock().await;
-        if let Some(join) = join.take()
-            && let Err(error) = join.await
-        {
-            tracing::warn!(
-                cancelled = error.is_cancelled(),
-                "shell task join failed during cancellation"
-            );
-        }
-        drop(join);
+        task.join("cancellation").await;
         let manager = self.clone();
         let id = id.to_owned();
         tokio::task::spawn_blocking(move || manager.read_result(&id, project, owner, run))
@@ -622,18 +635,23 @@ impl ShellTasks {
         Self::cancel_and_join(tasks, "stop").await;
     }
 
-    /// The runs of this project that started a waking command still running or owed to its seat.
-    pub(super) fn outstanding_runs(&self, project: ProjectId) -> Vec<RunId> {
+    /// This project's outstanding waking commands and the runs that started them, without those
+    /// already stopped for good, so a caller that repeats until none are left always ends.
+    pub(super) fn unstopped_commands(&self, project: ProjectId) -> Vec<(String, RunId)> {
         self.outstanding_tasks(|owner, _| owner == Some(project))
             .into_iter()
-            .map(|task| task.run)
+            .filter(|task| {
+                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                !(state.announced && task.cancellation.is_cancelled())
+            })
+            .map(|task| (task.id.clone(), task.run))
             .collect()
     }
 
-    /// Suppress and stop the waking commands these runs started.
-    pub(super) async fn stop_run_wakes(&self, runs: &[RunId]) {
+    /// Suppress and stop these waking commands.
+    pub(super) async fn stop_commands(&self, ids: &[String]) {
         let mut tasks = self.outstanding_tasks(|_, _| true);
-        tasks.retain(|task| runs.contains(&task.run));
+        tasks.retain(|task| ids.contains(&task.id));
         tasks.iter().for_each(|task| task.suppress_wake());
         Self::cancel_and_join(tasks, "stop").await;
     }
@@ -663,16 +681,7 @@ impl ShellTasks {
             if let Some(done) = saving {
                 done.cancelled().await;
             }
-            let mut join = task.join.lock().await;
-            if let Some(join) = join.take()
-                && let Err(error) = join.await
-            {
-                tracing::warn!(
-                    cancelled = error.is_cancelled(),
-                    %operation,
-                    "shell task join failed"
-                );
-            }
+            task.join(operation).await;
         }
     }
 
