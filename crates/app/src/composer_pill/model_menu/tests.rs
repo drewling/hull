@@ -134,7 +134,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
 }
 
 #[gpui::test]
-fn duplicate_model_names_on_one_account_show_their_model_ids(cx: &mut TestAppContext) {
+fn duplicate_model_names_on_one_account_use_compact_suffixes(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|window, cx| {
@@ -160,13 +160,11 @@ fn duplicate_model_names_on_one_account_show_their_model_ids(cx: &mut TestAppCon
     window.update(|_, cx| {
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         assert_eq!(menu.entity_id(), menu_id);
+        assert_eq!(menu.read(cx).route_suffix(0).as_deref(), Some(" · 1"));
+        assert_eq!(menu.read(cx).route_suffix(1).as_deref(), Some(" · 2"));
         assert_eq!(
-            menu.read(cx).route_suffix(0).as_deref(),
-            Some(" · Anthropic 1 · claude-sonnet-4-5")
-        );
-        assert_eq!(
-            menu.read(cx).route_suffix(1).as_deref(),
-            Some(" · Anthropic 1 · claude-sonnet-4-5-20250929")
+            menu.read(cx).accessible_label(1),
+            "Claude Sonnet 4.5, Anthropic 1, claude-sonnet-4-5-20250929"
         );
     });
 }

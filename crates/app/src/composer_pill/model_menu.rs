@@ -21,6 +21,7 @@ const MODEL_HEADING_HEIGHT: f32 = 30.0;
 const MODEL_RESULTS_MAX_HEIGHT: f32 = 340.0;
 // Model labels align with the provider headings: heading icon, gap and inset.
 const MODEL_LABEL_INDENT: f32 = 24.0;
+const MODEL_SUFFIX_MAX_WIDTH: f32 = 88.0;
 
 /// One scrollable entry: the empty-search message, or a model row with the heading it opens.
 #[derive(Clone, PartialEq)]
@@ -36,7 +37,7 @@ pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
     /// Lowercase search text and disambiguating details per choice, built once per `choices`.
     keys: Vec<String>,
-    suffixes: Vec<Option<String>>,
+    suffixes: Vec<Option<(String, String)>>,
     /// The lowercase search box text the items were filtered with.
     query: String,
     items: Vec<Item>,
@@ -156,6 +157,7 @@ impl ModelMenu {
                 .entry((&choice.label, choice.route_label.as_deref()))
                 .or_default() += 1;
         }
+        let mut duplicate_index = std::collections::HashMap::new();
         self.suffixes = self
             .choices
             .iter()
@@ -165,14 +167,19 @@ impl ModelMenu {
                 }
                 let route = choice.route_label.as_deref();
                 if routes[&(choice.label.as_str(), route)] > 1 {
-                    match (route, choice.model_id.as_deref()) {
-                        (Some(route), Some(model)) => Some(format!(" · {route} · {model}")),
-                        (_, Some(model)) => Some(format!(" · {model}")),
-                        (Some(route), None) => Some(format!(" · {route}")),
-                        (None, None) => None,
-                    }
+                    let index = duplicate_index
+                        .entry((choice.label.as_str(), route))
+                        .and_modify(|index| *index += 1)
+                        .or_insert(1);
+                    let full = match (route, choice.model_id.as_deref()) {
+                        (Some(route), Some(model)) => format!("{route}, {model}"),
+                        (_, Some(model)) => model.to_owned(),
+                        (Some(route), None) => route.to_owned(),
+                        (None, None) => return None,
+                    };
+                    Some((format!(" · {index}"), full))
                 } else {
-                    route.map(|route| format!(" · {route}"))
+                    route.map(|route| (format!(" · {route}"), route.to_owned()))
                 }
             })
             .collect();
@@ -338,13 +345,15 @@ impl ModelMenu {
     }
 
     fn route_suffix(&self, index: usize) -> Option<String> {
-        self.suffixes.get(index).cloned().flatten()
+        self.suffixes
+            .get(index)
+            .and_then(|suffix| suffix.as_ref().map(|(shown, _)| shown.clone()))
     }
 
     fn accessible_label(&self, index: usize) -> String {
         let choice = &self.choices[index];
-        match self.route_suffix(index) {
-            Some(route) => format!("{}, {}", choice.label, route.trim_start_matches(" · ")),
+        match self.suffixes.get(index).and_then(Option::as_ref) {
+            Some((_, detail)) => format!("{}, {detail}", choice.label),
             None => choice.label.clone(),
         }
     }
@@ -395,7 +404,16 @@ impl ModelMenu {
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
             .when_some(self.route_suffix(index), |row, suffix| {
-                row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
+                row.child(
+                    div()
+                        .flex_none()
+                        .max_w(px(MODEL_SUFFIX_MAX_WIDTH))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_color(theme.text_muted)
+                        .child(suffix),
+                )
             })
             .when(model && choice.selected, |row| {
                 row.child(
