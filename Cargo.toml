@@ -30,6 +30,8 @@ split-debuginfo = "unpacked"
 lto = "fat"
 opt-level = "s"
 strip = "symbols"
+# Keeps the build Mac's home folder out of the shipped binaries.
+trim-paths = "object"
 
 # On macOS sign-linker strips these before signing. Rust's later strip would erase the signature.
 [profile.release.package.hull-cli]
@@ -130,6 +132,10 @@ gpui-base = { path = "vendor/gpui-base" }
 [workspace.lints.rust]
 # warn, not deny: CI's -D warnings still blocks, and half-finished local edits keep compiling.
 unused = "warn"
+
+[workspace.lints.cargo]
+# deny: cargo's own lints ignore the -D warnings that CI passes to rustc.
+unused_dependencies = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

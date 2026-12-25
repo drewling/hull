@@ -1,6 +1,9 @@
 mod pipe_command;
 #[cfg(any(debug_assertions, feature = "dev-env"))]
 mod startup_env;
+// Only dev builds read `.env`. Naming its parser in the others keeps the unused-dependency lint quiet.
+#[cfg(not(any(debug_assertions, feature = "dev-env")))]
+use dotenvy as _;
 use pipe_command::run_pipe;
 
 use std::{
