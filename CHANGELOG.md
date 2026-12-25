@@ -11,22 +11,22 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- Scrolling and typing use about 20% less processor time.
+- In a long chat, scrolling, typing and switching seats together used about 20% less CPU time in our test.
 - Settings pages group things with space and headings instead of a line under every row, and every page is tidier.
 - Regular buttons and composer chips use Liquid Glass.
 - Activity rows in chat have no box and line up with the text. Pictures an agent only looked at stay inside them.
 - Delivered shows more in place, and Clear takes the date's place so nothing overlaps.
 - The project header shows only what helps.
 - Dictated words appear where typed text goes, without moving the composer.
-- Computer use takes fewer turns. A page an agent opens hands the screen straight back, and closing or reloading it happens behind your work.
+- Agents can act and check the screen in one call. If opening a page brings the browser forward, Hull switches back. Agents can close or reload their tab in the background.
 - Routines due while your Mac sleeps wait for it to wake properly.
 
 ### Fixed
 
-- Computer use no longer freezes for half a minute on hidden windows or the first read of on-screen text.
+- Computer use captures hidden windows directly and prepares text recognition at startup to reduce delays on the first read.
 - When several requests share one reply, each gets the right answer, stays open until its work is done, and shows once in Delivered.
 - A background command's result goes to whoever asked for it.
-- Agents no longer rewrite a seat's standing instructions to fit one request.
+- Hull now tells agents to put one-off exceptions in the request and keep the seat’s standing instructions intact.
 
 ## v0.1.1-beta.55 (2026-12-24) — Clear View
 
