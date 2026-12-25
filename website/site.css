@@ -1,5 +1,6 @@
 /* Shared chrome, the home's closing, and the feature pages. Set on top of base.css. */
-.wrap{width:min(100% - 2*clamp(20px,5vw,72px),1160px);margin-inline:auto}
+:root{--content-width:min(100% - 2*clamp(20px,5vw,72px),1160px)}
+.wrap{width:var(--content-width);margin-inline:auto}
 .skip{position:absolute;left:12px;top:-60px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;z-index:5}
 .skip:focus{top:12px}.skip:hover{color:#fff}
 .page main{overflow:clip}
@@ -8,7 +9,6 @@
 .page p{font-size:clamp(16px,1.25vw,18px);line-height:1.55;letter-spacing:-.01em}
 .page .more{font-size:16px;margin:.9em 0 0}
 .page .section-head .more,.page #team>.more,.page .steps>.more{margin-inline:auto}
-.page #away .more{margin-left:0}
 .page .download{display:inline-flex;font-size:16px;min-height:52px}
 .download svg{order:-1}
 code{font:.9em ui-monospace,SFMono-Regular,Menlo,monospace;background:#f4f2ef;border-radius:5px;padding:.08em .32em;overflow-wrap:anywhere}
@@ -23,6 +23,7 @@ nav a[aria-current]{color:var(--action)}
 @media(min-width:801px){
  /* The home artwork starts at the top of the viewport. */
  .home .site-header{position:absolute;inset:0 0 auto}
+ .home .intro{left:calc((100% - var(--content-width))/2)}
 }
 .site-header .get{margin-left:auto;min-height:40px;padding:0 16px;gap:.45em;border-radius:20px;background:var(--ink);color:#fff;font:550 14px Aspekta,sans-serif;letter-spacing:-.01em;white-space:nowrap;transition:background .22s,transform .4s var(--ease),box-shadow .22s}
 .site-header .get svg{order:-1;fill:currentColor;stroke:none;font-size:1.19em;margin-top:-.11em}
