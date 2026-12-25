@@ -479,22 +479,11 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
         .collect::<Vec<_>>();
     let has_detail = !details.is_empty();
     let status = format!("{}: {}", binding.label, details.join(" "));
-    // A line only when it says more than the section heading and the name already do.
-    let obvious = matches!(
-        binding.context,
-        "Anywhere"
-            | "In the Inbox"
-            | "Selected Inbox question"
-            | "Composer focused"
-            | "In a chat"
-            | "Project Home"
-            | "Project Home row selected"
-    );
-    let context = (!obvious).then_some(if row.off {
-        "Turn on to open Quick Entry from any app."
-    } else {
-        binding.context
-    });
+    let context = match binding.context {
+        keymap::Context::Implied(_) => None,
+        keymap::Context::Shown(_) if row.off => Some("Turn on to open Quick Entry from any app."),
+        keymap::Context::Shown(text) => Some(text),
+    };
     let help = context
         .map(|context| div().child(context.to_owned()))
         .into_iter()

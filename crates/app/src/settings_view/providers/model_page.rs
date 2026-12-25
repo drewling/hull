@@ -1,5 +1,5 @@
 //! The models of one provider: the live list with a checkbox each. A toggle saves at once.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{Context, ParentElement, Styled, Task, div, prelude::FluentBuilder, px};
 use gpui_component::ElementExt as _;
@@ -7,9 +7,9 @@ use hull_runtime::{HostProviderRouteSettings, ProviderModel, RouteId};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::components::{settings_row_shell, settings_section};
+use crate::components::{settings_row_shell, settings_row_text, settings_section};
 use crate::model_catalog;
-use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui_kit::base::CheckboxState;
 
 /// How many of the provider's models show before "Show older models". The list is the provider's own
@@ -165,13 +165,29 @@ impl ModelPage {
             .iter()
             .enumerate()
             .any(|(index, model)| !current(index, &model.id));
+        let names = self
+            .models
+            .iter()
+            .map(|model| crate::model_display::name(&model.id))
+            .collect::<Vec<_>>();
+        let mut uses = HashMap::<&str, usize>::new();
+        for name in &names {
+            *uses.entry(name).or_default() += 1;
+        }
         let rows = self
             .models
             .iter()
+            .zip(&names)
             .enumerate()
-            .filter(|(index, model)| self.show_older || current(*index, &model.id))
-            .map(|(_, model)| {
-                let name = crate::model_display::name(&model.id);
+            .filter(|(index, (model, _))| self.show_older || current(*index, &model.id))
+            .map(|(_, (model, name))| {
+                // The ID tells apart two models that read the same.
+                let shared_id = (uses.get(name.as_str()) > Some(&1))
+                    .then(|| crate::format::without_control_and_bidi(&model.id));
+                let spoken = match &shared_id {
+                    Some(id) => format!("{name}, {id}"),
+                    None => name.clone(),
+                };
                 let is_default = self.default_model.as_ref() == Some(&model.id);
                 let (id, route) = (model.id.clone(), route.clone());
                 let weak = cx.weak_entity();
@@ -185,15 +201,7 @@ impl ModelPage {
                             focus.row_revealed.clone(),
                         ))
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .text_size(px(BODY_SIZE))
-                            .line_height(px(BODY_LINE_HEIGHT))
-                            .child(name.clone()),
-                    )
+                    .child(settings_row_text(name.clone(), shared_id, cx))
                     .when(is_default, |row| {
                         row.child(
                             div()
@@ -216,7 +224,7 @@ impl ModelPage {
                         )
                         .flex_shrink_0()
                         .when_some(focus, |checkbox, focus| checkbox.track_focus(&focus.handle))
-                        .accessibility_label(name)
+                        .accessibility_label(spoken)
                         .on_change(move |state, _, _, cx| {
                             weak.update(cx, |view, cx| {
                                 let on = state == CheckboxState::Checked;
@@ -290,10 +298,6 @@ impl SettingsView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        self.provider_profiles
-            .route_focus
-            .entry(route.clone())
-            .or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.provider_profiles.open_models(route, cx);
         self.scroll.set_offset(gpui::Point::default());
         if let Some(focus) = &self.provider_profiles.back_focus {
@@ -365,6 +369,10 @@ impl ProviderProfiles {
         self.back_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_page = Some(base.clone());
+        // Where Back returns focus, however the page was opened.
+        self.route_focus
+            .entry(base.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_drafts
             .entry(base.clone())
             .or_insert_with(|| ModelPage::new(base.clone(), &settings))

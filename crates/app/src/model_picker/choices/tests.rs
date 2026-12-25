@@ -107,10 +107,16 @@ fn only_models_enabled_in_settings_are_offered() {
 
     let labels: Vec<_> = shown.iter().map(|choice| choice.label.as_str()).collect();
     assert_eq!(labels, ["Checked Model"]);
-    assert_eq!(
-        crate::model_display::name("claude-haiku-4-5-20251001"),
-        "Claude Haiku 4.5"
-    );
+    for (id, name) in [
+        ("claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
+        ("claude-sonnet-4-5", "Claude Sonnet 4.5"),
+        ("claude-sonnet-4-5-20250929", "Claude Sonnet 4.5"),
+        ("openai/gpt-5", "GPT-5"),
+        ("x-ai/grok-4", "Grok 4"),
+        ("/Users/me/models/llama-3_8b", "Llama 3 8b"),
+    ] {
+        assert_eq!(crate::model_display::name(id), name, "{id}");
+    }
     assert!(matches!(
         &shown[0].target,
         Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"

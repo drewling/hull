@@ -3,8 +3,10 @@
 /// route target.
 pub(crate) fn name(id: &str) -> String {
     let id = crate::format::without_control_and_bidi(id);
+    // What comes before the last slash names a vendor or a folder, not the model.
+    let segment = id.rsplit('/').next().unwrap_or_default();
     let mut parts = Vec::new();
-    for part in id.split(['-', '_', '/']) {
+    for part in segment.split(['-', '_']) {
         // A release date ("-20251001") is not part of the name.
         let date = part.len() == 8 && part.bytes().all(|byte| byte.is_ascii_digit());
         if part.is_empty() || date {

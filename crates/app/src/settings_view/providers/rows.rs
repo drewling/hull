@@ -143,15 +143,13 @@ pub(super) fn render_profile_row(
             .into_any_element()
     };
 
-    let waiting_for_code =
-        row.busy && row.option.provider == AuthProvider::Anthropic && row.code_input.is_some();
     div()
         .id(row_id.clone())
         .w_full()
         .flex()
         .flex_col()
         .child(content)
-        .when(waiting_for_code, |column| {
+        .when(waits_for_code(row), |column| {
             column.child(
                 div()
                     .px(px(spacing::XS))
@@ -160,6 +158,10 @@ pub(super) fn render_profile_row(
             )
         })
         .into_any_element()
+}
+
+fn waits_for_code(row: &ProviderProfileRow) -> bool {
+    row.busy && row.option.provider == AuthProvider::Anthropic && row.code_input.is_some()
 }
 
 /// Fallback for a blocked callback: paste the code or redirect address shown by the browser.
@@ -636,8 +638,26 @@ pub(super) fn render_account_page(
         .enumerate()
         .find(|(_, row)| &row.option.route_id == account)
     {
-        let status = (row.busy || !has_saved_session(row.status))
-            .then(|| render_profile_status_line(row, cx));
+        let status = (row.busy || !has_saved_session(row.status)).then(|| {
+            let row_id = format!("settings-provider-profile-{index}");
+            let line = h_flex()
+                .w_full()
+                .gap(px(spacing::XS))
+                .child(render_profile_status_line(row, cx))
+                .children(render_profile_action(
+                    index,
+                    &row_id,
+                    row,
+                    &row.action_focus,
+                    cx,
+                ));
+            div()
+                .w_full()
+                .child(line)
+                .when(waits_for_code(row), |column| {
+                    column.child(render_code_paste(index, &row_id, row, cx))
+                })
+        });
         (
             provider_label(row.option.provider).to_owned(),
             "Subscription",
